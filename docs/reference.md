@@ -193,9 +193,10 @@ into a new builder, applying schema defaults on the way in. Comments (`#`),
 trailing commas, `0x"..."` data, and adjacent string literals are accepted.
 `capnp_text_encode_value` renders a schema `Value` (a const or a field
 default). `capnp_text_span` finds the next top-level value in a stream.
-It recognizes quoted strings while splitting, so parentheses and `#` inside
-a string do not end a message. The capnp 1.4.0 command-line splitter counts
-those characters and can reject the same valid stream.
+It tracks quoted strings, so parentheses inside a string do not end a
+message, and `#` inside a string does not start a comment. capnp 1.4.0
+`readOneText` starts a comment at that `#` and then fails on the next
+message. capnpf keeps the string.
 
 External constants and embedded files are not accepted. capnp 1.4.0
 rejects them as well (`External constants not allowed.`,
@@ -249,10 +250,12 @@ are read the way C `strtod` reads them in the C locale whatever the process
 locale is, including hex floats, `inf`, `infinity`, and `nan(...)`.
 Pretty output matches `capnp convert binary:json`; pass `pretty=.false.` for
 `--short`, and use `capnp_json_span` to step through multi-value JSON streams.
-The span routine recognizes strings, so braces, `#`, and `//` inside a string
-do not split a message. The capnp 1.4.0 command-line splitter can reject those
-valid streams. Each JSON `\u` escape is one UTF-16 code unit and is
-stored as WTF-8, including surrogates, matching capnp 1.4.0. A high
+The span routine tracks quoted strings, so braces and `#` inside a string
+do not split a message, and `//` inside a string does not start a comment.
+capnp 1.4.0 `readOneJson` starts a comment at that `//` and then fails on
+the next message. capnpf keeps the string. Each JSON `\u` escape is one
+UTF-16 code unit and is stored as WTF-8, including surrogates, matching
+capnp 1.4.0. A high
 surrogate followed by a low surrogate stays two units. An unquoted
 integer is rounded through a double, matching capnp 1.4.0.
 `9007199254740993` becomes `9007199254740992`. A rounded value that is not
