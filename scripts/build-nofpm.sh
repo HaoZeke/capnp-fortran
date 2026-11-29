@@ -112,6 +112,8 @@ TEST_MODULES=(
   test/test_net.f90
   test/test_rpc_lifetime.f90
   test/test_rpc_peer.f90
+  test/test_rpc_callback.f90
+  test/test_membrane_redirect.f90
 )
 
 # Standalone test programs, run after the suites.
@@ -152,6 +154,32 @@ link_exe() {
   echo "link: $out"
   with_retries "$FC" $FFLAGS -I "$OUT" "$@" -o "$out"
 }
+
+# tester.f90 names the suites it links. A module left off TEST_MODULES
+# used to surface only at link time, as a missing .mod file.
+require_tester_modules() {
+  local mod src f found missing=0
+  while IFS= read -r mod; do
+    [ -n "$mod" ] || continue
+    src="test/${mod}.f90"
+    found=0
+    for f in "${TEST_MODULES[@]}"; do
+      if [ "$f" = "$src" ]; then
+        found=1
+        break
+      fi
+    done
+    if [ "$found" -eq 0 ]; then
+      echo "build-nofpm: test/tester.f90 uses ${mod} but ${src} is not in TEST_MODULES" >&2
+      missing=1
+    fi
+  done < <(sed -n 's/^[[:space:]]*use \(test_[A-Za-z0-9_][A-Za-z0-9_]*\).*/\1/p' test/tester.f90)
+  if [ "$missing" -ne 0 ]; then
+    exit 1
+  fi
+}
+
+require_tester_modules
 
 LIB_OBJS=()
 for f in "${LIB_SOURCES[@]}"; do
