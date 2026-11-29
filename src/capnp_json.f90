@@ -16,9 +16,10 @@
 !> order. A repeated known tag is rejected, and a void arm accepts
 !> any payload. A non-string
 !> discriminator is rejected. NaN and infinities are the strings
-!> "NaN", "Infinity", and "-Infinity". A high surrogate followed by
-!> a low surrogate is one scalar. capnp 1.4.0 stores the two surrogate
-!> bytes. An unquoted integer is rounded through a double, as capnp
+!> "NaN", "Infinity", and "-Infinity". Each \u escape is one UTF-16
+!> code unit, stored as WTF-8, including surrogates. A high surrogate
+!> followed by a low surrogate stays two units, matching capnp 1.4.0.
+!> An unquoted integer is rounded through a double, as capnp
 !> 1.4.0 does. 9007199254740993 becomes 9007199254740992. A rounded
 !> value that is not an integer, or that does not fit the field, is
 !> an argument error. A quoted integer keeps every digit.
@@ -2762,7 +2763,7 @@ contains
       character(len=:), allocatable, intent(out) :: s
       integer, intent(out) :: err
       character(len=:), allocatable :: buf
-      integer :: cp, low, n, cap, stat
+      integer :: cp, n, cap, stat
       character(len=1) :: c
       err = CAPNP_OK
       s = ''
@@ -2818,14 +2819,6 @@ contains
          case ('u')
             call read_u4(sc, cp, err)
             if (err /= CAPNP_OK) return
-            if (cp >= 55296 .and. cp <= 56319) then
-               if (peek_u4(sc, low)) then
-                  if (low >= 56320 .and. low <= 57343) then
-                     sc%i = sc%i + 6
-                     cp = 65536 + ishft(cp - 55296, 10) + (low - 56320)
-                  end if
-               end if
-            end if
             call append_utf8(buf, n, cp, err)
          case default
             err = CAPNP_ERR_ARG
@@ -2856,23 +2849,6 @@ contains
          sc%i = sc%i + 1
       end do
    end subroutine read_u4
-
-   function peek_u4(sc, cp) result(y)
-      type(scan_t), intent(in) :: sc
-      integer, intent(out) :: cp
-      logical :: y
-      integer :: h, k
-      y = .false.
-      cp = 0
-      if (sc%i + 5 > sc%n) return
-      if (sc%s(sc%i:sc%i + 1) /= '\u') return
-      do k = 1, 4
-         h = capnp_hex_digit(sc%s(sc%i + 1 + k:sc%i + 1 + k))
-         if (h < 0) return
-         cp = cp*16 + h
-      end do
-      y = .true.
-   end function peek_u4
 
    subroutine parse_word(sc, jv, err)
       type(scan_t), intent(inout) :: sc

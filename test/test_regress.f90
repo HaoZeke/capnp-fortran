@@ -563,8 +563,17 @@ contains
       call capnp_dyn_get_text(schema, idx, root, 'title', text, err)
       call check_(error, err == CAPNP_OK, 'surrogate: title')
       got = codes(text)
-      call check_(error, same_int(got, [240, 159, 152, 128]), &
-                  'surrogate: grinning face is one scalar')
+      call check_(error, same_int(got, [237, 160, 189, 237, 184, 128]), &
+                  'surrogate: grinning face is two WTF-8 units')
+      call capnp_message_free(decoded)
+      call capnp_json_decode(schema, idx, '{"display_name":"\uD800\uDC00"}', decoded, err)
+      call check_(error, err == CAPNP_OK, 'surrogate: d800 dc00 decodes')
+      root = capnp_root(decoded, err)
+      call capnp_dyn_get_text(schema, idx, root, 'title', text, err)
+      got = codes(text)
+      call check_(error, err == CAPNP_OK .and. &
+                  same_int(got, [237, 160, 128, 237, 176, 128]), &
+                  'surrogate: d800 dc00 is two WTF-8 units')
       call capnp_message_free(decoded)
       call capnp_json_decode(schema, idx, '{"display_name":"\uD83D"}', decoded, err)
       call check_(error, err == CAPNP_OK, 'surrogate: lone high decodes')
@@ -588,9 +597,13 @@ contains
       call capnp_dyn_get_text(schema, idx, root, 'title', text, err)
       got = codes(text)
       call check_(error, err == CAPNP_OK .and. &
-                  same_int(got, [237, 160, 128, 240, 144, 128, 128]), &
-                  'surrogate: only the adjacent pair is combined')
+                  same_int(got, [237, 160, 128, 237, 160, 128, 237, 176, 128]), &
+                  'surrogate: each unit is WTF-8')
       call capnp_message_free(decoded)
+      call match_capnp_json(error, schema, idx, '{"display_name":"\uD800\uDC00"}', &
+                            'surrogate: d800 dc00 matches capnp')
+      call match_capnp_json(error, schema, idx, '{"display_name":"\uD83D\uDE00"}', &
+                            'surrogate: grinning face matches capnp')
       call match_capnp_json(error, schema, idx, '{"display_name":"\uD83D"}', &
                             'surrogate: lone high matches capnp')
       call match_capnp_json(error, schema, idx, '{"display_name":"\u00e9"}', &

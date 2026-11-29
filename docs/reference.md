@@ -251,9 +251,9 @@ Pretty output matches `capnp convert binary:json`; pass `pretty=.false.` for
 `--short`, and use `capnp_json_span` to step through multi-value JSON streams.
 The span routine recognizes strings, so braces, `#`, and `//` inside a string
 do not split a message. The capnp 1.4.0 command-line splitter can reject those
-valid streams. A high UTF-16 surrogate followed by a low surrogate is one
-Unicode scalar and is emitted as valid UTF-8. capnp 1.4.0 instead keeps the
-two UTF-16 surrogate code units as six invalid WTF-8 bytes. An unquoted
+valid streams. Each JSON `\u` escape is one UTF-16 code unit and is
+stored as WTF-8, including surrogates, matching capnp 1.4.0. A high
+surrogate followed by a low surrogate stays two units. An unquoted
 integer is rounded through a double, matching capnp 1.4.0.
 `9007199254740993` becomes `9007199254740992`. A rounded value that is not
 an integer, or that does not fit the field, is an error.
