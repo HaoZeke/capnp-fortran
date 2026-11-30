@@ -103,7 +103,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(box_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, BOX_DWORDS, &
+         BOX_PWORDS, err)
    end function box_read_root
 
    function box_value_has(h) result(v)
@@ -165,7 +170,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(nest_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, NEST_DWORDS, &
+         NEST_PWORDS, err)
    end function nest_read_root
 
    function nest_inner_has(h) result(v)
@@ -179,6 +189,8 @@ contains
       integer, intent(out) :: err
       type(box_any_t) :: o
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         BOX_ANY_DWORDS, BOX_ANY_PWORDS, err)
    end function nest_inner_get
 
    function nest_inner_init(h, err) result(o)
@@ -209,6 +221,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
       l = capnp_getp(h%p, 1, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 1, l, BOX_ANY_DWORDS, &
+         BOX_ANY_PWORDS, err, as_list=.true.)
    end function nest_boxes_get
 
    function nest_boxes_get_elem(h, i, err) result(o)
@@ -249,7 +263,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(box_use_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, BOX_USE_DWORDS, &
+         BOX_USE_PWORDS, err)
    end function box_use_read_root
 
    function box_use_text_box_has(h) result(v)
@@ -263,6 +282,8 @@ contains
       integer, intent(out) :: err
       type(box_text_t) :: o
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         BOX_TEXT_DWORDS, BOX_TEXT_PWORDS, err)
    end function box_use_text_box_get
 
    function box_use_text_box_init(h, err) result(o)
@@ -293,6 +314,8 @@ contains
       integer, intent(out) :: err
       type(box_t) :: o
       o%p = capnp_getp(h%p, 1, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 1, o%p, &
+         BOX_DWORDS, BOX_PWORDS, err)
    end function box_use_any_box_get
 
    function box_use_any_box_init(h, err) result(o)
@@ -323,6 +346,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
       l = capnp_getp(h%p, 2, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 2, l, BOX_TEXT_DWORDS, &
+         BOX_TEXT_PWORDS, err, as_list=.true.)
    end function box_use_boxes_get
 
    function box_use_boxes_get_elem(h, i, err) result(o)
@@ -355,6 +380,8 @@ contains
       integer, intent(out) :: err
       type(box_list_text_t) :: o
       o%p = capnp_getp(h%p, 3, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 3, o%p, &
+         BOX_LIST_TEXT_DWORDS, BOX_LIST_TEXT_PWORDS, err)
    end function box_use_list_box_get
 
    function box_use_list_box_init(h, err) result(o)
@@ -385,6 +412,8 @@ contains
       integer, intent(out) :: err
       type(nest_text_t) :: o
       o%p = capnp_getp(h%p, 4, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 4, o%p, &
+         NEST_TEXT_DWORDS, NEST_TEXT_PWORDS, err)
    end function box_use_nest_get
 
    function box_use_nest_init(h, err) result(o)
@@ -423,7 +452,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(q_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, Q_DWORDS, &
+         Q_PWORDS, err)
    end function q_read_root
 
    function q_a_has(h) result(v)
@@ -485,7 +519,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(q_use_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, Q_USE_DWORDS, &
+         Q_USE_PWORDS, err)
    end function q_use_read_root
 
    function q_use_q_has(h) result(v)
@@ -499,6 +538,8 @@ contains
       integer, intent(out) :: err
       type(q_text_text_text_text_t) :: o
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         Q_TEXT_TEXT_TEXT_TEXT_DWORDS, Q_TEXT_TEXT_TEXT_TEXT_PWORDS, err)
    end function q_use_q_get
 
    function q_use_q_init(h, err) result(o)
@@ -537,7 +578,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(item_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ITEM_DWORDS, &
+         ITEM_PWORDS, err)
    end function item_read_root
 
    function item_n_get(h) result(v)
@@ -572,7 +618,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(bag_use_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, BAG_USE_DWORDS, &
+         BAG_USE_PWORDS, err)
    end function bag_use_read_root
 
    function bag_use_bag_has(h) result(v)
@@ -586,6 +637,8 @@ contains
       integer, intent(out) :: err
       type(box_list_item_t) :: o
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         BOX_LIST_ITEM_DWORDS, BOX_LIST_ITEM_PWORDS, err)
    end function bag_use_bag_get
 
    function bag_use_bag_init(h, err) result(o)
@@ -616,7 +669,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(box_any_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, BOX_ANY_DWORDS, &
+         BOX_ANY_PWORDS, err)
    end function box_any_read_root
 
    function box_any_value_has(h) result(v)
@@ -670,7 +728,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(box_text_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, BOX_TEXT_DWORDS, &
+         BOX_TEXT_PWORDS, err)
    end function box_text_read_root
 
    function box_text_value_has(h) result(v)
@@ -724,7 +787,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(box_list_text_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, BOX_LIST_TEXT_DWORDS, &
+         BOX_LIST_TEXT_PWORDS, err)
    end function box_list_text_read_root
 
    function box_list_text_value_has(h) result(v)
@@ -800,7 +868,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(nest_text_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, NEST_TEXT_DWORDS, &
+         NEST_TEXT_PWORDS, err)
    end function nest_text_read_root
 
    function nest_text_inner_has(h) result(v)
@@ -814,6 +887,8 @@ contains
       integer, intent(out) :: err
       type(box_text_t) :: o
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         BOX_TEXT_DWORDS, BOX_TEXT_PWORDS, err)
    end function nest_text_inner_get
 
    function nest_text_inner_init(h, err) result(o)
@@ -844,6 +919,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
       l = capnp_getp(h%p, 1, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 1, l, BOX_TEXT_DWORDS, &
+         BOX_TEXT_PWORDS, err, as_list=.true.)
    end function nest_text_boxes_get
 
    function nest_text_boxes_get_elem(h, i, err) result(o)
@@ -876,7 +953,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(q_text_text_text_text_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, Q_TEXT_TEXT_TEXT_TEXT_DWORDS, &
+         Q_TEXT_TEXT_TEXT_TEXT_PWORDS, err)
    end function q_text_text_text_text_read_root
 
    function q_text_text_text_text_a_has(h) result(v)
@@ -930,7 +1012,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(box_list_item_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, BOX_LIST_ITEM_DWORDS, &
+         BOX_LIST_ITEM_PWORDS, err)
    end function box_list_item_read_root
 
    function box_list_item_value_has(h) result(v)
@@ -944,6 +1031,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
       l = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, l, ITEM_DWORDS, &
+         ITEM_PWORDS, err, as_list=.true.)
    end function box_list_item_value_get
 
    function box_list_item_value_get_elem(h, i, err) result(o)

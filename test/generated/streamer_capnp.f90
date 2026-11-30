@@ -92,7 +92,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(writer_write_params_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, WRITER_WRITE_PARAMS_DWORDS, &
+         WRITER_WRITE_PARAMS_PWORDS, err)
    end function writer_write_params_read_root
 
    function writer_write_params_chunk_has(h) result(v)
@@ -134,7 +139,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(writer_done_params_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, WRITER_DONE_PARAMS_DWORDS, &
+         WRITER_DONE_PARAMS_PWORDS, err)
    end function writer_done_params_read_root
 
    function writer_done_results_new(msg, err) result(h)
@@ -156,7 +166,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(writer_done_results_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, WRITER_DONE_RESULTS_DWORDS, &
+         WRITER_DONE_RESULTS_PWORDS, err)
    end function writer_done_results_read_root
 
    function writer_done_results_total_get(h) result(v)

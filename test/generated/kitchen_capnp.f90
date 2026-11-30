@@ -98,7 +98,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(sink_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, SINK_DWORDS, &
+         SINK_PWORDS, err)
    end function sink_read_root
 
    function sink_flag_get(h) result(v)
@@ -206,7 +211,12 @@ contains
       logical, save :: defloaded = .false.
       type(capnp_ptr_t) :: d
       o%p = capnp_getp(h%p, 2, err)
-      if (err /= CAPNP_OK .or. o%p%kind /= CAPNP_PK_NULL) return
+      if (err /= CAPNP_OK) return
+      if (o%p%kind /= CAPNP_PK_NULL) then
+         call capnp_upgrade(h%p, 2, o%p, VEC3_DWORDS, &
+            VEC3_PWORDS, err)
+         return
+      end if
       if (.not. defloaded) then
          call capnp_deserialize_bytes(SINK_ORIGIN_DEFAULT, defmsg, err)
          if (err /= CAPNP_OK) return
@@ -411,6 +421,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
       l = capnp_getp(h%p, 7, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 7, l, VEC3_DWORDS, &
+         VEC3_PWORDS, err, as_list=.true.)
    end function sink_spots_get
 
    function sink_spots_get_elem(h, i, err) result(o)

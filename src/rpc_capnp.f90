@@ -181,7 +181,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(message_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, MESSAGE_DWORDS, &
+         MESSAGE_PWORDS, err)
    end function message_read_root
 
    function message_which(h) result(tag)
@@ -209,6 +214,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         MESSAGE_DWORDS, MESSAGE_PWORDS, err)
    end function message_unimplemented_get
 
    function message_unimplemented_init(h, err) result(o)
@@ -251,6 +258,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         EXCEPTION_DWORDS, EXCEPTION_PWORDS, err)
    end function message_abort_get
 
    function message_abort_init(h, err) result(o)
@@ -293,6 +302,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         CALL_DWORDS, CALL_PWORDS, err)
    end function message_call_get
 
    function message_call_init(h, err) result(o)
@@ -335,6 +346,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         RETURN_DWORDS, RETURN_PWORDS, err)
    end function message_return_get
 
    function message_return_init(h, err) result(o)
@@ -377,6 +390,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         FINISH_DWORDS, FINISH_PWORDS, err)
    end function message_finish_get
 
    function message_finish_init(h, err) result(o)
@@ -419,6 +434,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         RESOLVE_DWORDS, RESOLVE_PWORDS, err)
    end function message_resolve_get
 
    function message_resolve_init(h, err) result(o)
@@ -461,6 +478,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         RELEASE_DWORDS, RELEASE_PWORDS, err)
    end function message_release_get
 
    function message_release_init(h, err) result(o)
@@ -533,6 +552,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         BOOTSTRAP_DWORDS, BOOTSTRAP_PWORDS, err)
    end function message_bootstrap_get
 
    function message_bootstrap_init(h, err) result(o)
@@ -605,6 +626,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         PROVIDE_DWORDS, PROVIDE_PWORDS, err)
    end function message_provide_get
 
    function message_provide_init(h, err) result(o)
@@ -647,6 +670,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         ACCEPT_DWORDS, ACCEPT_PWORDS, err)
    end function message_accept_get
 
    function message_accept_init(h, err) result(o)
@@ -689,6 +714,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         JOIN_DWORDS, JOIN_PWORDS, err)
    end function message_join_get
 
    function message_join_init(h, err) result(o)
@@ -731,6 +758,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         DISEMBARGO_DWORDS, DISEMBARGO_PWORDS, err)
    end function message_disembargo_get
 
    function message_disembargo_init(h, err) result(o)
@@ -773,7 +802,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(exception_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, EXCEPTION_DWORDS, &
+         EXCEPTION_PWORDS, err)
    end function exception_read_root
 
    function exception_reason_has(h) result(v)
@@ -874,7 +908,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(call_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, CALL_DWORDS, &
+         CALL_PWORDS, err)
    end function call_read_root
 
    function call_question_id_get(h) result(v)
@@ -901,6 +940,8 @@ contains
       integer, intent(out) :: err
       type(message_target_t) :: o
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         MESSAGE_TARGET_DWORDS, MESSAGE_TARGET_PWORDS, err)
    end function call_target_get
 
    function call_target_init(h, err) result(o)
@@ -957,6 +998,8 @@ contains
       integer, intent(out) :: err
       type(payload_t) :: o
       o%p = capnp_getp(h%p, 1, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 1, o%p, &
+         PAYLOAD_DWORDS, PAYLOAD_PWORDS, err)
    end function call_params_get
 
    function call_params_init(h, err) result(o)
@@ -1084,7 +1127,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(return_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, RETURN_DWORDS, &
+         RETURN_PWORDS, err)
    end function return_read_root
 
    function return_which(h) result(tag)
@@ -1138,6 +1186,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         PAYLOAD_DWORDS, PAYLOAD_PWORDS, err)
    end function return_results_get
 
    function return_results_init(h, err) result(o)
@@ -1180,6 +1230,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         EXCEPTION_DWORDS, EXCEPTION_PWORDS, err)
    end function return_exception_get
 
    function return_exception_init(h, err) result(o)
@@ -1301,7 +1353,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(finish_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, FINISH_DWORDS, &
+         FINISH_PWORDS, err)
    end function finish_read_root
 
    function finish_question_id_get(h) result(v)
@@ -1362,7 +1419,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(resolve_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, RESOLVE_DWORDS, &
+         RESOLVE_PWORDS, err)
    end function resolve_read_root
 
    function resolve_which(h) result(tag)
@@ -1403,6 +1465,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         CAP_DESCRIPTOR_DWORDS, CAP_DESCRIPTOR_PWORDS, err)
    end function resolve_cap_get
 
    function resolve_cap_init(h, err) result(o)
@@ -1445,6 +1509,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         EXCEPTION_DWORDS, EXCEPTION_PWORDS, err)
    end function resolve_exception_get
 
    function resolve_exception_init(h, err) result(o)
@@ -1487,7 +1553,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(release_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, RELEASE_DWORDS, &
+         RELEASE_PWORDS, err)
    end function release_read_root
 
    function release_id_get(h) result(v)
@@ -1535,7 +1606,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(bootstrap_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, BOOTSTRAP_DWORDS, &
+         BOOTSTRAP_PWORDS, err)
    end function bootstrap_read_root
 
    function bootstrap_question_id_get(h) result(v)
@@ -1590,7 +1666,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(provide_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, PROVIDE_DWORDS, &
+         PROVIDE_PWORDS, err)
    end function provide_read_root
 
    function provide_question_id_get(h) result(v)
@@ -1617,6 +1698,8 @@ contains
       integer, intent(out) :: err
       type(message_target_t) :: o
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         MESSAGE_TARGET_DWORDS, MESSAGE_TARGET_PWORDS, err)
    end function provide_target_get
 
    function provide_target_init(h, err) result(o)
@@ -1675,7 +1758,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(accept_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ACCEPT_DWORDS, &
+         ACCEPT_PWORDS, err)
    end function accept_read_root
 
    function accept_question_id_get(h) result(v)
@@ -1743,7 +1831,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(join_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, JOIN_DWORDS, &
+         JOIN_PWORDS, err)
    end function join_read_root
 
    function join_question_id_get(h) result(v)
@@ -1770,6 +1863,8 @@ contains
       integer, intent(out) :: err
       type(message_target_t) :: o
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         MESSAGE_TARGET_DWORDS, MESSAGE_TARGET_PWORDS, err)
    end function join_target_get
 
    function join_target_init(h, err) result(o)
@@ -1828,7 +1923,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(disembargo_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, DISEMBARGO_DWORDS, &
+         DISEMBARGO_PWORDS, err)
    end function disembargo_read_root
 
    function disembargo_target_has(h) result(v)
@@ -1842,6 +1942,8 @@ contains
       integer, intent(out) :: err
       type(message_target_t) :: o
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         MESSAGE_TARGET_DWORDS, MESSAGE_TARGET_PWORDS, err)
    end function disembargo_target_get
 
    function disembargo_target_init(h, err) result(o)
@@ -1959,7 +2061,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(message_target_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, MESSAGE_TARGET_DWORDS, &
+         MESSAGE_TARGET_PWORDS, err)
    end function message_target_read_root
 
    function message_target_which(h) result(tag)
@@ -2009,6 +2116,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         PROMISED_ANSWER_DWORDS, PROMISED_ANSWER_PWORDS, err)
    end function message_target_promised_answer_get
 
    function message_target_promised_answer_init(h, err) result(o)
@@ -2051,7 +2160,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(payload_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, PAYLOAD_DWORDS, &
+         PAYLOAD_PWORDS, err)
    end function payload_read_root
 
    function payload_content_has(h) result(v)
@@ -2085,6 +2199,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
       l = capnp_getp(h%p, 1, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 1, l, CAP_DESCRIPTOR_DWORDS, &
+         CAP_DESCRIPTOR_PWORDS, err, as_list=.true.)
    end function payload_cap_table_get
 
    function payload_cap_table_get_elem(h, i, err) result(o)
@@ -2125,7 +2241,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(promised_answer_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, PROMISED_ANSWER_DWORDS, &
+         PROMISED_ANSWER_PWORDS, err)
    end function promised_answer_read_root
 
    function promised_answer_question_id_get(h) result(v)
@@ -2152,6 +2273,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
       l = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, l, PROMISED_ANSWER_OP_DWORDS, &
+         PROMISED_ANSWER_OP_PWORDS, err, as_list=.true.)
    end function promised_answer_transform_get
 
    function promised_answer_transform_get_elem(h, i, err) result(o)
@@ -2192,7 +2315,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(promised_answer_op_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, PROMISED_ANSWER_OP_DWORDS, &
+         PROMISED_ANSWER_OP_PWORDS, err)
    end function promised_answer_op_read_root
 
    function promised_answer_op_which(h) result(tag)
@@ -2249,7 +2377,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(cap_descriptor_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, CAP_DESCRIPTOR_DWORDS, &
+         CAP_DESCRIPTOR_PWORDS, err)
    end function cap_descriptor_read_root
 
    function cap_descriptor_which(h) result(tag)
@@ -2350,6 +2483,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         PROMISED_ANSWER_DWORDS, PROMISED_ANSWER_PWORDS, err)
    end function cap_descriptor_receiver_answer_get
 
    function cap_descriptor_receiver_answer_init(h, err) result(o)
@@ -2392,6 +2527,8 @@ contains
          return
       end if
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         THIRD_PARTY_CAP_DESCRIPTOR_DWORDS, THIRD_PARTY_CAP_DESCRIPTOR_PWORDS, err)
    end function cap_descriptor_third_party_hosted_get
 
    function cap_descriptor_third_party_hosted_init(h, err) result(o)
@@ -2447,7 +2584,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(third_party_cap_descriptor_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, THIRD_PARTY_CAP_DESCRIPTOR_DWORDS, &
+         THIRD_PARTY_CAP_DESCRIPTOR_PWORDS, err)
    end function third_party_cap_descriptor_read_root
 
    function third_party_cap_descriptor_id_has(h) result(v)

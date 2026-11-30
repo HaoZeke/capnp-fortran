@@ -120,7 +120,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(adder_add_params_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ADDER_ADD_PARAMS_DWORDS, &
+         ADDER_ADD_PARAMS_PWORDS, err)
    end function adder_add_params_read_root
 
    function adder_add_params_a_get(h) result(v)
@@ -168,7 +173,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(adder_add_results_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ADDER_ADD_RESULTS_DWORDS, &
+         ADDER_ADD_RESULTS_PWORDS, err)
    end function adder_add_results_read_root
 
    function adder_add_results_sum_get(h) result(v)
@@ -203,7 +213,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(adder_wait_forever_params_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ADDER_WAIT_FOREVER_PARAMS_DWORDS, &
+         ADDER_WAIT_FOREVER_PARAMS_PWORDS, err)
    end function adder_wait_forever_params_read_root
 
    function adder_wait_forever_results_new(msg, err) result(h)
@@ -225,7 +240,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(adder_wait_forever_results_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ADDER_WAIT_FOREVER_RESULTS_DWORDS, &
+         ADDER_WAIT_FOREVER_RESULTS_PWORDS, err)
    end function adder_wait_forever_results_read_root
 
    function adder_cancellation_count_params_new(msg, err) result(h)
@@ -247,7 +267,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(adder_cancellation_count_params_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ADDER_CANCELLATION_COUNT_PARAMS_DWORDS, &
+         ADDER_CANCELLATION_COUNT_PARAMS_PWORDS, err)
    end function adder_cancellation_count_params_read_root
 
    function adder_cancellation_count_results_new(msg, err) result(h)
@@ -269,7 +294,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(adder_cancellation_count_results_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ADDER_CANCELLATION_COUNT_RESULTS_DWORDS, &
+         ADDER_CANCELLATION_COUNT_RESULTS_PWORDS, err)
    end function adder_cancellation_count_results_read_root
 
    function adder_cancellation_count_results_count_get(h) result(v)

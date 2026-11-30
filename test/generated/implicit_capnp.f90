@@ -256,7 +256,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(item_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ITEM_DWORDS, &
+         ITEM_PWORDS, err)
    end function item_read_root
 
    function item_name_has(h) result(v)
@@ -311,7 +316,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(box_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, BOX_DWORDS, &
+         BOX_PWORDS, err)
    end function box_read_root
 
    function box_value_has(h) result(v)
@@ -353,7 +363,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(row_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ROW_DWORDS, &
+         ROW_PWORDS, err)
    end function row_read_root
 
    function row_cell_has(h) result(v)
@@ -395,7 +410,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(pick_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, PICK_DWORDS, &
+         PICK_PWORDS, err)
    end function pick_read_root
 
    function pick_which(h) result(tag)
@@ -475,7 +495,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(plain_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, PLAIN_DWORDS, &
+         PLAIN_PWORDS, err)
    end function plain_read_root
 
    function plain_bare_has(h) result(v)
@@ -489,6 +514,8 @@ contains
       integer, intent(out) :: err
       type(box_any_t) :: o
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         BOX_ANY_DWORDS, BOX_ANY_PWORDS, err)
    end function plain_bare_get
 
    function plain_bare_init(h, err) result(o)
@@ -527,7 +554,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(factory_make_params_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, FACTORY_MAKE_PARAMS_DWORDS, &
+         FACTORY_MAKE_PARAMS_PWORDS, err)
    end function factory_make_params_read_root
 
    function factory_make_params_value_has(h) result(v)
@@ -689,7 +721,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(factory_make_results_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, FACTORY_MAKE_RESULTS_DWORDS, &
+         FACTORY_MAKE_RESULTS_PWORDS, err)
    end function factory_make_results_read_root
 
    function factory_make_results_ok_get(h) result(v)
@@ -864,7 +901,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(factory_pair_params_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, FACTORY_PAIR_PARAMS_DWORDS, &
+         FACTORY_PAIR_PARAMS_PWORDS, err)
    end function factory_pair_params_read_root
 
    function factory_pair_params_left_has(h) result(v)
@@ -1186,7 +1228,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(factory_pair_results_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, FACTORY_PAIR_RESULTS_DWORDS, &
+         FACTORY_PAIR_RESULTS_PWORDS, err)
    end function factory_pair_results_read_root
 
    function factory_pair_results_left_has(h) result(v)
@@ -1480,6 +1527,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
       l = capnp_getp(h%p, 2, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 2, l, ROW_ANY_DWORDS, &
+         ROW_ANY_PWORDS, err, as_list=.true.)
    end function factory_pair_results_items_get
 
    function factory_pair_results_items_get_elem(h, i, err) result(o)
@@ -1520,7 +1569,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(factory_boxy_params_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, FACTORY_BOXY_PARAMS_DWORDS, &
+         FACTORY_BOXY_PARAMS_PWORDS, err)
    end function factory_boxy_params_read_root
 
    function factory_boxy_params_box_has(h) result(v)
@@ -1534,6 +1588,8 @@ contains
       integer, intent(out) :: err
       type(box_any_2_t) :: o
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         BOX_ANY_2_DWORDS, BOX_ANY_2_PWORDS, err)
    end function factory_boxy_params_box_get
 
    function factory_boxy_params_box_init(h, err) result(o)
@@ -1592,7 +1648,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(factory_boxy_results_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, FACTORY_BOXY_RESULTS_DWORDS, &
+         FACTORY_BOXY_RESULTS_PWORDS, err)
    end function factory_boxy_results_read_root
 
    function factory_boxy_results_out_has(h) result(v)
@@ -1754,7 +1815,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(factory_talk_params_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, FACTORY_TALK_PARAMS_DWORDS, &
+         FACTORY_TALK_PARAMS_PWORDS, err)
    end function factory_talk_params_read_root
 
    function factory_talk_params_peer_has(h) result(v)
@@ -1916,7 +1982,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(factory_talk_results_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, FACTORY_TALK_RESULTS_DWORDS, &
+         FACTORY_TALK_RESULTS_PWORDS, err)
    end function factory_talk_results_read_root
 
    function factory_talk_results_peer_has(h) result(v)
@@ -2078,7 +2149,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(factory_pick_params_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, FACTORY_PICK_PARAMS_DWORDS, &
+         FACTORY_PICK_PARAMS_PWORDS, err)
    end function factory_pick_params_read_root
 
    function factory_pick_params_slot_has(h) result(v)
@@ -2092,6 +2168,8 @@ contains
       integer, intent(out) :: err
       type(pick_any_t) :: o
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         PICK_ANY_DWORDS, PICK_ANY_PWORDS, err)
    end function factory_pick_params_slot_get
 
    function factory_pick_params_slot_init(h, err) result(o)
@@ -2130,7 +2208,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(factory_pick_results_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, FACTORY_PICK_RESULTS_DWORDS, &
+         FACTORY_PICK_RESULTS_PWORDS, err)
    end function factory_pick_results_read_root
 
    function factory_pick_results_out_has(h) result(v)
@@ -2554,7 +2637,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(holder_put_params_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, HOLDER_PUT_PARAMS_DWORDS, &
+         HOLDER_PUT_PARAMS_PWORDS, err)
    end function holder_put_params_read_root
 
    function holder_put_params_value_has(h) result(v)
@@ -2736,7 +2824,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(holder_put_results_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, HOLDER_PUT_RESULTS_DWORDS, &
+         HOLDER_PUT_RESULTS_PWORDS, err)
    end function holder_put_results_read_root
 
    function holder_put_results_kept_has(h) result(v)
@@ -2976,7 +3069,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(box_any_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, BOX_ANY_DWORDS, &
+         BOX_ANY_PWORDS, err)
    end function box_any_read_root
 
    function box_any_value_has(h) result(v)
@@ -3010,7 +3108,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(row_any_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ROW_ANY_DWORDS, &
+         ROW_ANY_PWORDS, err)
    end function row_any_read_root
 
    function row_any_cell_has(h) result(v)
@@ -3164,7 +3267,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(box_any_2_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, BOX_ANY_2_DWORDS, &
+         BOX_ANY_2_PWORDS, err)
    end function box_any_2_read_root
 
    function box_any_2_value_has(h) result(v)
@@ -3318,7 +3426,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(pick_any_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, PICK_ANY_DWORDS, &
+         PICK_ANY_PWORDS, err)
    end function pick_any_read_root
 
    function pick_any_which(h) result(tag)

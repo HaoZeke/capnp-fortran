@@ -46,6 +46,9 @@ jobs:
 
       - name: level 3 frames still match the capnp CLI
         run: pixi run -- bash scripts/gen-rpc-frames.sh --check
+
+      - name: builder upgrade goldens still match capnp 1.4.0
+        run: pixi run -- bash scripts/gen-upgrade-canon.sh --check
       - name: test
         run: pixi run test
       - name: codecs agree across OpenMP threads

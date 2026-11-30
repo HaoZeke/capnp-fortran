@@ -138,7 +138,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(seed_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, SEED_DWORDS, &
+         SEED_PWORDS, err)
    end function seed_read_root
 
    function seed_text_has(h) result(v)
@@ -186,7 +191,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(hold_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, HOLD_DWORDS, &
+         HOLD_PWORDS, err)
    end function hold_read_root
 
    function hold_body_has(h) result(v)
@@ -203,7 +213,12 @@ contains
       logical, save :: defloaded = .false.
       type(capnp_ptr_t) :: d
       o%p = capnp_getp(h%p, 0, err)
-      if (err /= CAPNP_OK .or. o%p%kind /= CAPNP_PK_NULL) return
+      if (err /= CAPNP_OK) return
+      if (o%p%kind /= CAPNP_PK_NULL) then
+         call capnp_upgrade(h%p, 0, o%p, SEED_DWORDS, &
+            SEED_PWORDS, err)
+         return
+      end if
       if (.not. defloaded) then
          call capnp_deserialize_bytes(HOLD_BODY_DEFAULT, defmsg, err)
          if (err /= CAPNP_OK) return
@@ -258,7 +273,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(hold_use_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, HOLD_USE_DWORDS, &
+         HOLD_USE_PWORDS, err)
    end function hold_use_read_root
 
    function hold_use_h_has(h) result(v)
@@ -272,6 +292,8 @@ contains
       integer, intent(out) :: err
       type(hold_data_t) :: o
       o%p = capnp_getp(h%p, 0, err)
+      if (err == CAPNP_OK) call capnp_upgrade(h%p, 0, o%p, &
+         HOLD_DATA_DWORDS, HOLD_DATA_PWORDS, err)
    end function hold_use_h_get
 
    function hold_use_h_init(h, err) result(o)
@@ -310,7 +332,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(supercalifragil_faf729ad99d048c1_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, SUPERCALIFRAGIL_FAF729AD99D048C1_DWORDS, &
+         SUPERCALIFRAGIL_FAF729AD99D048C1_PWORDS, err)
    end function supercalifragil_faf729ad99d048c1_read_root
 
    function supercalifragil_9f20db466f6a5b57_new(msg, err) result(h)
@@ -332,7 +359,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(supercalifragil_9f20db466f6a5b57_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, SUPERCALIFRAGIL_9F20DB466F6A5B57_DWORDS, &
+         SUPERCALIFRAGIL_9F20DB466F6A5B57_PWORDS, err)
    end function supercalifragil_9f20db466f6a5b57_read_root
 
    subroutine supercalifragil_9127dd4829a43a2a_ping_begin(conn, client, m, params, qid, err)
@@ -407,7 +439,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(outer_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, OUTER_DWORDS, &
+         OUTER_PWORDS, err)
    end function outer_read_root
 
    function outer_abcdefghij_a_e9a705d75e1893fe_j_abcdefghij_field_get(h) result(v)
@@ -456,7 +493,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(abcdefghij_abcd_9d82c251c9bce896_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ABCDEFGHIJ_ABCD_9D82C251C9BCE896_DWORDS, &
+         ABCDEFGHIJ_ABCD_9D82C251C9BCE896_PWORDS, err)
    end function abcdefghij_abcd_9d82c251c9bce896_read_root
 
    function abcdefghij_abcd_9d82c251c9bce896_v_get(h) result(v)
@@ -483,7 +525,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(hold_data_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, HOLD_DATA_DWORDS, &
+         HOLD_DATA_PWORDS, err)
    end function hold_data_read_root
 
    function hold_data_body_has(h) result(v)
@@ -500,7 +547,12 @@ contains
       logical, save :: defloaded = .false.
       type(capnp_ptr_t) :: d
       o%p = capnp_getp(h%p, 0, err)
-      if (err /= CAPNP_OK .or. o%p%kind /= CAPNP_PK_NULL) return
+      if (err /= CAPNP_OK) return
+      if (o%p%kind /= CAPNP_PK_NULL) then
+         call capnp_upgrade(h%p, 0, o%p, SEED_DWORDS, &
+            SEED_PWORDS, err)
+         return
+      end if
       if (.not. defloaded) then
          call capnp_deserialize_bytes(HOLD_DATA_BODY_DEFAULT, defmsg, err)
          if (err /= CAPNP_OK) return

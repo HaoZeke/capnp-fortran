@@ -35,7 +35,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(dual_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, DUAL_DWORDS, &
+         DUAL_PWORDS, err)
    end function dual_read_root
 
    function dual_primary_which(h) result(tag)

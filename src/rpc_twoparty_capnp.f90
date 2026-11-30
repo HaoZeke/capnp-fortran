@@ -88,7 +88,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(vat_id_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, VAT_ID_DWORDS, &
+         VAT_ID_PWORDS, err)
    end function vat_id_read_root
 
    function vat_id_side_get(h) result(v)
@@ -123,7 +128,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(provision_id_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, PROVISION_ID_DWORDS, &
+         PROVISION_ID_PWORDS, err)
    end function provision_id_read_root
 
    function provision_id_join_id_get(h) result(v)
@@ -158,7 +168,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(recipient_id_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, RECIPIENT_ID_DWORDS, &
+         RECIPIENT_ID_PWORDS, err)
    end function recipient_id_read_root
 
    function third_party_cap_id_new(msg, err) result(h)
@@ -180,7 +195,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(third_party_cap_id_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, THIRD_PARTY_CAP_ID_DWORDS, &
+         THIRD_PARTY_CAP_ID_PWORDS, err)
    end function third_party_cap_id_read_root
 
    function join_key_part_new(msg, err) result(h)
@@ -202,7 +222,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(join_key_part_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, JOIN_KEY_PART_DWORDS, &
+         JOIN_KEY_PART_PWORDS, err)
    end function join_key_part_read_root
 
    function join_key_part_join_id_get(h) result(v)
@@ -263,7 +288,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(join_result_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, JOIN_RESULT_DWORDS, &
+         JOIN_RESULT_PWORDS, err)
    end function join_result_read_root
 
    function join_result_join_id_get(h) result(v)

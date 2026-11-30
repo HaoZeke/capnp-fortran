@@ -35,7 +35,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(input_stanza_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, INPUT_STANZA_DWORDS, &
+         INPUT_STANZA_PWORDS, err)
    end function input_stanza_read_root
 
    function input_stanza_kind_get(h) result(v)

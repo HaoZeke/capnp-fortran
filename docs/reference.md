@@ -71,6 +71,7 @@ does.
 | `capnp_list_getp` | `(l, i, err) result(q)` | element of a PTR list |
 | `capnp_list_get_struct` | `(l, i, err) result(q)` | composite element; upgrades primitive lists to struct views |
 | `capnp_copy` | `(dstmsg, src, err [, caps, from_seg]) result(q)` | recursive deep copy into another message |
+| `capnp_upgrade` | `(host, slot, obj, dwords, pwords, err [, as_list])` | widen a builder struct or struct list in place |
 | `capnp_disown` | `(p, i, err) result(q)` | orphan: zero the slot, return the object; re-link with `capnp_setp` |
 | `capnp_total_size` | `(p, err) result(int64)` | words reachable from `p` (C++ `totalSize()`); the size a deep copy occupies |
 
@@ -78,6 +79,17 @@ does.
 
 - `caps` (`integer(int64), allocatable, intent(inout)`): each capability pointer copied gets the next index of a new cap table, and `caps` lists the source cap index of each entry in order, as C++ `injectCap` numbers them.
 - `from_seg` (`integer`, default 1): segment of the pointer that will hold the copy; objects go there first, otherwise into the latest or a new segment behind a landing-pad word, as `MallocMessageBuilder` places them.
+
+`capnp_upgrade` is what a generated builder get calls when the stored
+object is smaller than the schema. It copies the data words into a new
+body and moves each pointer word onto the same child. A far word is
+copied as bits. A near word in another segment becomes a far pointer, or
+a double-far landing pad when the child's segment has no spare word.
+Only the old body is cleared. A null struct becomes a zero struct. A
+null list stays null. A bit list, including an empty one, and any other
+pointer kind return `CAPNP_ERR_KIND` and do not allocate. `slot` below
+zero is the root. `as_list` selects the struct-list rules. Readers and
+frozen handles are not written.
 
 ## Field accessors (`capnp_message`)
 

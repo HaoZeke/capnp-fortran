@@ -82,6 +82,7 @@ TEST_MODULES=(
   test/generated/holder_capnp.f90
   test/generated/dynamic_capnp.f90
   test/generated/idents_capnp.f90
+  test/generated/upgrade_capnp.f90
   test/rpc_servers.f90
   test/rpc_adder_impl.f90
   test/rpc_writer_impl.f90
@@ -114,6 +115,7 @@ TEST_MODULES=(
   test/test_rpc_peer.f90
   test/test_rpc_callback.f90
   test/test_membrane_redirect.f90
+  test/test_upgrade.f90
 )
 
 # Standalone test programs, run after the suites.

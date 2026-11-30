@@ -35,7 +35,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(stream_result_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, STREAM_RESULT_DWORDS, &
+         STREAM_RESULT_PWORDS, err)
    end function stream_result_read_root
 
 end module schema__stream_capnp

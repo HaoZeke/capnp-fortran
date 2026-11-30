@@ -32,6 +32,7 @@ program tester
    use test_limits, only: collect_limits, release_limits_tmp
    use test_schema_validate, only: collect_schema_validate
    use test_membrane_redirect, only: collect_membrane_redirect
+   use test_upgrade, only: collect_upgrade
    use cli_path, only: publish_cli_paths
    implicit none
    integer :: stat, is
@@ -43,7 +44,7 @@ program tester
    stat = 0
    ! Each name is allocated in the element that owns it. A constructor
    ! of new_testsuite() leaks those strings on this compiler.
-   allocate (testsuites(28))
+   allocate (testsuites(29))
    testsuites(1)%name = "wire"
    testsuites(1)%collect => collect_wire
    testsuites(2)%name = "addressbook"
@@ -100,6 +101,8 @@ program tester
    testsuites(27)%collect => collect_membrane_redirect
    testsuites(28)%name = "rpc_callback"
    testsuites(28)%collect => collect_rpc_callback
+   testsuites(29)%name = "upgrade"
+   testsuites(29)%collect => collect_upgrade
 
    call get_argument(1, suite_name)
    call get_argument(2, test_name)

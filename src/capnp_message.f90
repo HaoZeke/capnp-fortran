@@ -23,7 +23,7 @@ module capnp_message
    public :: capnp_get_text, capnp_set_text, capnp_get_data, capnp_set_data
    public :: capnp_get_bool, capnp_set_bool
    public :: capnp_list_get_bool, capnp_list_set_bool
-   public :: capnp_copy, capnp_disown
+   public :: capnp_copy, capnp_disown, capnp_upgrade
    public :: capnp_get_u64, capnp_set_u64
    public :: capnp_list_get_text, capnp_list_set_text
    public :: capnp_list_get_all_bool, capnp_list_set_all_bool
@@ -1106,13 +1106,15 @@ contains
       call zero_pointer_word(msg, seg, slot, w, 0, q)
    end subroutine zero_slot_target
 
-   recursive subroutine write_ptr_slot(msg, sseg, slot, q, err)
+   recursive subroutine write_ptr_slot(msg, sseg, slot, q, err, adopt)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: sseg
       integer(int64), intent(in) :: slot
       type(capnp_ptr_t), intent(in) :: q
       integer, intent(out) :: err
+      logical, intent(in), optional :: adopt
       integer(int64) :: pad_off
+      logical :: clear
       err = CAPNP_OK
       if (.not. msg%is_builder) then
          err = CAPNP_ERR_ARG
@@ -1120,7 +1122,11 @@ contains
       end if
       ! Drop the previous object before the slot word changes, matching
       ! layout.c++ allocate() which calls zeroObject on a live pointer.
-      call zero_slot_target(msg, sseg, slot, q)
+      ! adopt=.true. only overwrites the word. Upgrade uses that after it
+      ! has zeroed the old body itself, so the children stay put.
+      clear = .true.
+      if (present(adopt)) clear = .not. adopt
+      if (clear) call zero_slot_target(msg, sseg, slot, q)
       if (q%kind == CAPNP_PK_NULL .or. .not. associated(q%msg)) then
          call cp_put_i64(msg%segs(sseg)%bytes, slot, 0_int64)
          return
@@ -2771,5 +2777,437 @@ contains
          if (err /= CAPNP_OK) return
       end do
    end subroutine copy_struct_body
+
+   !> Widen a builder struct, or a list of structs, up to `dwords`/`pwords`.
+   !>
+   !> Cap'n Proto C++ 1.4.0 getWritableStructPointer copies the data words,
+   !> transferPointer's each pointer word onto the same child, and
+   !> zeroMemory's only the old body. A far word is copied as bits. A near
+   !> word in another segment becomes a far pointer, or a double-far landing
+   !> pad when the child's segment has no spare word. Children are not copied
+   !> and not walked, so a cycle stays a cycle.
+   !>
+   !> A null struct becomes a zero struct. A null list stays null. A bit
+   !> list, including an empty one, is CAPNP_ERR_KIND before any allocation,
+   !> as is any other pointer kind at this site. The pointer word and the
+   !> arena size are left as they were. Readers and frozen handles are not
+   !> written. `slot` < 0 is the root; otherwise it is a pointer field of
+   !> `host`. `as_list` selects the list rules.
+   subroutine capnp_upgrade(host, slot, obj, dwords, pwords, err, as_list)
+      type(capnp_ptr_t), intent(in) :: host
+      integer, intent(in) :: slot
+      type(capnp_ptr_t), intent(inout) :: obj
+      integer, intent(in) :: dwords, pwords
+      integer, intent(out) :: err
+      logical, intent(in), optional :: as_list
+      logical :: list_mode
+      err = CAPNP_OK
+      list_mode = .false.
+      if (present(as_list)) list_mode = as_list
+      if (.not. associated(obj%msg)) return
+      if (.not. obj%msg%is_builder) return
+      if (obj%frozen) return
+      if (slot >= 0) then
+         if (.not. associated(host%msg, obj%msg)) return
+         if (host%frozen .or. host%kind /= CAPNP_PK_STRUCT) return
+         if (slot >= host%pwords) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      end if
+      if (list_mode) then
+         call upgrade_list(host, slot, obj, dwords, pwords, err)
+      else
+         call upgrade_struct(host, slot, obj, dwords, pwords, err)
+      end if
+   end subroutine capnp_upgrade
+
+   !> Segment that holds the pointer word being replaced.
+   pure function upgrade_seg(host, slot) result(seg)
+      type(capnp_ptr_t), intent(in) :: host
+      integer, intent(in) :: slot
+      integer :: seg
+      seg = 1
+      if (slot >= 0 .and. host%seg >= 1) seg = host%seg
+   end function upgrade_seg
+
+   !> Byte address of the pointer word `slot` names. The root is segment 1.
+   subroutine upgrade_slot_at(host, slot, seg, off)
+      type(capnp_ptr_t), intent(in) :: host
+      integer, intent(in) :: slot
+      integer, intent(out) :: seg
+      integer(int64), intent(out) :: off
+      if (slot < 0) then
+         seg = 1
+         off = 0_int64
+      else
+         seg = host%seg
+         off = host%off + int(host%dwords, int64)*8_int64 + int(slot, int64)*8_int64
+      end if
+   end subroutine upgrade_slot_at
+
+   !> Where a far pointer's landing pad sits. `has` is false for a near word.
+   subroutine upgrade_pad_at(msg, seg, slot, pseg, poff, nbytes, has)
+      type(capnp_message_t), intent(in) :: msg
+      integer, intent(in) :: seg
+      integer(int64), intent(in) :: slot
+      integer, intent(out) :: pseg
+      integer(int64), intent(out) :: poff, nbytes
+      logical, intent(out) :: has
+      integer(int64) :: w, tseg64
+      has = .false.
+      pseg = 0
+      poff = 0_int64
+      nbytes = 0_int64
+      if (.not. span_ok(msg, seg, slot, 8_int64)) return
+      w = cp_get_i64(msg%segs(seg)%bytes, slot)
+      if (wp_kind(w) /= CAPNP_WK_FAR) return
+      tseg64 = wp_far_seg(w)
+      if (tseg64 < 0_int64 .or. tseg64 >= int(msg%nsegs, int64)) return
+      pseg = int(tseg64) + 1
+      poff = wp_far_off(w)*8_int64
+      nbytes = merge(16_int64, 8_int64, wp_far_two(w))
+      if (.not. span_ok(msg, pseg, poff, nbytes)) return
+      has = .true.
+   end subroutine upgrade_pad_at
+
+   !> True when `nwords` fit after the used prefix. The segment is not grown.
+   logical function upgrade_room(msg, seg, nwords)
+      type(capnp_message_t), intent(in) :: msg
+      integer, intent(in) :: seg
+      integer(int64), intent(in) :: nwords
+      integer(int64) :: need, cap
+      upgrade_room = .false.
+      if (seg < 1 .or. seg > msg%nsegs) return
+      if (.not. associated(msg%segs(seg)%bytes)) return
+      if (msg%segs(seg)%len < 0_int64) return
+      need = nwords*8_int64
+      cap = size(msg%segs(seg)%bytes, kind=int64)
+      if (msg%segs(seg)%len > cap) return
+      upgrade_room = need <= cap - msg%segs(seg)%len
+   end function upgrade_room
+
+   !> Allocate `nwords` with no leading far-pad word.
+   !>
+   !> capnp_arena_alloc opens a fresh segment with a landing-pad word in
+   !> front of the object. A double-far pad is itself the landing pad, so
+   !> that extra word is folded away and the used length is exactly nwords.
+   !> An append onto a segment that already has room is left where it landed.
+   subroutine upgrade_alloc_exact(msg, nwords, seg, off, err)
+      type(capnp_message_t), intent(inout) :: msg
+      integer(int64), intent(in) :: nwords
+      integer, intent(out) :: seg
+      integer(int64), intent(out) :: off
+      integer, intent(out) :: err
+      integer(int64) :: n
+      call capnp_arena_alloc(msg, nwords, seg, off, err)
+      if (err /= CAPNP_OK) return
+      n = nwords*8_int64
+      if (off == 8_int64 .and. msg%segs(seg)%far_pad .and. &
+          msg%segs(seg)%len == n + 8_int64) then
+         msg%segs(seg)%len = n
+         msg%segs(seg)%far_pad = .false.
+         off = 0_int64
+      end if
+   end subroutine upgrade_alloc_exact
+
+   !> Pointer word at dst_off describing the same object as the word at
+   !> src_off. The upper 32 bits are the original sizes.
+   pure function upgrade_retarget(w, src_off, dst_off) result(out)
+      integer(int64), intent(in) :: w, src_off, dst_off
+      integer(int64) :: out, target
+      integer(int32) :: rel
+      integer :: k
+      k = wp_kind(w)
+      target = src_off + 8_int64 + int(wp_offset(w), int64)*8_int64
+      rel = int(target/8_int64 - (dst_off/8_int64 + 1_int64), int32)
+      if (k == CAPNP_WK_STRUCT) then
+         out = wp_make_struct(rel, wp_struct_dwords(w), wp_struct_pwords(w))
+      else
+         out = wp_make_list(rel, int(wp_list_esize(w), int32), wp_list_count(w))
+      end if
+   end function upgrade_retarget
+
+   !> Make the word at dst_off name the same object as the word at src_off.
+   !> layout.c++ transferPointer. The source word is left for the caller to
+   !> clear with the rest of the old body.
+   subroutine upgrade_transfer(msg, dst_seg, dst_off, src_seg, src_off, err)
+      type(capnp_message_t), intent(inout) :: msg
+      integer, intent(in) :: dst_seg, src_seg
+      integer(int64), intent(in) :: dst_off, src_off
+      integer, intent(out) :: err
+      integer(int64) :: w, target, pad, tag
+      integer :: k, pseg
+      integer(int64) :: poff
+      err = CAPNP_OK
+      if (.not. span_ok(msg, src_seg, src_off, 8_int64) .or. &
+          .not. span_ok(msg, dst_seg, dst_off, 8_int64)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      w = cp_get_i64(msg%segs(src_seg)%bytes, src_off)
+      k = wp_kind(w)
+      if (w == 0_int64 .or. (k /= CAPNP_WK_STRUCT .and. k /= CAPNP_WK_LIST)) then
+         call cp_put_i64(msg%segs(dst_seg)%bytes, dst_off, w)
+         return
+      end if
+      if (dst_seg == src_seg) then
+         if (k == CAPNP_WK_STRUCT .and. wp_struct_dwords(w) == 0 .and. &
+             wp_struct_pwords(w) == 0) then
+            call cp_put_i64(msg%segs(dst_seg)%bytes, dst_off, &
+                            wp_make_struct(-1_int32, 0_int32, 0_int32))
+         else
+            call cp_put_i64(msg%segs(dst_seg)%bytes, dst_off, &
+                            upgrade_retarget(w, src_off, dst_off))
+         end if
+         return
+      end if
+      ! One word in the object's own segment keeps the far pointer single.
+      ! A full segment cannot grow: the pad is then two words elsewhere.
+      if (upgrade_room(msg, src_seg, 1_int64)) then
+         pad = msg%segs(src_seg)%len
+         msg%segs(src_seg)%bytes(pad:pad + 7) = 0_int8
+         msg%segs(src_seg)%len = pad + 8_int64
+         call cp_put_i64(msg%segs(src_seg)%bytes, pad, &
+                         upgrade_retarget(w, src_off, pad))
+         call cp_put_i64(msg%segs(dst_seg)%bytes, dst_off, &
+                         wp_make_far(.false., pad/8_int64, int(src_seg - 1, int64)))
+         return
+      end if
+      call upgrade_alloc_exact(msg, 2_int64, pseg, poff, err)
+      if (err /= CAPNP_OK) return
+      target = src_off + 8_int64 + int(wp_offset(w), int64)*8_int64
+      call cp_put_i64(msg%segs(pseg)%bytes, poff, &
+                      wp_make_far(.false., target/8_int64, int(src_seg - 1, int64)))
+      tag = ior(int(k, int64), iand(w, not(4294967295_int64)))
+      call cp_put_i64(msg%segs(pseg)%bytes, poff + 8_int64, tag)
+      call cp_put_i64(msg%segs(dst_seg)%bytes, dst_off, &
+                      wp_make_far(.true., poff/8_int64, int(pseg - 1, int64)))
+   end subroutine upgrade_transfer
+
+   subroutine upgrade_copy(msg, dseg, doff, sseg, soff, nbytes, err)
+      type(capnp_message_t), intent(inout) :: msg
+      integer, intent(in) :: dseg, sseg
+      integer(int64), intent(in) :: doff, soff, nbytes
+      integer, intent(out) :: err
+      err = CAPNP_OK
+      if (nbytes <= 0_int64) return
+      if (.not. span_ok(msg, dseg, doff, nbytes) .or. &
+          .not. span_ok(msg, sseg, soff, nbytes)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      msg%segs(dseg)%bytes(doff:doff + nbytes - 1) = &
+         msg%segs(sseg)%bytes(soff:soff + nbytes - 1)
+   end subroutine upgrade_copy
+
+   !> Clear only the old body. A composite list includes its tag word.
+   !> An unowned segment is external data and is left alone.
+   subroutine upgrade_zero_body(msg, obj)
+      type(capnp_message_t), intent(inout) :: msg
+      type(capnp_ptr_t), intent(in) :: obj
+      integer :: oseg
+      integer(int64) :: obase, onbytes
+      logical :: ok
+      call locate_handle(obj, oseg, obase, onbytes, ok)
+      if (.not. ok .or. onbytes <= 0_int64) return
+      if (oseg < 1 .or. oseg > msg%nsegs) return
+      if (.not. msg%segs(oseg)%owned) return
+      call zero_bytes(msg, oseg, obase, onbytes)
+   end subroutine upgrade_zero_body
+
+   !> Point the slot at dst without zeroing the children, then clear the
+   !> landing pad the old pointer used. The old body is cleared by the caller
+   !> after this returns, so a failed install leaves that body intact.
+   subroutine upgrade_install(msg, host, slot, dst, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_ptr_t), intent(in) :: host, dst
+      integer, intent(in) :: slot
+      integer, intent(out) :: err
+      integer :: sseg, pseg
+      integer(int64) :: soff, poff, pn
+      logical :: has
+      call upgrade_slot_at(host, slot, sseg, soff)
+      call upgrade_pad_at(msg, sseg, soff, pseg, poff, pn, has)
+      call write_ptr_slot(msg, sseg, soff, dst, err, adopt=.true.)
+      if (err /= CAPNP_OK) return
+      if (has .and. msg%segs(pseg)%owned) call zero_bytes(msg, pseg, poff, pn)
+   end subroutine upgrade_install
+
+   subroutine upgrade_stamp(dst, obj)
+      type(capnp_ptr_t), intent(inout) :: dst
+      type(capnp_ptr_t), intent(in) :: obj
+      dst%depth = obj%depth
+      dst%schema_id = obj%schema_id
+   end subroutine upgrade_stamp
+
+   subroutine upgrade_struct(host, slot, obj, dwords, pwords, err)
+      type(capnp_ptr_t), intent(in) :: host
+      integer, intent(in) :: slot
+      type(capnp_ptr_t), intent(inout) :: obj
+      integer, intent(in) :: dwords, pwords
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: dst, old
+      type(capnp_message_t), pointer :: msg
+      integer :: nd, npw, i, seg
+      integer(int64) :: nb
+      err = CAPNP_OK
+      msg => obj%msg
+      if (obj%kind == CAPNP_PK_NULL) then
+         seg = upgrade_seg(host, slot)
+         dst = capnp_new_struct(msg, dwords, pwords, err, from_seg=seg)
+         if (err /= CAPNP_OK) return
+         call upgrade_stamp(dst, obj)
+         call upgrade_install(msg, host, slot, dst, err)
+         if (err /= CAPNP_OK) return
+         obj = dst
+         return
+      end if
+      if (obj%kind /= CAPNP_PK_STRUCT) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (obj%dwords >= dwords .and. obj%pwords >= pwords) return
+      nd = max(obj%dwords, dwords)
+      npw = max(obj%pwords, pwords)
+      seg = upgrade_seg(host, slot)
+      old = obj
+      dst = capnp_new_struct(msg, nd, npw, err, from_seg=seg)
+      if (err /= CAPNP_OK) return
+      nb = int(old%dwords, int64)*8_int64
+      call upgrade_copy(msg, dst%seg, dst%off, old%seg, old%off, nb, err)
+      if (err /= CAPNP_OK) return
+      do i = 0, old%pwords - 1
+         call upgrade_transfer(msg, dst%seg, &
+                               dst%off + int(nd, int64)*8_int64 + int(i, int64)*8_int64, &
+                               old%seg, &
+                               old%off + int(old%dwords, int64)*8_int64 + int(i, int64)*8_int64, &
+                               err)
+         if (err /= CAPNP_OK) return
+      end do
+      call upgrade_stamp(dst, old)
+      call upgrade_install(msg, host, slot, dst, err)
+      if (err /= CAPNP_OK) return
+      call upgrade_zero_body(msg, old)
+      obj = dst
+   end subroutine upgrade_struct
+
+   subroutine upgrade_list(host, slot, obj, dwords, pwords, err)
+      type(capnp_ptr_t), intent(in) :: host
+      integer, intent(in) :: slot
+      type(capnp_ptr_t), intent(inout) :: obj
+      integer, intent(in) :: dwords, pwords
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: dst, old
+      type(capnp_message_t), pointer :: msg
+      integer :: nd, npw, seg, j
+      integer(int64) :: i, step, stride, nb, tag, soff, doff
+      err = CAPNP_OK
+      msg => obj%msg
+      if (obj%kind == CAPNP_PK_NULL) return
+      if (obj%kind /= CAPNP_PK_LIST) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      ! Refused before any allocation, including a list of no elements.
+      if (obj%esize == CAPNP_SZ_BIT) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      seg = upgrade_seg(host, slot)
+      if (obj%esize == CAPNP_SZ_COMPOSITE) then
+         if (obj%off < 8_int64 .or. .not. span_ok(msg, obj%seg, obj%off - 8_int64, 8_int64)) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         tag = cp_get_i64(msg%segs(obj%seg)%bytes, obj%off - 8_int64)
+         if (wp_kind(tag) /= CAPNP_WK_STRUCT) then
+            err = CAPNP_ERR_KIND
+            return
+         end if
+         if (obj%dwords >= dwords .and. obj%pwords >= pwords) return
+         nd = max(obj%dwords, dwords)
+         npw = max(obj%pwords, pwords)
+         old = obj
+         dst = capnp_new_composite_list(msg, old%nelem, nd, npw, err, from_seg=seg)
+         if (err /= CAPNP_OK) return
+         stride = int(nd + npw, int64)*8_int64
+         step = int(old%dwords + old%pwords, int64)*8_int64
+         nb = int(old%dwords, int64)*8_int64
+         do i = 0_int64, old%nelem - 1_int64
+            soff = old%off + i*step
+            doff = dst%off + i*stride
+            call upgrade_copy(msg, dst%seg, doff, old%seg, soff, nb, err)
+            if (err /= CAPNP_OK) return
+            do j = 0, old%pwords - 1
+               call upgrade_transfer(msg, dst%seg, &
+                                     doff + int(nd, int64)*8_int64 + int(j, int64)*8_int64, &
+                                     old%seg, &
+                                     soff + int(old%dwords, int64)*8_int64 + int(j, int64)*8_int64, &
+                                     err)
+               if (err /= CAPNP_OK) return
+            end do
+         end do
+         call upgrade_stamp(dst, old)
+         call upgrade_install(msg, host, slot, dst, err)
+         if (err /= CAPNP_OK) return
+         call upgrade_zero_body(msg, old)
+         obj = dst
+         return
+      end if
+      if (obj%esize == CAPNP_SZ_VOID) then
+         dst = capnp_new_composite_list(msg, obj%nelem, dwords, pwords, err, from_seg=seg)
+         if (err /= CAPNP_OK) return
+         call upgrade_stamp(dst, obj)
+         call upgrade_install(msg, host, slot, dst, err)
+         if (err /= CAPNP_OK) return
+         obj = dst
+         return
+      end if
+      old = obj
+      if (old%esize == CAPNP_SZ_PTR) then
+         nd = dwords
+         npw = max(pwords, 1)
+         step = 8_int64
+      else
+         nd = max(dwords, 1)
+         npw = pwords
+         select case (old%esize)
+         case (CAPNP_SZ_BYTE)
+            step = 1_int64
+         case (CAPNP_SZ_TWO)
+            step = 2_int64
+         case (CAPNP_SZ_FOUR)
+            step = 4_int64
+         case (CAPNP_SZ_EIGHT)
+            step = 8_int64
+         case default
+            err = CAPNP_ERR_KIND
+            return
+         end select
+      end if
+      dst = capnp_new_composite_list(msg, old%nelem, nd, npw, err, from_seg=seg)
+      if (err /= CAPNP_OK) return
+      stride = int(nd + npw, int64)*8_int64
+      if (old%esize == CAPNP_SZ_PTR) then
+         do i = 0_int64, old%nelem - 1_int64
+            call upgrade_transfer(msg, dst%seg, &
+                                  dst%off + i*stride + int(nd, int64)*8_int64, &
+                                  old%seg, old%off + i*8_int64, err)
+            if (err /= CAPNP_OK) return
+         end do
+      else
+         do i = 0_int64, old%nelem - 1_int64
+            call upgrade_copy(msg, dst%seg, dst%off + i*stride, &
+                              old%seg, old%off + i*step, step, err)
+            if (err /= CAPNP_OK) return
+         end do
+      end if
+      call upgrade_stamp(dst, old)
+      call upgrade_install(msg, host, slot, dst, err)
+      if (err /= CAPNP_OK) return
+      call upgrade_zero_body(msg, old)
+      obj = dst
+   end subroutine upgrade_list
 
 end module capnp_message

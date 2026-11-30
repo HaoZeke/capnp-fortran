@@ -31,7 +31,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(system_section_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, SYSTEM_SECTION_DWORDS, &
+         SYSTEM_SECTION_PWORDS, err)
    end function system_section_read_root
 
    function system_section_cou_ae297cb7b35e5634_rence_displacement_get(h) result(v)

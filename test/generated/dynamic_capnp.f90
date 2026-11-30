@@ -133,7 +133,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(dynamic_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, DYNAMIC_DWORDS, &
+         DYNAMIC_PWORDS, err)
    end function dynamic_read_root
 
    function dynamic_capability_has(h) result(v)
@@ -340,7 +345,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(annotated_service_ping_params_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ANNOTATED_SERVICE_PING_PARAMS_DWORDS, &
+         ANNOTATED_SERVICE_PING_PARAMS_PWORDS, err)
    end function annotated_service_ping_params_read_root
 
    function annotated_service_ping_results_new(msg, err) result(h)
@@ -362,7 +372,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(annotated_service_ping_results_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ANNOTATED_SERVICE_PING_RESULTS_DWORDS, &
+         ANNOTATED_SERVICE_PING_RESULTS_PWORDS, err)
    end function annotated_service_ping_results_read_root
 
    subroutine annotated_service_ping_begin(conn, client, m, params, qid, err)
@@ -436,7 +451,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(shape_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, SHAPE_DWORDS, &
+         SHAPE_PWORDS, err)
    end function shape_read_root
 
    function shape_which(h) result(tag)
@@ -522,7 +542,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(scalars_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, SCALARS_DWORDS, &
+         SCALARS_PWORDS, err)
    end function scalars_read_root
 
    function scalars_b_get(h) result(v)
@@ -740,7 +765,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(deep_groups_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, DEEP_GROUPS_DWORDS, &
+         DEEP_GROUPS_PWORDS, err)
    end function deep_groups_read_root
 
    function deep_groups_which(h) result(tag)
@@ -1017,7 +1047,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(nested_union_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, NESTED_UNION_DWORDS, &
+         NESTED_UNION_PWORDS, err)
    end function nested_union_read_root
 
    function nested_union_which(h) result(tag)

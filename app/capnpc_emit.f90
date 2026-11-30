@@ -2579,7 +2579,12 @@ contains
       call w('      type(capnp_message_t), intent(inout), target :: msg')
       call w('      integer, intent(out) :: err')
       call w('      type('//tn//'_t) :: h')
+      call w('      type(capnp_ptr_t) :: host')
       call w('      h%p = capnp_root(msg, err)')
+      call w('      if (err /= CAPNP_OK) return')
+      call w('      host%msg => msg')
+      call w('      call capnp_upgrade(host, -1, h%p, '//upcase(tn)//'_DWORDS, &')
+      call w('         '//upcase(tn)//'_PWORDS, err)')
       call w('   end function '//tn//'_read_root')
       call w('')
 
@@ -3639,7 +3644,13 @@ contains
       call emit_arm_guard(gchk)
       if (hasdef) then
          call w('      o%p = capnp_getp(h%p, '//itoa(int(pidx, int64))//', err)')
-         call w('      if (err /= CAPNP_OK .or. o%p%kind /= CAPNP_PK_NULL) return')
+         call w('      if (err /= CAPNP_OK) return')
+         call w('      if (o%p%kind /= CAPNP_PK_NULL) then')
+         call w('         call capnp_upgrade(h%p, '//itoa(int(pidx, int64))//', o%p, '// &
+                upcase(st)//'_DWORDS, &')
+         call w('            '//upcase(st)//'_PWORDS, err)')
+         call w('         return')
+         call w('      end if')
          call w('      if (.not. defloaded) then')
          call w('         call capnp_deserialize_bytes('//blob_name(an)//', defmsg, err)')
          call w('         if (err /= CAPNP_OK) return')
@@ -3659,6 +3670,9 @@ contains
          call w('      o%p = d')
       else
          call w('      o%p = capnp_getp(h%p, '//itoa(int(pidx, int64))//', err)')
+         call w('      if (err == CAPNP_OK) call capnp_upgrade(h%p, '// &
+                itoa(int(pidx, int64))//', o%p, &')
+         call w('         '//upcase(st)//'_DWORDS, '//upcase(st)//'_PWORDS, err)')
       end if
       call w('   end function '//an//'_get')
       call w('')
@@ -3694,11 +3708,12 @@ contains
       logical, intent(in) :: had_default
       integer, intent(out) :: err
       type(capnp_ptr_t) :: et
-      character(len=:), allocatable :: newexpr, st, iname
+      character(len=:), allocatable :: newexpr, st, iname, slot, dw, pw
       integer :: idx
-      logical :: hasdef
+      logical :: hasdef, struct_elem
       et = type_list_element(t, err)
       if (err /= CAPNP_OK) return
+      struct_elem = .false.
       select case (type_which(et))
       case (TYPE_STRUCT)
          idx = find_node(type_type_id(et))
@@ -3715,6 +3730,7 @@ contains
          call inst_name_for(et, idx, iname, err)
          if (err /= CAPNP_OK) return
          if (len(iname) > 0) st = iname
+         struct_elem = .true.
          newexpr = 'capnp_new_composite_list(h%p%msg, n, '//upcase(st)// &
                    '_DWORDS, '//upcase(st)//'_PWORDS, err)'
       case default
@@ -3727,6 +3743,11 @@ contains
       end select
       hasdef = .false.
       if (had_default) hasdef = register_default_blob(an, dv)
+      slot = itoa(int(pidx, int64))
+      if (struct_elem) then
+         dw = upcase(st)//'_DWORDS'
+         pw = upcase(st)//'_PWORDS'
+      end if
       call emit_has(an, ht, pidx, gchk)
       call w('   function '//an//'_get(h, err) result(l)')
       call w('      type('//ht//'_t), intent(in) :: h')
@@ -3741,9 +3762,20 @@ contains
       if (hasdef) then
          ! Builder get copies the default into the message. A reader keeps
          ! the saved default. layout.c++ getWritableListPointer copies the
-         ! default word when the slot is null.
-         call w('      l = capnp_getp(h%p, '//itoa(int(pidx, int64))//', err)')
-         call w('      if (err /= CAPNP_OK .or. l%kind /= CAPNP_PK_NULL) return')
+         ! default word when the slot is null. A stored struct list that is
+         ! smaller than the schema is widened; a bit list and any other
+         ! pointer kind are CAPNP_ERR_KIND and are not replaced by the default.
+         call w('      l = capnp_getp(h%p, '//slot//', err)')
+         if (struct_elem) then
+            call w('      if (err /= CAPNP_OK) return')
+            call w('      if (l%kind /= CAPNP_PK_NULL) then')
+            call w('         call capnp_upgrade(h%p, '//slot//', l, '//dw//', &')
+            call w('            '//pw//', err, as_list=.true.)')
+            call w('         return')
+            call w('      end if')
+         else
+            call w('      if (err /= CAPNP_OK .or. l%kind /= CAPNP_PK_NULL) return')
+         end if
          call w('      if (.not. defloaded) then')
          call w('         call capnp_deserialize_bytes('//blob_name(an)//', defmsg, err)')
          call w('         if (err /= CAPNP_OK) return')
@@ -3755,13 +3787,18 @@ contains
          call w('         if (h%p%msg%is_builder) then')
          call w('            l = capnp_copy(h%p%msg, d, err)')
          call w('            if (err == CAPNP_OK) call capnp_setp(h%p, '// &
-                itoa(int(pidx, int64))//', l, err)')
+                slot//', l, err)')
          call w('            return')
          call w('         end if')
          call w('      end if')
          call w('      l = d')
       else
-         call w('      l = capnp_getp(h%p, '//itoa(int(pidx, int64))//', err)')
+         call w('      l = capnp_getp(h%p, '//slot//', err)')
+         if (struct_elem) then
+            call w('      if (err == CAPNP_OK) call capnp_upgrade(h%p, '//slot// &
+                   ', l, '//dw//', &')
+            call w('         '//pw//', err, as_list=.true.)')
+         end if
       end if
       call w('   end function '//an//'_get')
       call w('')
@@ -4658,7 +4695,12 @@ contains
       call w('      type(capnp_message_t), intent(inout), target :: msg')
       call w('      integer, intent(out) :: err')
       call w('      type('//tn//'_t) :: h')
+      call w('      type(capnp_ptr_t) :: host')
       call w('      h%p = capnp_root(msg, err)')
+      call w('      if (err /= CAPNP_OK) return')
+      call w('      host%msg => msg')
+      call w('      call capnp_upgrade(host, -1, h%p, '//upcase(tn)//'_DWORDS, &')
+      call w('         '//upcase(tn)//'_PWORDS, err)')
       call w('   end function '//tn//'_read_root')
       call w('')
       call emit_fields_of(np, tn, tn, err)

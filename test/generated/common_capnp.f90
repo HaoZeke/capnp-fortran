@@ -35,7 +35,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(vec3_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, VEC3_DWORDS, &
+         VEC3_PWORDS, err)
    end function vec3_read_root
 
    function vec3_x_get(h) result(v)

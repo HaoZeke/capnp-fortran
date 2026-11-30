@@ -82,7 +82,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(echo_ping_params_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ECHO_PING_PARAMS_DWORDS, &
+         ECHO_PING_PARAMS_PWORDS, err)
    end function echo_ping_params_read_root
 
    function echo_ping_results_new(msg, err) result(h)
@@ -104,7 +109,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(echo_ping_results_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, ECHO_PING_RESULTS_DWORDS, &
+         ECHO_PING_RESULTS_PWORDS, err)
    end function echo_ping_results_read_root
 
    subroutine echo_ping_begin(conn, client, m, params, qid, err)
@@ -178,7 +188,12 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       type(holder_t) :: h
+      type(capnp_ptr_t) :: host
       h%p = capnp_root(msg, err)
+      if (err /= CAPNP_OK) return
+      host%msg => msg
+      call capnp_upgrade(host, -1, h%p, HOLDER_DWORDS, &
+         HOLDER_PWORDS, err)
    end function holder_read_root
 
    function holder_svc_has(h) result(v)
