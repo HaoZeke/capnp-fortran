@@ -125,14 +125,12 @@ that release has no Provide or Accept implementation. The
 exercise this project's network parameterization, not C++ 1.4.0 level
 3 interoperability.
 
-For level 4 equality, ``rpc_join_send`` emits every Join part before
-``rpc_join_wait`` collects the result set and settles its single
-capability. Eight joins fit at once. A part that never finishes holds
-its question id until Finish. The receiver groups incoming parts by
-joinId and compares
-local export identity only after the set is complete. Capnp-C++ 1.4.0
-does not handle Join and replies ``Message.unimplemented``, so this
-feature has same-language wire tests but no live C++ peer test.
+A received Join is answered with ``Message.unimplemented``, as in
+Cap'n Proto 1.4.0. The reply copies the message with an empty cap table
+and the connection keeps serving. When that copy fails, the vat sends
+Abort with type failed and the failure's own reason, then stops the
+connection. ``rpc_join_send`` still emits a Join set. ``rpc_join_wait``
+collects the answers the peer sends back.
 
 ``rpc_request_cancellation`` abandons an outstanding question by sending
 Finish with ``requireEarlyCancellationWorkaround = false``. This is the
@@ -192,7 +190,7 @@ on the wire.
 | ~rpc_persistent_save_wait~ | ~(conn, qid, sturdy_ref, err)~                                   | return the realm-defined SturdyRef                    |
 | ~rpc_introduction_dial~ | ~(conn, nonce, introduced, bootstrap, err)~                           | dial a pending three-party VatId                      |
 | ~rpc_join_send~         | ~(conn, caps, join_id, qids, err)~                                    | send a complete two-party Join set                    |
-| ~rpc_join_wait~         | ~(conn, qids, joined, succeeded, err)~                                | collect and settle the Join result                    |
+| ~rpc_join_wait~         | ~(conn, qids, joined, succeeded, err)~                                | collect the answers a peer sends for a Join set       |
 | ~rpc_request_cancellation~ | ~(conn, qid, err)~                                                | abandon a question with modern Finish semantics       |
 | ~rpc_stream_cancel~     | ~(conn, stream, err)~                                                | cancel all outstanding calls in a stream window       |
 | ~rpc_membrane_cap~      | ~(cap, policy, reverse) result(wrapped)~                              | wrap an imported client capability                    |

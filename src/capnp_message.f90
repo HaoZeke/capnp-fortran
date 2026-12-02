@@ -93,12 +93,75 @@ contains
    ! Pointer resolution
    ! ------------------------------------------------------------------
 
+   !> Paragraph Cap'n Proto 1.4.0 appends to an out-of-bounds pointer.
+   function bounds_detail() result(text)
+      character(len=:), allocatable :: text
+      text = " This usually indicates that the input data was corrupted, " // &
+         "used a different encoding than specified (e.g. packed vs. " // &
+         "non-packed), or was not a Cap'n Proto message to begin with. " // &
+         "Note that this error is NOT due to a schema mismatch; the input " // &
+         "is invalid regardless of schema."
+   end function bounds_detail
+
+   !> `expected <expr>; <message>`, with the bounds paragraph when asked.
+   function expected_text(expr, message, detail) result(text)
+      character(len=*), intent(in) :: expr, message
+      logical, intent(in) :: detail
+      character(len=:), allocatable :: text
+      text = "expected " // expr // "; " // message
+      if (detail) text = text // bounds_detail()
+   end function expected_text
+
+   !> Comparison form: `expected <expr> [<values>]; <message>`.
+   function compared_text(expr, values, message) result(text)
+      character(len=*), intent(in) :: expr, values, message
+      character(len=:), allocatable :: text
+      text = "expected " // expr // " [" // values // "]; " // message
+   end function compared_text
+
+   !> Decimal text of an integer, for a comparison bracket.
+   function dec(n) result(s)
+      integer(int64), intent(in) :: n
+      character(len=:), allocatable :: s
+      character(len=24) :: buf
+      write (buf, '(i0)') n
+      s = trim(buf)
+   end function dec
+
+   !> Text for a composite list whose elements do not fit the declared words.
+   function overrun_text(actual, words) result(text)
+      integer(int64), intent(in) :: actual, words
+      character(len=:), allocatable :: text
+      text = compared_text("actualSize <= wordCount", &
+                           dec(actual)//" <= "//dec(words), &
+                           "Struct list pointer's elements overran size.")//bounds_detail()
+   end function overrun_text
+
+   !> Text Cap'n Proto 1.4.0 reports when a walk passes the nesting limit.
+   function nesting_text() result(text)
+      character(len=:), allocatable :: text
+      text = compared_text("nestingLimit > 0", "0 > 0", &
+                           "Message is too deeply-nested.")
+   end function nesting_text
+
+   !> Fail one pointer check. `why` receives that check's 1.4.0 text when
+   !> the caller asked for the reason. The error code is unchanged.
+   subroutine read_fail(err, code, why, text)
+      integer, intent(out) :: err
+      integer, intent(in) :: code
+      character(len=:), allocatable, intent(inout), optional :: why
+      character(len=*), intent(in) :: text
+      err = code
+      if (present(why)) why = text
+   end subroutine read_fail
+
    !> Resolve the pointer word stored at (seg, byte_off) into an object
    !> handle, following a single or double far pointer as in C++
    !> `WireHelpers::followFars`. Reader guard: traversal budget is charged
    !> per landing pad and per resolved object. With charged=.false. only
    !> the zero-size list amplification charge is skipped (see fill_list).
-   subroutine resolve_at(msg, seg, byte_off, depth, p, err, charged)
+   !> `why`, when passed, receives the 1.4.0 text of the check that failed.
+   subroutine resolve_at(msg, seg, byte_off, depth, p, err, charged, why)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: seg
       integer(int64), intent(in) :: byte_off
@@ -106,6 +169,7 @@ contains
       type(capnp_ptr_t), intent(out) :: p
       integer, intent(out) :: err
       logical, intent(in), optional :: charged
+      character(len=:), allocatable, intent(inout), optional :: why
       integer(int64) :: w, w0, base, need_bytes, tseg64, pad_off, pad_bytes
       integer :: k, tseg, oseg
       logical :: do_charge
@@ -131,7 +195,7 @@ contains
       ! readStructPointer requires nestingLimit > 0, then stores limit-1.
       ! followFars does not consume a level (layout.c++:2186, 2215).
       if (depth >= msg%depth_limit) then
-         err = CAPNP_ERR_DEPTH
+         call read_fail(err, CAPNP_ERR_DEPTH, why, nesting_text())
          return
       end if
 
@@ -139,21 +203,27 @@ contains
       if (wp_kind(w) == CAPNP_WK_FAR) then
          tseg64 = wp_far_seg(w)
          if (tseg64 < 0_int64 .or. tseg64 >= int(msg%nsegs, int64)) then
-            err = CAPNP_ERR_SEGMENT
+            call read_fail(err, CAPNP_ERR_SEGMENT, why, &
+               compared_text("segment != nullptr", "0 != nullptr", &
+                             "Message contains far pointer to unknown segment."))
             return
          end if
          tseg = int(tseg64) + 1
          if (msg%segs(tseg)%len == 0_int64) then
-            err = CAPNP_ERR_SEGMENT
+            call read_fail(err, CAPNP_ERR_SEGMENT, why, &
+               compared_text("segment != nullptr", "0 != nullptr", &
+                             "Message contains far pointer to unknown segment."))
             return
          end if
          pad_off = wp_far_off(w)*8_int64
          pad_bytes = merge(16_int64, 8_int64, wp_far_two(w))
          if (pad_off < 0_int64 .or. pad_off + pad_bytes > msg%segs(tseg)%len) then
-            err = CAPNP_ERR_BOUNDS
+            call read_fail(err, CAPNP_ERR_BOUNDS, why, &
+               expected_text("boundsCheck(segment, ptr, padWords)", &
+                             "Message contains out-of-bounds far pointer.", .true.))
             return
          end if
-         if (.not. charge(msg, pad_bytes, err)) return
+         if (.not. charge(msg, pad_bytes, err, why)) return
          if (.not. wp_far_two(w)) then
             ! Single far: landing pad replaces the pointer without re-checking null.
             w = cp_get_i64(msg%segs(tseg)%bytes, pad_off)
@@ -164,16 +234,23 @@ contains
             w = cp_get_i64(msg%segs(tseg)%bytes, pad_off + 8_int64)
             tseg64 = wp_far_seg(w0)
             if (tseg64 < 0_int64 .or. tseg64 >= int(msg%nsegs, int64)) then
-               err = CAPNP_ERR_SEGMENT
+               call read_fail(err, CAPNP_ERR_SEGMENT, why, &
+                  compared_text("newSegment != nullptr", "0 != nullptr", &
+                                "Message contains double-far pointer to unknown segment."))
                return
             end if
             oseg = int(tseg64) + 1
             if (msg%segs(oseg)%len == 0_int64) then
-               err = CAPNP_ERR_SEGMENT
+               call read_fail(err, CAPNP_ERR_SEGMENT, why, &
+                  compared_text("newSegment != nullptr", "0 != nullptr", &
+                                "Message contains double-far pointer to unknown segment."))
                return
             end if
             if (wp_kind(w0) /= CAPNP_WK_FAR) then
-               err = CAPNP_ERR_KIND
+               call read_fail(err, CAPNP_ERR_KIND, why, &
+                  compared_text("pad->kind() == WirePointer::FAR", &
+                                dec(int(wp_kind(w0), int64)) // " == 2", &
+                                "Second word of double-far pad must be far pointer."))
                return
             end if
             tseg = oseg
@@ -188,10 +265,12 @@ contains
       case (CAPNP_WK_STRUCT)
          need_bytes = int(wp_struct_dwords(w) + wp_struct_pwords(w), int64)*8_int64
          if (base + need_bytes > msg%segs(tseg)%len) then
-            err = CAPNP_ERR_BOUNDS
+            call read_fail(err, CAPNP_ERR_BOUNDS, why, &
+               expected_text("boundsCheck(segment, ptr, ref->structRef.wordSize())", &
+                             "Message contained out-of-bounds struct pointer.", .true.))
             return
          end if
-         if (.not. charge(msg, need_bytes, err)) return
+         if (.not. charge(msg, need_bytes, err, why)) return
          p%kind = CAPNP_PK_STRUCT
          p%seg = tseg
          p%off = base
@@ -200,17 +279,17 @@ contains
          p%depth = depth
 
       case (CAPNP_WK_LIST)
-         call fill_list(msg, tseg, base, w, p, err, charged=do_charge)
+         call fill_list(msg, tseg, base, w, p, err, charged=do_charge, why=why)
          if (err == CAPNP_OK) p%depth = depth
 
       case (CAPNP_WK_FAR)
-         err = CAPNP_ERR_KIND
+         call read_fail(err, CAPNP_ERR_KIND, why, "Unexpected FAR pointer.")
 
       case (CAPNP_WK_CAP)
          ! `WirePointer::isCapability` requires the whole low word to be
          ! OTHER. Bits 2 through 31 identify reserved pointer types.
          if (ibits(w, 2, 30) /= 0_int64) then
-            err = CAPNP_ERR_KIND
+            call read_fail(err, CAPNP_ERR_KIND, why, "Unknown pointer type.")
             return
          end if
          p%kind = CAPNP_PK_CAP
@@ -224,7 +303,7 @@ contains
    !> charged=.false. skips only the amplification charge of zero-sized
    !> elements (VOID lists and zero-stride composites); the words the list
    !> actually occupies are always charged.
-   subroutine fill_list(msg, seg, base, w, p, err, charged)
+   subroutine fill_list(msg, seg, base, w, p, err, charged, why)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: seg
       integer(int64), intent(in) :: base
@@ -232,6 +311,7 @@ contains
       type(capnp_ptr_t), intent(out) :: p
       integer, intent(out) :: err
       logical, intent(in), optional :: charged
+      character(len=:), allocatable, intent(inout), optional :: why
       integer(int64) :: cnt, content_bytes, tag
       integer :: es, sb
       logical :: do_charge
@@ -247,13 +327,19 @@ contains
       if (es == CAPNP_SZ_COMPOSITE) then
          content_bytes = (cnt + 1_int64)*8_int64 ! tag + content words
          if (base < 0_int64 .or. base + content_bytes > msg%segs(seg)%len) then
-            err = CAPNP_ERR_BOUNDS
+            call read_fail(err, CAPNP_ERR_BOUNDS, why, &
+               expected_text( &
+               "boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS)", &
+               "Message contained out-of-bounds list pointer.", .true.))
             return
          end if
-         if (.not. charge(msg, content_bytes, err)) return
+         if (.not. charge(msg, content_bytes, err, why)) return
          tag = cp_get_i64(msg%segs(seg)%bytes, base)
          if (wp_kind(tag) /= CAPNP_WK_STRUCT) then
-            err = CAPNP_ERR_KIND
+            call read_fail(err, CAPNP_ERR_KIND, why, &
+               compared_text("elementTag->kind() == WirePointer::STRUCT", &
+                             dec(int(wp_kind(tag), int64)) // " == 0", &
+                             "Don't know how to handle non-STRUCT inline composite."))
             return
          end if
          p%kind = CAPNP_PK_LIST
@@ -267,22 +353,31 @@ contains
          p%pwords = wp_struct_pwords(tag)
          ! Element count must fit the declared content words.
          if (p%nelem*int(p%dwords + p%pwords, int64) > cnt) then
-            err = CAPNP_ERR_BOUNDS
+            call read_fail(err, CAPNP_ERR_BOUNDS, why, overrun_text( &
+                           p%nelem*int(p%dwords + p%pwords, int64), cnt))
             p%kind = CAPNP_PK_NULL
             return
          end if
          ! layout.c++:2323: a zero-word element still costs one word.
          if (do_charge .and. p%dwords + p%pwords == 0 .and. p%nelem > 0_int64) then
-            if (.not. charge(msg, p%nelem*8_int64, err)) p%kind = CAPNP_PK_NULL
+            if (.not. charge(msg, p%nelem*8_int64, err, why)) p%kind = CAPNP_PK_NULL
          end if
       else
          sb = capnp_list_step_bits(es)
          content_bytes = (int(sb, int64)*cnt + 7_int64)/8_int64
          if (base < 0_int64 .or. base + content_bytes > msg%segs(seg)%len) then
-            err = CAPNP_ERR_BOUNDS
+            if (es == CAPNP_SZ_PTR) then
+               call read_fail(err, CAPNP_ERR_BOUNDS, why, &
+                  expected_text("boundsCheck(segment, ptr, count * WORDS_PER_POINTER)", &
+                                "Message contained out-of-bounds list pointer.", .true.))
+            else
+               call read_fail(err, CAPNP_ERR_BOUNDS, why, &
+                  expected_text("boundsCheck(segment, ptr, totalWords)", &
+                                "Message contained out-of-bounds list pointer.", .true.))
+            end if
             return
          end if
-         if (.not. charge(msg, word_round(content_bytes), err)) return
+         if (.not. charge(msg, word_round(content_bytes), err, why)) return
          p%kind = CAPNP_PK_LIST
          p%seg = seg
          p%off = base
@@ -290,7 +385,7 @@ contains
          p%nelem = cnt
          ! layout.c++:2396: List(Void) costs one word per element.
          if (do_charge .and. es == CAPNP_SZ_VOID .and. cnt > 0_int64) then
-            if (.not. charge(msg, cnt*8_int64, err)) p%kind = CAPNP_PK_NULL
+            if (.not. charge(msg, cnt*8_int64, err, why)) p%kind = CAPNP_PK_NULL
          end if
       end if
    end subroutine fill_list
@@ -311,17 +406,20 @@ contains
    end function clamp_target
 
    !> Charge the reader traversal budget; builders are exempt.
-   function charge(msg, nbytes, err) result(ok)
+   !> `why`, when passed, receives the 1.4.0 traversal-limit text.
+   function charge(msg, nbytes, err, why) result(ok)
       type(capnp_message_t), intent(inout) :: msg
       integer(int64), intent(in) :: nbytes
       integer, intent(out) :: err
+      character(len=:), allocatable, intent(inout), optional :: why
       logical :: ok
       err = CAPNP_OK
       ok = .true.
       if (msg%is_builder) return
       msg%traversal_words = msg%traversal_words - (nbytes + 7_int64)/8_int64
       if (msg%traversal_words < 0_int64) then
-         err = CAPNP_ERR_TRAVERSAL
+         call read_fail(err, CAPNP_ERR_TRAVERSAL, why, &
+            "Exceeded message traversal limit.  See capnp::ReaderOptions.")
          ok = .false.
       end if
    end function charge
@@ -413,11 +511,12 @@ contains
       v = cp_get_i64(p%msg%segs(p%seg)%bytes, slot) /= 0_int64
    end function capnp_hasp
 
-   function getp_impl(p, i, err, charged) result(q)
+   function getp_impl(p, i, err, charged, why) result(q)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       integer, intent(out) :: err
       logical, intent(in) :: charged
+      character(len=:), allocatable, intent(inout), optional :: why
       type(capnp_ptr_t) :: q
       integer(int64) :: slot
       err = CAPNP_OK
@@ -455,7 +554,8 @@ contains
          err = CAPNP_ERR_KIND
          return
       end select
-      call resolve_at(p%msg, p%seg, slot, p%depth + 1, q, err, charged=charged)
+      call resolve_at(p%msg, p%seg, slot, p%depth + 1, q, err, charged=charged, &
+                      why=why)
       if (p%frozen) q%frozen = .true.
    end function getp_impl
 
@@ -2558,12 +2658,19 @@ contains
    !> With `caps`, each capability pointer met gets the next index of a
    !> new cap table, and `caps` lists the source index of each entry in
    !> order. That is how C++ injectCap numbers the caps of a copy.
-   recursive function capnp_copy(msg, src, err, caps, from_seg) result(q)
+   !> `src_ncaps`, when passed, is the source cap table length. A
+   !> capability pointer whose index lies outside that length fails the
+   !> copy, which is how C++ extractCap fails on an empty table.
+   !> `why`, when passed, receives the 1.4.0 text of the check that failed.
+   recursive function capnp_copy(msg, src, err, caps, from_seg, src_ncaps, why) &
+      result(q)
       type(capnp_message_t), intent(inout), target :: msg
       type(capnp_ptr_t), intent(in) :: src
       integer, intent(out) :: err
       integer(int64), allocatable, intent(inout), optional :: caps(:)
       integer, intent(in), optional :: from_seg
+      integer(int64), intent(in), optional :: src_ncaps
+      character(len=:), allocatable, intent(inout), optional :: why
       type(capnp_ptr_t) :: q
       integer :: seg
       type(walk_stack_t) :: st
@@ -2572,16 +2679,19 @@ contains
       end if
       seg = 1
       if (present(from_seg)) seg = from_seg
-      q = copy_depth(st, msg, src, 0, seg, err, caps)
+      q = copy_depth(st, msg, src, 0, seg, err, caps, src_ncaps, why)
    end function capnp_copy
 
-   recursive function copy_depth(st, msg, src, depth, from_seg, err, caps) result(q)
+   recursive function copy_depth(st, msg, src, depth, from_seg, err, caps, &
+                                 src_ncaps, why) result(q)
       type(walk_stack_t), intent(inout) :: st
       type(capnp_message_t), intent(inout), target :: msg
       type(capnp_ptr_t), intent(in) :: src
       integer, intent(in) :: depth, from_seg
       integer, intent(out) :: err
       integer(int64), allocatable, intent(inout), optional :: caps(:)
+      integer(int64), intent(in), optional :: src_ncaps
+      character(len=:), allocatable, intent(inout), optional :: why
       type(capnp_ptr_t) :: q
       type(capnp_ptr_t) :: r, c
       integer(int64) :: i, nb, koff
@@ -2591,7 +2701,7 @@ contains
       q = capnp_ptr_t()
       tracked = .false.
       if (depth > msg%depth_limit) then
-         err = CAPNP_ERR_DEPTH
+         call read_fail(err, CAPNP_ERR_DEPTH, why, nesting_text())
          return
       end if
       ! A pointer back to an object already on this copy is a cycle.
@@ -2599,10 +2709,11 @@ contains
       ! the stack dies. capnp 1.4.0 exits 1 on that message. An empty
       ! struct at offset -1 names its own pointer word, which can be the
       ! first pointer of its parent, so zero-word objects are not keys.
+      ! 1.4.0 walks until the nesting limit and reports that text.
       if (size_has_body(src)) then
          call size_key(src, kseg, koff)
          if (on_stack(st, kseg, koff)) then
-            err = CAPNP_ERR_DEPTH
+            call read_fail(err, CAPNP_ERR_DEPTH, why, nesting_text())
             return
          end if
          call push_stack(st, kseg, koff, err)
@@ -2614,6 +2725,14 @@ contains
          case (CAPNP_PK_NULL)
             exit copy_walk
          case (CAPNP_PK_CAP)
+            ! An index outside the source cap table fails the copy.
+            if (present(src_ncaps)) then
+               if (src%capidx < 0_int64 .or. src%capidx >= src_ncaps) then
+                  call read_fail(err, CAPNP_ERR_KIND, why, &
+                     "Message contained invalid capability pointer.")
+                  exit copy_walk
+               end if
+            end if
             q%msg => msg
             q%kind = CAPNP_PK_CAP
             q%capidx = src%capidx
@@ -2624,7 +2743,7 @@ contains
          case (CAPNP_PK_STRUCT)
             q = capnp_new_struct(msg, src%dwords, src%pwords, err, from_seg)
             if (err /= CAPNP_OK) exit copy_walk
-            call copy_struct_body(st, q, src, depth, err, caps)
+            call copy_struct_body(st, q, src, depth, err, caps, src_ncaps, why)
          case (CAPNP_PK_LIST)
             select case (src%esize)
             case (CAPNP_SZ_COMPOSITE)
@@ -2643,16 +2762,16 @@ contains
                   c = capnp_list_get_struct(q, int(i), err)
                   if (err /= CAPNP_OK) exit copy_walk
                   r%off = src%off + i*int(src%dwords + src%pwords, int64)*8_int64
-                  call copy_struct_body(st, c, r, depth + 1, err, caps)
+                  call copy_struct_body(st, c, r, depth + 1, err, caps, src_ncaps, why)
                   if (err /= CAPNP_OK) exit copy_walk
                end do
             case (CAPNP_SZ_PTR)
                q = capnp_new_list(msg, CAPNP_SZ_PTR, src%nelem, err, from_seg)
                if (err /= CAPNP_OK) exit copy_walk
                do i = 0_int64, src%nelem - 1_int64
-                  r = capnp_getp(src, int(i), err)
+                  r = getp_impl(src, int(i), err, .true., why)
                   if (err /= CAPNP_OK) exit copy_walk
-                  c = copy_depth(st, msg, r, depth + 1, q%seg, err, caps)
+                  c = copy_depth(st, msg, r, depth + 1, q%seg, err, caps, src_ncaps, why)
                   if (err /= CAPNP_OK) exit copy_walk
                   call capnp_setp(q, int(i), c, err)
                   if (err /= CAPNP_OK) exit copy_walk
@@ -2751,12 +2870,15 @@ contains
 
    !> Copy the contents of struct src into the (already allocated) struct
    !> dst: overlapping data bytes verbatim, pointer fields recursively.
-   recursive subroutine copy_struct_body(st, dst, src, depth, err, caps)
+   recursive subroutine copy_struct_body(st, dst, src, depth, err, caps, &
+                                         src_ncaps, why)
       type(walk_stack_t), intent(inout) :: st
       type(capnp_ptr_t), intent(in) :: dst, src
       integer, intent(in) :: depth
       integer, intent(out) :: err
       integer(int64), allocatable, intent(inout), optional :: caps(:)
+      integer(int64), intent(in), optional :: src_ncaps
+      character(len=:), allocatable, intent(inout), optional :: why
       type(capnp_ptr_t) :: r, c
       integer(int64) :: nb
       integer :: i, np
@@ -2768,10 +2890,10 @@ contains
       end if
       np = min(dst%pwords, src%pwords)
       do i = 0, np - 1
-         r = capnp_getp(src, i, err)
+         r = getp_impl(src, i, err, .true., why)
          if (err /= CAPNP_OK) return
          if (r%kind == CAPNP_PK_NULL) cycle
-         c = copy_depth(st, dst%msg, r, depth + 1, dst%seg, err, caps)
+         c = copy_depth(st, dst%msg, r, depth + 1, dst%seg, err, caps, src_ncaps, why)
          if (err /= CAPNP_OK) return
          call capnp_setp(dst, i, c, err)
          if (err /= CAPNP_OK) return

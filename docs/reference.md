@@ -70,7 +70,7 @@ does.
 | `capnp_list_len` | `(l) result(int64)` | |
 | `capnp_list_getp` | `(l, i, err) result(q)` | element of a PTR list |
 | `capnp_list_get_struct` | `(l, i, err) result(q)` | composite element; upgrades primitive lists to struct views |
-| `capnp_copy` | `(dstmsg, src, err [, caps, from_seg]) result(q)` | recursive deep copy into another message |
+| `capnp_copy` | `(dstmsg, src, err [, caps, from_seg, src_ncaps, why]) result(q)` | recursive deep copy into another message |
 | `capnp_upgrade` | `(host, slot, obj, dwords, pwords, err [, as_list])` | widen a builder struct or struct list in place |
 | `capnp_disown` | `(p, i, err) result(q)` | orphan: zero the slot, return the object; re-link with `capnp_setp` |
 | `capnp_total_size` | `(p, err) result(int64)` | words reachable from `p` (C++ `totalSize()`); the size a deep copy occupies |
@@ -79,6 +79,8 @@ does.
 
 - `caps` (`integer(int64), allocatable, intent(inout)`): each capability pointer copied gets the next index of a new cap table, and `caps` lists the source cap index of each entry in order, as C++ `injectCap` numbers them.
 - `from_seg` (`integer`, default 1): segment of the pointer that will hold the copy; objects go there first, otherwise into the latest or a new segment behind a landing-pad word, as `MallocMessageBuilder` places them.
+- `src_ncaps` (`integer(int64)`, optional): length of the source cap table. A capability pointer whose index lies outside that length fails the copy. Omit it and capability indexes are copied unchanged.
+- `why` (allocatable character, optional): on failure, the Cap'n Proto 1.4.0 text of the check that failed. Omit it and the error code is the only result.
 
 `capnp_upgrade` is what a generated builder get calls when the stored
 object is smaller than the schema. It copies the data words into a new
@@ -402,9 +404,12 @@ The ids come from `rpc_threeparty_capnp`, the network layer this family
 defines (`schema/rpc-threeparty.capnp`); it also carries the join keys,
 so a vat speaks it instead of `rpc_twoparty_capnp`, not alongside.
 
-Level 4 `Join` accumulates parts against their `joinId` and answers the
-whole set at once. The obsolete save/delete messages get
-`Message.unimplemented`, echoing the original per the spec.
+A received level 4 `Join` is answered with `Message.unimplemented`, as in
+Cap'n Proto 1.4.0. The obsolete save and delete messages, and any other
+unknown tag, are answered the same way. The reply copies the received
+message with an empty cap table and the connection keeps serving. When
+that copy fails, the vat sends Abort with type failed and the copy's own
+reason, then stops the connection.
 
 `capnp_posix` provides the socket
 surface (socketpair, TCP listen/accept/connect, poll) as pure

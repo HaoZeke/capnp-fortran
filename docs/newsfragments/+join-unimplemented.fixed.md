@@ -1,0 +1,1 @@
+A received Join, obsolete save, obsolete delete, or other unknown message is answered with Unimplemented, as in Cap'n Proto 1.4.0. The reply copies the message with an empty cap table. If that copy fails, the vat sends Abort with type failed and the copy's own reason, then stops the connection.

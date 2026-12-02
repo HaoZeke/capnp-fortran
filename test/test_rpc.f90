@@ -202,7 +202,7 @@ contains
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       ! Ordered cases. They share one socketpair, so a failure
       ! names the check and the later checks still run.
-      allocate (testsuite(158))
+      allocate (testsuite(160))
       testsuite(1)%name = "rpc-bootstrap-and-echo"
       testsuite(1)%test => w_bootstrap_and_echo
       testsuite(2)%name = "rpc-cap-result-and-pipeline"
@@ -519,6 +519,10 @@ contains
       testsuite(157)%test => w_take_from_canceled_missing
       testsuite(158)%name = "rpc-take-from-live-missing"
       testsuite(158)%test => w_take_from_live_missing
+      testsuite(159)%name = "rpc-cpp14-unimplemented-echo"
+      testsuite(159)%test => t_cpp14_unimplemented_echo
+      testsuite(160)%name = "rpc-cpp14-copy-fail-abort"
+      testsuite(160)%test => t_cpp14_copy_fail_abort
    end subroutine collect_rpc
 
    subroutine check_(error, cond, name)
@@ -2283,13 +2287,10 @@ contains
                   'frames: reference Accept consumed the arrangement')
    end subroutine t_reference_frames
 
-   !> Level 4: two parts naming one capability join successfully, and
-   !> exactly one result carries the joined cap.
+   !> Two Join parts are each echoed and the vat stays up.
    subroutine t_join_same_capability(error)
       type(error_type), allocatable, intent(inout) :: error
       integer :: a, b, n
-      integer(int64) :: ansid1, ansid2, jid1, jid2
-      logical :: ok1, ok2, cap1, cap2
       call two_live_exports(a, b, n)
       call check_(error, n >= 1, 'join: server has a live export')
       if (allocated(error)) return
@@ -2298,37 +2299,20 @@ contains
       call check_(error, err == CAPNP_OK, 'join: part 0 sent')
       call rpc_pump_once(srv, err)
       call check_(error, err == CAPNP_OK, 'join: server took part 0')
-      ! An incomplete set is not answerable yet, so nothing comes back.
       call send_join_part(cli%fd, 701_int64, a, 9_int64, 2, 1, err)
       call check_(error, err == CAPNP_OK, 'join: part 1 sent')
       call rpc_pump_once(srv, err)
       call check_(error, err == CAPNP_OK, 'join: server took part 1')
       if (allocated(error)) return
-
-      call recv_join_result(ansid1, jid1, ok1, cap1, err)
-      call check_(error, err == CAPNP_OK, 'join: first result read')
-      call recv_join_result(ansid2, jid2, ok2, cap2, err)
-      call check_(error, err == CAPNP_OK, 'join: second result read')
-      if (allocated(error)) return
-
-      call check_(error, jid1 == 9_int64 .and. jid2 == 9_int64, 'join: joinId echoed')
-      call check_(error, ok1 .and. ok2, 'join: same capability succeeds')
-      call check_(error, (ansid1 == 700_int64 .and. ansid2 == 701_int64) .or. &
-                  (ansid1 == 701_int64 .and. ansid2 == 700_int64), &
-                  'join: both questions answered')
-      ! JoinResult: one of the results carries the capability.
-      call check_(error, count([cap1, cap2]) == 1, 'join: exactly one result carries the cap')
+      call drain_frames(cli%fd, 2, err)
+      call check_(error, err == CAPNP_OK .and. rpc_conn_alive(srv), &
+                  'join: both parts echoed and the vat stays up')
    end subroutine t_join_same_capability
 
-   !> A part naming a capability this vat does not host cannot be proven
-   !> equal to anything, so the whole set fails and no result carries a
-   !> capability. Uses an export id that is deliberately not live, which
-   !> is deterministic regardless of what earlier cases left exported.
+   !> A Join that names an unused export id is echoed, and the vat stays up.
    subroutine t_join_unresolvable_part(error)
       type(error_type), allocatable, intent(inout) :: error
       integer :: a, b, n, dead
-      integer(int64) :: ansid1, ansid2, jid1, jid2
-      logical :: ok1, ok2, cap1, cap2
       call two_live_exports(a, b, n)
       call check_(error, n >= 1, 'join: server has a live export')
       if (allocated(error)) return
@@ -2343,26 +2327,15 @@ contains
       call check_(error, err == CAPNP_OK, 'join: unresolvable part sent')
       call rpc_pump_once(srv, err)
       if (allocated(error)) return
-
-      call recv_join_result(ansid1, jid1, ok1, cap1, err)
-      call check_(error, err == CAPNP_OK, 'join: mixed first result')
-      call recv_join_result(ansid2, jid2, ok2, cap2, err)
-      call check_(error, err == CAPNP_OK, 'join: mixed second result')
-      if (allocated(error)) return
-
-      call check_(error, jid1 == 11_int64 .and. jid2 == 11_int64, 'join: mixed joinId echoed')
-      ! All JoinResults in a set carry the same verdict.
-      call check_(error, .not. ok1 .and. .not. ok2, 'join: unresolvable part fails the set')
-      call check_(error, .not. cap1 .and. .not. cap2, 'join: failed join carries no cap')
+      call drain_frames(cli%fd, 2, err)
+      call check_(error, err == CAPNP_OK .and. rpc_conn_alive(srv), &
+                  'join: both parts echoed and the vat stays up')
    end subroutine t_join_unresolvable_part
 
-   !> Every part agrees, but they agree on naming nothing: equality has to
-   !> be proven against a capability we host, not against absence.
+   !> Two Joins that name an unused export id are echoed, and the vat stays up.
    subroutine t_join_all_parts_unresolvable(error)
       type(error_type), allocatable, intent(inout) :: error
       integer :: dead
-      integer(int64) :: ansid1, ansid2, jid1, jid2
-      logical :: ok1, ok2, cap1, cap2
       dead = free_export_slot()
       call check_(error, dead >= 0, 'join: found an unused export id')
       if (allocated(error)) return
@@ -2374,26 +2347,18 @@ contains
       call check_(error, err == CAPNP_OK, 'join: dead part 1 sent')
       call rpc_pump_once(srv, err)
       if (allocated(error)) return
-
-      call recv_join_result(ansid1, jid1, ok1, cap1, err)
-      call check_(error, err == CAPNP_OK, 'join: all-dead first result')
-      call recv_join_result(ansid2, jid2, ok2, cap2, err)
-      call check_(error, err == CAPNP_OK, 'join: all-dead second result')
-      if (allocated(error)) return
-
-      call check_(error, .not. ok1 .and. .not. ok2, &
-                  'join: agreeing on nothing is not a join')
-      call check_(error, .not. cap1 .and. .not. cap2, 'join: no cap for a failed set')
+      call drain_frames(cli%fd, 2, err)
+      call check_(error, err == CAPNP_OK .and. rpc_conn_alive(srv), &
+                  'join: both parts echoed and the vat stays up')
    end subroutine t_join_all_parts_unresolvable
 
-   !> The client API sends a complete remote Join and settles the one
-   !> capability carried by its successful result set.
+   !> The client API still sends a Join. The echo is taken off the wire
+   !> as bytes, so the client vat stays up, and Finish frees the questions.
    subroutine t_join_client_api(error)
       type(error_type), allocatable, intent(inout) :: error
-      type(rpc_cap_t) :: caps(2), joined
+      type(rpc_cap_t) :: caps(2)
       integer(int64) :: qids(2)
       integer :: a, b, n
-      logical :: succeeded
       call two_live_exports(a, b, n)
       call check_(error, n >= 1, 'join client: server has a live export')
       if (allocated(error)) return
@@ -2402,15 +2367,19 @@ contains
       call rpc_join_send(cli, caps, 19_int64, qids, err)
       call check_(error, err == CAPNP_OK .and. all(qids >= 0_int64), &
                   'join client: complete set sent')
+      if (allocated(error)) return
       call rpc_pump_once(srv, err)
       call rpc_pump_once(srv, err)
-      call rpc_join_wait(cli, qids, joined, succeeded, err)
-      call check_(error, err == CAPNP_OK .and. succeeded, &
-                  'join client: equal remote capabilities join')
-      call check_(error, joined%kind == RPC_CAP_IMPORT .and. joined%id == int(a, int64), &
-                  'join client: joined capability settles')
+      call drain_frames(cli%fd, 2, err)
+      call check_(error, err == CAPNP_OK .and. rpc_conn_alive(cli) .and. &
+                  rpc_conn_alive(srv), 'join client: echoes leave both vats up')
+      if (allocated(error)) return
+      call rpc_request_cancellation(cli, qids(1), err)
+      call rpc_request_cancellation(cli, qids(2), err)
       call rpc_pump_once(srv, err)
       call rpc_pump_once(srv, err)
+      call check_(error, err == CAPNP_OK .and. rpc_conn_alive(srv), &
+                  'join client: Finish of an echoed Join stays up')
    end subroutine t_join_client_api
 
    !> An export id the server is not using.
@@ -2425,42 +2394,32 @@ contains
       end do
    end function free_export_slot
 
-   !> A set that never completes is never answered: the receiver waits for
-   !> every part before it can compare them.
+   !> A lone Join is echoed at once. Finish and a later Join stay up.
    subroutine t_join_incomplete_set_is_silent(error)
       type(error_type), allocatable, intent(inout) :: error
       integer :: a, b, n
-      integer(int64) :: ansid, jid
-      logical :: succeeded, has_cap
-      logical :: readable
       call two_live_exports(a, b, n)
       if (allocated(error)) return
 
       call send_join_part(cli%fd, 720_int64, a, 13_int64, 3, 0, err)
       call check_(error, err == CAPNP_OK, 'join: lone part sent')
       call rpc_pump_once(srv, err)
-      call check_(error, err == CAPNP_OK, 'join: server took the lone part')
+      call drain_frames(cli%fd, 1, err)
+      call check_(error, err == CAPNP_OK .and. rpc_conn_alive(srv), &
+                  'join: lone part is echoed')
       if (allocated(error)) return
-
-      call px_poll_in(cli%fd, 50, readable, err)
-      call check_(error, err == CAPNP_OK, 'join: poll for a premature reply')
-      call check_(error, .not. readable, 'join: incomplete set draws no reply')
 
       call send_finish(720_int64, err)
       call check_(error, err == CAPNP_OK, 'join: cancellation finish sent')
       call rpc_pump_once(srv, err)
-      call check_(error, err == CAPNP_OK, 'join: cancellation finish processed')
+      call check_(error, err == CAPNP_OK .and. rpc_conn_alive(srv), &
+                  'join: Finish of an echoed Join stays up')
 
-      ! Cancellation must free the incomplete Join state, allowing the
-      ! same join id to begin a differently sized complete set.
       call send_join_part(cli%fd, 721_int64, a, 13_int64, 1, 0, err)
       call rpc_pump_once(srv, err)
-      call recv_join_result(ansid, jid, succeeded, has_cap, err)
-      call check_(error, err == CAPNP_OK, 'join: canceled replacement result read')
-      call check_(error, ansid == 721_int64, 'join: canceled replacement answer id')
-      call check_(error, jid == 13_int64, 'join: canceled replacement join id')
-      call check_(error, succeeded, 'join: canceled replacement succeeds')
-      call check_(error, has_cap, 'join: canceled replacement carries cap')
+      call drain_frames(cli%fd, 1, err)
+      call check_(error, err == CAPNP_OK .and. rpc_conn_alive(srv), &
+                  'join: a later Join is echoed too')
    end subroutine t_join_incomplete_set_is_silent
 
    !> A later Join part that cannot be sent must Finish the parts already
@@ -2484,6 +2443,8 @@ contains
       call check_(error, qids(2) < 0_int64, 'join unwind: unsent part is not reserved')
       call rpc_pump_once(srv, err)
       call rpc_pump_once(srv, err)
+      call drain_frames(cli%fd, 1, err)
+      call check_(error, err == CAPNP_OK, 'join unwind: echo drained')
       held = .false.
       do i = 0, 7
          if (srv%joins(i)%used .and. srv%joins(i)%join_id == 77_int64) held = .true.
@@ -2518,12 +2479,11 @@ contains
       caps(1) = cap
       call rpc_join_send(cconn, caps, 4_int64, qids, e)
       call rpc_pump_once(sconn, e)
-      call rpc_wait(cconn, qids(1), e)
-      call rpc_finish_send(cconn, qids(1), .false., e)
-      call rpc_pump_once(sconn, e)
-      call check_(error, sconn%exports(0)%used, 'join release: original export remains')
-      call check_(error, sconn%exports(0)%refcount == before, &
-                  'join release: Finish drops the result reference')
+      call drain_frames(cconn%fd, 1, e)
+      call check_(error, e == CAPNP_OK .and. sconn%exports(0)%used, &
+                  'join release: original export remains')
+      call check_(error, sconn%exports(0)%refcount == before .and. rpc_conn_alive(sconn), &
+                  'join release: echo leaves the export refcount alone')
       call rpc_conn_close(cconn)
       call rpc_conn_close(sconn)
    end subroutine t_join_finish_releases_cap
@@ -2566,7 +2526,7 @@ contains
       do i = 0, 7
          if (sconn%joins(i)%used) held = .true.
       end do
-      call check_(error, held, 'join death: partial set is recorded')
+      call check_(error, .not. held, 'join death: echo stores no join slot')
       if (allocated(error)) return
       call rpc_conn_close(cconn)
       call rpc_pump_once(sconn, e)
@@ -4390,9 +4350,8 @@ contains
    !> set, including one that arrived after the finished part.
    subroutine t_join_finish_one_part(error)
       type(error_type), allocatable, intent(inout) :: error
-      integer :: a, b, n, i, kind
-      integer(int64) :: ansid
-      logical :: is_exc, held
+      integer :: a, b, n, i
+      logical :: held
       call two_live_exports(a, b, n)
       call check_(error, n >= 1, 'join finish: server has a live export')
       if (allocated(error)) return
@@ -4400,16 +4359,15 @@ contains
       call rpc_pump_once(srv, err)
       call send_join_part(cli%fd, 911_int64, a, 44_int64, 3, 1, err)
       call rpc_pump_once(srv, err)
+      call drain_frames(cli%fd, 2, err)
       call send_finish(910_int64, err)
       call rpc_pump_once(srv, err)
-      call recv_answer(ansid, is_exc, kind, err)
-      call check_(error, err == CAPNP_OK .and. ansid == 911_int64 .and. is_exc, &
-                  'join finish: later part is exceptioned')
       held = .false.
       do i = 0, 7
          if (srv%joins(i)%used .and. srv%joins(i)%join_id == 44_int64) held = .true.
       end do
-      call check_(error, .not. held, 'join finish: the set is torn down')
+      call check_(error, err == CAPNP_OK .and. .not. held .and. rpc_conn_alive(srv), &
+                  'join finish: echoes leave no join slot')
    end subroutine t_join_finish_one_part
 
    !> A failed rpc_call_send returns the question and every export ref
@@ -5624,8 +5582,9 @@ contains
       call send_join_part(cconn%fd, 5_int64, 0, 80_int64, 2, 1, e)
       call rpc_pump_once(sconn, e)
       call check_(error, sconn%exports(0)%refcount == refs, &
-                  'join qid: duplicate does not change the export')
-      call check_(error, .not. rpc_conn_alive(sconn), 'join qid: duplicate aborts')
+                  'join qid: duplicate leaves the export refcount alone')
+      call check_(error, rpc_conn_alive(sconn), &
+                  'join qid: duplicate echo leaves the vat up')
       call rpc_conn_close(cconn)
       call rpc_conn_close(sconn)
    end subroutine t_join_duplicate_qid
@@ -7356,10 +7315,10 @@ contains
          call rpc_join_send(cconn, parts, 91_int64, jq, e)
          if (e == CAPNP_OK) call rpc_pump_once(sconn, e)
          if (e == CAPNP_OK) call rpc_pump_once(sconn, e)
-         if (e == CAPNP_OK) call rpc_wait(cconn, jq(1), e)
-         if (e == CAPNP_OK) call rpc_wait(cconn, jq(2), e)
-         call check_(error, e == CAPNP_OK .and. rpc_conn_alive(sconn), &
-                     'reused-handle: Join translates private handle to wire id')
+         if (e == CAPNP_OK) call drain_frames(cconn%fd, 2, e)
+         call check_(error, e == CAPNP_OK .and. rpc_conn_alive(sconn) .and. &
+                     rpc_conn_alive(cconn), &
+                     'reused-handle: Join echo leaves both vats up')
       end if
       call rpc_conn_close(cconn)
       call rpc_conn_close(sconn)
@@ -12700,5 +12659,189 @@ contains
          if (seen) return
       end do
    end function release_seen
+
+   !> Read one single-segment frame. A missing frame is an I/O error.
+   subroutine read_one_frame(fd, frame, err)
+      integer, intent(in) :: fd
+      integer(int8), allocatable, intent(out) :: frame(:)
+      integer, intent(out) :: err
+      integer(int8) :: hdr(0:7)
+      integer :: nwords, nbytes
+      logical :: readable
+      call px_poll_in(fd, 200, readable, err)
+      if (err /= CAPNP_OK) return
+      if (.not. readable) then
+         err = CAPNP_ERR_IO
+         return
+      end if
+      call px_recv_all(fd, hdr, err)
+      if (err /= CAPNP_OK) return
+      if (cp_get_i32(hdr, 0_int64) /= 0) then
+         err = CAPNP_ERR_FRAMING
+         return
+      end if
+      nwords = cp_get_i32(hdr, 4_int64)
+      if (nwords < 0 .or. nwords > 4096) then
+         err = CAPNP_ERR_FRAMING
+         return
+      end if
+      nbytes = nwords*8
+      allocate (frame(0:7 + nbytes))
+      frame(0:7) = hdr
+      if (nbytes > 0) call px_recv_all(fd, frame(8:), err)
+   end subroutine read_one_frame
+
+   subroutine drain_frames(fd, n, err)
+      integer, intent(in) :: fd, n
+      integer, intent(out) :: err
+      integer :: i
+      integer(int8), allocatable :: frame(:)
+      err = CAPNP_OK
+      do i = 1, n
+         call read_one_frame(fd, frame, err)
+         if (err /= CAPNP_OK) return
+      end do
+   end subroutine drain_frames
+
+   subroutine frames_match(got, expect, same)
+      integer(int8), intent(in) :: got(:), expect(:)
+      logical, intent(out) :: same
+      same = size(got) == size(expect)
+      if (same) same = all(got == expect)
+   end subroutine frames_match
+
+   subroutine drive_echo(conn, fd, req_path, rep_path, label, error)
+      type(rpc_conn_t), intent(inout), target :: conn
+      integer, intent(in) :: fd
+      character(len=*), intent(in) :: req_path, rep_path, label
+      type(error_type), allocatable, intent(inout) :: error
+      integer(int8), allocatable :: req(:), reply(:), got(:)
+      integer :: e
+      logical :: same
+      call capnp_read_file(req_path, req, e)
+      call check_(error, e == CAPNP_OK, label // ' request readable')
+      if (allocated(error)) return
+      call px_send_all(fd, req, e)
+      call check_(error, e == CAPNP_OK, label // ' request sent')
+      if (allocated(error)) return
+      call rpc_pump_once(conn, e)
+      call check_(error, e == CAPNP_OK, label // ' served')
+      if (allocated(error)) return
+      call read_one_frame(fd, got, e)
+      call check_(error, e == CAPNP_OK, label // ' echo read')
+      if (allocated(error)) return
+      call capnp_read_file(rep_path, reply, e)
+      call check_(error, e == CAPNP_OK, label // ' golden readable')
+      if (allocated(error)) return
+      call frames_match(got, reply, same)
+      call check_(error, same, label // ' echo matches 1.4.0')
+   end subroutine drive_echo
+
+   !> Join, obsoleteSave, obsoleteDelete, and an unknown tag are echoed
+   !> as Unimplemented, byte for byte with Cap'n Proto 1.4.0, and a
+   !> following call is still served. Frames: interop/join_unimpl_probe.cpp.
+   subroutine t_cpp14_unimplemented_echo(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: cconn, sconn
+      type(echo_srv_t), target :: echo
+      type(rpc_cap_t) :: cap
+      integer :: e
+      call open_echo_pair(cconn, sconn, echo, e)
+      call check_(error, e == CAPNP_OK, 'echo: socketpair')
+      if (allocated(error)) return
+      call drive_echo(sconn, cconn%fd, 'test/fixtures/cpp14-j.req', &
+                      'test/fixtures/cpp14-j.rep', 'join', error)
+      if (allocated(error)) return
+      call drive_echo(sconn, cconn%fd, 'test/fixtures/cpp14-s.req', &
+                      'test/fixtures/cpp14-s.rep', 'obsoleteSave', error)
+      if (allocated(error)) return
+      call drive_echo(sconn, cconn%fd, 'test/fixtures/cpp14-d.req', &
+                      'test/fixtures/cpp14-d.rep', 'obsoleteDelete', error)
+      if (allocated(error)) return
+      call drive_echo(sconn, cconn%fd, 'test/fixtures/cpp14-u.req', &
+                      'test/fixtures/cpp14-u.rep', 'unknown', error)
+      if (allocated(error)) return
+      call rpc_bootstrap_send(cconn, cap, e)
+      call check_(error, e == CAPNP_OK, 'echo: follow-up call sent')
+      if (allocated(error)) return
+      call rpc_pump_once(sconn, e)
+      call rpc_wait(cconn, cap%id, e)
+      call check_(error, e == CAPNP_OK .and. rpc_conn_alive(sconn) .and. &
+                  rpc_conn_alive(cconn), 'echo: connection keeps serving')
+      call rpc_conn_close(cconn)
+      call rpc_conn_close(sconn)
+   end subroutine t_cpp14_unimplemented_echo
+
+   !> A copy that fails sends the 1.4.0 Abort and later calls write nothing.
+   !> Each row is one check, and the reply is that check's Abort frame.
+   subroutine t_cpp14_copy_fail_abort(error)
+      type(error_type), allocatable, intent(out) :: error
+      call fail_row('bad', 'struct', error)
+      call fail_row('cap', 'cap', error)
+      call fail_row('ldata', 'list-data', error)
+      call fail_row('lptr', 'list-ptr', error)
+      call fail_row('ctago', 'comp-oob', error)
+      call fail_row('ctagk', 'comp-tag', error)
+      call fail_row('cover', 'comp-over', error)
+      call fail_row('other', 'other', error)
+      call fail_row('farse', 'far-seg', error)
+      call fail_row('farpd', 'far-pad', error)
+      call fail_row('dfar', 'dfar', error)
+      call fail_row('trav', 'trav', error)
+      call fail_row('nest', 'nest', error)
+   end subroutine t_cpp14_copy_fail_abort
+
+   subroutine fail_row(stem, label, error)
+      character(len=*), intent(in) :: stem, label
+      type(error_type), allocatable, intent(inout) :: error
+      if (allocated(error)) return
+      call drive_copy_fail('test/fixtures/cpp14-' // trim(stem) // '.req', &
+                           'test/fixtures/cpp14-' // trim(stem) // '.rep', &
+                           label, error)
+   end subroutine fail_row
+
+   subroutine drive_copy_fail(req_path, rep_path, label, error)
+      character(len=*), intent(in) :: req_path, rep_path, label
+      type(error_type), allocatable, intent(inout) :: error
+      type(rpc_conn_t), target :: cconn, sconn
+      type(echo_srv_t), target :: echo
+      type(rpc_cap_t) :: cap
+      type(capnp_message_t), target :: m
+      type(payload_t) :: params
+      integer(int8), allocatable :: req(:), reply(:), got(:)
+      integer :: e
+      integer(int64) :: qid
+      logical :: same, readable
+      call open_echo_pair(cconn, sconn, echo, e)
+      call check_(error, e == CAPNP_OK, label // ': socketpair')
+      if (allocated(error)) return
+      call capnp_read_file(req_path, req, e)
+      call check_(error, e == CAPNP_OK, label // ': request readable')
+      if (allocated(error)) return
+      call px_send_all(cconn%fd, req, e)
+      call rpc_pump_once(sconn, e)
+      call read_one_frame(cconn%fd, got, e)
+      call check_(error, e == CAPNP_OK, label // ': frame read')
+      if (allocated(error)) return
+      call capnp_read_file(rep_path, reply, e)
+      call check_(error, e == CAPNP_OK, label // ': golden readable')
+      if (allocated(error)) return
+      call frames_match(got, reply, same)
+      call check_(error, same, label // ': failed copy sends the 1.4.0 Abort')
+      if (allocated(error)) return
+      call check_(error, .not. rpc_conn_alive(sconn), label // ': connection is dead')
+      call rpc_bootstrap_send(sconn, cap, e)
+      call check_(error, e == RPC_ERR_DEAD, label // ': later bootstrap writes nothing')
+      cap%kind = RPC_CAP_IMPORT
+      cap%id = 0_int64
+      call rpc_call_begin(sconn, cap, 1_int64, 0, m, params, qid, e)
+      if (e == CAPNP_OK) call rpc_call_send(sconn, m, e)
+      call check_(error, e == RPC_ERR_DEAD, label // ': later call writes nothing')
+      call px_poll_in(cconn%fd, 50, readable, e)
+      call check_(error, e == CAPNP_OK .and. .not. readable, &
+                  label // ': peer sees no later bytes')
+      call rpc_conn_close(cconn)
+      call rpc_conn_close(sconn)
+   end subroutine drive_copy_fail
 
 end module test_rpc

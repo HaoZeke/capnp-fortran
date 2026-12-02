@@ -1,0 +1,443 @@
+// Live TwoParty peer for Cap'n Proto 1.4.0.
+// Sends Join, obsoleteSave, obsoleteDelete, an unknown tag, a Join
+// whose body pointer is out of bounds, and a Join whose body holds a
+// capability pointer. Prints each request frame and the peer's reply
+// frame as hex. A following Bootstrap shows whether the connection
+// is still served.
+#include <capnp/message.h>
+#include <capnp/rpc-twoparty.h>
+#include <capnp/rpc.capnp.h>
+#include <capnp/serialize.h>
+#include <kj/async-io.h>
+#include <kj/debug.h>
+#include <arpa/inet.h>
+#include <errno.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+void write_full(int fd, const uint8_t* p, size_t n) {
+  while (n > 0) {
+    ssize_t k = ::send(fd, p, n, MSG_NOSIGNAL);
+    if (k < 0) {
+      if (errno == EINTR) continue;
+      std::perror("send");
+      return;
+    }
+    p += k;
+    n -= static_cast<size_t>(k);
+  }
+}
+
+// Read one framed message. Returns false on EOF or timeout.
+bool read_frame(int fd, std::vector<uint8_t>& out, int timeout_ms) {
+  out.clear();
+  auto take = [&](size_t n) -> bool {
+    size_t got = 0;
+    std::vector<uint8_t> buf(n);
+    while (got < n) {
+      pollfd pfd;
+      pfd.fd = fd;
+      pfd.events = POLLIN;
+      int pr = ::poll(&pfd, 1, timeout_ms);
+      if (pr == 0) return false;
+      if (pr < 0) {
+        if (errno == EINTR) continue;
+        return false;
+      }
+      ssize_t k = ::recv(fd, buf.data() + got, n - got, 0);
+      if (k < 0) {
+        if (errno == EINTR) continue;
+        return false;
+      }
+      if (k == 0) return false;
+      got += static_cast<size_t>(k);
+    }
+    out.insert(out.end(), buf.begin(), buf.end());
+    return true;
+  };
+  if (!take(4)) return false;
+  uint32_t raw = 0;
+  std::memcpy(&raw, out.data(), 4);
+  uint32_t nsegs = raw + 1;
+  uint64_t header = (1ull + nsegs) * 4ull;
+  header = (header + 7ull) / 8ull * 8ull;
+  if (header > 4 && !take(header - 4)) return false;
+  uint64_t words = 0;
+  for (uint32_t i = 0; i < nsegs; i++) {
+    uint32_t sz = 0;
+    std::memcpy(&sz, out.data() + 4 + i * 4, 4);
+    words += sz;
+  }
+  if (words > 0 && !take(words * 8)) return false;
+  return true;
+}
+
+void print_hex(const char* label, const std::vector<uint8_t>& b) {
+  std::printf("%s %zu\n", label, b.size());
+  for (size_t i = 0; i < b.size(); i++) {
+    std::printf("%02x", b[i]);
+  }
+  std::printf("\n");
+}
+
+void decode_reply(const std::vector<uint8_t>& frame) {
+  if (frame.empty()) {
+    std::printf("DECODE empty\n");
+    return;
+  }
+  kj::ArrayPtr<const capnp::word> words(
+      reinterpret_cast<const capnp::word*>(frame.data()),
+      frame.size() / sizeof(capnp::word));
+  capnp::FlatArrayMessageReader reader(words);
+  auto msg = reader.getRoot<capnp::rpc::Message>();
+  std::printf("WHICH %u\n", static_cast<unsigned>(msg.which()));
+  if (msg.which() == capnp::rpc::Message::ABORT) {
+    auto ex = msg.getAbort();
+    std::printf("ABORT_TYPE %u\n", static_cast<unsigned>(ex.getType()));
+    auto reason = ex.getReason();
+    std::printf("ABORT_REASON %.*s\n", static_cast<int>(reason.size()), reason.cStr());
+  } else if (msg.which() == capnp::rpc::Message::UNIMPLEMENTED) {
+    auto inner = msg.getUnimplemented();
+    std::printf("INNER %u\n", static_cast<unsigned>(inner.which()));
+  } else if (msg.which() == capnp::rpc::Message::RETURN) {
+    std::printf("RETURN q=%u\n", msg.getReturn().getAnswerId());
+  }
+}
+
+std::vector<uint8_t> flatten(capnp::MallocMessageBuilder& mb) {
+  kj::Array<capnp::word> flat = capnp::messageToFlatArray(mb);
+  std::vector<uint8_t> out(flat.size() * sizeof(capnp::word));
+  std::memcpy(out.data(), flat.begin(), out.size());
+  return out;
+}
+
+std::vector<uint8_t> make_join() {
+  capnp::MallocMessageBuilder mb;
+  auto root = mb.initRoot<capnp::rpc::Message>();
+  auto join = root.initJoin();
+  join.setQuestionId(7);
+  join.initTarget().setImportedCap(3);
+  auto part = join.getKeyPart().initAsAnyStruct(1, 0);
+  uint32_t n = 11;
+  std::memcpy(part.getDataSection().begin(), &n, sizeof(n));
+  return flatten(mb);
+}
+
+std::vector<uint8_t> make_obsolete_save() {
+  capnp::MallocMessageBuilder mb;
+  auto root = mb.initRoot<capnp::rpc::Message>();
+  auto body = root.initObsoleteSave().initAsAnyStruct(1, 0);
+  uint32_t n = 42;
+  std::memcpy(body.getDataSection().begin(), &n, sizeof(n));
+  return flatten(mb);
+}
+
+std::vector<uint8_t> make_obsolete_delete() {
+  capnp::MallocMessageBuilder mb;
+  auto root = mb.initRoot<capnp::rpc::Message>();
+  auto body = root.initObsoleteDelete().initAsAnyStruct(1, 0);
+  uint32_t n = 43;
+  std::memcpy(body.getDataSection().begin(), &n, sizeof(n));
+  return flatten(mb);
+}
+
+std::vector<uint8_t> make_unknown() {
+  capnp::MallocMessageBuilder mb;
+  auto root = mb.initRoot<capnp::rpc::Message>();
+  auto body = root.initObsoleteDelete().initAsAnyStruct(1, 0);
+  uint32_t n = 44;
+  std::memcpy(body.getDataSection().begin(), &n, sizeof(n));
+  capnp::AnyStruct::Builder generic = capnp::toAny(root);
+  uint16_t tag = 77;
+  std::memcpy(generic.getDataSection().begin(), &tag, sizeof(tag));
+  return flatten(mb);
+}
+
+std::vector<uint8_t> make_bad_join() {
+  capnp::MallocMessageBuilder mb;
+  auto root = mb.initRoot<capnp::rpc::Message>();
+  auto join = root.initJoin();
+  join.setQuestionId(9);
+  join.initTarget().setImportedCap(1);
+  // A struct with one pointer. The pointer word is patched after flatten
+  // so the copy walks an out-of-bounds struct pointer.
+  join.getKeyPart().initAsAnyStruct(0, 1);
+  auto flat = flatten(mb);
+  // Last word of a single-segment message is that pointer, still null.
+  // Write a struct pointer: kind 0, offset 8 words, 1 data word, 0 ptrs.
+  // Offset is relative to the word after the pointer. 8 words past the end.
+  if (flat.size() >= 8) {
+    uint64_t word = 0;
+    word |= (8ull << 2);          // offset
+    word |= (1ull << 32);         // data words
+    std::memcpy(flat.data() + flat.size() - 8, &word, 8);
+  }
+  return flat;
+}
+
+std::vector<uint8_t> make_cap_join() {
+  capnp::MallocMessageBuilder mb;
+  auto root = mb.initRoot<capnp::rpc::Message>();
+  auto join = root.initJoin();
+  join.setQuestionId(4);
+  join.initTarget().setImportedCap(2);
+  join.getKeyPart().initAsAnyStruct(0, 1);
+  auto flat = flatten(mb);
+  // Last word is the null pointer inside keyPart. Replace it with a
+  // capability pointer, index 0. Kind OTHER is 3 in the low bits.
+  if (flat.size() >= 8) {
+    uint64_t word = 3ull;
+    std::memcpy(flat.data() + flat.size() - 8, &word, 8);
+  }
+  return flat;
+}
+
+std::vector<uint8_t> set_last_word(std::vector<uint8_t> msg, uint64_t word) {
+  if (msg.size() >= 8) {
+    std::memcpy(msg.data() + msg.size() - 8, &word, 8);
+  }
+  return msg;
+}
+
+// A single-segment frame: grow its one segment by these words.
+std::vector<uint8_t> append_words(std::vector<uint8_t> msg,
+                                  const std::vector<uint64_t>& extra) {
+  uint32_t nminus = 0;
+  uint32_t size = 0;
+  std::memcpy(&nminus, msg.data(), 4);
+  std::memcpy(&size, msg.data() + 4, 4);
+  if (nminus != 0) return msg;
+  size += static_cast<uint32_t>(extra.size());
+  std::memcpy(msg.data() + 4, &size, 4);
+  for (uint64_t w : extra) {
+    uint8_t b[8];
+    std::memcpy(b, &w, 8);
+    msg.insert(msg.end(), b, b + 8);
+  }
+  return msg;
+}
+
+// Put a second segment after a single-segment frame.
+std::vector<uint8_t> with_second(std::vector<uint8_t> single,
+                                 const std::vector<uint64_t>& seg1) {
+  uint32_t size0 = 0;
+  std::memcpy(&size0, single.data() + 4, 4);
+  std::vector<uint8_t> seg0(single.begin() + 8, single.end());
+  std::vector<uint8_t> out(16);
+  uint32_t nminus = 1;
+  uint32_t size1 = static_cast<uint32_t>(seg1.size());
+  uint32_t pad = 0;
+  std::memcpy(out.data(), &nminus, 4);
+  std::memcpy(out.data() + 4, &size0, 4);
+  std::memcpy(out.data() + 8, &size1, 4);
+  std::memcpy(out.data() + 12, &pad, 4);
+  out.insert(out.end(), seg0.begin(), seg0.end());
+  for (uint64_t w : seg1) {
+    uint8_t b[8];
+    std::memcpy(b, &w, 8);
+    out.insert(out.end(), b, b + 8);
+  }
+  return out;
+}
+
+uint64_t list_word(int esize, uint32_t count) {
+  uint64_t w = 1ull;
+  w |= static_cast<uint64_t>(esize) << 32;
+  w |= static_cast<uint64_t>(count) << 35;
+  return w;
+}
+
+std::vector<uint8_t> make_list_data() {
+  // Byte list, count 8, offset 0: boundsCheck(..., totalWords).
+  return set_last_word(make_bad_join(), list_word(2, 8));
+}
+
+std::vector<uint8_t> make_list_ptr() {
+  // Pointer list, count 1, offset 0: boundsCheck(..., count * WORDS_PER_POINTER).
+  return set_last_word(make_bad_join(), list_word(6, 1));
+}
+
+std::vector<uint8_t> make_comp_oob() {
+  // Inline composite, one content word, no room for the tag.
+  return set_last_word(make_bad_join(), list_word(7, 1));
+}
+
+std::vector<uint8_t> make_comp_tag() {
+  // Tag word is a list pointer, so it is not a struct.
+  // The list pointer is set before the body words are appended, so offset 0
+  // lands on the tag.
+  auto msg = set_last_word(make_bad_join(), list_word(7, 1));
+  return append_words(msg, {1ull, 0ull});
+}
+
+std::vector<uint8_t> make_comp_over() {
+  // One content word, tag claims two elements of one word each.
+  uint64_t tag = (2ull << 2) | (1ull << 32);
+  auto msg = set_last_word(make_bad_join(), list_word(7, 1));
+  return append_words(msg, {tag, 0ull});
+}
+
+std::vector<uint8_t> make_other() {
+  // OTHER with a bit above the capability mark.
+  return set_last_word(make_bad_join(), 7ull);
+}
+
+std::vector<uint8_t> make_far_seg() {
+  // Far pointer to segment 9. This message has only segment 0.
+  return set_last_word(make_bad_join(), 2ull | (9ull << 32));
+}
+
+std::vector<uint8_t> make_far_pad() {
+  // Single far to word 50 of a 1-word segment.
+  auto msg = set_last_word(make_bad_join(), 2ull | (50ull << 3) | (1ull << 32));
+  return with_second(msg, {0ull});
+}
+
+std::vector<uint8_t> make_dfar() {
+  // Double far whose landing pad word is a struct pointer.
+  auto msg = set_last_word(make_bad_join(), 2ull | 4ull | (1ull << 32));
+  return with_second(msg, {0ull, 0ull});
+}
+
+std::vector<uint8_t> make_trav() {
+  // List(Void) of 9000000 elements. The body is empty and the walk
+  // exceeds the traversal limit.
+  return set_last_word(make_bad_join(), list_word(0, 9000000));
+}
+
+std::vector<uint8_t> make_nest() {
+  // Eighty nested one-pointer structs, past the nesting limit.
+  // The last word is a non-null empty struct (offset 1, no body).
+  std::vector<uint64_t> extra(80, 1ull << 48);
+  extra.back() = 4ull;
+  auto msg = set_last_word(make_bad_join(), 1ull << 48);
+  return append_words(msg, extra);
+}
+
+std::vector<uint8_t> make_bootstrap() {
+  capnp::MallocMessageBuilder mb;
+  auto root = mb.initRoot<capnp::rpc::Message>();
+  auto b = root.initBootstrap();
+  b.setQuestionId(1);
+  return flatten(mb);
+}
+
+class Boot final: public capnp::Capability::Server {
+ public:
+  DispatchCallResult dispatchCall(uint64_t, uint16_t,
+      capnp::CallContext<capnp::AnyPointer, capnp::AnyPointer>) override {
+    return {kj::READY_NOW, false};
+  }
+};
+
+void pump(kj::Promise<void>& running, kj::WaitScope& ws) {
+  for (int i = 0; i < 6; i++) {
+    KJ_IF_MAYBE(e, kj::runCatchingExceptions([&]() { running.poll(ws); })) {
+      std::fprintf(stderr, "PUMP %s\n", e->getDescription().cStr());
+      return;
+    }
+  }
+}
+
+void write_bin(const std::string& path, const std::vector<uint8_t>& b) {
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(b.data()),
+            static_cast<std::streamsize>(b.size()));
+}
+
+void run_case(const char* name, const std::vector<uint8_t>& req, bool expect_alive,
+              const char* stem = nullptr) {
+  int fds[2];
+  if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
+    std::perror("socketpair");
+    return;
+  }
+  auto io = kj::setupAsyncIo();
+  auto stream = io.lowLevelProvider->wrapSocketFd(
+      fds[0], kj::LowLevelAsyncIoProvider::TAKE_OWNERSHIP);
+  capnp::TwoPartyVatNetwork net(*stream, capnp::rpc::twoparty::Side::SERVER);
+  auto rpc = capnp::makeRpcServer(net, kj::heap<Boot>());
+  auto running = rpc.run();
+  pump(running, io.waitScope);
+
+  std::printf("CASE %s\n", name);
+  print_hex("REQ", req);
+  write_full(fds[1], req.data(), req.size());
+  pump(running, io.waitScope);
+  std::vector<uint8_t> reply;
+  bool ok = read_frame(fds[1], reply, 200);
+  if (!ok) {
+    pump(running, io.waitScope);
+    ok = read_frame(fds[1], reply, 200);
+  }
+  if (!ok) {
+    std::printf("REPLY none\n");
+  } else {
+    print_hex("REPLY", reply);
+    decode_reply(reply);
+    if (stem != nullptr) {
+      write_bin(std::string(stem) + ".req", req);
+      write_bin(std::string(stem) + ".rep", reply);
+    }
+  }
+  auto boot = make_bootstrap();
+  write_full(fds[1], boot.data(), boot.size());
+  pump(running, io.waitScope);
+  std::vector<uint8_t> follow;
+  bool got = read_frame(fds[1], follow, 200);
+  if (!got) {
+    std::printf("FOLLOW none alive_expected %d\n", expect_alive ? 1 : 0);
+  } else {
+    print_hex("FOLLOW", follow);
+    decode_reply(follow);
+  }
+  ::close(fds[1]);
+  std::printf("END %s\n", name);
+  std::fflush(stdout);
+}
+
+}  // namespace
+
+int main() {
+  ::signal(SIGPIPE, SIG_IGN);
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+  run_case("join", make_join(), true);
+  run_case("obsoleteSave", make_obsolete_save(), true);
+  run_case("obsoleteDelete", make_obsolete_delete(), true);
+  run_case("unknown", make_unknown(), true);
+  run_case("badJoin", make_bad_join(), false);
+  run_case("capJoin", make_cap_join(), false);
+  const char* dir = std::getenv("FIXTURE_DIR");
+  auto stem = [&](const char* name) -> std::string {
+    if (dir == nullptr) return "";
+    return std::string(dir) + "/cpp14-" + name;
+  };
+  auto run_saved = [&](const char* name, const std::vector<uint8_t>& req) {
+    std::string path = stem(name);
+    run_case(name, req, false, path.empty() ? nullptr : path.c_str());
+  };
+  run_saved("ldata", make_list_data());
+  run_saved("lptr", make_list_ptr());
+  run_saved("ctago", make_comp_oob());
+  run_saved("ctagk", make_comp_tag());
+  run_saved("cover", make_comp_over());
+  run_saved("other", make_other());
+  run_saved("farse", make_far_seg());
+  run_saved("farpd", make_far_pad());
+  run_saved("dfar", make_dfar());
+  run_saved("trav", make_trav());
+  run_saved("nest", make_nest());
+  return 0;
+}

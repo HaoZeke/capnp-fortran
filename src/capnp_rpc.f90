@@ -1,7 +1,7 @@
 !> Two-party Cap'n Proto RPC, level 1: bootstrap, calls on imported and
 !> promised (pipelined) capabilities, returns with capability tables,
-!> finish/release bookkeeping, disembargo echo, abort, and the
-!> spec-mandated `unimplemented` reply for level 3+ messages.
+!> finish/release bookkeeping, disembargo echo, abort, and an
+!> unimplemented reply for Join and for unknown tags.
 !>
 !> The vat is single-threaded and message-driven: `rpc_pump_once`
 !> processes exactly one incoming message, so a process can run both
@@ -23,14 +23,9 @@ module capnp_rpc
                                    recipient_id_nonce_get, &
                                    join_key_part_t, join_result_t, &
                                    join_key_part_new, &
-                                   join_key_part_join_id_get, &
                                    join_key_part_join_id_set, &
-                                   join_key_part_part_count_get, &
                                    join_key_part_part_count_set, &
-                                   join_key_part_part_num_get, &
                                    join_key_part_part_num_set, &
-                                   join_result_new, join_result_join_id_set, &
-                                   join_result_succeeded_set, join_result_cap_set, &
                                    join_result_succeeded_get, join_result_cap_get, &
                                    third_party_cap_id_t, third_party_cap_id_new, &
                                    third_party_cap_id_vat_get, &
@@ -589,13 +584,10 @@ module capnp_rpc
       integer :: next_free = -1
    end type rpc_introduction_t
 
-   !> One in-flight Join (level 4), keyed by the sender's joinId.
+   !> One Join set recorded on this connection, keyed by joinId.
    !>
-   !> A Join asks whether several capabilities are the same object. The
-   !> parts arrive as separate questions, so the answer to any one of them
-   !> is only known once all `part_count` have been seen: the receiver
-   !> waits for the whole set, compares, then answers every part
-   !> (rpc-twoparty.capnp, JoinResult).
+   !> A received Join is answered with Unimplemented, as in Cap'n Proto
+   !> 1.4.0, so the receiver does not fill this table.
    type :: rpc_join_slot_t
       logical :: used = .false.
       integer(int64) :: join_id = -1_int64
@@ -1712,6 +1704,11 @@ contains
       type(bootstrap_t) :: b
       integer(int64) :: qid
       err = CAPNP_OK
+      if (conn%dead .or. .not. associated(conn%transport)) then
+         cap = rpc_cap_t()
+         err = RPC_ERR_DEAD
+         return
+      end if
       qid = alloc_qid(conn)
       if (qid < 0_int64) then
          err = CAPNP_ERR_ALLOC
@@ -1988,6 +1985,13 @@ contains
                end if
             end if
          end if
+      end if
+      if (conn%dead .or. .not. associated(conn%transport)) then
+         call release_unsent_call_caps(conn, m)
+         if (qid >= 0_int64) call release_question(conn, qid)
+         call capnp_message_free(m)
+         err = RPC_ERR_DEAD
+         return
       end if
       call note_sent_promise(conn, m, qid)
       call rpc_send_message(conn%transport, m, err)
@@ -2795,8 +2799,8 @@ contains
       end if
    end function rpc_pipeline_cap
 
-   !> Send every part of a two-party Join. The receiver waits for all
-   !> parts before answering, so callers should send the complete set
+   !> Send every part of a two-party Join. A received Join is answered
+   !> with Unimplemented, as in Cap'n Proto 1.4.0. Send the whole set
    !> before waiting on any returned question id.
    subroutine rpc_join_send(conn, caps, join_id, qids, err)
       type(rpc_conn_t), intent(inout), target :: conn
@@ -5855,7 +5859,8 @@ contains
       case (MESSAGE_ACCEPT_TAG)
          call handle_accept(conn, msg, err)
       case (MESSAGE_JOIN_TAG)
-         call handle_join(conn, msg, err)
+         ! Join is answered with the same unimplemented echo as an unknown tag.
+         call send_unimplemented(conn, msg, err)
       case (MESSAGE_RESOLVE_TAG)
          call handle_resolve(conn, msg, err)
          call replay_import_loopbacks(conn, err)
@@ -5941,34 +5946,41 @@ contains
 
    !> Tell the peer this connection is done and stop using it. The reason
    !> is the text a later rpc_conn_reason returns.
-   subroutine abort_conn(conn, reason, err, kind)
+   subroutine abort_conn(conn, reason, err, kind, first_words)
       type(rpc_conn_t), intent(inout), target :: conn
       character(len=*), intent(in) :: reason
       integer, intent(out) :: err
       !> Exception type of the Abort; defaults to FAILED.
       integer, intent(in), optional :: kind
+      !> First segment size for the Abort frame, in words.
+      integer(int64), intent(in), optional :: first_words
       conn%abort_reason = reason
       conn%dead = .true.
       err = CAPNP_ERR_BOUNDS
       if (.not. associated(conn%transport)) return
       if (present(kind)) then
-         call send_abort_frame(conn, kind, reason)
+         call send_abort_frame(conn, kind, reason, first_words)
       else
-         call send_abort_frame(conn, EXCEPTION_TYPE_FAILED_E, reason)
+         call send_abort_frame(conn, EXCEPTION_TYPE_FAILED_E, reason, first_words)
       end if
    end subroutine abort_conn
 
    !> Write one Abort frame. A failed write is ignored, since the
    !> connection is going away either way.
-   subroutine send_abort_frame(conn, kind, reason)
+   subroutine send_abort_frame(conn, kind, reason, first_words)
       type(rpc_conn_t), intent(inout), target :: conn
       integer, intent(in) :: kind
       character(len=*), intent(in) :: reason
+      integer(int64), intent(in), optional :: first_words
       type(capnp_message_t), target :: m
       type(message_t) :: msg
       type(exception_t) :: ex
       integer :: e
-      call capnp_message_init_builder(m, e)
+      if (present(first_words)) then
+         call capnp_message_init_builder(m, e, first_words=first_words)
+      else
+         call capnp_message_init_builder(m, e)
+      end if
       if (e == CAPNP_OK) msg = message_new_root(m, e)
       if (e == CAPNP_OK) ex = message_abort_init(msg, e)
       if (e == CAPNP_OK) call exception_type_set(ex, kind, e)
@@ -8750,203 +8762,6 @@ contains
       end if
    end subroutine rpc_conn_set_vat
 
-   !> Join (level 4): does this set of capabilities name one object?
-   !>
-   !> Each part is its own question addressed to one of the candidates. A
-   !> part cannot be answered on arrival, because the answer depends on
-   !> the whole set, so parts accumulate against their joinId and every
-   !> question is answered once the last one lands.
-   !>
-   !> On a two-party network the comparison is decidable locally: both
-   !> ends of the connection can only name capabilities this vat exports,
-   !> so equal export ids mean the same object. A vat bridging to another
-   !> network would instead forward the join onward, which needs a
-   !> three-party layer this transport does not have (rpc-twoparty.capnp:
-   !> "Never used, because there is no third party").
-   subroutine handle_join(conn, msg, err)
-      type(rpc_conn_t), intent(inout), target :: conn
-      type(message_t), intent(in) :: msg
-      integer, intent(out) :: err
-      type(join_t) :: j
-      type(message_target_t) :: tgt
-      type(join_key_part_t) :: kp
-      type(capnp_ptr_t) :: kpp
-      integer(int64) :: qid, jid
-      integer :: slot, pnum, pcount, eid
-
-      j = message_join_get(msg, err)
-      if (err /= CAPNP_OK) return
-      qid = join_question_id_get(j)
-      if (.not. claim_question(conn, qid, err)) return
-
-      kpp = join_key_part_get(j, err)
-      if (err /= CAPNP_OK) return
-      if (kpp%kind /= CAPNP_PK_STRUCT) then
-         ! No JoinKeyPart means we cannot tell which set this belongs to.
-         call send_join_failure(conn, qid, 0_int64, err)
-         return
-      end if
-      kp%p = kpp
-      jid = join_key_part_join_id_get(kp)
-      pcount = int(join_key_part_part_count_get(kp))
-      pnum = int(join_key_part_part_num_get(kp))
-
-      if (pcount <= 0 .or. pcount > MAXJOINPARTS .or. &
-          pnum < 0 .or. pnum >= pcount) then
-         call send_join_failure(conn, qid, jid, err)
-         return
-      end if
-
-      tgt = join_target_get(j, err)
-      if (err /= CAPNP_OK) return
-      call resolve_message_target(conn, tgt, eid, err)
-      if (err /= CAPNP_OK) then
-         call abort_conn(conn, 'join: invalid imported capability', err)
-         return
-      end if
-
-      call join_slot_find(conn, jid, pcount, slot)
-      if (slot < 0) then
-         ! Join table full, or a conflicting partCount for this joinId.
-         call send_join_failure(conn, qid, jid, err)
-         return
-      end if
-
-      if (conn%joins(slot)%seen(pnum)) then
-         ! Duplicate part: the sender must not reuse a partNum before the
-         ! set completes.
-         call send_join_failure(conn, qid, jid, err)
-         return
-      end if
-      conn%joins(slot)%seen(pnum) = .true.
-      conn%joins(slot)%qids(pnum) = qid
-      conn%joins(slot)%eids(pnum) = eid
-      conn%joins(slot)%nseen = conn%joins(slot)%nseen + 1
-
-      if (conn%joins(slot)%nseen == pcount) call join_complete(conn, slot, err)
-   end subroutine handle_join
-
-   !> Find the slot holding joinId, or claim a free one. Returns -1 when
-   !> the table is full or partCount disagrees with the parts already in.
-   subroutine join_slot_find(conn, jid, pcount, slot)
-      type(rpc_conn_t), intent(inout) :: conn
-      integer(int64), intent(in) :: jid
-      integer, intent(in) :: pcount
-      integer, intent(out) :: slot
-      integer :: i
-      slot = -1
-      do i = 0, MAXJOINS - 1
-         if (conn%joins(i)%used .and. conn%joins(i)%join_id == jid) then
-            if (conn%joins(i)%part_count /= pcount) return
-            slot = i
-            return
-         end if
-      end do
-      do i = 0, MAXJOINS - 1
-         if (.not. conn%joins(i)%used) then
-            conn%joins(i) = rpc_join_slot_t()
-            conn%joins(i)%used = .true.
-            conn%joins(i)%join_id = jid
-            conn%joins(i)%part_count = pcount
-            slot = i
-            return
-         end if
-      end do
-   end subroutine join_slot_find
-
-   !> The set is complete: compare the targets and answer every part.
-   subroutine join_complete(conn, slot, err)
-      type(rpc_conn_t), intent(inout), target :: conn
-      integer, intent(in) :: slot
-      integer, intent(out) :: err
-      logical :: same
-      integer :: i, first_eid
-      first_eid = conn%joins(slot)%eids(0)
-      ! An unresolved part names nothing we host, so the set cannot be
-      ! proven equal.
-      same = first_eid >= 0
-      if (same) then
-         do i = 1, conn%joins(slot)%part_count - 1
-            if (conn%joins(slot)%eids(i) /= first_eid) then
-               same = .false.
-               exit
-            end if
-         end do
-      end if
-      ! Exactly one result carries the joined capability, per JoinResult.
-      do i = 0, conn%joins(slot)%part_count - 1
-         call send_join_result(conn, conn%joins(slot)%qids(i), &
-                               conn%joins(slot)%join_id, same, &
-                               same .and. i == 0, first_eid, err)
-         if (err /= CAPNP_OK) exit
-      end do
-      conn%joins(slot) = rpc_join_slot_t()
-   end subroutine join_complete
-
-   !> Answer one Join question with a JoinResult payload.
-   subroutine send_join_result(conn, qid, jid, succeeded, with_cap, eid, err)
-      type(rpc_conn_t), intent(inout), target :: conn
-      integer(int64), intent(in) :: qid, jid
-      logical, intent(in) :: succeeded, with_cap
-      integer, intent(in) :: eid
-      integer, intent(out) :: err
-      type(capnp_message_t), target :: rm
-      type(message_t) :: rmsg
-      type(return_t) :: r
-      type(rpc_call_ctx_t) :: ctx
-      type(join_result_t) :: jr
-      type(capnp_ptr_t) :: ctab
-      type(cap_descriptor_t) :: cd
-      call ctx_reserve(ctx, MAXCAPS)
-      call capnp_message_init_builder(rm, err)
-      if (err /= CAPNP_OK) return
-      rmsg = message_new_root(rm, err)
-      if (err /= CAPNP_OK) return
-      r = message_return_init(rmsg, err)
-      if (err /= CAPNP_OK) return
-      call return_answer_id_set(r, qid, err)
-      if (err == CAPNP_OK) call return_release_param_caps_set(r, .false., err)
-      if (err /= CAPNP_OK) return
-      ctx%results = return_results_init(r, err)
-      if (err /= CAPNP_OK) return
-      jr = join_result_new(rm, err)
-      if (err /= CAPNP_OK) return
-      call join_result_join_id_set(jr, jid, err)
-      if (err /= CAPNP_OK) return
-      call join_result_succeeded_set(jr, succeeded, err)
-      if (err /= CAPNP_OK) return
-      if (with_cap .and. eid >= 0) then
-         ! The export id is already known, so the capTable is written
-         ! directly rather than through the staging path, which exists to
-         ! turn server pointers into ids. The receiver gains a reference,
-         ! so the refcount rises with it.
-         ctab = payload_cap_table_init(ctx%results, 1_int64, err)
-         if (err /= CAPNP_OK) return
-         cd%p = capnp_list_get_struct(ctab, 0, err)
-         if (err /= CAPNP_OK) return
-         call cap_descriptor_sender_hosted_set(cd, int(eid, int64), err)
-         if (err /= CAPNP_OK) return
-         conn%exports(eid)%refcount = conn%exports(eid)%refcount + 1
-         ! Finish(releaseResultCaps) drops this reference. The cap was
-         ! not staged, so record it the way a flushed export is recorded.
-         ctx%nexp = 1
-         ctx%staged_eids(0) = eid
-         call join_result_cap_set(jr, rpc_make_cap_ptr(rm, 0), err)
-         if (err /= CAPNP_OK) return
-      end if
-      call payload_content_set(ctx%results, jr%p, err)
-      if (err /= CAPNP_OK) return
-      call finish_answer(conn, qid, rm, ctx, err)
-   end subroutine send_join_result
-
-   !> A join we cannot evaluate: answer this part with succeeded = false.
-   subroutine send_join_failure(conn, qid, jid, err)
-      type(rpc_conn_t), intent(inout), target :: conn
-      integer(int64), intent(in) :: qid, jid
-      integer, intent(out) :: err
-      call send_join_result(conn, qid, jid, .false., .false., -1, err)
-   end subroutine send_join_failure
-
    !> Free owned servers staged for a return that will not publish them.
    !>
    !> Dispatch errors and exception returns leave these out of the export
@@ -11093,21 +10908,35 @@ contains
    end subroutine handle_abort
 
    !> Echo an incomprehensible message back inside Message.unimplemented.
+   !> The copy uses an empty source cap table, so a capability pointer
+   !> fails it. When the copy fails, send Abort with that failure's own
+   !> reason and mark the connection dead.
    subroutine send_unimplemented(conn, msg, err)
       type(rpc_conn_t), intent(inout), target :: conn
       type(message_t), intent(in) :: msg
       integer, intent(out) :: err
       type(capnp_message_t), target :: rm
-      type(capnp_ptr_t) :: c, root
-      call capnp_message_init_builder(rm, err)
+      type(message_t) :: out
+      type(capnp_ptr_t) :: copied
+      character(len=:), allocatable :: why
+      ! 64 words is the first-segment allocation. The serializer writes the
+      ! words the echo or the Abort actually uses.
+      call capnp_message_init_builder(rm, err, first_words=64_int64)
       if (err /= CAPNP_OK) return
-      root = capnp_new_struct(rm, MESSAGE_DWORDS, MESSAGE_PWORDS, err)
-      call capnp_set_root(rm, root, err)
-      call capnp_set_which(root, 0, MESSAGE_UNIMPLEMENTED_TAG, err)
-      c = capnp_copy(rm, msg%p, err)
-      if (err == CAPNP_OK) call capnp_setp(root, 0, c, err)
-      if (err == CAPNP_OK) call rpc_send_message(conn%transport, rm, err)
+      out = message_new_root(rm, err)
+      if (err == CAPNP_OK) call capnp_set_u16(out%p, 0_int64, 0_int32, err)
+      ! Incoming messages carry an empty cap table, so every capability
+      ! pointer index is outside it. The copy records the reason itself.
+      if (err == CAPNP_OK) copied = capnp_copy(rm, msg%p, err, src_ncaps=0_int64, why=why)
+      if (err == CAPNP_OK) call capnp_setp(out%p, 0, copied, err)
+      if (err == CAPNP_OK) then
+         call rpc_send_message(conn%transport, rm, err)
+         call capnp_message_free(rm)
+         return
+      end if
       call capnp_message_free(rm)
+      if (.not. allocated(why)) why = ""
+      call abort_conn(conn, why, err, first_words=64_int64)
    end subroutine send_unimplemented
 
    function format_disembargo(d) result(txt)

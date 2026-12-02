@@ -47,8 +47,8 @@ Local docs: `pixi run -e docs docs`. Contributing: [CONTRIBUTING.md](CONTRIBUTIN
   `Persistent<SturdyRef, Owner>.save` calls; bootstrap and
   pipelined/settled calls are also
   protocol-tested against a live capnp-C++ peer when that interop tier is built.
-- RPC level 4: `Join`, answering whether a set of capabilities names one
-  object, per the two-party rules in `rpc-twoparty.capnp`.
+- RPC level 4: a received `Join` is answered with `Unimplemented`, as in
+  Cap'n Proto 1.4.0. `rpc_join_send` still emits a Join set.
 
 ## Parity
 
@@ -74,7 +74,7 @@ and capnp-C++:
 | RPC level 1 (calls, cap tables, promise pipelining, embargo echo) | no | yes | yes (`capnp_rpc`, two-party) |
 | RPC level 2 (`Persistent.save`) | no | partial | yes (`rpc_persistent_save_begin` / `_wait`, app-defined SturdyRef and Owner) |
 | RPC level 3 (three-party: `Provide`/`Accept`, vines, embargo) | no | post-1.4.0 only | yes (`rpc-threeparty.capnp`, VatId dialing, live three-vat TCP handoff) |
-| RPC level 4 (`Join`, reference equality) | no | no | yes (two-party sender and receiver; C++ replies unimplemented) |
+| RPC level 4 (`Join`, reference equality) | no | no | sender emits Join; a received Join is answered with Unimplemented, as in 1.4.0 |
 | `-> stream` flow control and cancellation | no | yes | yes (`rpc_stream_t`, windowed, Finish cancellation) |
 | Capability membranes | no | yes | partial (call checks, redirect, shared revocation, recursive result caps, unwrap on return) |
 | Typed interface stubs in generated code | no | yes | partial (client helpers + abstract server base) |
@@ -180,18 +180,13 @@ possible. Upstream added level 3 later. This project's
 than a claim that it interoperates with C++ 1.4.0 three-party routing.
 
 Level 4 is `Join`: asking whether several capabilities are one object.
-The two-party network defines this fully, and it is implemented here.
-Parts accumulate against their `joinId`, and every part is answered only
-once the whole set has arrived, since no single part is answerable
-alone. Eight joins can be in flight, and a part that never finishes
-holds its question id until Finish. Equal export ids then mean the same
-object, and exactly one
-`JoinResult` carries the joined capability. `rpc_join_send` emits the
-complete set before `rpc_join_wait` collects and settles that one
-capability, so equality checks can cross a two-party connection rather
-than being limited to local export ids. Capnp-C++ 1.4.0 has no `Join`
-case at all and replies `unimplemented`, so no live C++ Join interop
-test exists. Generics are generated as brand-resolved instantiations,
+A received Join is answered with Unimplemented, as in Cap'n Proto 1.4.0.
+The reply copies the message with an empty cap table and the connection
+keeps serving. When that copy fails, the vat sends Abort with type failed
+and the failure's own reason, then stops the connection. `rpc_join_send`
+still emits a Join set for a peer that implements it.
+
+Generics are generated as brand-resolved instantiations,
 and reflection is the dynamic API; the generated reflection metadata is
 annotation constants only. capnpc-c generates neither. The wire format
 carries generic types either way, so messages produced by C++ users of
