@@ -17,7 +17,7 @@ module capnp_posix
    public :: px_tcp_listen, px_tcp_accept, px_tcp_connect, px_tcp_connect_host
    public :: px_tcp_bound_port
    public :: px_poll_in
-   public :: px_sndbuf, px_set_buf
+   public :: px_sndbuf
 
    integer, parameter, public :: PX_BAD_FD = -1
 
@@ -233,32 +233,6 @@ contains
       if (buf <= 0_c_int) return
       n = int(buf)
    end function px_sndbuf
-
-   !> Set SO_SNDBUF and SO_RCVBUF to `bytes`. Linux doubles the stored
-   !> value and will not go above the host maximum. The caller can read
-   !> the stored size back with px_sndbuf.
-   subroutine px_set_buf(fd, bytes, err)
-      integer, intent(in) :: fd, bytes
-      integer, intent(out) :: err
-      integer(c_int), target :: val
-      integer(c_int) :: optlen
-      err = CAPNP_OK
-      if (fd < 0 .or. bytes <= 0) then
-         err = CAPNP_ERR_IO
-         return
-      end if
-      val = int(bytes, c_int)
-      optlen = int(c_sizeof(val), c_int)
-      if (c_setsockopt(int(fd, c_int), SOL_SOCKET, SO_SNDBUF, &
-                       c_loc(val), optlen) /= 0_c_int) then
-         err = CAPNP_ERR_IO
-         return
-      end if
-      if (c_setsockopt(int(fd, c_int), SOL_SOCKET, SO_RCVBUF, &
-                       c_loc(val), optlen) /= 0_c_int) then
-         err = CAPNP_ERR_IO
-      end if
-   end subroutine px_set_buf
 
    subroutine px_close(fd)
       integer, intent(in) :: fd
