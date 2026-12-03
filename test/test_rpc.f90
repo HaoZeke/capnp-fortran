@@ -5,7 +5,6 @@ module test_rpc
    use testdrive, only: unittest_type, error_type, check, test_failed, skip_test
    use iso_c_binding, only: c_int, c_funptr, c_funloc
    use capnp
-   use capnp_any, only: capability_client_t
    use rpc_capnp
    ! The vat speaks the three-party network layer, which names a third
    ! vat and carries the join keys; see capnp_rpc.
@@ -1826,47 +1825,6 @@ contains
       if (e == CAPNP_OK) call rpc_send_message(cli%fd, m, e)
       call capnp_message_free(m)
    end subroutine send_finish
-
-   !> Read one Return off the client socket and unpack its JoinResult.
-   subroutine recv_join_result(ansid, jid, succeeded, has_cap, e)
-      integer(int64), intent(out) :: ansid, jid
-      logical, intent(out) :: succeeded, has_cap
-      integer, intent(out) :: e
-      type(capnp_message_t), target :: m
-      type(message_t) :: msg
-      type(return_t) :: r
-      type(payload_t) :: pl
-      type(capnp_ptr_t) :: content
-      type(capability_client_t) :: capp
-      type(join_result_t) :: jr
-      ansid = -1_int64
-      jid = -1_int64
-      succeeded = .false.
-      has_cap = .false.
-      call rpc_recv_message(cli%fd, m, e)
-      if (e /= CAPNP_OK) return
-      msg = message_read_root(m, e)
-      if (e /= CAPNP_OK) return
-      if (message_which(msg) /= MESSAGE_RETURN_TAG) then
-         e = CAPNP_ERR_KIND
-         call capnp_message_free(m)
-         return
-      end if
-      r = message_return_get(msg, e)
-      if (e /= CAPNP_OK) return
-      ansid = return_answer_id_get(r)
-      pl = return_results_get(r, e)
-      if (e /= CAPNP_OK) return
-      content = payload_content_get(pl, e)
-      if (e /= CAPNP_OK) return
-      jr%p = content
-      jid = join_result_join_id_get(jr)
-      succeeded = join_result_succeeded_get(jr)
-      capp = join_result_cap_get(jr, e)
-      if (e == CAPNP_OK) has_cap = capp%kind == RPC_CAP_IMPORT
-      e = CAPNP_OK
-      call capnp_message_free(m)
-   end subroutine recv_join_result
 
    !> Find up to two distinct live exports on the server.
    subroutine two_live_exports(a, b, n)
@@ -12761,6 +12719,9 @@ contains
       call drive_echo(sconn, cconn%fd, 'test/fixtures/cpp14-u.req', &
                       'test/fixtures/cpp14-u.rep', 'unknown', error)
       if (allocated(error)) return
+      call drive_echo(sconn, cconn%fd, 'test/fixtures/cpp14-self1.req', &
+                      'test/fixtures/cpp14-self1.rep', 'offset-1', error)
+      if (allocated(error)) return
       call rpc_bootstrap_send(cconn, cap, e)
       call check_(error, e == CAPNP_OK, 'echo: follow-up call sent')
       if (allocated(error)) return
@@ -12789,6 +12750,9 @@ contains
       call fail_row('dfar', 'dfar', error)
       call fail_row('trav', 'trav', error)
       call fail_row('nest', 'nest', error)
+      call fail_row('capst', 'cap-struct', error)
+      call fail_row('capls', 'cap-list', error)
+      call fail_row('vlist', 'void-list', error)
    end subroutine t_cpp14_copy_fail_abort
 
    subroutine fail_row(stem, label, error)

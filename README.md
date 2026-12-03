@@ -181,9 +181,10 @@ than a claim that it interoperates with C++ 1.4.0 three-party routing.
 
 Level 4 is `Join`: asking whether several capabilities are one object.
 A received Join is answered with Unimplemented, as in Cap'n Proto 1.4.0.
-The reply copies the message with an empty cap table and the connection
-keeps serving. When that copy fails, the vat sends Abort with type failed
-and the failure's own reason, then stops the connection. `rpc_join_send`
+The reply walks the message the way `totalSize` does, then copies it with
+an empty cap table, and the connection keeps serving. When either step
+fails, the vat sends Abort with type failed and that step's reason, then
+stops the connection. `rpc_join_send`
 still emits a Join set for a peer that implements it.
 
 Generics are generated as brand-resolved instantiations,

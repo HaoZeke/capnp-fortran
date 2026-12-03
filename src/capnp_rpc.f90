@@ -584,10 +584,8 @@ module capnp_rpc
       integer :: next_free = -1
    end type rpc_introduction_t
 
-   !> One Join set recorded on this connection, keyed by joinId.
-   !>
-   !> A received Join is answered with Unimplemented, as in Cap'n Proto
-   !> 1.4.0, so the receiver does not fill this table.
+   !> Join slot on the connection. The table stays empty. A received Join
+   !> is answered with Unimplemented, as in Cap'n Proto 1.4.0.
    type :: rpc_join_slot_t
       logical :: used = .false.
       integer(int64) :: join_id = -1_int64
@@ -5989,16 +5987,14 @@ contains
       call capnp_message_free(m)
    end subroutine send_abort_frame
 
-   !> True when qid can still be answered. A duplicate, a negative id,
-   !> or an id already sitting in a Join set aborts the connection
-   !> instead of publishing another export. Ids past the fixed table
-   !> are stored on an overflow list until Finish.
+   !> True when qid can still be answered. A duplicate or a negative id
+   !> aborts the connection. Ids past the fixed table are stored on an
+   !> overflow list until Finish.
    function claim_question(conn, qid, err) result(ok)
       type(rpc_conn_t), intent(inout), target :: conn
       integer(int64), intent(in) :: qid
       integer, intent(out) :: err
       logical :: ok
-      integer :: i, k
       type(rpc_answer_slot_t), pointer :: slot
       logical :: found
       ok = .false.
@@ -6015,15 +6011,6 @@ contains
             return
          end if
       end if
-      do i = 0, MAXJOINS - 1
-         if (.not. conn%joins(i)%used) cycle
-         do k = 0, conn%joins(i)%part_count - 1
-            if (conn%joins(i)%seen(k) .and. conn%joins(i)%qids(k) == qid) then
-               call abort_conn(conn, 'questionId is already in use', err)
-               return
-            end if
-         end do
-      end do
       if (.not. found) call answer_add_hi(conn, qid, slot)
       slot%used = .true.
       slot%has_results = .false.
@@ -9952,41 +9939,13 @@ contains
       integer, intent(out) :: err
       type(finish_t) :: f
       integer(int64) :: qid
-      integer :: i, k, eid, jerr
+      integer :: i, eid, jerr
       type(rpc_answer_slot_t), pointer :: jslot
       logical :: jfound, gone, keep
       f = message_finish_get(msg, err)
       if (err /= CAPNP_OK) return
       qid = finish_question_id_get(f)
       call release_finished_provide(conn, qid, err)
-      do i = 0, MAXJOINS - 1
-         if (.not. conn%joins(i)%used) cycle
-         if (any(conn%joins(i)%qids(0:conn%joins(i)%part_count - 1) == qid)) then
-            ! One Finish cancels the whole set. Every other part that
-            ! has already arrived, including a later one, is answered
-            ! with an exception. The finished part itself is not.
-            do k = 0, conn%joins(i)%part_count - 1
-               if (.not. conn%joins(i)%seen(k)) cycle
-               if (conn%joins(i)%qids(k) == qid) cycle
-               call send_answer_exception(conn, conn%joins(i)%qids(k), &
-                                          'join finished', jerr)
-               if (jerr /= CAPNP_OK) err = jerr
-            end do
-            ! The finished part is not answered. Drop the reservation
-            ! so the question id can be used again.
-            if (qid >= 0_int64) then
-               call answer_find(conn, qid, jslot, jfound)
-               if (jfound) then
-                  if (jslot%used .and. .not. jslot%has_results) then
-                     call answer_slot_clear(jslot)
-                     if (qid >= int(MAXQ, int64)) call answer_drop_hi(conn, qid)
-                  end if
-               end if
-            end if
-            conn%joins(i) = rpc_join_slot_t()
-            return
-         end if
-      end do
       if (qid < 0_int64) return
       call answer_find(conn, qid, jslot, jfound)
       if (.not. jfound) return
@@ -10908,9 +10867,10 @@ contains
    end subroutine handle_abort
 
    !> Echo an incomprehensible message back inside Message.unimplemented.
-   !> The copy uses an empty source cap table, so a capability pointer
-   !> fails it. When the copy fails, send Abort with that failure's own
-   !> reason and mark the connection dead.
+   !> Cap'n Proto 1.4.0 walks the message with totalSize, then copies it
+   !> with an empty cap table (rpc.c++ handleMessage). The walk's failure
+   !> is the Abort reason. The copy then checks capability indexes.
+   !> Either failure sends Abort and marks the connection dead.
    subroutine send_unimplemented(conn, msg, err)
       type(rpc_conn_t), intent(inout), target :: conn
       type(message_t), intent(in) :: msg
@@ -10919,15 +10879,19 @@ contains
       type(message_t) :: out
       type(capnp_ptr_t) :: copied
       character(len=:), allocatable :: why
+      integer(int64) :: words
+      words = 0_int64
       ! 64 words is the first-segment allocation. The serializer writes the
       ! words the echo or the Abort actually uses.
       call capnp_message_init_builder(rm, err, first_words=64_int64)
       if (err /= CAPNP_OK) return
       out = message_new_root(rm, err)
       if (err == CAPNP_OK) call capnp_set_u16(out%p, 0_int64, 0_int32, err)
-      ! Incoming messages carry an empty cap table, so every capability
-      ! pointer index is outside it. The copy records the reason itself.
-      if (err == CAPNP_OK) copied = capnp_copy(rm, msg%p, err, src_ncaps=0_int64, why=why)
+      ! totalSize leaves the read limit alone. The copy charges it.
+      if (err == CAPNP_OK) words = capnp_total_size(msg%p, err, why, budget=.false.)
+      if (err == CAPNP_OK .and. words >= 0_int64) then
+         copied = capnp_copy(rm, msg%p, err, src_ncaps=0_int64, why=why)
+      end if
       if (err == CAPNP_OK) call capnp_setp(out%p, 0, copied, err)
       if (err == CAPNP_OK) then
          call rpc_send_message(conn%transport, rm, err)

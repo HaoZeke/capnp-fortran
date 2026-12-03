@@ -317,6 +317,43 @@ std::vector<uint8_t> make_trav() {
   return set_last_word(make_bad_join(), list_word(0, 9000000));
 }
 
+std::vector<uint8_t> make_join_two(uint64_t w0, uint64_t w1) {
+  capnp::MallocMessageBuilder mb;
+  auto root = mb.initRoot<capnp::rpc::Message>();
+  auto join = root.initJoin();
+  join.setQuestionId(9);
+  join.initTarget().setImportedCap(1);
+  // Two pointer slots. Both words are patched after flatten.
+  join.getKeyPart().initAsAnyStruct(0, 2);
+  auto flat = flatten(mb);
+  if (flat.size() >= 16) {
+    std::memcpy(flat.data() + flat.size() - 16, &w0, 8);
+    std::memcpy(flat.data() + flat.size() - 8, &w1, 8);
+  }
+  return flat;
+}
+
+std::vector<uint8_t> make_cap_struct() {
+  // Capability index 0, then a struct one data word past the segment.
+  uint64_t st = (8ull << 2) | (1ull << 32);
+  return make_join_two(3ull, st);
+}
+
+std::vector<uint8_t> make_cap_list() {
+  // Capability index 0, then a byte list of 8 elements.
+  return make_join_two(3ull, list_word(2, 8));
+}
+
+std::vector<uint8_t> make_void_list() {
+  // List(Void) of 9000000 elements, then a byte list of 8 elements.
+  return make_join_two(list_word(0, 9000000), list_word(2, 8));
+}
+
+std::vector<uint8_t> make_self_word() {
+  // Struct pointer, offset -1, one data word, no pointer words.
+  return set_last_word(make_bad_join(), 0x00000001fffffffcull);
+}
+
 std::vector<uint8_t> make_nest() {
   // Eighty nested one-pointer structs, past the nesting limit.
   // The last word is a non-null empty struct (offset 1, no body).
@@ -424,9 +461,10 @@ int main() {
     if (dir == nullptr) return "";
     return std::string(dir) + "/cpp14-" + name;
   };
-  auto run_saved = [&](const char* name, const std::vector<uint8_t>& req) {
+  auto run_saved = [&](const char* name, const std::vector<uint8_t>& req,
+                       bool alive = false) {
     std::string path = stem(name);
-    run_case(name, req, false, path.empty() ? nullptr : path.c_str());
+    run_case(name, req, alive, path.empty() ? nullptr : path.c_str());
   };
   run_saved("ldata", make_list_data());
   run_saved("lptr", make_list_ptr());
@@ -439,5 +477,9 @@ int main() {
   run_saved("dfar", make_dfar());
   run_saved("trav", make_trav());
   run_saved("nest", make_nest());
+  run_saved("capst", make_cap_struct());
+  run_saved("capls", make_cap_list());
+  run_saved("vlist", make_void_list());
+  run_saved("self1", make_self_word(), true);
   return 0;
 }
