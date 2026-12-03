@@ -184,7 +184,9 @@ A received Join is answered with Unimplemented, as in Cap'n Proto 1.4.0.
 The reply walks the message the way `totalSize` does, then copies it with
 an empty cap table, and the connection keeps serving. When either step
 fails, the vat sends Abort with type failed and that step's reason, then
-stops the connection. `rpc_join_send`
+stops the connection. When the walk fails, nothing is added back before
+the Abort; when the copy fails, only the `totalSize` word count is added
+back. `rpc_join_send`
 still emits a Join set for a peer that implements it.
 
 Generics are generated as brand-resolved instantiations,
