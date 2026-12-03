@@ -4,7 +4,7 @@
 module test_rpc
    use testdrive, only: unittest_type, error_type, check, test_failed, skip_test
    use iso_c_binding, only: c_int, c_ptr, c_size_t, c_loc, c_f_pointer, &
-                            c_associated, c_funptr, c_funloc
+                            c_associated, c_funptr, c_funloc, c_intptr_t
    use capnp
    use rpc_capnp
    ! The vat speaks the three-party network layer, which names a third
@@ -122,6 +122,35 @@ module test_rpc
 
    integer :: selfie_finals = 0
 
+   !> Answers a call and leaves params unread.
+   type, extends(rpc_server_t) :: quiet_srv_t
+      integer :: method = -1
+   contains
+      procedure :: dispatch => quiet_dispatch
+   end type quiet_srv_t
+
+   !> Reads the Call's content. how: 0 capnp_list_len, 1 capnp_ptr_list_len,
+   !> 2 capnp_total_size, 3 capnp_copy, 4 capnp_ptr_is_null.
+   type, extends(rpc_server_t) :: read_srv_t
+      integer(int64) :: seen = -1_int64
+      integer :: how = 0
+      integer :: op_err = CAPNP_OK
+   contains
+      procedure :: dispatch => read_dispatch
+   end type read_srv_t
+
+   !> Exercises one accessor family on an unread Call content handle and
+   !> records its status and traversal budget delta.
+   type, extends(rpc_server_t) :: acc_srv_t
+      integer :: mode = 0
+      integer :: op_err = -1
+      integer(int64) :: delta = -1_int64
+      integer(int64) :: after = -1_int64
+      logical :: ok = .false.
+   contains
+      procedure :: dispatch => acc_dispatch
+   end type acc_srv_t
+
    type, extends(rpc_byte_stream_t) :: fail_stream_t
       integer :: accept_sends = 0
    contains
@@ -203,6 +232,35 @@ module test_rpc
          type(c_ptr) :: job
       end function rpc_frame_job_new
 
+      function rpc_frame_job_new_split(fd, server_fd, req, req_len) &
+         bind(c, name='rpc_frame_job_new_split') result(job)
+         import :: c_int, c_ptr, c_size_t
+         integer(c_int), value :: fd, server_fd
+         type(c_ptr), value :: req
+         integer(c_size_t), value :: req_len
+         type(c_ptr) :: job
+      end function rpc_frame_job_new_split
+
+      function rpc_frame_job_new_at(fd, server_fd, req, req_len, mode, prefix) &
+         bind(c, name='rpc_frame_job_new_at') result(job)
+         import :: c_int, c_ptr, c_size_t
+         integer(c_int), value :: fd, server_fd, mode, prefix
+         type(c_ptr), value :: req
+         integer(c_size_t), value :: req_len
+         type(c_ptr) :: job
+      end function rpc_frame_job_new_at
+
+      function rpc_frame_queued(fd) bind(c, name='rpc_frame_queued') result(n)
+         import :: c_int
+         integer(c_int), value :: fd
+         integer(c_int) :: n
+      end function rpc_frame_queued
+
+      subroutine rpc_frame_enlarge(fd) bind(c, name='rpc_frame_enlarge')
+         import :: c_int
+         integer(c_int), value :: fd
+      end subroutine rpc_frame_enlarge
+
       function rpc_frame_start(job) bind(c, name='rpc_frame_start') result(rc)
          import :: c_ptr, c_int
          type(c_ptr), value :: job
@@ -246,7 +304,7 @@ contains
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       ! Ordered cases. They share one socketpair, so a failure
       ! names the check and the later checks still run.
-      allocate (testsuite(160))
+      allocate (testsuite(162))
       testsuite(1)%name = "rpc-bootstrap-and-echo"
       testsuite(1)%test => w_bootstrap_and_echo
       testsuite(2)%name = "rpc-cap-result-and-pipeline"
@@ -567,6 +625,10 @@ contains
       testsuite(159)%test => t_cpp14_unimplemented_echo
       testsuite(160)%name = "rpc-cpp14-copy-fail-abort"
       testsuite(160)%test => t_cpp14_copy_fail_abort
+      testsuite(161)%name = "rpc-cpp14-traversal-boundary"
+      testsuite(161)%test => t_cpp14_traversal_boundary
+      testsuite(162)%name = "rpc-cpp14-buffer-read"
+      testsuite(162)%test => t_cpp14_buffer_read
    end subroutine collect_rpc
 
    subroutine check_(error, cond, name)
@@ -12832,6 +12894,970 @@ contains
                     'far-3000000', error)
    end subroutine t_cpp14_copy_fail_abort
 
+   !> Element counts on both sides of the 1.4.0 traversal limit.
+   !> Void lists, zero-size composites, and the same lists behind a far
+   !> pointer are checked against the reply bytes. The shared far-pointer
+   !> list is checked the same way: the abort is the traversal frame, and
+   !> the echo below the limit stays an Unimplemented.
+   subroutine t_cpp14_traversal_boundary(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: cconn, sconn
+      type(echo_srv_t), target :: echo
+      type(rpc_cap_t) :: cap
+      integer(int8), allocatable :: req(:)
+      integer :: e
+      call open_echo_pair(cconn, sconn, echo, e)
+      call check_(error, e == CAPNP_OK, 'boundary: socketpair')
+      if (allocated(error)) return
+      call make_void_slot(8388596_int64, req, e)
+      call check_(error, e == CAPNP_OK, 'void-8388596 built')
+      if (allocated(error)) return
+      call drive_frame_echo(sconn, cconn%fd, req, &
+                            'test/fixtures/cpp14-v8388596.rep', &
+                            'void-8388596', error)
+      if (allocated(error)) return
+      call make_zcomp_slot(8388595_int64, req, e)
+      call check_(error, e == CAPNP_OK, 'zcomp-8388595 built')
+      if (allocated(error)) return
+      call drive_frame_echo(sconn, cconn%fd, req, &
+                            'test/fixtures/cpp14-z8388595.rep', &
+                            'zcomp-8388595', error)
+      if (allocated(error)) return
+      call make_far_void(8388594_int64, req, e)
+      call check_(error, e == CAPNP_OK, 'farvoid-8388594 built')
+      if (allocated(error)) return
+      call drive_frame_echo(sconn, cconn%fd, req, &
+                            'test/fixtures/cpp14-fv8388594.rep', &
+                            'farvoid-8388594', error)
+      if (allocated(error)) return
+      call make_far_zcomp(8388593_int64, req, e)
+      call check_(error, e == CAPNP_OK, 'farz-8388593 built')
+      if (allocated(error)) return
+      call drive_frame_echo(sconn, cconn%fd, req, &
+                            'test/fixtures/cpp14-fz8388593.rep', &
+                            'farz-8388593', error)
+      if (allocated(error)) return
+      call drive_far_echo(sconn, cconn%fd, 2097150_int64, 'far-2097150', error)
+      if (allocated(error)) return
+      call rpc_bootstrap_send(cconn, cap, e)
+      call check_(error, e == CAPNP_OK, 'boundary: follow-up sent')
+      if (allocated(error)) return
+      call rpc_pump_once(sconn, e)
+      call rpc_wait(cconn, cap%id, e)
+      call check_(error, e == CAPNP_OK .and. rpc_conn_alive(sconn) .and. &
+                  rpc_conn_alive(cconn), 'boundary: connection keeps serving')
+      call rpc_conn_close(cconn)
+      call rpc_conn_close(sconn)
+      call bound_abort('void', 8388597_int64, 'void-8388597', error)
+      call bound_abort('void', 8388600_int64, 'void-8388600', error)
+      call bound_abort('zcomp', 8388596_int64, 'zcomp-8388596', error)
+      call bound_abort('zcomp', 8388599_int64, 'zcomp-8388599', error)
+      call bound_abort('farvoid', 8388595_int64, 'farvoid-8388595', error)
+      call bound_abort('farz', 8388594_int64, 'farz-8388594', error)
+      call fail_far(2097151_int64, 'test/fixtures/cpp14-trav.rep', &
+                    'far-2097151', error)
+   end subroutine t_cpp14_traversal_boundary
+
+   subroutine quiet_dispatch(self, ctx, err)
+      class(quiet_srv_t), intent(inout) :: self
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      self%method = ctx%method_id
+      err = CAPNP_OK
+   end subroutine quiet_dispatch
+
+   subroutine read_dispatch(self, ctx, err)
+      class(read_srv_t), intent(inout) :: self
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: dst
+      type(capnp_ptr_t) :: copied
+      integer :: e
+      self%op_err = CAPNP_OK
+      select case (self%how)
+      case (1)
+         self%seen = capnp_ptr_list_len(ctx%params)
+      case (2)
+         self%seen = capnp_total_size(ctx%params, e)
+         self%op_err = e
+      case (3)
+         call capnp_message_init_builder(dst, e)
+         if (e == CAPNP_OK) copied = capnp_copy(dst, ctx%params, e)
+         self%op_err = e
+         if (e == CAPNP_OK) then
+            self%seen = capnp_list_len(copied)
+         else
+            self%seen = 0_int64
+         end if
+         call capnp_message_free(dst)
+      case (4)
+         self%seen = merge(1_int64, 0_int64, capnp_ptr_is_null(ctx%params))
+      case default
+         self%seen = capnp_list_len(ctx%params)
+      end select
+      err = CAPNP_OK
+   end subroutine read_dispatch
+
+   subroutine acc_dispatch(self, ctx, err)
+      class(acc_srv_t), intent(inout) :: self
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      logical, allocatable :: barr(:)
+      integer(int8), allocatable :: iarr(:)
+      character(len=:), allocatable :: s
+      integer(int64) :: before
+      integer :: e
+      logical :: bv
+      err = CAPNP_OK
+      self%ok = .false.
+      self%op_err = CAPNP_OK
+      if (self%mode == 2 .or. self%mode == 5) ctx%params%msg%traversal_words = 3_int64
+      before = ctx%params%msg%traversal_words
+      select case (self%mode)
+      case (1)
+         call capnp_list_get_all_bool(ctx%params, barr, e)
+         self%op_err = e
+         self%ok = e == CAPNP_OK .and. size(barr) == 3 .and. &
+                   all(barr .eqv. [.true., .false., .true.])
+      case (2)
+         call capnp_list_set_all_bool(ctx%params, [.false., .true., .false.], e)
+         self%op_err = e
+         self%ok = e == CAPNP_OK
+      case (3)
+         bv = capnp_list_get_bool(ctx%params, 0_int64, e)
+         self%op_err = e
+         self%ok = e == CAPNP_OK .and. bv
+      case (4)
+         call capnp_list_get_all_i8(ctx%params, iarr, e)
+         self%op_err = e
+         self%ok = e == CAPNP_OK .and. size(iarr) == 3 .and. &
+                   all(iarr == [9_int8, 8_int8, 7_int8])
+      case (5)
+         call capnp_list_set_all_i8(ctx%params, [1_int8, 2_int8, 3_int8], e)
+         self%op_err = e
+         self%ok = e == CAPNP_OK
+      case (6)
+         call capnp_list_get_text(ctx%params, 0, s, e)
+         self%op_err = e
+         self%ok = e == CAPNP_OK .and. s == 'hi'
+      case (7)
+         call capnp_count_fits(ctx%params, 3_int64, e)
+         self%op_err = e
+         self%ok = e == CAPNP_OK
+      case (8)
+         self%ok = capnp_get_i32(ctx%params, 0_int64, 0_int32) == 42_int32
+      case (9)
+         self%ok = capnp_hasp(ctx%params, 0)
+      case (10)
+         call capnp_get_text(ctx%params, 0, s, e)
+         self%op_err = e
+         self%ok = e == CAPNP_OK .and. s == 'ok'
+      end select
+      self%after = ctx%params%msg%traversal_words
+      self%delta = before - self%after
+   end subroutine acc_dispatch
+
+   !> Whole and split delivery of a Join, and a Call whose void list sits
+   !> on the traversal limit. Reply bytes are the 1.4.0 oracle's.
+   subroutine t_cpp14_buffer_read(error)
+      type(error_type), allocatable, intent(out) :: error
+      call type_size_row(error)
+      call buffer_row(4096_int64, .false., .false., .true., 's4096-whole', error)
+      call buffer_row(4096_int64, .false., .true., .true., 's4096-split', error)
+      call buffer_row(4097_int64, .false., .false., .true., 's4097-whole', error)
+      call buffer_row(4097_int64, .false., .true., .false., 's4097-split', error)
+      call buffer_row(8192_int64, .false., .false., .true., 's8192-whole', error)
+      call buffer_row(8192_int64, .false., .true., .false., 's8192-split', error)
+      call buffer_row(8193_int64, .false., .false., .false., 's8193-whole', error)
+      call buffer_row(8193_int64, .false., .true., .false., 's8193-split', error)
+      call buffer_row(4097_int64, .true., .false., .true., 's2-4097-whole', error)
+      call buffer_row(4097_int64, .true., .true., .true., 's2-4097-split', error)
+      call three_seg_rows(error)
+      call prefix_rows(error)
+      call call_limit_rows(error)
+      call many_conn_row(error)
+   end subroutine t_cpp14_buffer_read
+
+   !> `two` builds a two-segment frame. `split` delivers the first word
+   !> alone. `abort` expects the traversal Abort; otherwise the echo.
+   subroutine buffer_row(words, two, split, abort, label, error)
+      integer(int64), intent(in) :: words
+      logical, intent(in) :: two, split, abort
+      character(len=*), intent(in) :: label
+      type(error_type), allocatable, intent(inout) :: error
+      type(rpc_conn_t), target :: cconn, sconn
+      type(echo_srv_t), target :: echo
+      integer(int8), allocatable :: req(:), got(:)
+      character(len=:), allocatable :: golden
+      integer :: e
+      if (allocated(error)) return
+      if (two) then
+         call make_two_seg_void(8388597_int64, words, req, e)
+      else
+         call make_padded_void(8388597_int64, words, req, e)
+      end if
+      call check_(error, e == CAPNP_OK, label // ' built')
+      if (allocated(error)) return
+      call open_echo_pair(cconn, sconn, echo, e)
+      call check_(error, e == CAPNP_OK, label // ' socketpair')
+      if (allocated(error)) return
+      call rpc_frame_enlarge(int(cconn%fd, c_int))
+      call rpc_frame_enlarge(int(sconn%fd, c_int))
+      if (split) then
+         call drive_split(sconn, cconn%fd, sconn%fd, req, got, e)
+      else
+         call drive_whole(sconn, cconn%fd, req, got, e)
+      end if
+      call check_(error, e == CAPNP_OK, label // ' served')
+      if (allocated(error)) return
+      if (abort) then
+         golden = 'test/fixtures/cpp14-trav.rep'
+      else
+         golden = 'test/fixtures/cpp14-v8388597.rep'
+      end if
+      call expect_reply(cconn, sconn, got, golden, abort, label, error)
+   end subroutine buffer_row
+
+   !> Calls checked against Cap'n Proto 1.4.0. A server that skips params
+   !> accepts every void-list count, even on a frame padded out to 8193
+   !> words. A server that reads the list succeeds through 8388594 elements
+   !> and gets the traversal exception at 8388595.
+   subroutine call_limit_rows(error)
+      type(error_type), allocatable, intent(inout) :: error
+      character(len=*), parameter :: ok = 'test/fixtures/cpp14-call-v8388588.rep'
+      character(len=*), parameter :: bad = 'test/fixtures/cpp14-call-trav.rep'
+      call call_row(8388588_int64, 0_int64, .false., .false., ok, 'noread-8388588', error)
+      call call_row(8388589_int64, 0_int64, .false., .false., ok, 'noread-8388589', error)
+      call call_row(8388600_int64, 0_int64, .false., .false., ok, 'noread-8388600', error)
+      call call_row(9000000_int64, 0_int64, .false., .false., ok, 'noread-9000000', error)
+      call call_row(16777216_int64, 0_int64, .false., .false., ok, 'noread-16777216', error)
+      call call_row(536870911_int64, 0_int64, .false., .false., ok, 'noread-536870911', error)
+      call call_row(8388600_int64, 4096_int64, .false., .false., ok, 'noread-pad-4096', error)
+      call call_row(8388600_int64, 4097_int64, .false., .false., ok, 'noread-pad-4097', error)
+      call call_row(8388600_int64, 8192_int64, .false., .false., ok, 'noread-pad-8192', error)
+      call call_row(8388600_int64, 8193_int64, .false., .false., ok, 'noread-pad-8193', error)
+      call call_row(8388600_int64, 8193_int64, .true., .false., ok, 'noread-pad-8193-split', error)
+      call call_row(8388588_int64, 0_int64, .false., .true., ok, 'read-8388588', error)
+      call call_row(8388589_int64, 0_int64, .false., .true., ok, 'read-8388589', error)
+      call call_row(8388594_int64, 0_int64, .false., .true., ok, 'read-8388594', error)
+      call call_row(8388595_int64, 0_int64, .false., .true., bad, 'read-8388595', error)
+      call call_row(8388596_int64, 0_int64, .false., .true., bad, 'read-8388596', error)
+      call call_row(8388594_int64, 0_int64, .false., .true., ok, 'plen-8388594', error, how=1)
+      call call_row(8388595_int64, 0_int64, .false., .true., bad, 'plen-8388595', error, how=1)
+      call call_row(8388594_int64, 0_int64, .false., .true., ok, 'tsize-8388594', error, how=2)
+      call call_row(8388595_int64, 0_int64, .false., .true., ok, 'tsize-8388595', error, how=2)
+      call call_row(9000000_int64, 0_int64, .false., .true., ok, 'tsize-9000000', error, how=2)
+      call call_row(536870911_int64, 0_int64, .false., .true., ok, 'tsize-536870911', error, how=2)
+      call call_row(-1_int64, 0_int64, .false., .true., ok, 'isnull-zero', error, how=4)
+      call call_row(8388595_int64, 0_int64, .false., .true., ok, 'isnull-void-8388595', error, how=4)
+      call call_row(8388594_int64, 0_int64, .false., .true., ok, 'copy-8388594', error, how=3)
+      call call_row(8388595_int64, 0_int64, .false., .true., bad, 'copy-8388595', error, how=3)
+      call shaped_rows(1, 'far', error)
+      call shaped_rows(2, 'dfar', error)
+      call shaped_rows(3, 'zfar', error)
+      call unread_accessor_rows(error)
+      call header_then_body_row(error)
+      call bound_then_body_row(error)
+   end subroutine call_limit_rows
+
+   !> Far, double-far and far zero-size composite content, read by the
+   !> application. 1.4.0's limiter includes the landing pad.
+   subroutine shaped_rows(shape, label, error)
+      integer, intent(in) :: shape
+      character(len=*), intent(in) :: label
+      type(error_type), allocatable, intent(inout) :: error
+      character(len=*), parameter :: bad = 'test/fixtures/cpp14-call-trav.rep'
+      call call_row(8388594_int64, 0_int64, .false., .true., bad, &
+                    label // '-8388594', error, shape)
+      call call_row(8388595_int64, 0_int64, .false., .true., bad, &
+                    label // '-8388595', error, shape)
+      call call_row(16777216_int64, 0_int64, .false., .true., bad, &
+                    label // '-16777216', error, shape)
+      call call_row(536870911_int64, 0_int64, .false., .true., bad, &
+                    label // '-536870911', error, shape)
+   end subroutine shaped_rows
+
+   !> Two-segment 8192-word Join: both header words arrive in the first
+   !> read, then the body follows. The estimate is already 8192 words, so
+   !> the root read is dropped and the void list of 8388597 echoes.
+   subroutine header_then_body_row(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(rpc_conn_t), target :: cconn, sconn
+      type(echo_srv_t), target :: echo
+      integer(int8), allocatable :: req(:), got(:)
+      integer :: e
+      if (allocated(error)) return
+      call make_two_seg_void(8388597_int64, 8192_int64, req, e)
+      call check_(error, e == CAPNP_OK, 's2-8192-hdr-body built')
+      if (allocated(error)) return
+      call open_echo_pair(cconn, sconn, echo, e)
+      call check_(error, e == CAPNP_OK, 's2-8192-hdr-body socketpair')
+      if (allocated(error)) return
+      call rpc_frame_enlarge(int(cconn%fd, c_int))
+      call rpc_frame_enlarge(int(sconn%fd, c_int))
+      call drive_split(sconn, cconn%fd, sconn%fd, req, got, e, mode=3, prefix=16)
+      call check_(error, e == CAPNP_OK, 's2-8192-hdr-body served')
+      if (allocated(error)) return
+      call expect_reply(cconn, sconn, got, 'test/fixtures/cpp14-v8388597.rep', &
+                        .false., 's2-8192-hdr-body', error)
+   end subroutine header_then_body_row
+
+   !> The read that completes the first-word estimate stops before the
+   !> body. The full size is already above 4096 words, so the root read
+   !> is dropped and the void list of 8388597 echoes.
+   subroutine bound_then_body_row(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(rpc_conn_t), target :: cconn, sconn
+      type(echo_srv_t), target :: echo
+      integer(int8), allocatable :: req(:), got(:)
+      integer(int64) :: seg0, bound
+      integer :: e
+      if (allocated(error)) return
+      call make_two_seg_void(8388597_int64, 8192_int64, req, e)
+      call check_(error, e == CAPNP_OK, 'bound built')
+      if (allocated(error)) return
+      seg0 = iand(int(cp_get_i32(req, 4_int64), int64), 4294967295_int64)
+      bound = (2_int64 + seg0)*8_int64
+      call open_echo_pair(cconn, sconn, echo, e)
+      call check_(error, e == CAPNP_OK, 'bound socketpair')
+      if (allocated(error)) return
+      call rpc_frame_enlarge(int(cconn%fd, c_int))
+      call rpc_frame_enlarge(int(sconn%fd, c_int))
+      call drive_split(sconn, cconn%fd, sconn%fd, req, got, e, mode=4, &
+                      prefix=int(bound))
+      call check_(error, e == CAPNP_OK, 'bound served')
+      if (allocated(error)) return
+      call expect_reply(cconn, sconn, got, 'test/fixtures/cpp14-v8388597.rep', &
+                        .false., 'bound', error)
+   end subroutine bound_then_body_row
+
+   !> Three-segment Joins on deterministic schedules. Each chunk before
+   !> the body settles, and each final write stays below one AF_UNIX skb.
+   subroutine three_seg_rows(error)
+      type(error_type), allocatable, intent(inout) :: error
+      call three_seg_row(8192_int64, 0_int64, 0, 0, .true., 's3-8192-whole', error)
+      call three_seg_row(8192_int64, 4094_int64, 4, 32760, .true., 's3-8192-under-min', error)
+      call three_seg_row(8192_int64, 4094_int64, 4, 32768, .false., 's3-8192-at-min', error)
+      call three_seg_row(4097_int64, 0_int64, 4, 16, .true., 's3-4097-short-chunk', error)
+      call three_seg_row(4097_int64, 0_int64, 4, 87, .true., 's3-4097-under-min', error)
+      call three_seg_row(4097_int64, 0_int64, 4, 88, .false., 's3-4097-at-min', error)
+   end subroutine three_seg_rows
+
+   subroutine three_seg_row(words, seg0_pad, mode, prefix, abort, label, error)
+      integer(int64), intent(in) :: words, seg0_pad
+      integer, intent(in) :: mode, prefix
+      logical, intent(in) :: abort
+      character(len=*), intent(in) :: label
+      type(error_type), allocatable, intent(inout) :: error
+      type(rpc_conn_t), target :: cconn, sconn
+      type(echo_srv_t), target :: echo
+      integer(int8), allocatable :: req(:), got(:)
+      character(len=:), allocatable :: golden
+      integer :: e
+      if (allocated(error)) return
+      call make_three_seg_void(8388597_int64, words, req, e, seg0_words=seg0_pad)
+      call check_(error, e == CAPNP_OK, label // ' built')
+      if (allocated(error)) return
+      call open_echo_pair(cconn, sconn, echo, e)
+      call check_(error, e == CAPNP_OK, label // ' socketpair')
+      if (allocated(error)) return
+      call rpc_frame_enlarge(int(cconn%fd, c_int))
+      call rpc_frame_enlarge(int(sconn%fd, c_int))
+      if (mode == 0) then
+         call drive_whole(sconn, cconn%fd, req, got, e)
+      else
+         call drive_split(sconn, cconn%fd, sconn%fd, req, got, e, &
+                          mode=mode, prefix=prefix)
+      end if
+      call check_(error, e == CAPNP_OK, label // ' served')
+      if (allocated(error)) return
+      if (abort) then
+         golden = 'test/fixtures/cpp14-trav.rep'
+      else
+         golden = 'test/fixtures/cpp14-v8388597.rep'
+      end if
+      call expect_reply(cconn, sconn, got, golden, abort, label, error)
+   end subroutine three_seg_row
+
+   !> Every accessor family opens an unread Call content handle once and
+   !> charges the traversal budget once per target object.
+   subroutine unread_accessor_rows(error)
+      type(error_type), allocatable, intent(inout) :: error
+      call acc_row(1, 1, 1_int64, 'acc-bool-get-all', error)
+      call acc_row(1, 2, 1_int64, 'acc-bool-set-all', error)
+      call acc_row(1, 3, 1_int64, 'acc-bool-elem', error)
+      call acc_row(2, 4, 1_int64, 'acc-i8-get-all', error)
+      call acc_row(2, 5, 1_int64, 'acc-i8-set-all', error)
+      call acc_row(3, 6, 2_int64, 'acc-list-text', error)
+      call acc_row(2, 7, 1_int64, 'acc-count-fits', error)
+      call acc_row(4, 8, 3_int64, 'acc-struct-i32', error)
+      call acc_row(4, 9, 3_int64, 'acc-struct-hasp', error)
+      call acc_row(4, 10, 4_int64, 'acc-struct-text', error)
+   end subroutine unread_accessor_rows
+
+   !> payload_kind: 1 List(Bool) [T,F,T], 2 List(Int8) [9,8,7],
+   !> 3 List(Text) ["hi"], 4 Struct(dwords=2,pwords=1,i32=42,text="ok").
+   subroutine acc_row(payload_kind, mode, want_delta, label, error)
+      integer, intent(in) :: payload_kind, mode
+      integer(int64), intent(in) :: want_delta
+      character(len=*), intent(in) :: label
+      type(error_type), allocatable, intent(inout) :: error
+      type(rpc_conn_t), target :: cconn, sconn
+      type(acc_srv_t), target :: srv
+      type(rpc_cap_t) :: cap
+      type(capnp_message_t), target :: m
+      type(payload_t) :: params
+      type(capnp_ptr_t) :: obj
+      integer(int64) :: qid
+      integer :: e
+      if (allocated(error)) return
+      srv%mode = mode
+      call open_boot_pair(cconn, sconn, srv, e)
+      call check_(error, e == CAPNP_OK, label // ' socketpair')
+      if (allocated(error)) return
+      call rpc_bootstrap_send(cconn, cap, e)
+      if (e == CAPNP_OK) call rpc_pump_once(sconn, e)
+      if (e == CAPNP_OK) call rpc_wait(cconn, cap%id, e)
+      call check_(error, e == CAPNP_OK, label // ' bootstrap')
+      if (allocated(error)) then
+         call rpc_conn_close(cconn); call rpc_conn_close(sconn); return
+      end if
+      call rpc_call_begin(cconn, cap, 1_int64, 0, m, params, qid, e)
+      select case (payload_kind)
+      case (1)
+         obj = capnp_new_list(m, CAPNP_SZ_BIT, 3_int64, e)
+         if (e == CAPNP_OK) call capnp_list_set_bool(obj, 0_int64, .true., e)
+         if (e == CAPNP_OK) call capnp_list_set_bool(obj, 1_int64, .false., e)
+         if (e == CAPNP_OK) call capnp_list_set_bool(obj, 2_int64, .true., e)
+      case (2)
+         obj = capnp_new_list(m, CAPNP_SZ_BYTE, 3_int64, e)
+         if (e == CAPNP_OK) call capnp_list_set_i8(obj, 0_int64, 9_int8, e)
+         if (e == CAPNP_OK) call capnp_list_set_i8(obj, 1_int64, 8_int8, e)
+         if (e == CAPNP_OK) call capnp_list_set_i8(obj, 2_int64, 7_int8, e)
+      case (3)
+         obj = capnp_new_list(m, CAPNP_SZ_PTR, 1_int64, e)
+         if (e == CAPNP_OK) call capnp_list_set_text(obj, 0, 'hi', e)
+      case (4)
+         obj = capnp_new_struct(m, 2, 1, e)
+         if (e == CAPNP_OK) call capnp_set_i32(obj, 0_int64, 42_int32, e)
+         if (e == CAPNP_OK) call capnp_set_text(obj, 0, 'ok', e)
+      end select
+      if (e == CAPNP_OK) call capnp_setp(params%p, 0, obj, e)
+      if (e == CAPNP_OK) call rpc_call_send(cconn, m, e)
+      call capnp_message_free(m)
+      if (e == CAPNP_OK) call rpc_pump_once(sconn, e)
+      if (e == CAPNP_OK) call rpc_wait(cconn, qid, e)
+      call check_(error, e == CAPNP_OK, label // ' call ok')
+      call check_(error, srv%ok, label // ' accessor result ok')
+      call check_(error, srv%delta == want_delta, label // ' single-open budget delta')
+      if (mode == 2 .or. mode == 5) &
+         call check_(error, srv%after == 2_int64, label // ' bulk write keeps budget 2')
+      call rpc_conn_close(cconn)
+      call rpc_conn_close(sconn)
+   end subroutine acc_row
+
+   !> A two-segment frame whose table is split after 1..7 bytes, with the
+   !> next frame in the same delivery. The second frame stays queued.
+   subroutine prefix_rows(error)
+      type(error_type), allocatable, intent(inout) :: error
+      integer(int8), allocatable :: first(:), second(:), req(:)
+      integer :: e, k
+      if (allocated(error)) return
+      call make_two_seg_void(0_int64, 12_int64, first, e)
+      if (e == CAPNP_OK) call capnp_read_file('test/fixtures/cpp14-joinkey.req', second, e)
+      call check_(error, e == CAPNP_OK, 'prefix frames')
+      if (allocated(error)) return
+      allocate (req(0:size(first) + size(second) - 1), stat=e)
+      call check_(error, e == 0, 'prefix buffer')
+      if (allocated(error)) return
+      req(0:size(first) - 1) = first
+      req(size(first):) = second
+      do k = 1, 7
+         call prefix_row(k, req, size(second), error)
+      end do
+   end subroutine prefix_rows
+
+   subroutine prefix_row(k, req, second_len, error)
+      integer, intent(in) :: k, second_len
+      integer(int8), intent(in), target :: req(0:)
+      type(error_type), allocatable, intent(inout) :: error
+      type(rpc_conn_t), target :: cconn, sconn
+      type(echo_srv_t), target :: echo
+      integer(int8), allocatable :: got(:)
+      character(len=8) :: label
+      integer :: e, queued
+      if (allocated(error)) return
+      write (label, '(a,i1)') 'pre', k
+      call open_echo_pair(cconn, sconn, echo, e)
+      call check_(error, e == CAPNP_OK, trim(label) // ' socketpair')
+      if (allocated(error)) return
+      call drive_split(sconn, cconn%fd, sconn%fd, req, got, e, mode=3, prefix=k)
+      queued = rpc_frame_queued(int(sconn%fd, c_int))
+      call check_(error, e == CAPNP_OK, trim(label) // ' first frame served')
+      if (allocated(error)) return
+      call check_(error, queued == second_len, trim(label) // ' second frame stays queued')
+      if (allocated(error)) then
+         call rpc_conn_close(cconn)
+         call rpc_conn_close(sconn)
+         return
+      end if
+      call rpc_pump_once(sconn, e)
+      call check_(error, e == CAPNP_OK, trim(label) // ' second pump')
+      if (allocated(error)) return
+      call read_raw_frame(cconn%fd, got, e)
+      call check_(error, e == CAPNP_OK, trim(label) // ' second reply')
+      if (allocated(error)) return
+      call expect_reply(cconn, sconn, got, 'test/fixtures/cpp14-joinkey.rep', &
+                        .false., trim(label), error)
+   end subroutine prefix_row
+
+   !> Public handles stay the base size, so a connection's answer slots
+   !> match the base and a mixed unit reads frozen at the same offset.
+   subroutine type_size_row(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_ptr_t), target :: p
+      type(capnp_message_t), target :: m
+      integer(c_intptr_t) :: frozen_at, npad_at
+      if (allocated(error)) return
+      frozen_at = transfer(c_loc(p%frozen), 0_c_intptr_t) - transfer(c_loc(p), 0_c_intptr_t)
+      npad_at = transfer(c_loc(m%npad), 0_c_intptr_t) - transfer(c_loc(m), 0_c_intptr_t)
+      call check_(error, storage_size(p)/8 == 80, 'capnp_ptr_t is 80 bytes')
+      call check_(error, storage_size(m)/8 == 248, 'capnp_message_t is 248 bytes')
+      call check_(error, frozen_at == 68_c_intptr_t, 'frozen stays at offset 68')
+      call check_(error, npad_at == 240_c_intptr_t, 'npad stays at offset 240')
+   end subroutine type_size_row
+
+   subroutine call_row(count, words, split, read_list, golden, label, error, shape, how)
+      integer(int64), intent(in) :: count, words
+      logical, intent(in) :: split, read_list
+      character(len=*), intent(in) :: golden, label
+      type(error_type), allocatable, intent(inout) :: error
+      !> 0 near list, 1 far void, 2 double-far void, 3 far zero-size composite.
+      integer, intent(in), optional :: shape
+      !> 0 list_len, 1 ptr_list_len, 2 total_size, 3 copy, 4 ptr_is_null.
+      integer, intent(in), optional :: how
+      type(rpc_conn_t), target :: cconn, sconn
+      type(quiet_srv_t), target :: quiet
+      type(read_srv_t), target :: reader
+      type(capnp_message_t), target :: m
+      type(message_t) :: msg
+      type(bootstrap_t) :: b
+      integer(int8), allocatable :: req(:), boot_rep(:), got(:)
+      integer :: e
+      if (allocated(error)) return
+      if (present(how)) reader%how = how
+      if (read_list) then
+         call open_boot_pair(cconn, sconn, reader, e)
+      else
+         call open_boot_pair(cconn, sconn, quiet, e)
+      end if
+      call check_(error, e == CAPNP_OK, label // ' socketpair')
+      if (allocated(error)) return
+      call rpc_frame_enlarge(int(cconn%fd, c_int))
+      call rpc_frame_enlarge(int(sconn%fd, c_int))
+      call capnp_message_init_builder(m, e)
+      if (e == CAPNP_OK) msg = message_new_root(m, e)
+      if (e == CAPNP_OK) b = message_bootstrap_init(msg, e)
+      if (e == CAPNP_OK) call bootstrap_question_id_set(b, 7_int64, e)
+      if (e == CAPNP_OK) call rpc_send_message(cconn%fd, m, e)
+      call capnp_message_free(m)
+      call check_(error, e == CAPNP_OK, label // ' bootstrap sent')
+      if (allocated(error)) return
+      call rpc_pump_once(sconn, e)
+      call check_(error, e == CAPNP_OK, label // ' bootstrap served')
+      if (allocated(error)) return
+      call read_raw_frame(cconn%fd, boot_rep, e)
+      call check_(error, e == CAPNP_OK, label // ' bootstrap reply')
+      if (allocated(error)) return
+      if (present(shape)) then
+         if (shape /= 0) then
+            call load_shaped_call(shape, count, req, e)
+         else
+            call load_call_frame(count, words, req, e)
+         end if
+      else
+         call load_call_frame(count, words, req, e)
+      end if
+      call check_(error, e == CAPNP_OK, label // ' request built')
+      if (allocated(error)) return
+      if (split) then
+         call drive_split(sconn, cconn%fd, sconn%fd, req, got, e)
+      else
+         call drive_whole(sconn, cconn%fd, req, got, e)
+      end if
+      call check_(error, e == CAPNP_OK, label // ' served')
+      if (allocated(error)) return
+      call expect_reply(cconn, sconn, got, golden, .false., label, error)
+      if (allocated(error)) return
+      if (read_list) then
+         if (index(golden, 'call-trav') > 0) then
+            call check_(error, reader%seen == 0_int64, label // ' list was rejected')
+            if (reader%how >= 2) &
+               call check_(error, reader%op_err == CAPNP_ERR_TRAVERSAL, label // ' traversal err')
+         else if (reader%how == 2) then
+            call check_(error, reader%op_err == CAPNP_OK .and. reader%seen == 0_int64, &
+                        label // ' total_size ok')
+         else if (reader%how == 4) then
+            call check_(error, reader%op_err == CAPNP_OK .and. &
+                        reader%seen == merge(1_int64, 0_int64, count < 0_int64), &
+                        label // ' is_null matches 1.4.0')
+         else
+            call check_(error, reader%op_err == CAPNP_OK .and. reader%seen == count, &
+                        label // ' list was read')
+         end if
+      else
+         call check_(error, quiet%method == 0, label // ' method recorded')
+      end if
+   end subroutine call_row
+
+   !> Two Joins queued on each of 129 connections. The second message on
+   !> the last connection is the 1.4.0 unimplemented echo.
+   subroutine many_conn_row(error)
+      type(error_type), allocatable, intent(inout) :: error
+      integer, parameter :: nconn = 129
+      type(rpc_conn_t), allocatable, target :: srv(:)
+      integer, allocatable :: fa(:)
+      integer :: i, e, fb
+      integer(int8), allocatable :: req(:), got(:), golden(:)
+      class(rpc_server_t), pointer :: boot
+      logical :: same
+      if (allocated(error)) return
+      same = .false.
+      call capnp_read_file('test/fixtures/cpp14-joinkey.req', req, e)
+      if (e == CAPNP_OK) call capnp_read_file('test/fixtures/cpp14-joinkey.rep', golden, e)
+      call check_(error, e == CAPNP_OK, '129-join fixtures')
+      if (allocated(error)) return
+      allocate (srv(nconn), fa(nconn))
+      boot => null()
+      do i = 1, nconn
+         call px_socketpair(fa(i), fb, e)
+         if (e /= CAPNP_OK) exit
+         call rpc_conn_init(srv(i), fb, boot)
+         call px_send_all(fa(i), req, e)
+         if (e /= CAPNP_OK) exit
+         call px_send_all(fa(i), req, e)
+         if (e /= CAPNP_OK) exit
+         call px_shutdown_wr(fa(i))
+      end do
+      call check_(error, e == CAPNP_OK, '129-join setup')
+      if (allocated(error)) return
+      do i = 1, nconn
+         call rpc_pump_once(srv(i), e)
+         if (e /= CAPNP_OK) exit
+         call read_raw_frame(fa(i), got, e)
+         if (e /= CAPNP_OK) exit
+         call frames_match(got, golden, same)
+         if (.not. same) exit
+      end do
+      call check_(error, e == CAPNP_OK .and. same, '129-join first echo')
+      if (allocated(error)) return
+      same = .false.
+      do i = 1, nconn
+         call rpc_pump_once(srv(i), e)
+         if (e /= CAPNP_OK) exit
+         call read_raw_frame(fa(i), got, e)
+         if (e /= CAPNP_OK) exit
+         call frames_match(got, golden, same)
+         if (.not. same .or. .not. rpc_conn_alive(srv(i))) then
+            same = .false.
+            exit
+         end if
+      end do
+      call check_(error, e == CAPNP_OK .and. same, '129-join second echo')
+      do i = 1, nconn
+         call rpc_conn_close(srv(i))
+         call px_close(fa(i))
+      end do
+   end subroutine many_conn_row
+
+   subroutine load_call_frame(count, words, frame, err)
+      integer(int64), intent(in) :: count, words
+      integer(int8), allocatable, intent(out) :: frame(:)
+      integer, intent(out) :: err
+      integer(int8), allocatable :: src(:)
+      integer(int64) :: w, nbytes
+      integer :: astat
+      call capnp_read_file('test/fixtures/cpp14-call-v8388588.req', src, err)
+      if (err /= CAPNP_OK) return
+      if (count < 0_int64) then
+         call cp_put_i64(src, 96_int64, 0_int64)
+      else
+         w = cp_get_i64(src, 96_int64)
+         w = iand(w, shiftl(1_int64, 35) - 1_int64)
+         w = ior(w, shiftl(count, 35))
+         call cp_put_i64(src, 96_int64, w)
+      end if
+      if (words <= 14_int64) then
+         call move_alloc(src, frame)
+         return
+      end if
+      nbytes = words*8_int64
+      allocate (frame(0:nbytes - 1_int64), stat=astat)
+      if (astat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      frame = 0_int8
+      frame(0:size(src) - 1) = src
+      call cp_put_i32(frame, 4_int64, int(words - 1_int64, int32))
+   end subroutine load_call_frame
+
+   !> Call content behind a far pointer. The landing pad is appended to
+   !> the fixture's segment. 1 is a void list, 2 is double-far, 3 is a
+   !> far zero-size composite.
+   subroutine load_shaped_call(shape, count, frame, err)
+      integer, intent(in) :: shape
+      integer(int64), intent(in) :: count
+      integer(int8), allocatable, intent(out) :: frame(:)
+      integer, intent(out) :: err
+      integer(int8), allocatable :: src(:)
+      integer(int64) :: body, extra, nbytes, at
+      integer :: astat
+      call capnp_read_file('test/fixtures/cpp14-call-v8388588.req', src, err)
+      if (err /= CAPNP_OK) return
+      body = int(cp_get_i32(src, 4_int64), int64)
+      extra = 1_int64
+      if (shape /= 1) extra = 2_int64
+      nbytes = 8_int64 + (body + extra)*8_int64
+      allocate (frame(0:nbytes - 1_int64), stat=astat)
+      if (astat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      frame = 0_int8
+      frame(0:size(src) - 1) = src
+      call cp_put_i32(frame, 4_int64, int(body + extra, int32))
+      at = 8_int64 + body*8_int64
+      if (shape == 2) then
+         call cp_put_i64(frame, 96_int64, wp_make_far(.true., body, 0_int64))
+         call cp_put_i64(frame, at, wp_make_far(.false., 0_int64, 0_int64))
+         call cp_put_i64(frame, at + 8_int64, list_word(0, count))
+      else if (shape == 3) then
+         call cp_put_i64(frame, 96_int64, wp_make_far(.false., body, 0_int64))
+         call cp_put_i64(frame, at, list_word(7, 0_int64))
+         call cp_put_i64(frame, at + 8_int64, shiftl(count, 2))
+      else
+         call cp_put_i64(frame, 96_int64, wp_make_far(.false., body, 0_int64))
+         call cp_put_i64(frame, at, list_word(0, count))
+      end if
+   end subroutine load_shaped_call
+
+   subroutine open_boot_pair(cconn, sconn, boot, e)
+      type(rpc_conn_t), intent(inout), target :: cconn, sconn
+      class(rpc_server_t), intent(inout), target :: boot
+      integer, intent(out) :: e
+      class(rpc_server_t), pointer :: p
+      integer :: fa, fb
+      call px_socketpair(fa, fb, e)
+      if (e /= CAPNP_OK) return
+      p => boot
+      call rpc_conn_init(sconn, fb, p)
+      p => null()
+      call rpc_conn_init(cconn, fa, p)
+   end subroutine open_boot_pair
+
+   subroutine expect_reply(cconn, sconn, got, golden, abort, label, error)
+      type(rpc_conn_t), intent(inout), target :: cconn, sconn
+      integer(int8), intent(in) :: got(0:)
+      character(len=*), intent(in) :: golden, label
+      logical, intent(in) :: abort
+      type(error_type), allocatable, intent(inout) :: error
+      integer(int8), allocatable :: reply(:)
+      type(rpc_cap_t) :: cap
+      type(capnp_message_t), target :: m
+      type(payload_t) :: params
+      integer :: e
+      integer(int64) :: qid
+      logical :: same, readable
+      call capnp_read_file(golden, reply, e)
+      call check_(error, e == CAPNP_OK, label // ' golden readable')
+      if (allocated(error)) return
+      call frames_match(got, reply, same)
+      call check_(error, same, label // ' matches 1.4.0')
+      if (allocated(error)) return
+      if (abort) then
+         call check_(error, .not. rpc_conn_alive(sconn), label // ' connection is dead')
+         call rpc_bootstrap_send(sconn, cap, e)
+         call check_(error, e == RPC_ERR_DEAD, label // ' later bootstrap writes nothing')
+         cap%kind = RPC_CAP_IMPORT
+         cap%id = 0_int64
+         call rpc_call_begin(sconn, cap, 1_int64, 0, m, params, qid, e)
+         if (e == CAPNP_OK) call rpc_call_send(sconn, m, e)
+         call check_(error, e == RPC_ERR_DEAD, label // ' later call writes nothing')
+         call px_poll_in(cconn%fd, 50, readable, e)
+         call check_(error, e == CAPNP_OK .and. .not. readable, &
+                     label // ' peer sees no later bytes')
+      else
+         call check_(error, rpc_conn_alive(sconn) .and. rpc_conn_alive(cconn), &
+                     label // ' connection stays up')
+         call rpc_bootstrap_send(cconn, cap, e)
+         call check_(error, e == CAPNP_OK, label // ' follow-up sent')
+         if (allocated(error)) return
+         call rpc_pump_once(sconn, e)
+         call rpc_wait(cconn, cap%id, e)
+         call check_(error, e == CAPNP_OK .and. rpc_conn_alive(sconn), &
+                     label // ' follow-up is served')
+      end if
+      call rpc_conn_close(cconn)
+      call rpc_conn_close(sconn)
+   end subroutine expect_reply
+
+   !> The whole frame is queued before the server reads.
+   subroutine drive_whole(conn, fd, req, reply, err)
+      type(rpc_conn_t), intent(inout), target :: conn
+      integer, intent(in) :: fd
+      integer(int8), intent(in) :: req(0:)
+      integer(int8), allocatable, intent(out) :: reply(:)
+      integer, intent(out) :: err
+      call px_send_all(fd, req, err)
+      if (err /= CAPNP_OK) return
+      call rpc_pump_once(conn, err)
+      if (err /= CAPNP_OK .and. .not. rpc_conn_alive(conn)) err = CAPNP_OK
+      if (err /= CAPNP_OK) return
+      call read_raw_frame(fd, reply, err)
+   end subroutine drive_whole
+
+   !> The first word arrives alone; the rest follows after that read settles.
+   !> mode 3 writes `prefix` bytes and then the rest. mode 4 writes one
+   !> word, then bytes through `prefix`, then the body.
+   subroutine drive_split(conn, fd, server_fd, req, reply, err, mode, prefix)
+      type(rpc_conn_t), intent(inout), target :: conn
+      integer, intent(in) :: fd, server_fd
+      integer(int8), intent(in), target :: req(0:)
+      integer(int8), allocatable, intent(out) :: reply(:)
+      integer, intent(out) :: err
+      integer, intent(in), optional :: mode, prefix
+      type(c_ptr) :: job, rptr
+      integer(c_size_t) :: nrep
+      integer(c_int) :: rc, rerr
+      integer(int8), pointer :: view(:)
+      integer :: ignored, nshape(1), at
+      err = CAPNP_ERR_IO
+      at = 0
+      if (present(prefix)) at = prefix
+      if (present(mode)) then
+         job = rpc_frame_job_new_at(int(fd, c_int), int(server_fd, c_int), &
+                                    c_loc(req(0)), int(size(req), c_size_t), &
+                                    int(mode, c_int), int(at, c_int))
+      else
+         job = rpc_frame_job_new_split(int(fd, c_int), int(server_fd, c_int), &
+                                       c_loc(req(0)), int(size(req), c_size_t))
+      end if
+      if (.not. c_associated(job)) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      rc = rpc_frame_start(job)
+      if (rc /= 0_c_int) then
+         call rpc_frame_job_free(job)
+         return
+      end if
+      call rpc_pump_once(conn, ignored)
+      rc = rpc_frame_finish(job)
+      rerr = rpc_frame_reply_err(job)
+      nrep = rpc_frame_reply_len(job)
+      rptr = rpc_frame_reply_ptr(job)
+      if (rc == 0_c_int .and. rerr == 0_c_int .and. c_associated(rptr) &
+          .and. nrep > 0_c_size_t) then
+         nshape(1) = int(nrep)
+         call c_f_pointer(rptr, view, nshape)
+         allocate (reply(0:int(nrep, int64) - 1), stat=ignored)
+         if (ignored == 0) then
+            reply = view
+            err = CAPNP_OK
+         else
+            err = CAPNP_ERR_ALLOC
+         end if
+      end if
+      call rpc_frame_job_free(job)
+   end subroutine drive_split
+
+   subroutine read_raw_frame(fd, frame, err)
+      integer, intent(in) :: fd
+      integer(int8), allocatable, intent(out) :: frame(:)
+      integer, intent(out) :: err
+      integer(int8) :: raw(0:3)
+      integer(int8), allocatable :: hdr(:)
+      integer(int64) :: nsegs, header, words, i, n, total
+      logical :: readable
+      call px_poll_in(fd, 2000, readable, err)
+      if (err /= CAPNP_OK) return
+      if (.not. readable) then
+         err = CAPNP_ERR_IO
+         return
+      end if
+      call px_recv_all(fd, raw, err)
+      if (err /= CAPNP_OK) return
+      nsegs = iand(int(cp_get_i32(raw, 0_int64), int64), 4294967295_int64) + 1_int64
+      header = ((1_int64 + nsegs)*4_int64 + 7_int64)/8_int64*8_int64
+      allocate (hdr(0:header - 1_int64))
+      hdr(0:3) = raw
+      if (header > 4_int64) then
+         call px_recv_all(fd, hdr(4:), err)
+         if (err /= CAPNP_OK) return
+      end if
+      words = 0_int64
+      do i = 1_int64, nsegs
+         n = iand(int(cp_get_i32(hdr, i*4_int64), int64), 4294967295_int64)
+         words = words + n
+      end do
+      total = header + words*8_int64
+      allocate (frame(0:total - 1_int64))
+      frame(0:header - 1_int64) = hdr
+      if (words > 0_int64) call px_recv_all(fd, frame(header:), err)
+   end subroutine read_raw_frame
+
+   subroutine bound_abort(kind, n, label, error)
+      character(len=*), intent(in) :: kind, label
+      integer(int64), intent(in) :: n
+      type(error_type), allocatable, intent(inout) :: error
+      integer(int8), allocatable :: req(:)
+      integer :: e
+      if (allocated(error)) return
+      call make_boundary(kind, n, req, e)
+      call check_(error, e == CAPNP_OK, label // ': request built')
+      if (allocated(error)) return
+      call drive_abort_frame(req, 'test/fixtures/cpp14-trav.rep', label, error)
+   end subroutine bound_abort
+
+   subroutine make_boundary(kind, n, frame, err)
+      character(len=*), intent(in) :: kind
+      integer(int64), intent(in) :: n
+      integer(int8), allocatable, intent(out) :: frame(:)
+      integer, intent(out) :: err
+      err = CAPNP_ERR_ARG
+      select case (kind)
+      case ('void')
+         call make_void_slot(n, frame, err)
+      case ('zcomp')
+         call make_zcomp_slot(n, frame, err)
+      case ('farvoid')
+         call make_far_void(n, frame, err)
+      case ('farz')
+         call make_far_zcomp(n, frame, err)
+      end select
+   end subroutine make_boundary
+
+   !> Compare one built frame with a saved 1.4.0 reply.
+   subroutine drive_frame_echo(conn, fd, req, rep_path, label, error)
+      type(rpc_conn_t), intent(inout), target :: conn
+      integer, intent(in) :: fd
+      integer(int8), intent(in), target :: req(0:)
+      character(len=*), intent(in) :: rep_path, label
+      type(error_type), allocatable, intent(inout) :: error
+      integer(int8), allocatable :: reply(:), got(:)
+      integer :: e
+      logical :: same
+      call pump_exchange(conn, fd, req, got, e)
+      call check_(error, e == CAPNP_OK, label // ' served')
+      if (allocated(error)) return
+      call capnp_read_file(rep_path, reply, e)
+      call check_(error, e == CAPNP_OK, label // ' golden readable')
+      if (allocated(error)) return
+      call frames_match(got, reply, same)
+      call check_(error, same, label // ' echo matches 1.4.0')
+   end subroutine drive_frame_echo
+
    subroutine fail_row(stem, label, error)
       character(len=*), intent(in) :: stem, label
       type(error_type), allocatable, intent(inout) :: error
@@ -13082,6 +14108,103 @@ contains
       call cp_put_i32(frame, 4_int64, int(new_words, int32))
    end subroutine make_far_shared
 
+   !> keyPart's inner pointer is List(Void) of `n` elements.
+   subroutine make_void_slot(n, frame, err)
+      integer(int64), intent(in) :: n
+      integer(int8), allocatable, intent(out) :: frame(:)
+      integer, intent(out) :: err
+      integer(int8), allocatable :: skel(:)
+      integer(int64) :: old_words, nbytes
+      integer :: astat
+      call load_joinkey(skel, old_words, err)
+      if (err /= CAPNP_OK) return
+      nbytes = 8_int64 + old_words*8_int64
+      allocate (frame(0:nbytes - 1), stat=astat)
+      if (astat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      frame = 0_int8
+      frame(0:size(skel) - 1) = skel
+      call cp_put_i64(frame, int(size(skel), int64) - 8_int64, list_word(0, n))
+   end subroutine make_void_slot
+
+   !> keyPart's inner pointer is a zero-size composite list of `n` elements.
+   subroutine make_zcomp_slot(n, frame, err)
+      integer(int64), intent(in) :: n
+      integer(int8), allocatable, intent(out) :: frame(:)
+      integer, intent(out) :: err
+      integer(int8), allocatable :: skel(:)
+      integer(int64) :: old_words, new_words, nbytes, at
+      integer :: astat
+      call load_joinkey(skel, old_words, err)
+      if (err /= CAPNP_OK) return
+      new_words = old_words + 1_int64
+      nbytes = 8_int64 + new_words*8_int64
+      allocate (frame(0:nbytes - 1), stat=astat)
+      if (astat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      frame = 0_int8
+      frame(0:size(skel) - 1) = skel
+      at = int(size(skel), int64)
+      call cp_put_i64(frame, at - 8_int64, list_word(7, 0_int64))
+      call cp_put_i64(frame, at, shiftl(n, 2))
+      call cp_put_i32(frame, 4_int64, int(new_words, int32))
+   end subroutine make_zcomp_slot
+
+   !> The void list sits behind one far landing pad.
+   subroutine make_far_void(n, frame, err)
+      integer(int64), intent(in) :: n
+      integer(int8), allocatable, intent(out) :: frame(:)
+      integer, intent(out) :: err
+      integer(int8), allocatable :: skel(:)
+      integer(int64) :: old_words, new_words, nbytes, at
+      integer :: astat
+      call load_joinkey(skel, old_words, err)
+      if (err /= CAPNP_OK) return
+      new_words = old_words + 1_int64
+      nbytes = 8_int64 + new_words*8_int64
+      allocate (frame(0:nbytes - 1), stat=astat)
+      if (astat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      frame = 0_int8
+      frame(0:size(skel) - 1) = skel
+      at = int(size(skel), int64)
+      call cp_put_i64(frame, at - 8_int64, ior(2_int64, shiftl(old_words, 3)))
+      call cp_put_i64(frame, at, list_word(0, n))
+      call cp_put_i32(frame, 4_int64, int(new_words, int32))
+   end subroutine make_far_void
+
+   !> The zero-size composite sits behind one far landing pad.
+   subroutine make_far_zcomp(n, frame, err)
+      integer(int64), intent(in) :: n
+      integer(int8), allocatable, intent(out) :: frame(:)
+      integer, intent(out) :: err
+      integer(int8), allocatable :: skel(:)
+      integer(int64) :: old_words, new_words, nbytes, at
+      integer :: astat
+      call load_joinkey(skel, old_words, err)
+      if (err /= CAPNP_OK) return
+      new_words = old_words + 2_int64
+      nbytes = 8_int64 + new_words*8_int64
+      allocate (frame(0:nbytes - 1), stat=astat)
+      if (astat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      frame = 0_int8
+      frame(0:size(skel) - 1) = skel
+      at = int(size(skel), int64)
+      call cp_put_i64(frame, at - 8_int64, ior(2_int64, shiftl(old_words, 3)))
+      call cp_put_i64(frame, at, list_word(7, 0_int64))
+      call cp_put_i64(frame, at + 8_int64, shiftl(n, 2))
+      call cp_put_i32(frame, 4_int64, int(new_words, int32))
+   end subroutine make_far_zcomp
+
    subroutine load_joinkey(skel, words, err)
       integer(int8), allocatable, intent(out) :: skel(:)
       integer(int64), intent(out) :: words
@@ -13090,6 +14213,88 @@ contains
       if (err /= CAPNP_OK) return
       words = int(cp_get_i32(skel, 4_int64), int64)
    end subroutine load_joinkey
+
+   !> Single-segment Join padded with zero words so the frame is `words`
+   !> words, header included; the void list stays in the leading words.
+   subroutine make_padded_void(n, words, frame, err)
+      integer(int64), intent(in) :: n, words
+      integer(int8), allocatable, intent(out) :: frame(:)
+      integer, intent(out) :: err
+      integer(int8), allocatable :: skel(:)
+      integer(int64) :: old_words, nbytes
+      integer :: astat
+      call load_joinkey(skel, old_words, err)
+      if (err /= CAPNP_OK) return
+      nbytes = words*8_int64
+      allocate (frame(0:nbytes - 1_int64), stat=astat)
+      if (astat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      frame = 0_int8
+      frame(0:size(skel) - 1) = skel
+      call cp_put_i64(frame, int(size(skel), int64) - 8_int64, list_word(0, n))
+      call cp_put_i32(frame, 4_int64, int(words - 1_int64, int32))
+   end subroutine make_padded_void
+
+   !> Two-segment Join of `words` words. Segment 0 is the Join object,
+   !> and the second segment's size sits in the second word.
+   subroutine make_two_seg_void(n, words, frame, err)
+      integer(int64), intent(in) :: n, words
+      integer(int8), allocatable, intent(out) :: frame(:)
+      integer, intent(out) :: err
+      integer(int8), allocatable :: skel(:)
+      integer(int64) :: old_words, seg1, nbytes
+      integer :: astat
+      call load_joinkey(skel, old_words, err)
+      if (err /= CAPNP_OK) return
+      seg1 = words - 2_int64 - old_words
+      nbytes = words*8_int64
+      allocate (frame(0:nbytes - 1_int64), stat=astat)
+      if (astat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      frame = 0_int8
+      call cp_put_i32(frame, 0_int64, 1_int32)
+      call cp_put_i32(frame, 4_int64, int(old_words, int32))
+      call cp_put_i32(frame, 8_int64, int(seg1, int32))
+      frame(16:16 + size(skel) - 8 - 1) = skel(8:)
+      call cp_put_i64(frame, 16_int64 + int(size(skel), int64) - 16_int64, list_word(0, n))
+   end subroutine make_two_seg_void
+
+   !> Three-segment Join of `words` words. Segment 0 holds the Join object
+   !> (optionally zero-padded to `seg0_words`), and segment 1 and segment 2
+   !> sizes occupy the second header word.
+   subroutine make_three_seg_void(n, words, frame, err, seg0_words)
+      integer(int64), intent(in) :: n, words
+      integer(int8), allocatable, intent(out) :: frame(:)
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: seg0_words
+      integer(int8), allocatable :: skel(:)
+      integer(int64) :: old_words, s0, seg2, nbytes
+      integer :: astat
+      call load_joinkey(skel, old_words, err)
+      if (err /= CAPNP_OK) return
+      s0 = old_words
+      if (present(seg0_words)) then
+         if (seg0_words > s0) s0 = seg0_words
+      end if
+      seg2 = words - 2_int64 - s0 - 1_int64
+      nbytes = words*8_int64
+      allocate (frame(0:nbytes - 1_int64), stat=astat)
+      if (astat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      frame = 0_int8
+      call cp_put_i32(frame, 0_int64, 2_int32)
+      call cp_put_i32(frame, 4_int64, int(s0, int32))
+      call cp_put_i32(frame, 8_int64, 1_int32)
+      call cp_put_i32(frame, 12_int64, int(seg2, int32))
+      frame(16:16 + size(skel) - 8 - 1) = skel(8:)
+      call cp_put_i64(frame, 16_int64 + int(size(skel), int64) - 16_int64, list_word(0, n))
+   end subroutine make_three_seg_void
 
    pure function list_word(esize, count) result(w)
       integer, intent(in) :: esize

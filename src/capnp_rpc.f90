@@ -37,12 +37,19 @@ module capnp_rpc
                                    recipient_id_vat_init, &
                                    vat_id_t, vat_id_host_get, vat_id_port_get, &
                                    vat_id_host_set, vat_id_port_set
-   use capnp_posix, only: PX_BAD_FD, px_tcp_connect_host, px_sndbuf
+   use, intrinsic :: iso_c_binding, only: c_int, c_long, c_size_t, c_ptr, c_loc, &
+                                       c_f_pointer
+   use capnp_posix, only: PX_BAD_FD, px_tcp_connect_host, px_sndbuf, &
+                          px_recv_all
    use capnp_rpc_transport, only: rpc_send_message, rpc_recv_message, &
                                  rpc_byte_stream_t, rpc_fd_stream_t, &
                                  rpc_fd_stream_init
    implicit none
    private
+
+   integer(c_int), parameter :: PUMP_MSG_PEEK = 2_c_int, &
+                                PUMP_MSG_DONTWAIT = 64_c_int, &
+                                PUMP_EAGAIN = 11_c_int
 
    public :: rpc_conn_t, rpc_server_t, rpc_cap_t, rpc_call_ctx_t
    public :: rpc_membrane_policy_t, rpc_membrane_server_t
@@ -2128,7 +2135,7 @@ contains
       else
          ctx%interface_id = call_interface_id_get(c)
          ctx%method_id = int(call_method_id_get(c))
-         ctx%params = payload_content_get(params, err)
+         ctx%params = content_pending(params)
          ctx%rmsg => rm
          ctx%results = return_results_init(r, err)
          dispatched = .false.
@@ -2159,10 +2166,18 @@ contains
             err = RPC_ERR_DEAD
             return
          end if
-         if (.not. dispatched .or. derr /= CAPNP_OK) then
-            call rollback_staged(conn, ctx)
-            if (allocated(ctx%exc_reason)) then
-               call fill_exception(r, ctx%exc_reason, err, ctx%exc_type)
+         if (dispatched .and. derr == CAPNP_OK .and. associated(ctx%params%msg)) then
+         if (ctx%params%msg%traversal_words < 0_int64) then
+            derr = CAPNP_ERR_TRAVERSAL
+            ctx%exc_type = EXCEPTION_TYPE_FAILED_E
+            ctx%exc_reason = &
+               'Exceeded message traversal limit.  See capnp::ReaderOptions.'
+         end if
+      end if
+      if (.not. dispatched .or. derr /= CAPNP_OK) then
+         call rollback_staged(conn, ctx)
+         if (allocated(ctx%exc_reason)) then
+            call fill_exception(r, ctx%exc_reason, err, ctx%exc_type)
             else
                call fill_exception(r, 'method raised error', err)
             end if
@@ -5793,6 +5808,395 @@ contains
    ! Message pump
    ! ------------------------------------------------------------------
 
+   subroutine charge_short_lived_root(msg)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_ptr_t) :: root
+      integer(int64) :: saved
+      integer :: err, tag
+      if (msg%is_builder) return
+      saved = msg%traversal_words
+      root = capnp_root(msg, err)
+      if (err /= CAPNP_OK) then
+         msg%traversal_words = saved
+         return
+      end if
+      tag = int(capnp_get_u16(root, 0_int64))
+      if (tag == MESSAGE_CALL_TAG .or. tag == MESSAGE_RETURN_TAG) then
+         msg%traversal_words = saved
+      end if
+   end subroutine charge_short_lived_root
+
+   subroutine pump_recv(fd, msg, err, detail, short_lived)
+      integer, intent(in) :: fd
+      type(capnp_message_t), intent(inout) :: msg
+      integer, intent(out) :: err
+      character(len=:), allocatable, intent(out) :: detail
+      logical, intent(out) :: short_lived
+      integer(int8), allocatable :: buf(:)
+      integer(int64) :: have, frame, expect, goal
+      integer(int64), parameter :: cap = 8192_int64*CAPNP_WORD_BYTES
+      have = 0_int64
+      goal = 8_int64
+      short_lived = .false.
+      err = CAPNP_OK
+      call capnp_message_free(msg)
+      do
+         do while (have < goal .and. have < cap)
+            call pump_step(fd, buf, have, cap, err, detail)
+            if (err /= CAPNP_OK) return
+         end do
+         frame = -1_int64
+         expect = 1_int64
+         if (have >= 8_int64) then
+            call pump_measure(buf, have, frame, expect, err, detail)
+            if (err /= CAPNP_OK) return
+            if (frame >= 0_int64 .and. have >= frame) then
+               short_lived = .true.
+               call capnp_deserialize_bytes(buf(0:frame - 1_int64), msg, err, &
+                                            traversal_words=CAPNP_DEFAULT_TRAVERSAL_WORDS)
+               return
+            end if
+            if (expect > 4096_int64) then
+               call pump_finish(fd, buf, have, msg, err, detail)
+               return
+            end if
+         end if
+         if (have >= cap) then
+            err = CAPNP_ERR_IO
+            detail = 'stream disconnected prematurely'
+            return
+         end if
+         goal = expect*CAPNP_WORD_BYTES
+      end do
+   end subroutine pump_recv
+
+   subroutine pump_step(fd, buf, have, cap, err, detail)
+      integer, intent(in) :: fd
+      integer(int8), allocatable, intent(inout) :: buf(:)
+      integer(int64), intent(inout) :: have
+      integer(int64), intent(in) :: cap
+      integer, intent(out) :: err
+      character(len=:), allocatable, intent(inout) :: detail
+      integer(int64) :: limit, got, frame, expect
+      logical :: known
+      call pump_frame_limit(fd, buf, have, cap, limit, known, err, detail)
+      if (err /= CAPNP_OK .or. limit <= have) return
+      call pump_reserve(buf, have, limit, err)
+      if (err /= CAPNP_OK) return
+      got = pump_recv_raw(fd, buf(have:limit - 1_int64), limit - have, 0_c_int, err)
+      if (err /= CAPNP_OK .or. got <= 0_int64) then
+         call pump_eof(have, err, detail)
+         return
+      end if
+      have = have + got
+      ! Drain bytes already queued in the same frame when the header ceiling stopped recv.
+      do while (.not. known .and. have == limit .and. have < cap)
+         call pump_measure(buf, have, frame, expect, err, detail)
+         if (err /= CAPNP_OK) return
+         if (frame >= 0_int64) then
+            limit = min(frame, cap)
+            known = .true.
+         else
+            limit = pump_header_bytes(buf, have)
+            if (limit > cap) exit
+         end if
+         if (limit <= have) exit
+         call pump_reserve(buf, have, limit, err)
+         if (err /= CAPNP_OK) return
+         got = pump_recv_raw(fd, buf(have:limit - 1_int64), limit - have, PUMP_MSG_DONTWAIT, err)
+         if (err /= CAPNP_OK .or. got <= 0_int64) exit
+         have = have + got
+      end do
+   end subroutine pump_step
+
+   subroutine pump_eof(have, err, detail)
+      integer(int64), intent(in) :: have
+      integer, intent(inout) :: err
+      character(len=:), allocatable, intent(inout) :: detail
+      if (err == CAPNP_OK) err = CAPNP_ERR_IO
+      if (have > 0_int64) detail = 'stream disconnected prematurely'
+   end subroutine pump_eof
+
+   !> End offset of the current frame, capped at `cap`. Peeks only the
+   !> segment table so later frames stay in the socket.
+   subroutine pump_frame_limit(fd, buf, have, cap, limit, known, err, detail)
+      integer, intent(in) :: fd
+      integer(int8), allocatable, intent(in) :: buf(:)
+      integer(int64), intent(in) :: have, cap
+      integer(int64), intent(out) :: limit
+      logical, intent(out) :: known
+      integer, intent(out) :: err
+      character(len=:), allocatable, intent(inout) :: detail
+      integer(int8), target :: w0(0:7)
+      integer(int64) :: frame, expect, header, got
+      err = CAPNP_OK
+      limit = cap
+      known = .false.
+      if (have >= 8_int64) then
+         call pump_measure(buf, have, frame, expect, err, detail)
+         if (err /= CAPNP_OK) return
+         header = pump_header_bytes(buf, have)
+      else
+         w0 = 0_int8
+         if (have > 0_int64) w0(0:have - 1_int64) = buf(0:have - 1_int64)
+         got = pump_recv_raw(fd, w0(have:7_int64), 8_int64 - have, PUMP_MSG_PEEK, err)
+         if (err /= CAPNP_OK .or. got <= 0_int64) then
+            call pump_eof(have, err, detail)
+            return
+         end if
+         if (have + got < 8_int64) then
+            limit = 8_int64
+            return
+         end if
+         call pump_measure(w0, 8_int64, frame, expect, err, detail)
+         if (err /= CAPNP_OK) return
+         header = pump_header_bytes(w0, 8_int64)
+      end if
+      if (frame >= 0_int64) then
+         limit = min(frame, cap); known = .true.; return
+      end if
+      if (header > cap) then
+         if (have < 8_int64) limit = 8_int64
+         return
+      end if
+      call pump_peek_header(fd, buf, have, header, frame, got, err, detail)
+      if (err /= CAPNP_OK .or. got <= 0_int64) then
+         if (err == CAPNP_OK) call pump_eof(have, err, detail)
+         return
+      end if
+      known = frame >= 0_int64
+      limit = min(merge(frame, header, known), cap)
+   end subroutine pump_frame_limit
+
+   subroutine pump_peek_header(fd, buf, have, header, frame, got, err, detail)
+      integer, intent(in) :: fd
+      integer(int8), allocatable, intent(in) :: buf(:)
+      integer(int64), intent(in) :: have, header
+      integer(int64), intent(out) :: frame, got
+      integer, intent(out) :: err
+      character(len=:), allocatable, intent(inout) :: detail
+      integer(int8), target :: small(0:63)
+      integer(int8), allocatable, target :: big(:)
+      integer(int64) :: expect
+      integer :: stat
+      frame = -1_int64
+      got = 0_int64
+      err = CAPNP_OK
+      if (header <= 64_int64) then
+         if (have > 0_int64) small(0:have - 1_int64) = buf(0:have - 1_int64)
+         got = pump_recv_raw(fd, small(have:header - 1_int64), header - have, PUMP_MSG_PEEK, err)
+         if (err == CAPNP_OK .and. have + got >= header) &
+            call pump_measure(small, header, frame, expect, err, detail)
+      else
+         allocate (big(0:header - 1_int64), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         if (have > 0_int64) big(0:have - 1_int64) = buf(0:have - 1_int64)
+         got = pump_recv_raw(fd, big(have:header - 1_int64), header - have, PUMP_MSG_PEEK, err)
+         if (err == CAPNP_OK .and. have + got >= header) &
+            call pump_measure(big, header, frame, expect, err, detail)
+      end if
+   end subroutine pump_peek_header
+
+   subroutine pump_reserve(buf, have, need, err)
+      integer(int8), allocatable, intent(inout) :: buf(:)
+      integer(int64), intent(in) :: have, need
+      integer, intent(out) :: err
+      integer(int8), allocatable :: grown(:)
+      integer :: stat
+      err = CAPNP_OK
+      if (need <= 0_int64) return
+      stat = 0
+      if (.not. allocated(buf)) then
+         allocate (buf(0:need - 1_int64), stat=stat)
+      else if (int(ubound(buf, 1), int64) < need - 1_int64) then
+         allocate (grown(0:need - 1_int64), stat=stat)
+         if (stat == 0 .and. have > 0_int64) grown(0:have - 1_int64) = buf(0:have - 1_int64)
+         if (stat == 0) call move_alloc(grown, buf)
+      end if
+      if (stat /= 0) err = CAPNP_ERR_ALLOC
+   end subroutine pump_reserve
+
+   !> Read the rest of a message that exceeded the short-lived window.
+   subroutine pump_finish(fd, buf, have, msg, err, detail)
+      integer, intent(in) :: fd
+      integer(int8), allocatable, intent(inout) :: buf(:)
+      integer(int64), intent(inout) :: have
+      type(capnp_message_t), intent(inout) :: msg
+      integer, intent(out) :: err
+      character(len=:), allocatable, intent(inout) :: detail
+      integer(int64) :: frame, expect, target_len
+      do
+         call pump_measure(buf, have, frame, expect, err, detail)
+         if (err /= CAPNP_OK) return
+         if (frame >= 0_int64 .and. have >= frame) then
+            call capnp_deserialize_bytes(buf(0:frame - 1_int64), msg, err, &
+                                         traversal_words=CAPNP_DEFAULT_TRAVERSAL_WORDS)
+            return
+         end if
+         target_len = merge(frame, pump_header_bytes(buf, have), frame >= 0_int64)
+         if (target_len <= have) then
+            err = CAPNP_ERR_FRAMING
+            return
+         end if
+         call pump_reserve(buf, have, target_len, err)
+         if (err /= CAPNP_OK) return
+         call px_recv_all(fd, buf(have:target_len - 1_int64), err)
+         if (err /= CAPNP_OK) then
+            call pump_eof(have, err, detail)
+            return
+         end if
+         have = target_len
+      end do
+   end subroutine pump_finish
+
+   pure function pump_u32(buf, off) result(v)
+      integer(int8), intent(in) :: buf(0:)
+      integer(int64), intent(in) :: off
+      integer(int64) :: v
+      v = iand(int(cp_get_i32(buf, off), int64), 4294967295_int64)
+   end function pump_u32
+
+   subroutine pump_measure(buf, nbytes, frame, expect, err, detail)
+      integer(int8), intent(in) :: buf(0:)
+      integer(int64), intent(in) :: nbytes
+      integer(int64), intent(out) :: frame, expect
+      integer, intent(out) :: err
+      character(len=:), allocatable, intent(inout) :: detail
+      integer(int64) :: raw, nsegs, header, total, n, i
+      err = CAPNP_OK
+      frame = -1_int64
+      expect = pump_expected(buf, nbytes)
+      if (nbytes < 8_int64) return
+      raw = pump_u32(buf, 0_int64)
+      if (raw == 4294967295_int64) then
+         err = CAPNP_ERR_FRAMING
+         detail = 'Message segment count too large, caused overflow.'
+         return
+      end if
+      nsegs = raw + 1_int64
+      header = ((1_int64 + nsegs)*4_int64 + 7_int64)/8_int64*8_int64
+      if (header/CAPNP_WORD_BYTES > CAPNP_DEFAULT_TRAVERSAL_WORDS) then
+         err = CAPNP_ERR_TRAVERSAL
+         detail = 'incoming RPC message exceeds size limit'
+         return
+      end if
+      if (nbytes < header) return
+      total = 0_int64
+      do i = 1_int64, nsegs
+         n = pump_u32(buf, i*4_int64)
+         if (n > huge(total) - total) then
+            err = CAPNP_ERR_FRAMING
+            detail = 'Message segment sizes overflow.'
+            return
+         end if
+         total = total + n
+      end do
+      if (total > CAPNP_DEFAULT_TRAVERSAL_WORDS) then
+         err = CAPNP_ERR_TRAVERSAL
+         detail = 'incoming RPC message exceeds size limit'
+         return
+      end if
+      if (total > (huge(total) - header)/CAPNP_WORD_BYTES) then
+         err = CAPNP_ERR_FRAMING
+         detail = 'Message segment sizes overflow.'
+         return
+      end if
+      frame = header + total*CAPNP_WORD_BYTES
+   end subroutine pump_measure
+
+   pure function pump_expected(buf, nbytes) result(words)
+      integer(int8), intent(in) :: buf(0:)
+      integer(int64), intent(in) :: nbytes
+      integer(int64) :: words, nwords, raw, seg_count, avail, i, n
+      nwords = nbytes/CAPNP_WORD_BYTES
+      words = 1_int64
+      if (nwords < 1_int64) return
+      raw = pump_u32(buf, 0_int64)
+      if (raw == 4294967295_int64) return
+      seg_count = raw + 1_int64
+      words = seg_count/2_int64 + 1_int64
+      avail = min(seg_count, nwords*2_int64 - 1_int64)
+      do i = 0_int64, avail - 1_int64
+         if ((i + 1_int64)*4_int64 + 4_int64 > nbytes) exit
+         n = pump_u32(buf, (i + 1_int64)*4_int64)
+         if (n > huge(words) - words) then
+            words = huge(words)
+            return
+         end if
+         words = words + n
+      end do
+   end function pump_expected
+
+   pure function pump_header_bytes(buf, nbytes) result(header)
+      integer(int8), intent(in) :: buf(0:)
+      integer(int64), intent(in) :: nbytes
+      integer(int64) :: header, raw
+      header = 8_int64
+      if (nbytes < 8_int64) return
+      raw = pump_u32(buf, 0_int64)
+      if (raw == 4294967295_int64) return
+      header = ((2_int64 + raw)*4_int64 + 7_int64)/8_int64*8_int64
+   end function pump_header_bytes
+
+   function pump_recv_raw(fd, buf, n, flags, err) result(got)
+      integer, intent(in) :: fd
+      integer(int8), intent(inout), target, contiguous :: buf(0:)
+      integer(int64), intent(in) :: n
+      integer(c_int), intent(in) :: flags
+      integer, intent(out) :: err
+      integer(int64) :: got
+      interface
+         function pump_c_recv(fd, buf, n, flags) bind(c, name='recv') result(nread)
+            import :: c_int, c_ptr, c_size_t, c_long
+            integer(c_int), value :: fd, flags
+            type(c_ptr), value :: buf
+            integer(c_size_t), value :: n
+            integer(c_long) :: nread
+         end function pump_c_recv
+         function pump_errno_location() bind(c, name='__errno_location') result(p)
+            import :: c_ptr
+            type(c_ptr) :: p
+         end function pump_errno_location
+         function pump_eintr() bind(c, name='capnp_posix_eintr') result(v)
+            import :: c_int
+            integer(c_int) :: v
+         end function pump_eintr
+      end interface
+      integer(c_long) :: nread
+      integer(c_int), pointer :: en
+      err = CAPNP_OK
+      got = 0_int64
+      if (n <= 0_int64) return
+      do
+         nread = pump_c_recv(int(fd, c_int), c_loc(buf(0)), int(n, c_size_t), flags)
+         if (nread >= 0_c_long) then
+            got = int(nread, int64)
+            return
+         end if
+         call c_f_pointer(pump_errno_location(), en)
+         if (en == pump_eintr()) cycle
+         if (flags == PUMP_MSG_DONTWAIT .and. en == PUMP_EAGAIN) return
+         err = CAPNP_ERR_IO
+         return
+      end do
+   end function pump_recv_raw
+
+   logical function pump_frame_short(msg) result(yes)
+      type(capnp_message_t), intent(in) :: msg
+      integer(int64) :: words
+      integer :: i
+      yes = .false.
+      if (msg%nsegs < 1) return
+      words = ((1_int64 + int(msg%nsegs, int64))*4_int64 + 7_int64)/8_int64
+      do i = 1, msg%nsegs
+         words = words + msg%segs(i)%len/CAPNP_WORD_BYTES
+      end do
+      yes = words <= 8192_int64
+   end function pump_frame_short
+
    !> Receive and handle exactly one message. Blocking.
    !> A server's dispatch may call back into the pump, so this is recursive.
    recursive subroutine rpc_pump_once(conn, err)
@@ -5801,6 +6205,7 @@ contains
       type(capnp_message_t), target :: m
       type(message_t) :: msg
       character(len=:), allocatable :: detail
+      logical :: live
       err = CAPNP_OK
       if (conn%dead) then
          err = RPC_ERR_DEAD
@@ -5808,7 +6213,13 @@ contains
       end if
       call run_idle_loopbacks(conn, err)
       if (err /= CAPNP_OK) return
-      call rpc_recv_message(conn%transport, m, err, detail=detail)
+      select type (stream => conn%transport)
+      type is (rpc_fd_stream_t)
+         call pump_recv(stream%fd, m, err, detail, live)
+      class default
+         call rpc_recv_message(conn%transport, m, err, detail=detail)
+         if (err == CAPNP_OK) live = pump_frame_short(m)
+      end select
       if (err /= CAPNP_OK) then
          ! No Return is coming for an abandoned Join, so the slot must
          ! not wait for a Finish that the dead peer will never send.
@@ -5828,6 +6239,7 @@ contains
          err = RPC_ERR_DEAD
          return
       end if
+      if (live) call charge_short_lived_root(m)
       msg = message_read_root(m, err)
       if (err /= CAPNP_OK) then
          call capnp_message_free(m)
@@ -6113,19 +6525,6 @@ contains
       exc_type = EXCEPTION_TYPE_FAILED_E
       call resolve_target(conn, c, eid, terr, reason, aqid, fkind, fid, fops, exc_type)
       if (conn%dead) return
-      block
-         type(message_target_t) :: tgt
-         integer :: e
-         tgt = call_target_get(c, e)
-         if (e == CAPNP_OK) then
-            if (message_target_which(tgt) == MESSAGE_TARGET_IMPORTED_CAP_TAG .and. &
-                .not. live_export(conn, message_target_imported_cap_get(tgt))) then
-               call abort_conn(conn, &
-                               'Message target is not a current export ID.', err)
-               return
-            end if
-         end if
-      end block
       ! Claim the answer slot after resolving the target, as in rpc.c++
       ! handleCall, so a Call targeting its own promisedAnswer fails as a
       ! closed pipeline rather than waiting on itself.
@@ -6155,7 +6554,7 @@ contains
       end if
       ! The refused vines go with the param caps, until the call is over.
       if (allocated(spill)) then
-         call hold_call_params(conn, c, pids)
+         call hold_call_params(conn, c, pids, params)
          call hold_param_vines(conn, spill, pids)
       end if
       if (terr == CAPNP_OK .and. fkind /= PIPE_BROKEN) then
@@ -6163,7 +6562,7 @@ contains
                            plain=.not. can_forward(c))
       else
          call run_call(conn, c, qid, eid, terr, reason, elsewhere, err, held=pids, &
-                       exc_type=exc_type)
+                       exc_type=exc_type, known=params)
       end if
    end subroutine handle_call
 
@@ -6997,7 +7396,8 @@ contains
 
    !> Dispatch an incoming Call to export `eid` and answer it, or answer
    !> it with `reason` when the target did not resolve.
-   recursive subroutine run_call(conn, c, qid, eid, terr, reason, elsewhere, err, held, exc_type)
+   recursive subroutine run_call(conn, c, qid, eid, terr, reason, elsewhere, err, held, &
+                                 exc_type, known)
       type(rpc_conn_t), intent(inout), target :: conn
       type(call_t), intent(in) :: c
       integer(int64), intent(in) :: qid
@@ -7008,6 +7408,7 @@ contains
       !> Param holds the call took when it arrived, if it was queued.
       integer(int64), allocatable, intent(inout), optional :: held(:)
       integer, intent(in), optional :: exc_type
+      type(payload_t), intent(in), optional :: known
       type(payload_t) :: params
       type(rpc_call_ctx_t) :: ctx
       type(capnp_message_t), pointer :: rm
@@ -7036,7 +7437,7 @@ contains
       if (present(held)) then
          if (allocated(held)) call move_alloc(held, pids)
       end if
-      if (.not. allocated(pids)) call hold_call_params(conn, c, pids)
+      if (.not. allocated(pids)) call hold_call_params(conn, c, pids, known)
       rmsg = message_new_root(rm, err)
       r = message_return_init(rmsg, err)
       call return_answer_id_set(r, qid, err)
@@ -7051,10 +7452,14 @@ contains
          deallocate (rm)
          return
       end if
-      params = call_params_get(c, err)
+      if (present(known)) then
+         params = known
+      else
+         params = call_params_get(c, err)
+      end if
       ctx%interface_id = call_interface_id_get(c)
       ctx%method_id = int(call_method_id_get(c))
-      ctx%params = payload_content_get(params, err)
+      ctx%params = content_pending(params)
       ctx%rmsg => rm
       ctx%results = return_results_init(r, err)
       ctx%answer_id = qid
@@ -7070,6 +7475,14 @@ contains
          call s%dispatch(ctx, derr)
          dispatched = .true.
       end select
+      if (dispatched .and. derr == CAPNP_OK .and. associated(ctx%params%msg)) then
+         if (ctx%params%msg%traversal_words < 0_int64) then
+            derr = CAPNP_ERR_TRAVERSAL
+            ctx%exc_type = EXCEPTION_TYPE_FAILED_E
+            ctx%exc_reason = &
+               'Exceeded message traversal limit.  See capnp::ReaderOptions.'
+         end if
+      end if
       ! A deferred call keeps its pin, params and Return until the server
       ! answers it. Its answer stays pending, so pipelined calls queue.
       if (dispatched .and. derr == CAPNP_OK .and. ctx%deferred .and. qid >= 0_int64) then
@@ -7083,7 +7496,13 @@ contains
          ! A membrane that never received an export id is freed too.
          call rollback_staged(conn, ctx)
          if (allocated(ctx%exc_reason)) then
-            call fill_exception(r, ctx%exc_reason, err, ctx%exc_type)
+            if (ctx%exc_reason == &
+                'Exceeded message traversal limit.  See capnp::ReaderOptions.') then
+               ctx%results%p = capnp_ptr_t()
+               call bare_exception(rm, qid, ctx%exc_reason, ctx%exc_type, err)
+            else
+               call fill_exception(r, ctx%exc_reason, err, ctx%exc_type)
+            end if
          else
             call fill_exception(r, 'method raised error', err)
          end if
@@ -7102,6 +7521,47 @@ contains
                          quiet=quiet)
       deallocate (rm)
    end subroutine run_call
+
+   function content_pending(pl) result(q)
+      type(payload_t), intent(in) :: pl
+      type(capnp_ptr_t) :: q
+      q = capnp_ptr_t()
+      if (.not. associated(pl%p%msg)) return
+      if (pl%p%kind /= CAPNP_PK_STRUCT .or. pl%p%pwords < 1) return
+      q%msg => pl%p%msg
+      q%frozen = pl%p%frozen
+      if (.not. capnp_hasp(pl%p, 0)) return
+      q%seg = pl%p%seg
+      q%off = pl%p%off + int(pl%p%dwords, int64)*CAPNP_WORD_BYTES
+      q%depth = pl%p%depth + 1
+      q%kind = CAPNP_PK_STRUCT
+      ! esize -2: this struct handle still names the wire pointer.
+      q%esize = -2
+   end function content_pending
+
+   !> Build the exception Return on a fresh message to replace the
+   !> preallocated results payload.
+   subroutine bare_exception(rm, qid, reason, exc_type, err)
+      type(capnp_message_t), intent(inout) :: rm
+      integer(int64), intent(in) :: qid
+      character(len=*), intent(in) :: reason
+      integer, intent(in) :: exc_type
+      integer, intent(out) :: err
+      type(message_t) :: rmsg
+      type(return_t) :: r
+      call capnp_message_free(rm)
+      call capnp_message_init_builder(rm, err)
+      if (err /= CAPNP_OK) return
+      rmsg = message_new_root(rm, err)
+      if (err /= CAPNP_OK) return
+      r = message_return_init(rmsg, err)
+      if (err /= CAPNP_OK) return
+      call return_answer_id_set(r, qid, err)
+      if (err /= CAPNP_OK) return
+      call return_release_param_caps_set(r, .false., err)
+      if (err /= CAPNP_OK) return
+      call fill_exception(r, reason, err, exc_type)
+   end subroutine bare_exception
 
    subroutine defer_call(conn, qid, eid, ctx, rm, pids, elsewhere, quiet)
       type(rpc_conn_t), intent(inout), target :: conn
@@ -7857,6 +8317,11 @@ contains
       if (err /= CAPNP_OK) return
       call resolve_message_target(conn, tgt, out_eid, err, reason, pending_qid, &
                                   fwd_kind, fwd_id, fwd_ops, exc_type)
+      if (conn%dead) return
+      if (message_target_which(tgt) == MESSAGE_TARGET_IMPORTED_CAP_TAG .and. &
+          .not. live_export(conn, message_target_imported_cap_get(tgt))) then
+         call abort_conn(conn, 'Message target is not a current export ID.', err)
+      end if
    end subroutine resolve_target
 
    !> Resolve a MessageTarget to a local export index, or -1 when it names
@@ -9570,17 +10035,23 @@ contains
    !> for each senderHosted and senderPromise entry. A live import of the
    !> same id gains the ref. Any other id is held for the call, and the
    !> distinct holds come back in `ids` for drop_param_holds.
-   subroutine hold_call_params(conn, c, ids)
+   subroutine hold_call_params(conn, c, ids, known)
       type(rpc_conn_t), intent(inout), target :: conn
       type(call_t), intent(in) :: c
       integer(int64), allocatable, intent(out) :: ids(:)
+      type(payload_t), intent(in), optional :: known
       type(payload_t) :: pl
       type(capnp_ptr_t) :: ctab
       type(cap_descriptor_t) :: cd
       integer(int64) :: id
       integer :: i, e
       allocate (ids(0))
-      pl = call_params_get(c, e)
+      if (present(known)) then
+         pl = known
+         e = CAPNP_OK
+      else
+         pl = call_params_get(c, e)
+      end if
       if (e /= CAPNP_OK) return
       if (pl%p%kind /= CAPNP_PK_STRUCT) return
       ctab = payload_cap_table_get(pl, e)

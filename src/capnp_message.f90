@@ -30,6 +30,10 @@ module capnp_message
    public :: capnp_get_data_view, capnp_get_text_view, capnp_text_len
    public :: capnp_total_size
    public :: capnp_ptr_kind, capnp_ptr_is_null, capnp_ptr_list_len
+
+   !> esize of a struct handle whose bytes are still the wire pointer.
+   !> The next read follows that word. -2 is outside the element-size enum.
+   integer, parameter :: unread_esize = -2
    public :: capnp_get_i8, capnp_set_i8
    public :: capnp_list_get_i8, capnp_list_set_i8
    public :: capnp_list_get_all_i8, capnp_list_set_all_i8
@@ -443,6 +447,39 @@ contains
       end if
    end function charge
 
+   !> Follow an unread wire-pointer handle once. The follow charges any
+   !> far landing pad and the target object. Passing charged=.false.
+   !> omits the zero-size list amplification charge, matching Cap'n Proto
+   !> 1.4.0 totalSize. A failed follow returns the null handle from
+   !> resolve_at, and traversal_words drops below zero only when a
+   !> traversal charge fails.
+   subroutine open_pending(p, q, err, charged, why, budget)
+      type(capnp_ptr_t), intent(in) :: p
+      type(capnp_ptr_t), intent(out) :: q
+      integer, intent(out) :: err
+      logical, intent(in), optional :: charged
+      character(len=:), allocatable, intent(inout), optional :: why
+      logical, intent(in), optional :: budget
+      err = CAPNP_OK
+      if (p%esize /= unread_esize) then
+         q = p
+         return
+      end if
+      q = capnp_ptr_t()
+      if (.not. associated(p%msg)) return
+      call resolve_at(p%msg, p%seg, p%off, p%depth, q, err, charged=charged, &
+                      why=why, budget=budget)
+      if (.not. associated(q%msg)) q%msg => p%msg
+      if (p%frozen) q%frozen = .true.
+   end subroutine open_pending
+
+   function opened(p) result(q)
+      type(capnp_ptr_t), intent(in) :: p
+      type(capnp_ptr_t) :: q
+      integer :: err
+      call open_pending(p, q, err)
+   end function opened
+
    pure function word_round(nbytes) result(r)
       integer(int64), intent(in) :: nbytes
       integer(int64) :: r
@@ -494,10 +531,17 @@ contains
    end function capnp_root
 
    !> Point the root at an object built in this message.
-   subroutine capnp_set_root(msg, q, err)
+   recursive subroutine capnp_set_root(msg, q, err)
       type(capnp_message_t), intent(inout), target :: msg
       type(capnp_ptr_t), intent(in) :: q
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (q%esize == unread_esize) then
+         call open_pending(q, r, err)
+         if (err /= CAPNP_OK) return
+         call write_ptr_slot(msg, 1, 0_int64, r, err)
+         return
+      end if
       call write_ptr_slot(msg, 1, 0_int64, q, err)
    end subroutine capnp_set_root
 
@@ -515,11 +559,15 @@ contains
    !> The word is not resolved. An out-of-bounds or over-deep target
    !> stays present, and the following get reports the error. A slot
    !> past the pointer section is absent.
-   function capnp_hasp(p, i) result(v)
+   recursive function capnp_hasp(p, i) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       logical :: v
       integer(int64) :: slot
+      if (p%esize == unread_esize) then
+         v = capnp_hasp(opened(p), i)
+         return
+      end if
       v = .false.
       if (.not. associated(p%msg)) return
       if (p%kind /= CAPNP_PK_STRUCT) return
@@ -530,15 +578,24 @@ contains
       v = cp_get_i64(p%msg%segs(p%seg)%bytes, slot) /= 0_int64
    end function capnp_hasp
 
-   function getp_impl(p, i, err, charged, why, budget) result(q)
+   recursive function getp_impl(p, i, err, charged, why, budget) result(q)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       integer, intent(out) :: err
       logical, intent(in) :: charged
       character(len=:), allocatable, intent(inout), optional :: why
       logical, intent(in), optional :: budget
-      type(capnp_ptr_t) :: q
+      type(capnp_ptr_t) :: q, r
       integer(int64) :: slot
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err, charged=charged, why=why, budget=budget)
+         if (err /= CAPNP_OK) then
+            q = r
+            return
+         end if
+         q = getp_impl(r, i, err, charged, why, budget)
+         return
+      end if
       err = CAPNP_OK
       q = capnp_ptr_t()
       if (.not. associated(p%msg)) return
@@ -583,12 +640,21 @@ contains
    !> element; primitive and pointer lists give the schema-evolution upgrade
    !> view (the element is field @0 of a synthetic struct, per the spec's
    !> list-upgrade rules). Bit lists cannot upgrade.
-   function capnp_list_get_struct(p, i, err) result(q)
+   recursive function capnp_list_get_struct(p, i, err) result(q)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       integer, intent(out) :: err
-      type(capnp_ptr_t) :: q
+      type(capnp_ptr_t) :: q, r
       integer :: sb, dstep
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) then
+            q = r
+            return
+         end if
+         q = capnp_list_get_struct(r, i, err)
+         return
+      end if
       err = CAPNP_OK
       q = capnp_ptr_t()
       if (.not. associated(p%msg)) return
@@ -661,21 +727,34 @@ contains
       q = capnp_getp(p, i, err)
    end function capnp_list_getp
 
-   pure function capnp_list_len(p) result(n)
+   !> Element count. An unread pointer is followed here, and that follow
+   !> is the list read: it spends the traversal budget on the message.
+   recursive function capnp_list_len(p) result(n)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64) :: n
+      if (p%esize == unread_esize) then
+         n = capnp_list_len(opened(p))
+         return
+      end if
       n = 0_int64
       if (p%kind == CAPNP_PK_LIST) n = p%nelem
    end function capnp_list_len
 
    !> A list count is usable as a default-integer allocation extent and fits
    !> within the backing segment (or traversal limit for zero-sized elements).
-   subroutine capnp_count_fits(host, n, err)
+   recursive subroutine capnp_count_fits(host, n, err)
       type(capnp_ptr_t), intent(in) :: host
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
       integer(int64) :: stride, need_bytes, avail
       integer :: sb
+      if (host%esize == unread_esize) then
+         call open_pending(host, r, err)
+         if (err /= CAPNP_OK) return
+         call capnp_count_fits(r, n, err)
+         return
+      end if
       err = CAPNP_OK
       if (n == 0_int64) return
       if (n < 0_int64 .or. n > int(huge(0), int64)) then
@@ -839,7 +918,16 @@ contains
       integer, intent(in) :: i
       type(capnp_ptr_t), intent(in) :: q
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: rp, rq
       integer(int64) :: slot
+      if (p%esize == unread_esize .or. q%esize == unread_esize) then
+         call open_pending(p, rp, err)
+         if (err /= CAPNP_OK) return
+         call open_pending(q, rq, err)
+         if (err /= CAPNP_OK) return
+         call capnp_setp(rp, i, rq, err)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -1360,11 +1448,15 @@ contains
    ! the data section are errors. Defaults XOR onto the wire.
    ! ------------------------------------------------------------------
 
-   function capnp_get_i8 (p, off, default) result(v)
+   recursive function capnp_get_i8 (p, off, default) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int8), intent(in), optional :: default
       integer(int8) :: v, d
+      if (p%esize == unread_esize) then
+         v = capnp_get_i8 (opened(p), off, default)
+         return
+      end if
       d = 0_int8
       if (present(default)) d = default
       v = d
@@ -1373,13 +1465,17 @@ contains
       v = ieor(cp_get_i8 (p%msg%segs(p%seg)%bytes, p%off + off), d)
    end function capnp_get_i8
 
-   subroutine capnp_set_i8 (p, off, v, err, default)
+   recursive subroutine capnp_set_i8 (p, off, v, err, default)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int8), intent(in) :: v
       integer, intent(out) :: err
       integer(int8), intent(in), optional :: default
       integer(int8) :: d
+      if (p%esize == unread_esize) then
+         call capnp_set_i8 (opened(p), off, v, err, default)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -1398,12 +1494,16 @@ contains
       call cp_put_i8 (p%msg%segs(p%seg)%bytes, p%off + off, ieor(v, d))
    end subroutine capnp_set_i8
 
-   function capnp_list_get_i8 (p, i, err) result(v)
+   recursive function capnp_list_get_i8 (p, i, err) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       integer(int8) :: v
       integer(int64) :: base
+      if (p%esize == unread_esize) then
+         v = capnp_list_get_i8 (opened(p), i, err)
+         return
+      end if
       err = CAPNP_OK
       v = 0_int8
       base = list_elem_base(p, i, 8, err)
@@ -1411,12 +1511,16 @@ contains
       v = cp_get_i8 (p%msg%segs(p%seg)%bytes, base)
    end function capnp_list_get_i8
 
-   subroutine capnp_list_set_i8 (p, i, v, err)
+   recursive subroutine capnp_list_set_i8 (p, i, v, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer(int8), intent(in) :: v
       integer, intent(out) :: err
       integer(int64) :: base
+      if (p%esize == unread_esize) then
+         call capnp_list_set_i8 (opened(p), i, v, err)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -1428,12 +1532,22 @@ contains
    end subroutine capnp_list_set_i8
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
-   subroutine capnp_list_get_all_i8 (p, arr, err)
+   recursive subroutine capnp_list_get_all_i8 (p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int8), allocatable, intent(out) :: arr(:)
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
       integer(int64) :: i, n
       integer :: stat
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) then
+            allocate (arr(0), stat=stat)
+            return
+         end if
+         call capnp_list_get_all_i8 (r, arr, err)
+         return
+      end if
       err = CAPNP_OK
       n = capnp_list_len(p)
       if (n < 0_int64) then
@@ -1464,11 +1578,18 @@ contains
    end subroutine capnp_list_get_all_i8
 
    !> Whole-list write (capn_setv parity). size(arr) must equal the length.
-   subroutine capnp_list_set_all_i8 (p, arr, err)
+   recursive subroutine capnp_list_set_all_i8 (p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int8), intent(in) :: arr(0:)
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
       integer(int64) :: i
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) return
+         call capnp_list_set_all_i8 (r, arr, err)
+         return
+      end if
       err = CAPNP_OK
       if (size(arr, kind=int64) /= capnp_list_len(p)) then
          err = CAPNP_ERR_ARG
@@ -1480,11 +1601,15 @@ contains
       end do
    end subroutine capnp_list_set_all_i8
 
-   function capnp_get_i16 (p, off, default) result(v)
+   recursive function capnp_get_i16 (p, off, default) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int16), intent(in), optional :: default
       integer(int16) :: v, d
+      if (p%esize == unread_esize) then
+         v = capnp_get_i16 (opened(p), off, default)
+         return
+      end if
       d = 0_int16
       if (present(default)) d = default
       v = d
@@ -1493,13 +1618,17 @@ contains
       v = ieor(cp_get_i16 (p%msg%segs(p%seg)%bytes, p%off + off), d)
    end function capnp_get_i16
 
-   subroutine capnp_set_i16 (p, off, v, err, default)
+   recursive subroutine capnp_set_i16 (p, off, v, err, default)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int16), intent(in) :: v
       integer, intent(out) :: err
       integer(int16), intent(in), optional :: default
       integer(int16) :: d
+      if (p%esize == unread_esize) then
+         call capnp_set_i16 (opened(p), off, v, err, default)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -1518,12 +1647,16 @@ contains
       call cp_put_i16 (p%msg%segs(p%seg)%bytes, p%off + off, ieor(v, d))
    end subroutine capnp_set_i16
 
-   function capnp_list_get_i16 (p, i, err) result(v)
+   recursive function capnp_list_get_i16 (p, i, err) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       integer(int16) :: v
       integer(int64) :: base
+      if (p%esize == unread_esize) then
+         v = capnp_list_get_i16 (opened(p), i, err)
+         return
+      end if
       err = CAPNP_OK
       v = 0_int16
       base = list_elem_base(p, i, 16, err)
@@ -1531,12 +1664,16 @@ contains
       v = cp_get_i16 (p%msg%segs(p%seg)%bytes, base)
    end function capnp_list_get_i16
 
-   subroutine capnp_list_set_i16 (p, i, v, err)
+   recursive subroutine capnp_list_set_i16 (p, i, v, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer(int16), intent(in) :: v
       integer, intent(out) :: err
       integer(int64) :: base
+      if (p%esize == unread_esize) then
+         call capnp_list_set_i16 (opened(p), i, v, err)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -1548,12 +1685,22 @@ contains
    end subroutine capnp_list_set_i16
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
-   subroutine capnp_list_get_all_i16 (p, arr, err)
+   recursive subroutine capnp_list_get_all_i16 (p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int16), allocatable, intent(out) :: arr(:)
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
       integer(int64) :: i, n
       integer :: stat
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) then
+            allocate (arr(0), stat=stat)
+            return
+         end if
+         call capnp_list_get_all_i16 (r, arr, err)
+         return
+      end if
       err = CAPNP_OK
       n = capnp_list_len(p)
       if (n < 0_int64) then
@@ -1584,11 +1731,18 @@ contains
    end subroutine capnp_list_get_all_i16
 
    !> Whole-list write (capn_setv parity). size(arr) must equal the length.
-   subroutine capnp_list_set_all_i16 (p, arr, err)
+   recursive subroutine capnp_list_set_all_i16 (p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int16), intent(in) :: arr(0:)
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
       integer(int64) :: i
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) return
+         call capnp_list_set_all_i16 (r, arr, err)
+         return
+      end if
       err = CAPNP_OK
       if (size(arr, kind=int64) /= capnp_list_len(p)) then
          err = CAPNP_ERR_ARG
@@ -1600,11 +1754,15 @@ contains
       end do
    end subroutine capnp_list_set_all_i16
 
-   function capnp_get_i32 (p, off, default) result(v)
+   recursive function capnp_get_i32 (p, off, default) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int32), intent(in), optional :: default
       integer(int32) :: v, d
+      if (p%esize == unread_esize) then
+         v = capnp_get_i32 (opened(p), off, default)
+         return
+      end if
       d = 0_int32
       if (present(default)) d = default
       v = d
@@ -1613,13 +1771,17 @@ contains
       v = ieor(cp_get_i32 (p%msg%segs(p%seg)%bytes, p%off + off), d)
    end function capnp_get_i32
 
-   subroutine capnp_set_i32 (p, off, v, err, default)
+   recursive subroutine capnp_set_i32 (p, off, v, err, default)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int32), intent(in) :: v
       integer, intent(out) :: err
       integer(int32), intent(in), optional :: default
       integer(int32) :: d
+      if (p%esize == unread_esize) then
+         call capnp_set_i32 (opened(p), off, v, err, default)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -1638,12 +1800,16 @@ contains
       call cp_put_i32 (p%msg%segs(p%seg)%bytes, p%off + off, ieor(v, d))
    end subroutine capnp_set_i32
 
-   function capnp_list_get_i32 (p, i, err) result(v)
+   recursive function capnp_list_get_i32 (p, i, err) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       integer(int32) :: v
       integer(int64) :: base
+      if (p%esize == unread_esize) then
+         v = capnp_list_get_i32 (opened(p), i, err)
+         return
+      end if
       err = CAPNP_OK
       v = 0_int32
       base = list_elem_base(p, i, 32, err)
@@ -1651,12 +1817,16 @@ contains
       v = cp_get_i32 (p%msg%segs(p%seg)%bytes, base)
    end function capnp_list_get_i32
 
-   subroutine capnp_list_set_i32 (p, i, v, err)
+   recursive subroutine capnp_list_set_i32 (p, i, v, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer(int32), intent(in) :: v
       integer, intent(out) :: err
       integer(int64) :: base
+      if (p%esize == unread_esize) then
+         call capnp_list_set_i32 (opened(p), i, v, err)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -1668,12 +1838,22 @@ contains
    end subroutine capnp_list_set_i32
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
-   subroutine capnp_list_get_all_i32 (p, arr, err)
+   recursive subroutine capnp_list_get_all_i32 (p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int32), allocatable, intent(out) :: arr(:)
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
       integer(int64) :: i, n
       integer :: stat
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) then
+            allocate (arr(0), stat=stat)
+            return
+         end if
+         call capnp_list_get_all_i32 (r, arr, err)
+         return
+      end if
       err = CAPNP_OK
       n = capnp_list_len(p)
       if (n < 0_int64) then
@@ -1704,11 +1884,18 @@ contains
    end subroutine capnp_list_get_all_i32
 
    !> Whole-list write (capn_setv parity). size(arr) must equal the length.
-   subroutine capnp_list_set_all_i32 (p, arr, err)
+   recursive subroutine capnp_list_set_all_i32 (p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int32), intent(in) :: arr(0:)
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
       integer(int64) :: i
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) return
+         call capnp_list_set_all_i32 (r, arr, err)
+         return
+      end if
       err = CAPNP_OK
       if (size(arr, kind=int64) /= capnp_list_len(p)) then
          err = CAPNP_ERR_ARG
@@ -1720,11 +1907,15 @@ contains
       end do
    end subroutine capnp_list_set_all_i32
 
-   function capnp_get_i64 (p, off, default) result(v)
+   recursive function capnp_get_i64 (p, off, default) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int64), intent(in), optional :: default
       integer(int64) :: v, d
+      if (p%esize == unread_esize) then
+         v = capnp_get_i64 (opened(p), off, default)
+         return
+      end if
       d = 0_int64
       if (present(default)) d = default
       v = d
@@ -1733,13 +1924,17 @@ contains
       v = ieor(cp_get_i64 (p%msg%segs(p%seg)%bytes, p%off + off), d)
    end function capnp_get_i64
 
-   subroutine capnp_set_i64 (p, off, v, err, default)
+   recursive subroutine capnp_set_i64 (p, off, v, err, default)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int64), intent(in) :: v
       integer, intent(out) :: err
       integer(int64), intent(in), optional :: default
       integer(int64) :: d
+      if (p%esize == unread_esize) then
+         call capnp_set_i64 (opened(p), off, v, err, default)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -1758,12 +1953,16 @@ contains
       call cp_put_i64 (p%msg%segs(p%seg)%bytes, p%off + off, ieor(v, d))
    end subroutine capnp_set_i64
 
-   function capnp_list_get_i64 (p, i, err) result(v)
+   recursive function capnp_list_get_i64 (p, i, err) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       integer(int64) :: v
       integer(int64) :: base
+      if (p%esize == unread_esize) then
+         v = capnp_list_get_i64 (opened(p), i, err)
+         return
+      end if
       err = CAPNP_OK
       v = 0_int64
       base = list_elem_base(p, i, 64, err)
@@ -1771,12 +1970,16 @@ contains
       v = cp_get_i64 (p%msg%segs(p%seg)%bytes, base)
    end function capnp_list_get_i64
 
-   subroutine capnp_list_set_i64 (p, i, v, err)
+   recursive subroutine capnp_list_set_i64 (p, i, v, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer(int64), intent(in) :: v
       integer, intent(out) :: err
       integer(int64) :: base
+      if (p%esize == unread_esize) then
+         call capnp_list_set_i64 (opened(p), i, v, err)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -1788,12 +1991,22 @@ contains
    end subroutine capnp_list_set_i64
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
-   subroutine capnp_list_get_all_i64 (p, arr, err)
+   recursive subroutine capnp_list_get_all_i64 (p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), allocatable, intent(out) :: arr(:)
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
       integer(int64) :: i, n
       integer :: stat
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) then
+            allocate (arr(0), stat=stat)
+            return
+         end if
+         call capnp_list_get_all_i64 (r, arr, err)
+         return
+      end if
       err = CAPNP_OK
       n = capnp_list_len(p)
       if (n < 0_int64) then
@@ -1824,11 +2037,18 @@ contains
    end subroutine capnp_list_get_all_i64
 
    !> Whole-list write (capn_setv parity). size(arr) must equal the length.
-   subroutine capnp_list_set_all_i64 (p, arr, err)
+   recursive subroutine capnp_list_set_all_i64 (p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: arr(0:)
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
       integer(int64) :: i
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) return
+         call capnp_list_set_all_i64 (r, arr, err)
+         return
+      end if
       err = CAPNP_OK
       if (size(arr, kind=int64) /= capnp_list_len(p)) then
          err = CAPNP_ERR_ARG
@@ -1842,11 +2062,15 @@ contains
 
    ! Unsigned views: same wire bytes, widened into the next signed kind so
    ! the full unsigned range is representable.
-   function capnp_get_u8 (p, off, default) result(v)
+   recursive function capnp_get_u8 (p, off, default) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int16), intent(in), optional :: default
       integer(int16) :: v, d
+      if (p%esize == unread_esize) then
+         v = capnp_get_u8 (opened(p), off, default)
+         return
+      end if
       d = 0_int16
       if (present(default)) d = default
       v = d
@@ -1856,7 +2080,7 @@ contains
                     255_int16), d)
    end function capnp_get_u8
 
-   subroutine capnp_set_u8 (p, off, v, err, default)
+   recursive subroutine capnp_set_u8 (p, off, v, err, default)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int16), intent(in) :: v
@@ -1864,6 +2088,10 @@ contains
       integer(int16), intent(in), optional :: default
       integer(int16) :: d, x
       integer(int64) :: u
+      if (p%esize == unread_esize) then
+         call capnp_set_u8 (opened(p), off, v, err, default)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -1885,11 +2113,15 @@ contains
       call cp_put_i8 (p%msg%segs(p%seg)%bytes, p%off + off, int(u, int8))
    end subroutine capnp_set_u8
 
-   function capnp_get_u16 (p, off, default) result(v)
+   recursive function capnp_get_u16 (p, off, default) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int32), intent(in), optional :: default
       integer(int32) :: v, d
+      if (p%esize == unread_esize) then
+         v = capnp_get_u16 (opened(p), off, default)
+         return
+      end if
       d = 0_int32
       if (present(default)) d = default
       v = d
@@ -1899,7 +2131,7 @@ contains
                     65535_int32), d)
    end function capnp_get_u16
 
-   subroutine capnp_set_u16 (p, off, v, err, default)
+   recursive subroutine capnp_set_u16 (p, off, v, err, default)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int32), intent(in) :: v
@@ -1907,6 +2139,10 @@ contains
       integer(int32), intent(in), optional :: default
       integer(int32) :: d, x
       integer(int64) :: u
+      if (p%esize == unread_esize) then
+         call capnp_set_u16 (opened(p), off, v, err, default)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -1928,11 +2164,15 @@ contains
       call cp_put_i16 (p%msg%segs(p%seg)%bytes, p%off + off, int(u, int16))
    end subroutine capnp_set_u16
 
-   function capnp_get_u32 (p, off, default) result(v)
+   recursive function capnp_get_u32 (p, off, default) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int64), intent(in), optional :: default
       integer(int64) :: v, d
+      if (p%esize == unread_esize) then
+         v = capnp_get_u32 (opened(p), off, default)
+         return
+      end if
       d = 0_int64
       if (present(default)) d = default
       v = d
@@ -1942,7 +2182,7 @@ contains
                     4294967295_int64), d)
    end function capnp_get_u32
 
-   subroutine capnp_set_u32 (p, off, v, err, default)
+   recursive subroutine capnp_set_u32 (p, off, v, err, default)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int64), intent(in) :: v
@@ -1950,6 +2190,10 @@ contains
       integer(int64), intent(in), optional :: default
       integer(int64) :: d, x
       integer(int64) :: u
+      if (p%esize == unread_esize) then
+         call capnp_set_u32 (opened(p), off, v, err, default)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -1972,12 +2216,16 @@ contains
    end subroutine capnp_set_u32
 
    ! Floats: default XOR applies to the IEEE bit pattern.
-   function capnp_get_f32 (p, off, default) result(x)
+   recursive function capnp_get_f32 (p, off, default) result(x)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       real(real32), intent(in), optional :: default
       real(real32) :: x
       integer(int32) :: d
+      if (p%esize == unread_esize) then
+         x = capnp_get_f32 (opened(p), off, default)
+         return
+      end if
       d = 0_int32
       if (present(default)) d = cp_f32_bits(default)
       x = cp_bits_f32 (d)
@@ -1986,13 +2234,17 @@ contains
       x = cp_bits_f32 (ieor(cp_get_i32 (p%msg%segs(p%seg)%bytes, p%off + off), d))
    end function capnp_get_f32
 
-   subroutine capnp_set_f32 (p, off, x, err, default)
+   recursive subroutine capnp_set_f32 (p, off, x, err, default)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       real(real32), intent(in) :: x
       integer, intent(out) :: err
       real(real32), intent(in), optional :: default
       integer(int32) :: d
+      if (p%esize == unread_esize) then
+         call capnp_set_f32 (opened(p), off, x, err, default)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -2027,12 +2279,16 @@ contains
       call capnp_list_set_i32 (p, i, cp_f32_bits(x), err)
    end subroutine capnp_list_set_f32
 
-   function capnp_get_f64 (p, off, default) result(x)
+   recursive function capnp_get_f64 (p, off, default) result(x)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       real(real64), intent(in), optional :: default
       real(real64) :: x
       integer(int64) :: d
+      if (p%esize == unread_esize) then
+         x = capnp_get_f64 (opened(p), off, default)
+         return
+      end if
       d = 0_int64
       if (present(default)) d = cp_f64_bits(default)
       x = cp_bits_f64 (d)
@@ -2041,13 +2297,17 @@ contains
       x = cp_bits_f64 (ieor(cp_get_i64 (p%msg%segs(p%seg)%bytes, p%off + off), d))
    end function capnp_get_f64
 
-   subroutine capnp_set_f64 (p, off, x, err, default)
+   recursive subroutine capnp_set_f64 (p, off, x, err, default)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       real(real64), intent(in) :: x
       integer, intent(out) :: err
       real(real64), intent(in), optional :: default
       integer(int64) :: d
+      if (p%esize == unread_esize) then
+         call capnp_set_f64 (opened(p), off, x, err, default)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -2086,13 +2346,17 @@ contains
    ! Bools: struct field offsets count in bits; bit lists likewise.
    ! ------------------------------------------------------------------
 
-   function capnp_get_bool(p, bit_off, default) result(v)
+   recursive function capnp_get_bool(p, bit_off, default) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: bit_off
       logical, intent(in), optional :: default
       logical :: v, d
       integer(int64) :: byte
       integer :: bit
+      if (p%esize == unread_esize) then
+         v = capnp_get_bool(opened(p), bit_off, default)
+         return
+      end if
       d = .false.
       if (present(default)) d = default
       v = d
@@ -2103,7 +2367,7 @@ contains
       v = btest(p%msg%segs(p%seg)%bytes(byte), bit) .neqv. d
    end function capnp_get_bool
 
-   subroutine capnp_set_bool(p, bit_off, v, err, default)
+   recursive subroutine capnp_set_bool(p, bit_off, v, err, default)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: bit_off
       logical, intent(in) :: v
@@ -2112,6 +2376,10 @@ contains
       logical :: d, w
       integer(int64) :: byte
       integer :: bit
+      if (p%esize == unread_esize) then
+         call capnp_set_bool(opened(p), bit_off, v, err, default)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -2137,12 +2405,16 @@ contains
       end if
    end subroutine capnp_set_bool
 
-   function capnp_list_get_bool(p, i, err) result(v)
+   recursive function capnp_list_get_bool(p, i, err) result(v)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       logical :: v
       integer(int64) :: byte
+      if (p%esize == unread_esize) then
+         v = capnp_list_get_bool(opened(p), i, err)
+         return
+      end if
       err = CAPNP_OK
       v = .false.
       if (p%kind /= CAPNP_PK_LIST .or. .not. associated(p%msg)) then
@@ -2163,12 +2435,16 @@ contains
       v = btest(p%msg%segs(p%seg)%bytes(byte), int(mod(i, 8_int64)))
    end function capnp_list_get_bool
 
-   subroutine capnp_list_set_bool(p, i, v, err)
+   recursive subroutine capnp_list_set_bool(p, i, v, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       logical, intent(in) :: v
       integer, intent(out) :: err
       integer(int64) :: byte
+      if (p%esize == unread_esize) then
+         call capnp_list_set_bool(opened(p), i, v, err)
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -2316,12 +2592,19 @@ contains
    !> list (element size C=6); each element points at Text (byte list + NUL).
    !> Also accepts the composite upgrade view (C=7, 0 data words, 1 pointer)
    !> used when a pointer list is read as a struct list.
-   subroutine capnp_list_get_text(p, i, str, err)
+   recursive subroutine capnp_list_get_text(p, i, str, err)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       character(len=:), allocatable, intent(out) :: str
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
       str = ''
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) return
+         call capnp_list_get_text(r, i, str, err)
+         return
+      end if
       err = CAPNP_OK
       if (p%kind /= CAPNP_PK_LIST) then
          err = CAPNP_ERR_KIND
@@ -2342,12 +2625,18 @@ contains
       err = CAPNP_ERR_KIND
    end subroutine capnp_list_get_text
 
-   subroutine capnp_list_set_text(p, i, str, err)
+   recursive subroutine capnp_list_set_text(p, i, str, err)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       character(len=*), intent(in) :: str
       integer, intent(out) :: err
-      type(capnp_ptr_t) :: el
+      type(capnp_ptr_t) :: el, r
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) return
+         call capnp_list_set_text(r, i, str, err)
+         return
+      end if
       if (p%frozen) then
          err = CAPNP_ERR_ARG
          return
@@ -2391,12 +2680,22 @@ contains
       call capnp_set_i64(p, off, v, err, default)
    end subroutine capnp_set_u64
 
-   subroutine capnp_list_get_all_bool(p, arr, err)
+   recursive subroutine capnp_list_get_all_bool(p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       logical, allocatable, intent(out) :: arr(:)
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
       integer(int64) :: i, n
       integer :: stat
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) then
+            allocate (arr(0), stat=stat)
+            return
+         end if
+         call capnp_list_get_all_bool(r, arr, err)
+         return
+      end if
       err = CAPNP_OK
       n = capnp_list_len(p)
       if (n < 0_int64) then
@@ -2426,11 +2725,18 @@ contains
       end do
    end subroutine capnp_list_get_all_bool
 
-   subroutine capnp_list_set_all_bool(p, arr, err)
+   recursive subroutine capnp_list_set_all_bool(p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       logical, intent(in) :: arr(0:)
       integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
       integer(int64) :: i
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) return
+         call capnp_list_set_all_bool(r, arr, err)
+         return
+      end if
       err = CAPNP_OK
       if (size(arr, kind=int64) /= capnp_list_len(p)) then
          err = CAPNP_ERR_ARG
@@ -2516,12 +2822,21 @@ contains
    !> Detach pointer field i from struct p, returning the object (orphan
    !> disown): the slot is zeroed, the object's storage stays put and can be
    !> re-linked with capnp_setp within the same message.
-   function capnp_disown(p, i, err) result(q)
+   recursive function capnp_disown(p, i, err) result(q)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       integer, intent(out) :: err
-      type(capnp_ptr_t) :: q
+      type(capnp_ptr_t) :: q, r
       integer(int64) :: slot
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) then
+            q = r
+            return
+         end if
+         q = capnp_disown(r, i, err)
+         return
+      end if
       q = capnp_getp(p, i, err)
       if (err /= CAPNP_OK .or. q%kind == CAPNP_PK_NULL) return
       if (p%frozen .or. .not. p%msg%is_builder) then
@@ -2556,13 +2871,12 @@ contains
       is_null = p%kind == CAPNP_PK_NULL
    end function capnp_ptr_is_null
 
-   !> Element count of a list handle, 0 for anything else; mirrors
-   !> capnp_list_len but never errors.
-   pure function capnp_ptr_list_len(p) result(n)
+   !> Element count of a list handle, 0 for anything else. Calls
+   !> capnp_list_len and spends the traversal charge on an unread pointer.
+   function capnp_ptr_list_len(p) result(n)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64) :: n
-      n = 0_int64
-      if (p%kind == CAPNP_PK_LIST) n = p%nelem
+      n = capnp_list_len(p)
    end function capnp_ptr_list_len
 
    !> Words consumed by an object and everything it references: data and
@@ -2591,6 +2905,12 @@ contains
       integer(int64) :: i
       err = CAPNP_OK
       words = 0_int64
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err, charged=.false., why=why, budget=budget)
+         if (err /= CAPNP_OK) return
+         words = size_depth(r, depth, err, why, budget)
+         return
+      end if
       if (p%kind == CAPNP_PK_NULL .or. p%kind == CAPNP_PK_CAP) return
       if (associated(p%msg)) then
          if (depth > walk_depth_limit(p%msg)) then
@@ -2702,6 +3022,12 @@ contains
       integer :: nest
       err = CAPNP_OK
       q = capnp_ptr_t()
+      if (src%esize == unread_esize) then
+         call open_pending(src, r, err, why=why)
+         if (err /= CAPNP_OK) return
+         q = copy_depth(msg, r, depth, from_seg, err, caps, src_ncaps, why)
+         return
+      end if
       nest = walk_depth_limit(msg)
       if (associated(src%msg)) nest = walk_depth_limit(src%msg)
       if (depth > nest) then
@@ -2823,14 +3149,26 @@ contains
    !> arena size are left as they were. Readers and frozen handles are not
    !> written. `slot` < 0 is the root; otherwise it is a pointer field of
    !> `host`. `as_list` selects the list rules.
-   subroutine capnp_upgrade(host, slot, obj, dwords, pwords, err, as_list)
+   recursive subroutine capnp_upgrade(host, slot, obj, dwords, pwords, err, as_list)
       type(capnp_ptr_t), intent(in) :: host
       integer, intent(in) :: slot
       type(capnp_ptr_t), intent(inout) :: obj
       integer, intent(in) :: dwords, pwords
       integer, intent(out) :: err
       logical, intent(in), optional :: as_list
+      type(capnp_ptr_t) :: rh, ro
       logical :: list_mode
+      if (host%esize == unread_esize .or. obj%esize == unread_esize) then
+         call open_pending(host, rh, err)
+         if (err /= CAPNP_OK) return
+         if (obj%esize == unread_esize) then
+            call open_pending(obj, ro, err)
+            if (err /= CAPNP_OK) return
+            obj = ro
+         end if
+         call capnp_upgrade(rh, slot, obj, dwords, pwords, err, as_list)
+         return
+      end if
       err = CAPNP_OK
       list_mode = .false.
       if (present(as_list)) list_mode = as_list

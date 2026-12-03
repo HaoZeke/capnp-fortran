@@ -413,6 +413,21 @@ that count stay spent. The reply then copies the message with an empty cap
 table, and the connection keeps serving. When either step fails, the vat
 sends Abort with type failed and that step's reason, then stops the connection.
 
+A message already complete in the 8192-word read buffer is read once
+before that walk. Call and Return put that read back. A message still
+short of its end, whose size from the bytes in hand is already above
+4096 words, is read into its own buffer and that first read is dropped.
+A Call's content is charged when the application follows it: any far or
+double-far landing pad and the list or struct it lands on. `capnp_list_len`
+and `capnp_ptr_list_len` are that read for a list.
+A failed charge leaves a null list and a length of zero, and the
+message's traversal counter stays below zero. After the handler returns,
+the call answers with the exception Return. The next call reads a new
+message, so its counter starts at the default again. Bytes past the
+current frame stay in the socket, including when the segment table
+arrives a few bytes at a time. `capnp_ptr_t` is 80 bytes, with `frozen`
+at offset 68. `capnp_message_t` is 248 bytes, with `npad` at offset 240.
+
 `capnp_posix` provides the socket
 surface (socketpair, TCP listen/accept/connect, poll) as pure
 `iso_c_binding` interfaces into libc.

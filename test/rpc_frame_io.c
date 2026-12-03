@@ -6,15 +6,21 @@
    fills. */
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
+#include <time.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 
 enum { RPC_FRAME_MAX_REPLY = 80 * 1024 * 1024 };
 
 struct rpc_frame_job {
     int fd;
+    int server_fd;
+    int split;
+    int prefix;
     const uint8_t *req;
     size_t req_len;
     uint8_t *rep;
@@ -103,13 +109,69 @@ static int read_frame(int fd, uint8_t **out, size_t *out_len)
     return 0;
 }
 
+/* The server is blocked in its first read. Wait until it has taken the
+   bytes already written, then the rest of the frame is a later read. */
+static int wait_taken(int server_fd)
+{
+    struct timespec start, now;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    for (;;) {
+        int queued = 0;
+        if (ioctl(server_fd, FIONREAD, &queued) != 0) return -1;
+        if (queued == 0) return 0;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (now.tv_sec - start.tv_sec > 30) return -1;
+        sched_yield();
+    }
+}
+
+/* Wait until the server has drained the socket and finished its
+   in-flight recv call, so the next write lands in a separate read. */
+static int wait_settled(int server_fd)
+{
+    struct timespec pause = {0, 5000000L};
+    if (wait_taken(server_fd) != 0) return -1;
+    nanosleep(&pause, NULL);
+    return 0;
+}
+
 static void *xfer_main(void *arg)
 {
     struct rpc_frame_job *job = arg;
     job->rep = NULL;
     job->rep_len = 0;
     job->err = 0;
-    if (send_all(job->fd, job->req, job->req_len) != 0) {
+    if (job->split == 1) {
+        if (job->req_len < 8 || send_all(job->fd, job->req, 8) != 0 ||
+            wait_settled(job->server_fd) != 0 ||
+            (job->req_len > 8 &&
+             send_all(job->fd, job->req + 8, job->req_len - 8) != 0)) {
+            job->err = 1;
+            return NULL;
+        }
+    } else if (job->split == 3) {
+        /* The first `prefix` bytes, then the rest once that read settles. */
+        if (job->prefix < 1 || (size_t)job->prefix >= job->req_len ||
+            send_all(job->fd, job->req, (size_t)job->prefix) != 0 ||
+            wait_settled(job->server_fd) != 0 ||
+            send_all(job->fd, job->req + job->prefix,
+                     job->req_len - (size_t)job->prefix) != 0) {
+            job->err = 1;
+            return NULL;
+        }
+    } else if (job->split == 4) {
+        /* First word, then bytes through `prefix`, then the body. */
+        if (job->prefix <= 8 || (size_t)job->prefix >= job->req_len ||
+            send_all(job->fd, job->req, 8) != 0 ||
+            wait_settled(job->server_fd) != 0 ||
+            send_all(job->fd, job->req + 8, (size_t)job->prefix - 8) != 0 ||
+            wait_settled(job->server_fd) != 0 ||
+            send_all(job->fd, job->req + job->prefix,
+                     job->req_len - (size_t)job->prefix) != 0) {
+            job->err = 1;
+            return NULL;
+        }
+    } else if (send_all(job->fd, job->req, job->req_len) != 0) {
         job->err = 1;
         return NULL;
     }
@@ -127,9 +189,46 @@ struct rpc_frame_job *rpc_frame_job_new(int fd, const uint8_t *req, size_t req_l
     struct rpc_frame_job *job = calloc(1, sizeof *job);
     if (job == NULL) return NULL;
     job->fd = fd;
+    job->server_fd = -1;
     job->req = req;
     job->req_len = req_len;
     return job;
+}
+
+struct rpc_frame_job *rpc_frame_job_new_split(int fd, int server_fd,
+                                             const uint8_t *req, size_t req_len)
+{
+    struct rpc_frame_job *job = rpc_frame_job_new(fd, req, req_len);
+    if (job == NULL) return NULL;
+    job->server_fd = server_fd;
+    job->split = 1;
+    return job;
+}
+
+struct rpc_frame_job *rpc_frame_job_new_at(int fd, int server_fd,
+                                           const uint8_t *req, size_t req_len,
+                                           int mode, int prefix)
+{
+    struct rpc_frame_job *job = rpc_frame_job_new(fd, req, req_len);
+    if (job == NULL) return NULL;
+    job->server_fd = server_fd;
+    job->split = mode;
+    job->prefix = prefix;
+    return job;
+}
+
+int rpc_frame_queued(int fd)
+{
+    int queued = 0;
+    if (ioctl(fd, FIONREAD, &queued) != 0) return -1;
+    return queued;
+}
+
+void rpc_frame_enlarge(int fd)
+{
+    int big = 1 << 20;
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &big, sizeof big);
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
 }
 
 int rpc_frame_start(struct rpc_frame_job *job)
