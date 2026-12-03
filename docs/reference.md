@@ -407,9 +407,11 @@ so a vat speaks it instead of `rpc_twoparty_capnp`, not alongside.
 A received level 4 `Join` is answered with `Message.unimplemented`, as in
 Cap'n Proto 1.4.0. The obsolete save and delete messages, and any other
 unknown tag, are answered the same way. The reply first walks the message
-the way `totalSize` does, then copies it with an empty cap table, and the
-connection keeps serving. When either step fails, the vat sends Abort with
-type failed and that step's reason, then stops the connection.
+the way `totalSize` does. The walk charges the read limit. A walk that
+returns adds that word count back, and words the walk charged beyond
+that count stay spent. The reply then copies the message with an empty cap
+table, and the connection keeps serving. When either step fails, the vat
+sends Abort with type failed and that step's reason, then stops the connection.
 
 `capnp_posix` provides the socket
 surface (socketpair, TCP listen/accept/connect, poll) as pure

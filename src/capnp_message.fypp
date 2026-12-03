@@ -74,16 +74,6 @@ module capnp_message
       type(capnp_message_t), pointer :: msg => null()
    end type capnp_ptr_t
 
-   !> Objects entered by one copy or size walk. The key is the start
-   !> word and the object shape. A key already on the path is a cycle.
-   !> Each walk owns its stack.
-   type :: walk_stack_t
-      integer :: n = 0
-      integer, allocatable :: seg(:)
-      integer(int64), allocatable :: off(:)
-      integer(int64), allocatable :: mark(:)
-   end type walk_stack_t
-
 contains
 
    ! ------------------------------------------------------------------
@@ -140,6 +130,17 @@ contains
       text = compared_text("nestingLimit > 0", "0 > 0", &
                            "Message is too deeply-nested.")
    end function nesting_text
+
+   !> Depth at which a walk returns the nesting-limit error. A message
+   !> whose limit is the maximum integer is walked to depth 1024, which
+   !> keeps the call within the process stack. A lower limit is kept.
+   pure function walk_depth_limit(msg) result(lim)
+      type(capnp_message_t), intent(in) :: msg
+      integer, parameter :: cap = 1024
+      integer :: lim
+      lim = msg%depth_limit
+      if (lim == huge(0)) lim = cap
+   end function walk_depth_limit
 
    !> Fail one pointer check. `why` receives that check's 1.4.0 text when
    !> the caller asked for the reason. The error code is unchanged.
@@ -306,9 +307,9 @@ contains
    !> Populate a list handle from a list pointer word whose content starts at
    !> base (byte offset in seg). Composite lists consume their tag word here.
    !> charged=.false. skips the amplification charge of zero-sized
-   !> elements (VOID lists and zero-stride composites). budget=.false.
-   !> records no traversal words. totalSize in layout.c++ checks bounds
-   !> and leaves the read limit alone.
+   !> elements (VOID lists and zero-stride composites). The default
+   !> charges the object's words against the read limit. budget=.false.
+   !> skips that charge.
    subroutine fill_list(msg, seg, base, w, p, err, charged, why, budget)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: seg
@@ -2073,19 +2074,18 @@ contains
    !> pointer sections, list bodies, composite tag words (C++ totalSize()).
    !> Far-pointer landing pads are not counted; the total is the size a
    !> deep copy of the object would occupy. why receives the 1.4.0 text
-   !> of a failed check. budget=.false. leaves the read limit alone.
+   !> of a failed check. The walk charges the read limit. budget=.false.
+   !> skips that charge.
    function capnp_total_size(p, err, why, budget) result(words)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(out) :: err
       character(len=:), allocatable, intent(inout), optional :: why
       logical, intent(in), optional :: budget
       integer(int64) :: words
-      type(walk_stack_t) :: st
-      words = size_depth(st, p, 0, err, why, budget)
+      words = size_depth(p, 0, err, why, budget)
    end function capnp_total_size
 
-   recursive function size_depth(st, p, depth, err, why, budget) result(words)
-      type(walk_stack_t), intent(inout) :: st
+   recursive function size_depth(p, depth, err, why, budget) result(words)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: depth
       integer, intent(out) :: err
@@ -2093,74 +2093,55 @@ contains
       logical, intent(in), optional :: budget
       integer(int64) :: words
       type(capnp_ptr_t) :: r
-      integer(int64) :: i, koff
-      integer :: kseg
-      logical :: tracked
+      integer(int64) :: i
       err = CAPNP_OK
       words = 0_int64
-      tracked = .false.
       if (p%kind == CAPNP_PK_NULL .or. p%kind == CAPNP_PK_CAP) return
       if (associated(p%msg)) then
-         if (depth > p%msg%depth_limit) then
+         if (depth > walk_depth_limit(p%msg)) then
             call read_fail(err, CAPNP_ERR_DEPTH, why, nesting_text())
             return
          end if
       end if
-      ! A pointer back to an object still on this walk is a cycle.
-      ! The key is the start word and the object shape.
-      if (size_has_body(p)) then
-         call size_key(p, kseg, koff)
-         if (on_stack(st, kseg, koff, object_mark(p))) then
-            call read_fail(err, CAPNP_ERR_DEPTH, why, nesting_text())
-            return
-         end if
-         call push_stack(st, kseg, koff, object_mark(p), err)
-         if (err /= CAPNP_OK) return
-         tracked = .true.
-      end if
-      size_walk: block
-         select case (p%kind)
-         case (CAPNP_PK_STRUCT)
-            words = int(p%dwords, int64) + int(p%pwords, int64) + &
-                    size_children(st, p, depth, err, why, budget)
-         case (CAPNP_PK_LIST)
-            select case (p%esize)
-            case (CAPNP_SZ_COMPOSITE)
-               words = 1_int64 + p%nelem*(int(p%dwords, int64) + int(p%pwords, int64))
-               if (p%pwords > 0) then
-                  r = capnp_ptr_t()
-                  r%msg => p%msg
-                  r%kind = CAPNP_PK_STRUCT
-                  r%seg = p%seg
-                  r%dwords = p%dwords
-                  r%pwords = p%pwords
-                  r%depth = p%depth
-                  do i = 0_int64, p%nelem - 1_int64
-                     r%off = p%off + i*int(p%dwords + p%pwords, int64)*8_int64
-                     words = words + size_children(st, r, depth, err, why, budget)
-                     if (err /= CAPNP_OK) exit size_walk
-                  end do
-               end if
-            case (CAPNP_SZ_PTR)
-               words = p%nelem
+      select case (p%kind)
+      case (CAPNP_PK_STRUCT)
+         words = int(p%dwords, int64) + int(p%pwords, int64) + &
+                 size_children(p, depth, err, why, budget)
+      case (CAPNP_PK_LIST)
+         select case (p%esize)
+         case (CAPNP_SZ_COMPOSITE)
+            words = 1_int64 + p%nelem*(int(p%dwords, int64) + int(p%pwords, int64))
+            if (p%pwords > 0) then
+               r = capnp_ptr_t()
+               r%msg => p%msg
+               r%kind = CAPNP_PK_STRUCT
+               r%seg = p%seg
+               r%dwords = p%dwords
+               r%pwords = p%pwords
+               r%depth = p%depth
                do i = 0_int64, p%nelem - 1_int64
-                  r = getp_impl(p, int(i), err, .false., why, budget)
-                  if (err /= CAPNP_OK) exit size_walk
-                  words = words + size_depth(st, r, depth + 1, err, why, budget)
-                  if (err /= CAPNP_OK) exit size_walk
+                  r%off = p%off + i*int(p%dwords + p%pwords, int64)*8_int64
+                  words = words + size_children(r, depth, err, why, budget)
+                  if (err /= CAPNP_OK) return
                end do
-            case default
-               words = (p%nelem*int(capnp_list_step_bits(p%esize), int64) + &
-                        63_int64)/64_int64
-            end select
+            end if
+         case (CAPNP_SZ_PTR)
+            words = p%nelem
+            do i = 0_int64, p%nelem - 1_int64
+               r = getp_impl(p, int(i), err, .false., why, budget)
+               if (err /= CAPNP_OK) return
+               words = words + size_depth(r, depth + 1, err, why, budget)
+               if (err /= CAPNP_OK) return
+            end do
+         case default
+            words = (p%nelem*int(capnp_list_step_bits(p%esize), int64) + &
+                     63_int64)/64_int64
          end select
-      end block size_walk
-      if (tracked) st%n = st%n - 1
+      end select
    end function size_depth
 
    !> Sum of size_depth over a struct's pointer slots.
-   recursive function size_children(st, p, depth, err, why, budget) result(words)
-      type(walk_stack_t), intent(inout) :: st
+   recursive function size_children(p, depth, err, why, budget) result(words)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: depth
       integer, intent(out) :: err
@@ -2174,7 +2155,7 @@ contains
       do j = 0, p%pwords - 1
          r = getp_impl(p, j, err, .false., why, budget)
          if (err /= CAPNP_OK) return
-         words = words + size_depth(st, r, depth + 1, err, why, budget)
+         words = words + size_depth(r, depth + 1, err, why, budget)
          if (err /= CAPNP_OK) return
       end do
    end function size_children
@@ -2203,18 +2184,16 @@ contains
       character(len=:), allocatable, intent(inout), optional :: why
       type(capnp_ptr_t) :: q
       integer :: seg
-      type(walk_stack_t) :: st
       if (present(caps)) then
          if (.not. allocated(caps)) allocate (caps(0))
       end if
       seg = 1
       if (present(from_seg)) seg = from_seg
-      q = copy_depth(st, msg, src, 0, seg, err, caps, src_ncaps, why)
+      q = copy_depth(msg, src, 0, seg, err, caps, src_ncaps, why)
    end function capnp_copy
 
-   recursive function copy_depth(st, msg, src, depth, from_seg, err, caps, &
+   recursive function copy_depth(msg, src, depth, from_seg, err, caps, &
                                  src_ncaps, why) result(q)
-      type(walk_stack_t), intent(inout) :: st
       type(capnp_message_t), intent(inout), target :: msg
       type(capnp_ptr_t), intent(in) :: src
       integer, intent(in) :: depth, from_seg
@@ -2224,29 +2203,15 @@ contains
       character(len=:), allocatable, intent(inout), optional :: why
       type(capnp_ptr_t) :: q
       type(capnp_ptr_t) :: r, c
-      integer(int64) :: i, nb, koff
-      integer :: kseg
-      logical :: tracked
+      integer(int64) :: i, nb
+      integer :: nest
       err = CAPNP_OK
       q = capnp_ptr_t()
-      tracked = .false.
-      if (depth > msg%depth_limit) then
+      nest = walk_depth_limit(msg)
+      if (associated(src%msg)) nest = walk_depth_limit(src%msg)
+      if (depth > nest) then
          call read_fail(err, CAPNP_ERR_DEPTH, why, nesting_text())
          return
-      end if
-      ! A pointer back to an object still on this walk is a cycle.
-      ! The key is the start word and the object shape. Builders have
-      ! no nesting cap, so the key stops the walk. The reported text is
-      ! the 1.4.0 nesting-limit sentence. Zero-word objects have no key.
-      if (size_has_body(src)) then
-         call size_key(src, kseg, koff)
-         if (on_stack(st, kseg, koff, object_mark(src))) then
-            call read_fail(err, CAPNP_ERR_DEPTH, why, nesting_text())
-            return
-         end if
-         call push_stack(st, kseg, koff, object_mark(src), err)
-         if (err /= CAPNP_OK) return
-         tracked = .true.
       end if
       copy_walk: block
          select case (src%kind)
@@ -2271,7 +2236,7 @@ contains
          case (CAPNP_PK_STRUCT)
             q = capnp_new_struct(msg, src%dwords, src%pwords, err, from_seg)
             if (err /= CAPNP_OK) exit copy_walk
-            call copy_struct_body(st, q, src, depth, err, caps, src_ncaps, why)
+            call copy_struct_body(q, src, depth, err, caps, src_ncaps, why)
          case (CAPNP_PK_LIST)
             select case (src%esize)
             case (CAPNP_SZ_COMPOSITE)
@@ -2290,7 +2255,7 @@ contains
                   c = capnp_list_get_struct(q, int(i), err)
                   if (err /= CAPNP_OK) exit copy_walk
                   r%off = src%off + i*int(src%dwords + src%pwords, int64)*8_int64
-                  call copy_struct_body(st, c, r, depth + 1, err, caps, src_ncaps, why)
+                  call copy_struct_body(c, r, depth + 1, err, caps, src_ncaps, why)
                   if (err /= CAPNP_OK) exit copy_walk
                end do
             case (CAPNP_SZ_PTR)
@@ -2299,7 +2264,7 @@ contains
                do i = 0_int64, src%nelem - 1_int64
                   r = getp_impl(src, int(i), err, .true., why)
                   if (err /= CAPNP_OK) exit copy_walk
-                  c = copy_depth(st, msg, r, depth + 1, q%seg, err, caps, src_ncaps, why)
+                  c = copy_depth(msg, r, depth + 1, q%seg, err, caps, src_ncaps, why)
                   if (err /= CAPNP_OK) exit copy_walk
                   call capnp_setp(q, int(i), c, err)
                   if (err /= CAPNP_OK) exit copy_walk
@@ -2315,103 +2280,12 @@ contains
             end select
          end select
       end block copy_walk
-      if (tracked) st%n = st%n - 1
    end function copy_depth
-
-   !> True when this walk already entered the same object.
-   logical function on_stack(st, seg, off, mark)
-      type(walk_stack_t), intent(in) :: st
-      integer, intent(in) :: seg
-      integer(int64), intent(in) :: off, mark
-      integer :: i
-      on_stack = .false.
-      do i = 1, st%n
-         if (st%seg(i) == seg .and. st%off(i) == off .and. st%mark(i) == mark) then
-            on_stack = .true.
-            return
-         end if
-      end do
-   end function on_stack
-
-   subroutine push_stack(st, seg, off, mark, err)
-      type(walk_stack_t), intent(inout) :: st
-      integer, intent(in) :: seg
-      integer(int64), intent(in) :: off, mark
-      integer, intent(out) :: err
-      integer, allocatable :: grown_seg(:)
-      integer(int64), allocatable :: grown_off(:), grown_mark(:)
-      integer :: n, stat
-      err = CAPNP_OK
-      if (.not. allocated(st%seg)) then
-         allocate (st%seg(64), st%off(64), st%mark(64), stat=stat)
-         if (stat /= 0) then
-            err = CAPNP_ERR_ALLOC
-            return
-         end if
-      end if
-      if (st%n >= size(st%seg)) then
-         n = size(st%seg)*2
-         allocate (grown_seg(n), grown_off(n), grown_mark(n), stat=stat)
-         if (stat /= 0) then
-            err = CAPNP_ERR_ALLOC
-            return
-         end if
-         grown_seg(1:st%n) = st%seg(1:st%n)
-         grown_off(1:st%n) = st%off(1:st%n)
-         grown_mark(1:st%n) = st%mark(1:st%n)
-         call move_alloc(grown_seg, st%seg)
-         call move_alloc(grown_off, st%off)
-         call move_alloc(grown_mark, st%mark)
-      end if
-      st%n = st%n + 1
-      st%seg(st%n) = seg
-      st%off(st%n) = off
-      st%mark(st%n) = mark
-   end subroutine push_stack
-
-   !> Object shape packed into the cycle key.
-   pure function object_mark(p) result(m)
-      type(capnp_ptr_t), intent(in) :: p
-      integer(int64) :: m
-      m = int(p%kind, int64) + int(p%dwords, int64)*256_int64 + &
-          int(p%pwords, int64)*65536_int64 + int(p%esize, int64)*16777216_int64
-   end function object_mark
-
-   !> Identity of an object on a walk. A composite list is the tag word,
-   !> one word before its first element, so a pointer to that element is
-   !> not the list.
-   subroutine size_key(p, seg, off)
-      type(capnp_ptr_t), intent(in) :: p
-      integer, intent(out) :: seg
-      integer(int64), intent(out) :: off
-      seg = p%seg
-      off = p%off
-      if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_COMPOSITE) then
-         off = p%off - 8_int64
-      end if
-   end subroutine size_key
-
-   !> Zero-word objects have no distinct offset, so they are not cycle keys.
-   logical function size_has_body(p)
-      type(capnp_ptr_t), intent(in) :: p
-      size_has_body = .false.
-      select case (p%kind)
-      case (CAPNP_PK_STRUCT)
-         size_has_body = p%dwords > 0 .or. p%pwords > 0
-      case (CAPNP_PK_LIST)
-         if (p%esize == CAPNP_SZ_COMPOSITE) then
-            size_has_body = .true.
-         else
-            size_has_body = p%nelem > 0_int64
-         end if
-      end select
-   end function size_has_body
 
    !> Copy the contents of struct src into the (already allocated) struct
    !> dst: overlapping data bytes verbatim, pointer fields recursively.
-   recursive subroutine copy_struct_body(st, dst, src, depth, err, caps, &
+   recursive subroutine copy_struct_body(dst, src, depth, err, caps, &
                                          src_ncaps, why)
-      type(walk_stack_t), intent(inout) :: st
       type(capnp_ptr_t), intent(in) :: dst, src
       integer, intent(in) :: depth
       integer, intent(out) :: err
@@ -2432,7 +2306,7 @@ contains
          r = getp_impl(src, i, err, .true., why)
          if (err /= CAPNP_OK) return
          if (r%kind == CAPNP_PK_NULL) cycle
-         c = copy_depth(st, dst%msg, r, depth + 1, dst%seg, err, caps, src_ncaps, why)
+         c = copy_depth(dst%msg, r, depth + 1, dst%seg, err, caps, src_ncaps, why)
          if (err /= CAPNP_OK) return
          call capnp_setp(dst, i, c, err)
          if (err /= CAPNP_OK) return

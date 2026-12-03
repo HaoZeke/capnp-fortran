@@ -21,8 +21,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
+#include <chrono>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -86,6 +89,10 @@ bool read_frame(int fd, std::vector<uint8_t>& out, int timeout_ms) {
 
 void print_hex(const char* label, const std::vector<uint8_t>& b) {
   std::printf("%s %zu\n", label, b.size());
+  if (b.size() > 256) {
+    std::printf("HEX_OMITTED\n");
+    return;
+  }
   for (size_t i = 0; i < b.size(); i++) {
     std::printf("%02x", b[i]);
   }
@@ -363,6 +370,155 @@ std::vector<uint8_t> make_nest() {
   return append_words(msg, extra);
 }
 
+std::vector<uint8_t> join_skeleton(int ptrs, unsigned first_words) {
+  capnp::MallocMessageBuilder mb(first_words);
+  auto root = mb.initRoot<capnp::rpc::Message>();
+  auto join = root.initJoin();
+  join.setQuestionId(9);
+  join.initTarget().setImportedCap(1);
+  join.getKeyPart().initAsAnyStruct(0, ptrs);
+  return flatten(mb);
+}
+
+void put_word(std::vector<uint8_t>& frame, size_t at, uint64_t word) {
+  std::memcpy(frame.data() + at, &word, 8);
+}
+
+void fix_one_segment(std::vector<uint8_t>& frame) {
+  uint32_t words = static_cast<uint32_t>((frame.size() - 8) / 8);
+  std::memcpy(frame.data() + 4, &words, 4);
+}
+
+uint64_t struct_at(int32_t off, uint32_t dwords, uint32_t pwords) {
+  uint64_t word = (static_cast<uint64_t>(static_cast<uint32_t>(off)) & 0x3fffffffu) << 2;
+  word |= static_cast<uint64_t>(dwords) << 32;
+  word |= static_cast<uint64_t>(pwords) << 48;
+  return word;
+}
+
+// 3000 pointers at one 3000-word struct, then one struct past the segment.
+// The frame is 48088 bytes. totalSize hits the traversal limit first.
+std::vector<uint8_t> make_wide() {
+  const int n = 3000;
+  auto flat = join_skeleton(n + 1, 8000);
+  size_t skel = flat.size();
+  flat.resize(skel + static_cast<size_t>(n + 1) * 8, 0);
+  fix_one_segment(flat);
+  size_t p0 = skel - static_cast<size_t>(n + 1) * 8;
+  for (int i = 0; i < n; i++) {
+    put_word(flat, p0 + static_cast<size_t>(i) * 8, struct_at(n - i + 1, n, 0));
+  }
+  // One data word, 4000 words past the word after this pointer.
+  put_word(flat, p0 + static_cast<size_t>(n) * 8, struct_at(4000, 1, 0));
+  return flat;
+}
+
+// Pointer list: a capability, then 140 pointers at one 65535-word struct.
+std::vector<uint8_t> make_cap140() {
+  auto flat = join_skeleton(1, 70000);
+  size_t skel = flat.size();
+  const int elems = 141;
+  const int body = 65535;
+  flat.resize(skel + static_cast<size_t>(elems + body) * 8, 0);
+  fix_one_segment(flat);
+  put_word(flat, skel - 8, list_word(6, elems));
+  size_t list = skel;
+  put_word(flat, list, 3ull);
+  size_t body_at = skel + static_cast<size_t>(elems) * 8;
+  for (int i = 1; i < elems; i++) {
+    size_t at = list + static_cast<size_t>(i) * 8;
+    int off = static_cast<int>((body_at - (at + 8)) / 8);
+    put_word(flat, at, struct_at(off, 65535, 0));
+  }
+  return flat;
+}
+
+// levels structs of two pointers, both aimed at the next struct.
+// 32 levels is 584 bytes. 22 levels is past the traversal limit.
+std::vector<uint8_t> make_fan(int levels) {
+  capnp::MallocMessageBuilder mb;
+  auto root = mb.initRoot<capnp::rpc::Message>();
+  auto join = root.initJoin();
+  join.setQuestionId(9);
+  join.initTarget().setImportedCap(1);
+  join.getKeyPart().initAsAnyStruct(0, 2);
+  auto flat = flatten(mb);
+  int extra = levels - 1;
+  size_t skel = flat.size();
+  flat.resize(skel + static_cast<size_t>(extra) * 16, 0);
+  fix_one_segment(flat);
+  put_word(flat, skel - 16, struct_at(1, 0, 2));
+  put_word(flat, skel - 8, struct_at(0, 0, 2));
+  for (int i = 0; i < extra - 1; i++) {
+    size_t base = skel + static_cast<size_t>(i) * 16;
+    put_word(flat, base, struct_at(1, 0, 2));
+    put_word(flat, base + 8, struct_at(0, 0, 2));
+  }
+  return flat;
+}
+
+// Join whose keyPart is one pointer slot, still null. The large
+// fixtures overwrite that word and append the list body.
+std::vector<uint8_t> make_key_skel() {
+  capnp::MallocMessageBuilder mb;
+  auto root = mb.initRoot<capnp::rpc::Message>();
+  auto join = root.initJoin();
+  join.setQuestionId(9);
+  join.initTarget().setImportedCap(1);
+  join.getKeyPart().initAsAnyStruct(0, 1);
+  return flatten(mb);
+}
+
+// Inline-composite list in keyPart. `claim` is the list's content word
+// count. One element of `data_words` (0 or 1) sits at the start of that
+// claim; the rest of the claim is present so the bounds check passes.
+std::vector<uint8_t> make_comp_claim(uint32_t claim, uint32_t data_words) {
+  auto flat = make_key_skel();
+  uint64_t list = list_word(7, claim);
+  std::memcpy(flat.data() + flat.size() - 8, &list, 8);
+  uint64_t tag = (1ull << 2) | (static_cast<uint64_t>(data_words) << 32);
+  uint32_t words = static_cast<uint32_t>((flat.size() - 8) / 8) + claim + 1u;
+  std::memcpy(flat.data() + 4, &words, 4);
+  flat.reserve(flat.size() + (static_cast<size_t>(claim) + 1u) * 8u);
+  uint8_t raw[8];
+  std::memcpy(raw, &tag, 8);
+  flat.insert(flat.end(), raw, raw + 8);
+  flat.resize(flat.size() + static_cast<size_t>(claim) * 8u, 0);
+  return flat;
+}
+
+// Pointer list of `n` single-far pointers, all aimed at one landing
+// pad and one 1-word struct in this same segment.
+std::vector<uint8_t> make_far_shared(uint32_t n) {
+  auto flat = make_key_skel();
+  uint32_t skel_words = static_cast<uint32_t>((flat.size() - 8) / 8);
+  uint64_t list = list_word(6, n);
+  std::memcpy(flat.data() + flat.size() - 8, &list, 8);
+  uint32_t pad_at = skel_words + n;
+  uint64_t far = 2ull | (static_cast<uint64_t>(pad_at) << 3);
+  uint64_t pad = struct_at(0, 1, 0);
+  uint32_t words = skel_words + n + 2u;
+  std::memcpy(flat.data() + 4, &words, 4);
+  size_t body = flat.size();
+  flat.resize(body + (static_cast<size_t>(n) + 2u) * 8u, 0);
+  for (uint32_t i = 0; i < n; i++) {
+    std::memcpy(flat.data() + body + static_cast<size_t>(i) * 8u, &far, 8);
+  }
+  std::memcpy(flat.data() + body + static_cast<size_t>(n) * 8u, &pad, 8);
+  return flat;
+}
+
+// Offset -1 struct sharing the parent's first pointer word.
+std::vector<uint8_t> make_offset_struct(uint32_t dwords, uint32_t pwords, int parent_ptrs) {
+  auto flat = join_skeleton(parent_ptrs, 1024);
+  size_t need = static_cast<size_t>(dwords + pwords);
+  size_t skel = flat.size();
+  flat.resize(skel + need * 8, 0);
+  fix_one_segment(flat);
+  put_word(flat, skel - static_cast<size_t>(parent_ptrs) * 8, struct_at(-1, dwords, pwords));
+  return flat;
+}
+
 std::vector<uint8_t> make_bootstrap() {
   capnp::MallocMessageBuilder mb;
   auto root = mb.initRoot<capnp::rpc::Message>();
@@ -401,6 +557,13 @@ void run_case(const char* name, const std::vector<uint8_t>& req, bool expect_ali
     std::perror("socketpair");
     return;
   }
+  // The frame is written before the server is polled, so it has to fit
+  // in the socket buffer. cap140 is about 525488 bytes.
+  int buf = 8 * 1024 * 1024;
+  ::setsockopt(fds[0], SOL_SOCKET, SO_SNDBUF, &buf, sizeof(buf));
+  ::setsockopt(fds[0], SOL_SOCKET, SO_RCVBUF, &buf, sizeof(buf));
+  ::setsockopt(fds[1], SOL_SOCKET, SO_SNDBUF, &buf, sizeof(buf));
+  ::setsockopt(fds[1], SOL_SOCKET, SO_RCVBUF, &buf, sizeof(buf));
   auto io = kj::setupAsyncIo();
   auto stream = io.lowLevelProvider->wrapSocketFd(
       fds[0], kj::LowLevelAsyncIoProvider::TAKE_OWNERSHIP);
@@ -445,11 +608,122 @@ void run_case(const char* name, const std::vector<uint8_t>& req, bool expect_ali
   std::fflush(stdout);
 }
 
+// The request is written on a side thread while the vat is polled, and
+// that thread reads the reply. A frame larger than the socket buffer
+// then completes on a stock host.
+void run_case_stream(const char* name, const std::vector<uint8_t>& req, bool expect_alive,
+                     const char* stem = nullptr) {
+  int fds[2];
+  if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
+    std::perror("socketpair");
+    return;
+  }
+  auto io = kj::setupAsyncIo();
+  auto stream = io.lowLevelProvider->wrapSocketFd(
+      fds[0], kj::LowLevelAsyncIoProvider::TAKE_OWNERSHIP);
+  capnp::TwoPartyVatNetwork net(*stream, capnp::rpc::twoparty::Side::SERVER);
+  auto rpc = capnp::makeRpcServer(net, kj::heap<Boot>());
+  auto running = rpc.run();
+  pump(running, io.waitScope);
+
+  struct share_t {
+    int fd;
+    const std::vector<uint8_t>* req;
+    std::vector<uint8_t> reply;
+    bool got;
+    std::atomic<int> stage;
+  } share{fds[1], &req, {}, false, {0}};
+
+  std::thread worker([&share]() {
+    write_full(share.fd, share.req->data(), share.req->size());
+    share.stage.store(1);
+    share.got = read_frame(share.fd, share.reply, 60000);
+    share.stage.store(2);
+  });
+
+  std::printf("CASE %s\n", name);
+  print_hex("REQ", req);
+  auto start = std::chrono::steady_clock::now();
+  while (share.stage.load() < 2) {
+    pump(running, io.waitScope);
+    if (std::chrono::steady_clock::now() - start > std::chrono::seconds(90)) {
+      std::fprintf(stderr, "STREAM TIMEOUT %s stage %d\n", name, share.stage.load());
+      break;
+    }
+  }
+  worker.join();
+  if (!share.got) {
+    std::printf("REPLY none\n");
+  } else {
+    print_hex("REPLY", share.reply);
+    decode_reply(share.reply);
+    if (stem != nullptr) {
+      write_bin(std::string(stem) + ".req", req);
+      write_bin(std::string(stem) + ".rep", share.reply);
+    }
+  }
+  auto boot = make_bootstrap();
+  write_full(fds[1], boot.data(), boot.size());
+  pump(running, io.waitScope);
+  std::vector<uint8_t> follow;
+  bool got = read_frame(fds[1], follow, 200);
+  if (!got) {
+    std::printf("FOLLOW none alive_expected %d\n", expect_alive ? 1 : 0);
+  } else {
+    print_hex("FOLLOW", follow);
+    decode_reply(follow);
+  }
+  ::close(fds[1]);
+  std::printf("END %s\n", name);
+  std::fflush(stdout);
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   ::signal(SIGPIPE, SIG_IGN);
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  if (argc > 1) {
+    const char* dir = std::getenv("FIXTURE_DIR");
+    auto stem = [&](const char* name) -> const char* {
+      static std::string path;
+      if (dir == nullptr) return nullptr;
+      path = std::string(dir) + "/cpp14-" + name;
+      return path.c_str();
+    };
+    for (int i = 1; i < argc; i++) {
+      std::string name = argv[i];
+      if (name == "joinkey") {
+        run_case_stream("joinkey", make_key_skel(), true, stem("joinkey"));
+      } else if (name == "c4") {
+        run_case_stream("c4", make_comp_claim(4, 1), true, stem("c4"));
+      } else if (name == "f2") {
+        run_case_stream("f2", make_far_shared(2), true, stem("f2"));
+      } else if (name == "c4194302") {
+        run_case_stream("c4194302", make_comp_claim(4194302, 1), false, stem("c4194302"));
+      } else if (name == "c4194000") {
+        run_case_stream("c4194000", make_comp_claim(4194000, 1), true, stem("c4194000"));
+      } else if (name == "c4300000") {
+        run_case_stream("c4300000", make_comp_claim(4300000, 1), false, stem("c4300000"));
+      } else if (name == "e4500000") {
+        run_case_stream("e4500000", make_comp_claim(4500000, 0), false, stem("e4500000"));
+      } else if (name == "e8000000") {
+        run_case_stream("e8000000", make_comp_claim(8000000, 0), false, stem("e8000000"));
+      } else if (name == "e3000000") {
+        run_case_stream("e3000000", make_comp_claim(3000000, 0), true, stem("e3000000"));
+      } else if (name == "f2100000") {
+        run_case_stream("f2100000", make_far_shared(2100000), false, stem("f2100000"));
+      } else if (name == "f2000000") {
+        run_case_stream("f2000000", make_far_shared(2000000), true, stem("f2000000"));
+      } else if (name == "f3000000") {
+        run_case_stream("f3000000", make_far_shared(3000000), false, stem("f3000000"));
+      } else {
+        std::fprintf(stderr, "unknown case %s\n", argv[i]);
+        return 1;
+      }
+    }
+    return 0;
+  }
   run_case("join", make_join(), true);
   run_case("obsoleteSave", make_obsolete_save(), true);
   run_case("obsoleteDelete", make_obsolete_delete(), true);
@@ -464,7 +738,7 @@ int main() {
   auto run_saved = [&](const char* name, const std::vector<uint8_t>& req,
                        bool alive = false) {
     std::string path = stem(name);
-    run_case(name, req, alive, path.empty() ? nullptr : path.c_str());
+    run_case_stream(name, req, alive, path.empty() ? nullptr : path.c_str());
   };
   run_saved("ldata", make_list_data());
   run_saved("lptr", make_list_ptr());
@@ -481,5 +755,13 @@ int main() {
   run_saved("capls", make_cap_list());
   run_saved("vlist", make_void_list());
   run_saved("self1", make_self_word(), true);
+  run_saved("cap140", make_cap140());
+  run_saved("wide", make_wide());
+  run_saved("fan32", make_fan(32));
+  run_saved("fan22", make_fan(22));
+  run_saved("dw255", make_offset_struct(255, 0, 1), true);
+  run_saved("dw256", make_offset_struct(256, 0, 1), true);
+  run_saved("dw257", make_offset_struct(257, 0, 1), true);
+  run_saved("dw256p", make_offset_struct(256, 1, 2), true);
   return 0;
 }

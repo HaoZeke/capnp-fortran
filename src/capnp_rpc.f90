@@ -5863,8 +5863,8 @@ contains
          call handle_resolve(conn, msg, err)
          call replay_import_loopbacks(conn, err)
       case default
-         ! The obsolete save/delete messages. Reply unimplemented,
-         ! echoing the message, per the spec.
+         ! obsoleteSave, obsoleteDelete, and every other tag this vat
+         ! leaves unhandled. Answer with the unimplemented echo.
          call send_unimplemented(conn, msg, err)
       end select
       call capnp_message_free(m)
@@ -10868,8 +10868,10 @@ contains
 
    !> Echo an incomprehensible message back inside Message.unimplemented.
    !> Cap'n Proto 1.4.0 walks the message with totalSize, then copies it
-   !> with an empty cap table (rpc.c++ handleMessage). The walk's failure
-   !> is the Abort reason. The copy then checks capability indexes.
+   !> with an empty cap table (rpc.c++ handleMessage). The walk charges
+   !> the read limit. A walk that returns adds that word count back, and
+   !> the copy walks the message again. Words the walk charged beyond the
+   !> returned count stay spent. A failed walk keeps that check's text.
    !> Either failure sends Abort and marks the connection dead.
    subroutine send_unimplemented(conn, msg, err)
       type(rpc_conn_t), intent(inout), target :: conn
@@ -10879,16 +10881,32 @@ contains
       type(message_t) :: out
       type(capnp_ptr_t) :: copied
       character(len=:), allocatable :: why
-      integer(int64) :: words
+      integer(int64) :: words, seg_words
+      logical :: have_budget
+      err = CAPNP_OK
       words = 0_int64
-      ! 64 words is the first-segment allocation. The serializer writes the
-      ! words the echo or the Abort actually uses.
-      call capnp_message_init_builder(rm, err, first_words=64_int64)
-      if (err /= CAPNP_OK) return
-      out = message_new_root(rm, err)
+      have_budget = .false.
+      if (associated(msg%p%msg)) have_budget = .true.
+      words = capnp_total_size(msg%p, err, why)
+      ! StructReader::totalSize adds back only the word count it
+      ! returned (layout.c++). The walk charged a reader. A builder is
+      ! exempt from that charge, so its counter stays put. A sum that
+      ! would wrap the counter stays put too, as in ReadLimiter::unread.
+      if (err == CAPNP_OK .and. have_budget .and. words >= 0_int64) then
+         if (.not. msg%p%msg%is_builder) then
+            if (msg%p%msg%traversal_words <= huge(0_int64) - words) then
+               msg%p%msg%traversal_words = msg%p%msg%traversal_words + words
+            end if
+         end if
+      end if
+      ! The first segment holds the copied message and the unimplemented
+      ! wrapper. 64 words is the floor used by the small echoes. The
+      ! serializer writes the words the echo uses.
+      seg_words = 64_int64
+      if (words + 32_int64 > seg_words) seg_words = words + 32_int64
+      if (err == CAPNP_OK) call capnp_message_init_builder(rm, err, first_words=seg_words)
+      if (err == CAPNP_OK) out = message_new_root(rm, err)
       if (err == CAPNP_OK) call capnp_set_u16(out%p, 0_int64, 0_int32, err)
-      ! totalSize leaves the read limit alone. The copy charges it.
-      if (err == CAPNP_OK) words = capnp_total_size(msg%p, err, why, budget=.false.)
       if (err == CAPNP_OK .and. words >= 0_int64) then
          copied = capnp_copy(rm, msg%p, err, src_ncaps=0_int64, why=why)
       end if

@@ -1,8 +1,10 @@
 !> test-drive entry point for capnp-fortran unit suites.
 program tester
    use, intrinsic :: iso_fortran_env, only: error_unit
+   use, intrinsic :: iso_c_binding, only: c_int
    use testdrive, only: run_testsuite, testsuite_type, &
-        select_suite, run_selected, get_argument
+        select_suite, run_selected, get_argument, unittest_type, &
+        error_type, collect_interface
    use test_wire, only: collect_wire
    use test_addressbook, only: collect_addressbook
    use test_canonical, only: collect_canonical
@@ -112,7 +114,12 @@ program tester
       if (is > 0 .and. is <= size(testsuites)) then
          if (allocated(test_name)) then
             write (error_unit, fmt) "Suite:", testsuites(is)%name
-            call run_selected(testsuites(is)%collect, test_name, error_unit, stat)
+            if (suite_is_rpc(testsuites(is)%name)) then
+               call run_rpc_deadline(testsuites(is)%collect, error_unit, stat, &
+                                     test_name)
+            else
+               call run_selected(testsuites(is)%collect, test_name, error_unit, stat)
+            end if
             if (stat < 0) then
                call release_temps()
                call release_runner()
@@ -120,7 +127,11 @@ program tester
             end if
          else
             write (error_unit, fmt) "Testing:", testsuites(is)%name
-            call run_testsuite(testsuites(is)%collect, error_unit, stat)
+            if (suite_is_rpc(testsuites(is)%name)) then
+               call run_rpc_deadline(testsuites(is)%collect, error_unit, stat)
+            else
+               call run_testsuite(testsuites(is)%collect, error_unit, stat)
+            end if
          end if
       else
          write (error_unit, fmt) "Available testsuites"
@@ -134,7 +145,11 @@ program tester
    else
       do is = 1, size(testsuites)
          write (error_unit, fmt) "Testing:", testsuites(is)%name
-         call run_testsuite(testsuites(is)%collect, error_unit, stat)
+         if (suite_is_rpc(testsuites(is)%name)) then
+            call run_rpc_deadline(testsuites(is)%collect, error_unit, stat)
+         else
+            call run_testsuite(testsuites(is)%collect, error_unit, stat)
+         end if
       end do
    end if
 
@@ -159,4 +174,70 @@ contains
       call release_edges_tmp()
       call release_limits_tmp()
    end subroutine release_temps
+
+   !> True for the RPC suites. Each of their tests runs under a deadline.
+   pure function suite_is_rpc(name) result(yes)
+      character(len=*), intent(in) :: name
+      logical :: yes
+      yes = len(name) >= 3
+      if (yes) yes = name(1:3) == "rpc"
+   end function suite_is_rpc
+
+   !> Run one RPC suite. Each test has 180 seconds. When the timer fires
+   !> the process ends, so a hang is a failed run. test-drive marks a
+   !> skipped test with status 77.
+   subroutine run_rpc_deadline(collect, unit, stat, only_name)
+      procedure(collect_interface) :: collect
+      integer, intent(in) :: unit
+      integer, intent(inout) :: stat
+      character(len=*), intent(in), optional :: only_name
+      type(unittest_type), allocatable :: tests(:)
+      type(error_type), allocatable :: error
+      integer :: it, matched
+      integer(c_int) :: previous
+      integer(c_int), parameter :: deadline_s = 180_c_int
+      integer, parameter :: skipped_stat = 77
+      interface
+         function c_alarm(seconds) bind(c, name="alarm") result(previous)
+            import :: c_int
+            integer(c_int), value :: seconds
+            integer(c_int) :: previous
+         end function c_alarm
+      end interface
+
+      call collect(tests)
+      matched = 0
+      do it = 1, size(tests)
+         if (present(only_name)) then
+            if (tests(it)%name /= only_name) cycle
+         end if
+         matched = matched + 1
+         write (unit, "(1x, 2a)") "Starting ", tests(it)%name
+         previous = c_alarm(deadline_s)
+         call tests(it)%test(error)
+         previous = c_alarm(0_c_int)
+         if (allocated(error)) then
+            if (error%stat == skipped_stat) then
+               write (unit, "(a)") "       ... "//tests(it)%name//" [SKIPPED]"
+            else
+               stat = stat + 1
+               write (unit, "(a)") "       ... "//tests(it)%name//" [FAILED]"
+               if (allocated(error%message)) then
+                  write (unit, "(a)") "  Message: "//error%message
+               end if
+            end if
+            deallocate (error)
+         else
+            write (unit, "(a)") "       ... "//tests(it)%name//" [PASSED]"
+         end if
+         if (present(only_name)) exit
+      end do
+      if (present(only_name) .and. matched == 0) then
+         write (unit, "(1x, a)") "Available tests:"
+         do it = 1, size(tests)
+            write (unit, "(1x, 2a)") "- ", tests(it)%name
+         end do
+         stat = -huge(stat)
+      end if
+   end subroutine run_rpc_deadline
 end program tester

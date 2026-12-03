@@ -10,6 +10,7 @@ description = "Native modern-Fortran implementation of Cap'n Proto serialization
 auto-executables = false
 auto-tests = true
 auto-examples = false
+link = ["pthread"]
 
 [library]
 source-dir = "src"
