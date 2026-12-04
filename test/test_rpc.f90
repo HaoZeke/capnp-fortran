@@ -12868,7 +12868,7 @@ contains
       call fail_row('ctagk', 'comp-tag', error)
       call fail_row('cover', 'comp-over', error)
       call fail_row('other', 'other', error)
-      call fail_row('farse', 'far-seg', error)
+      call fail_row('farseg', 'far-seg', error)
       call fail_row('farpd', 'far-pad', error)
       call fail_row('dfar', 'dfar', error)
       call fail_row('trav', 'trav', error)

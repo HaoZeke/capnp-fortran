@@ -746,7 +746,7 @@ int main(int argc, char** argv) {
   run_saved("ctagk", make_comp_tag());
   run_saved("cover", make_comp_over());
   run_saved("other", make_other());
-  run_saved("farse", make_far_seg());
+  run_saved("farseg", make_far_seg());
   run_saved("farpd", make_far_pad());
   run_saved("dfar", make_dfar());
   run_saved("trav", make_trav());

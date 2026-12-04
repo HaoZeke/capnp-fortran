@@ -217,7 +217,11 @@ for f in "${TEST_MODULES[@]}"; do
   compile_unit "$f" "$o"
   TEST_OBJS+=("$o")
 done
-link_exe "$OUT/test/tester" test/tester.f90 "${TEST_OBJS[@]}" "${LIB_OBJS[@]}"
+# fpm links every C file under test/ into each test program; rpc_frame_io.c defines rpc_frame_* and needs pthread.
+echo "compile: test/rpc_frame_io.c"
+with_retries "$CC" -O0 -g -c test/rpc_frame_io.c -o "$OUT/rpc_frame_io.o"
+TEST_OBJS+=("$OUT/rpc_frame_io.o")
+link_exe "$OUT/test/tester" test/tester.f90 "${TEST_OBJS[@]}" "${LIB_OBJS[@]}" -lpthread
 
 status=0
 for suite in "${SUITES[@]}"; do
@@ -230,7 +234,7 @@ done
 
 for prog in "${TEST_PROGRAMS[@]}"; do
   name=$(basename "${prog%.f90}")
-  link_exe "$OUT/test/$name" "$prog" "${LIB_OBJS[@]}"
+  link_exe "$OUT/test/$name" "$prog" "$OUT/rpc_frame_io.o" "${LIB_OBJS[@]}" -lpthread
   echo "== $name"
   if ! "$OUT/test/$name"; then
     echo "test program failed: $name" >&2
