@@ -7,7 +7,8 @@ module cli_path
    use testdrive, only: error_type, test_failed, skip_test
    implicit none
    private
-   public :: capnpf_setup, capnpc_setup, publish_cli_paths, have_capnp, schema_skip
+   public :: capnpf_setup, capnpc_setup, publish_cli_paths, have_capnp, schema_skip, &
+      capnp_at_least, capnp_version_at_least
 
    interface
       function c_setenv(name, value, overwrite) bind(c, name='setenv') result(rc)
@@ -210,5 +211,61 @@ contains
          call skip_test(error, 'capnp standard schemas are not available')
       end if
    end subroutine schema_skip
+
+   !> True when `capnp --version` is at least 1.minor.patch.
+   !> A suffix on that version, such as -rc or -dev, is older.
+   function capnp_at_least(minor, patch) result(y)
+      integer, intent(in) :: minor, patch
+      logical :: y
+      character(len=8) :: mb, pb
+      integer :: st, cs
+      write (mb, '(i0)') minor
+      write (pb, '(i0)') patch
+      st = 0
+      cs = 0
+      call execute_command_line( &
+         'ver=$(capnp --version | awk ''{print $NF}''); ' &
+         //version_ge_body(trim(mb), trim(pb)), &
+         exitstat=st, cmdstat=cs, wait=.true.)
+      y = cs == 0 .and. st == 0
+   end function capnp_at_least
+
+   !> True when ver is at least 1.minor.patch. A suffix on that version is older.
+   function capnp_version_at_least(ver, minor, patch) result(y)
+      character(len=*), intent(in) :: ver
+      integer, intent(in) :: minor, patch
+      logical :: y
+      character(len=8) :: mb, pb
+      integer :: st, cs
+      write (mb, '(i0)') minor
+      write (pb, '(i0)') patch
+      st = 0
+      cs = 0
+      call execute_command_line( &
+         "ver='"//ver//"'; "//version_ge_body(trim(mb), trim(pb)), &
+         exitstat=st, cmdstat=cs, wait=.true.)
+      y = cs == 0 .and. st == 0
+   end function capnp_version_at_least
+
+   function version_ge_body(minor, patch) result(s)
+      character(len=*), intent(in) :: minor, patch
+      character(len=:), allocatable :: s
+      s = 'core=${ver%%[-+]*}; suf=${ver#"$core"}; ' &
+         //'maj=${core%%.*}; rest=${core#*.}; min=${rest%%.*}; ' &
+         //'pat=${rest#*.}; pat=${pat%%.*}; ' &
+         //'case x$maj in x*[!0123456789]*|x) exit 1 ;; esac; ' &
+         //'case x$min in x*[!0123456789]*|x) exit 1 ;; esac; ' &
+         //'case x$pat in x*[!0123456789]*|x) exit 1 ;; esac; ' &
+         //'while case $maj in 0?*) ;; *) false ;; esac; do maj=${maj#0}; done; ' &
+         //'while case $min in 0?*) ;; *) false ;; esac; do min=${min#0}; done; ' &
+         //'while case $pat in 0?*) ;; *) false ;; esac; do pat=${pat#0}; done; ' &
+         //'if [ "$maj" -gt 1 ]; then exit 0; fi; ' &
+         //'if [ "$maj" -lt 1 ]; then exit 1; fi; ' &
+         //'if [ "$min" -gt '//minor//' ]; then exit 0; fi; ' &
+         //'if [ "$min" -lt '//minor//' ]; then exit 1; fi; ' &
+         //'if [ "$pat" -gt '//patch//' ]; then exit 0; fi; ' &
+         //'if [ "$pat" -lt '//patch//' ]; then exit 1; fi; ' &
+         //'if [ -n "$suf" ]; then exit 1; fi; exit 0'
+   end function version_ge_body
 
 end module cli_path

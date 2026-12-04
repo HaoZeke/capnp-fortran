@@ -8,7 +8,8 @@ module test_regress
    use capnp_text
    use capnp_json
    use capnp_codec, only: capnp_brand_env_t, capnp_codec_find_field
-   use cli_path, only: capnpf_setup, capnpc_setup, have_capnp, schema_skip
+   use cli_path, only: capnpf_setup, capnpc_setup, have_capnp, schema_skip, &
+      capnp_at_least, capnp_version_at_least
    implicit none
    private
    public :: collect_regress, release_regress_tmp
@@ -199,6 +200,12 @@ contains
       call check_(error, version_at_least_1_3('1.3.1'), '1.3.1')
       call check_(error, version_at_least_1_3('1.4.0'), '1.4.0')
       call check_(error, version_at_least_1_3('2.0.0-dev'), '2.0.0-dev')
+      call check_(error, .not. capnp_version_at_least('0.9.2', 0, 1), '0.9.2')
+      call check_(error, .not. capnp_version_at_least('1.0.0', 0, 1), '1.0.0')
+      call check_(error, .not. capnp_version_at_least('1.0.1-rc1', 0, 1), '1.0.1-rc1')
+      call check_(error, capnp_version_at_least('1.0.1', 0, 1), '1.0.1')
+      call check_(error, capnp_version_at_least('1.0.2', 0, 1), '1.0.2')
+      call check_(error, capnp_version_at_least('1.4.0', 0, 1), '1.4.0 vs 1.0.1')
    end subroutine run_version_gate
 
    function sh(cmd) result(ok)
@@ -553,6 +560,10 @@ contains
          call schema_skip(error)
          return
       end if
+      if (.not. capnp_at_least(0, 1)) then
+         call skip_test(error, 'capnp 0.9.2 reads \u hex a-f as 0-5, so a surrogate pair is not WTF-8')
+         return
+      end if
       call load_codec(error, schema)
       if (allocated(error)) return
       idx = capnp_dyn_find(schema, 'Sample', err)
@@ -620,6 +631,10 @@ contains
       integer :: err, idx
       if (.not. have_capnp()) then
          call schema_skip(error)
+         return
+      end if
+      if (sh('uname -m | grep -q s390x')) then
+         call skip_test(error, 'on s390x an out-of-range double saturates to int64 max; x86_64 yields INT64_MIN')
          return
       end if
       call load_codec(error, schema)
@@ -3113,6 +3128,11 @@ contains
          call schema_skip(error)
          return
       end if
+      if (.not. capnp_at_least(0, 1)) then
+         call skip_test(error, &
+            'capnp 0.9.2 rejects a struct written as its first field')
+         return
+      end if
       if (.not. sh('mkdir -p '//tmp)) then
          call test_failed(error, 'mkdir')
          return
@@ -3273,6 +3293,11 @@ contains
       integer :: err
       if (.not. capnp_bin()) then
          call schema_skip(error)
+         return
+      end if
+      if (.not. capnp_at_least(0, 1)) then
+         call skip_test(error, &
+            'capnp 0.9.2 rejects a struct written as its first field')
          return
       end if
       if (.not. sh('mkdir -p '//tmp)) then

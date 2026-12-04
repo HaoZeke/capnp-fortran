@@ -7,7 +7,7 @@ module test_codecs
    use capnp_dynamic
    use capnp_text
    use capnp_json
-   use cli_path, only: capnpf_setup, have_capnp, schema_skip
+   use cli_path, only: capnpf_setup, have_capnp, schema_skip, capnp_at_least
    use, intrinsic :: iso_c_binding, only: c_int, c_char, c_ptr, c_double, c_float, &
       c_null_char, c_loc, c_associated
    implicit none
@@ -1516,29 +1516,26 @@ contains
       end if
    end subroutine run_codec_tmp
 
-   !> Without the capnp tool (emulated big-endian CI) the checked-in
-   !> fixture stands in. With it, a fresh compile must decode to the same
-   !> schema. capnp 1.4.0 stores declaration spans on each node and
-   !> requestedFiles.fileSourceInfo, so schema/codec.capnp compiles to
-   !> 32160 bytes; capnp 1.0.1 has no such fields and writes 26208 bytes.
-   !> capnpVersion names the compiler. Drop that field and compare the
-   !> decoded requests.
+   !> capnp 1.0.1 compiles schema/codec.capnp to 26208 bytes. capnp 1.4.0
+   !> stores declaration spans and writes 32160 bytes. Drop capnpVersion
+   !> and the decoded requests match. capnp older than 1.0.1 leaves the
+   !> checked-in fixture in place.
    subroutine compile_codec_schema(error, schema)
       type(error_type), allocatable, intent(inout) :: error
       type(capnp_dyn_schema_t), intent(inout), target :: schema
       character(len=*), parameter :: fixture = 'test/fixtures/codec.cgr.hex'
       integer(int8), allocatable :: bytes(:), kept(:)
       integer :: err
-      if (.not. have_capnp()) then
+      if (.not. sh('mkdir -p '//tmp)) then
+         call test_failed(error, 'mkdir')
+         return
+      end if
+      if (.not. have_capnp() .or. .not. capnp_at_least(0, 1)) then
          call read_hex_file(fixture, bytes, err)
          call check_(error, err == CAPNP_OK, 'read '//fixture)
          if (allocated(error)) return
          call capnp_dyn_load(schema, bytes, err)
          call check_(error, err == CAPNP_OK, 'load '//fixture)
-         return
-      end if
-      if (.not. sh('mkdir -p '//tmp)) then
-         call test_failed(error, 'mkdir')
          return
       end if
       call read_hex_file(fixture, kept, err)
