@@ -1,0 +1,22 @@
+# capnp-fortran — Full Documentation Index
+
+> Modern Fortran 2018 Cap'n Proto wire runtime, schema compiler plugin (`capnpc-fortran`), and RPC vat.
+
+- Documentation: https://capnp-fortran.rgoswami.me/
+- Source: https://github.com/HaoZeke/capnp-fortran
+- Build systems: fpm, Meson, CMake, Pixi
+
+## Documentation Pages
+
+- Install: https://capnp-fortran.rgoswami.me/install.html
+- Tutorial: https://capnp-fortran.rgoswami.me/tutorial.html
+- Codegen: https://capnp-fortran.rgoswami.me/codegen.html
+- Architecture: https://capnp-fortran.rgoswami.me/architecture.html
+- Reference: https://capnp-fortran.rgoswami.me/reference.html
+
+## Capabilities
+
+- Pure Fortran 2018 zero-copy wire reader, arena builder, canonical and packed encoding
+- Self-hosting `capnpc-fortran` schema compiler plugin (compiles `schema.capnp`)
+- OpenMP thread-safe codecs verified with valgrind leak checks and strict Fortran 2018 conformance
+- Level 1–3 RPC framing and live interop tested against `c-capnproto` and Cap'n Proto C++
