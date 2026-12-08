@@ -1164,7 +1164,7 @@ contains
       call check_(error, file_has('CHANGELOG.md', sentence) .or. &
                   file_has('docs/newsfragments/+dyn-schema-cache.fixed.md', sentence), &
                   'inout: changelog states the cache')
-      call check_(error, file_has('docs/reference.md', sentence), &
+      call check_(error, file_has('docs/orgmode/reference.org', sentence), &
                   'inout: reference states the cache')
    end subroutine run_schema_inout
 

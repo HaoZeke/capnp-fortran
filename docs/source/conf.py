@@ -1,3 +1,5 @@
+from pathlib import Path
+
 project = "capnp-fortran"
 copyright = "2026, Rohit Goswami"
 author = "Rohit Goswami"
@@ -8,7 +10,6 @@ extensions = [
     "sphinxcontrib.bibtex",
     "sphinx_copybutton",
     "sphinx_design",
-    "myst_parser",
     "sphinxcontrib.mermaid",
 ]
 
@@ -19,15 +20,9 @@ bibtex_reference_style = "author_year"
 templates_path = ["_templates"]
 exclude_patterns = ["_build"]
 
-myst_enable_extensions = [
-    "colon_fence",
-    "deflist",
-]
-myst_fence_as_directive = ["mermaid"]
-
 html_theme = "shibuya"
 html_static_path = ["_static"]
-html_extra_path = ["llms.txt", "llms-full.txt", "robots.txt"]
+html_extra_path = ["llms.txt", "robots.txt"]
 html_css_files = ["custom.css"]
 html_favicon = "_static/favicon.svg"
 html_title = "capnp-fortran documentation"
@@ -100,3 +95,34 @@ copybutton_prompt_is_regexp = True
 copybutton_exclude = ".linenos, .gp, .go"
 copybutton_line_continuation_character = "\\"
 copybutton_here_doc_delimiter = "EOF"
+
+
+def _edit_org_source(app, pagename, templatename, context, doctree):
+    if context.get("page_source_suffix"):
+        context["page_source_suffix"] = ".org"
+
+
+def _write_llms_full(app, exception):
+    if exception is not None or app.builder.name != "html":
+        return
+    repo_root = Path(__file__).resolve().parents[2]
+    org_root = repo_root / "docs" / "orgmode"
+    sections = []
+    llms = Path(__file__).resolve().parent / "llms.txt"
+    if llms.is_file():
+        sections.append(
+            f"<!-- source: docs/source/llms.txt -->\n\n{llms.read_text(encoding='utf-8').strip()}"
+        )
+    for page in sorted(org_root.rglob("*.org")):
+        rel = page.relative_to(repo_root).as_posix()
+        sections.append(
+            f"<!-- source: {rel} -->\n\n{page.read_text(encoding='utf-8').strip()}"
+        )
+    (Path(app.outdir) / "llms-full.txt").write_text(
+        "\n\n---\n\n".join(sections) + "\n", encoding="utf-8"
+    )
+
+
+def setup(app):
+    app.connect("html-page-context", _edit_org_source)
+    app.connect("build-finished", _write_llms_full)
