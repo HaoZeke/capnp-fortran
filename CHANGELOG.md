@@ -8,6 +8,313 @@ Pre-1.0 minor releases may include breaking API changes.
 
 <!-- towncrier release notes start -->
 
+## [0.4.1] - 2026-12-08
+
+### Added
+
+- A membrane policy can redirect an inbound or outbound call to another
+  capability. Result capabilities of that call follow capnp 1.4.0
+  `MembraneHook` (`membrane.h` lines 69-71).
+- JSON encode and decode (`capnp_json`) with the `capnp/compat/json.h`
+  defaults and annotations (`$Json.name`, `$Json.flatten`,
+  `$Json.discriminator`, `$Json.base64`, and `$Json.hex`).
+- Methods with an implicit type parameter gain kind-specific struct, text, data, list and interface accessors, and a client request helper, on that method's parameter and result structs. Untyped pointer accessors stay as they are. A union arm keeps the which() check.
+- Text-format encode and decode (`capnp_text`), matching `capnp decode` /
+  `capnp encode` for structs, lists, unions, groups, enums, and Data.
+- `capnp_dyn_has` reports field presence. The default mode is
+  `CAPNP_HAS_NON_NULL` and follows C++: void, bool, numeric, and enum fields
+  are present, and a selected group is present. `CAPNP_HAS_NON_DEFAULT`
+  reports a data field whose encoded bits are non-zero. Pointer fields use
+  the null word in both modes. An inactive union arm is absent.
+- `capnpf`, a command-line encode, decode, convert, and eval tool
+  supporting `binary`, `packed`, `flat`, `flat-packed`, `canonical`,
+  `text`, and `json`, plus deep `eval` paths and binary `eval` outputs.
+- `rpc_call_export_cap` passes a capability this vat hosts in the parameters of an outgoing call, so a client can hand a server a callback object (a subscriber's sink, for example) and receive its calls while it pumps the connection. `rpc_ctx_keep_param_cap` lets a dispatch keep a capability that arrived in its parameters: the reference the call held moves to an import, which the callee releases with `rpc_release_send`.
+
+### Developer
+
+- A capnp 1.3.0 pre-release, with any -rc, -dev, or other suffix, is older than 1.3.0 in the regression gate.
+- A missing capnp tool fails these tests when CI is set and skips when CI is unset. The standard include directory is CAPNP_PREFIX/include when CAPNP_PREFIX is non-empty and that directory exists, and otherwise the parent of the capnp bin directory after a readlink loop and cd -P. Shell expansions in that lookup are quoted.
+- Add towncrier news fragments, cocogitto release config, release workflows, labels and issue and PR templates.
+- Codec schema checks compare a fresh `capnp compile` with the checked-in
+  request by decoded content, so capnp 1.0.1 and 1.4.0 both match. A list
+  assigned to a group is skipped when capnp is older than 1.3.0, because
+  that compiler aborts.
+- Codegen parity skips a missing C++ compiler, pkg-config, or python3 only when `CI` is unset. When `CI` is set, a missing one fails the run.
+- Float parsing tests give the strtod buffer dummy the target attribute.
+  A bind(c) character dummy without that attribute lets points-to analysis
+  fold two-argument c_associated to false at -O1 and above when the end
+  pointer addresses the buffer.
+- Float scanning drops a repeated index test. The surrounding length check already keeps the next character inside the token.
+- Migrated Sphinx documentation to Org-mode only and updated GitHub Actions artifact pins.
+- Share the codegen handle lookup, assert the method-first box name, and rewrap the implicit-parameter paragraph.
+- The `test` CI job installs valgrind and `libc6-dbg`, so the `test_gate2`
+  leak check runs rather than skipping.
+- The bare-compiler test build stops before compiling when `test/tester.f90`
+  uses a test module that is not in its source list. That list now includes
+  the callback and membrane suites.
+- The canonical-release and unloaded guard tests add `--coverage` when they
+  link an instrumented `libcapnp.a`, so the coverage job builds them.
+- The codegen round-trip drivers add `--coverage` when they link an instrumented `libcapnp.a`, so the coverage job builds them.
+- When `CI` is set, a missing `capnp` binary or a missing dev schema fails the test run. When `CI` is unset, that gap skips.
+- `test_gate2` prints skipped cases and exits 0, so `fpm test` no longer
+  fails on a missing tool. A case skips only when a probe finds a tool or
+  prerequisite missing; any command the case runs that fails exits 1.
+
+### Changed
+
+- A JSON `\u` escape is stored as one WTF-8 sequence per UTF-16 code unit,
+  matching capnp 1.4.0. A high surrogate followed by a low surrogate is no
+  longer folded into a single UTF-8 scalar.
+
+### Fixed
+
+- A redirect chain walks at most eight hops and forwards the last
+  redirect, and a client deny copies `reject_reason` from
+  `rpc_membrane_reason_policy_t`. ([#75](https://github.com/HaoZeke/capnp-fortran/issues/75))
+- A `Resolve` for a promise import adopts a hosted cap, another promise, a
+  local cap, or an exception. A reflected resolution after a call on the
+  promise issues an embargo id. An unknown promise id is ignored.
+  `CapDescriptor.none` and a `Resolve` for a settled import abort.
+- A builder get of a struct or a struct list now widens an older object to the schema size by moving its pointer words onto the same children and clearing only the old body.
+- A call whose results cap table cannot be flushed is answered with an
+  exception Return. The flush drops the exports it added and frees the
+  owned servers those exports introduced, and it frees owned servers
+  that stayed unexported. An export from before the flush keeps its
+  refcount.
+- A capability whose interface extends a field's interface can be stored in that
+  field, as in Cap'n Proto C++ 1.4.0. The generated client type of an interface
+  with superclasses extends the client type of its first superclass, and
+  interface field setters take `class(<iface>_client_t)`. `capnp_dyn_setp`
+  checks a capability value that carries an interface id in `schema_id`: an
+  interface that extends the field's is stored, and an unrelated interface is
+  rejected with `CAPNP_ERR_KIND`, as C++ rejects it. A value without an
+  interface id is stored as before.
+- A generated group `_select` zeroes every data and pointer slot of the group,
+  nested groups and inner union discriminants included, after it sets the
+  discriminant, as the Cap'n Proto C++ 1.4.0 `init<Group>` accessor does.
+  Bytes from the previous union member no longer show through the group.
+- A membrane named by the hop-cap redirect is asked before the call
+  proceeds. A repeated policy fails the call.
+- A method parameter Box(T) keeps its own instantiation when Box(AnyPointer) is also used, so its kind accessors remain.
+- A plain Box(AnyPointer) keeps the name box_any in either declaration order. A method parameter Box(T) takes the next instantiation name.
+- A pointer default on a generic struct keeps the blob of the instantiation that owns it when a plain Box(AnyPointer) and a method parameter Box(T) share a spelling.
+- A received Join, obsolete save, obsolete delete, or other unknown message is answered with Unimplemented, as in Cap'n Proto 1.4.0. The reply walks the message the way totalSize does and charges the read limit. A walk that returns adds that word count back, and words the walk charged beyond that count stay spent. The reply then copies the message with an empty cap table. If either step fails, the vat sends Abort with type failed and that step's reason, then stops the connection.
+- A rejected dynamic write to a union member, such as an out-of-range integer
+  or a value of the wrong type, now makes that member the active arm, as Cap'n
+  Proto C++ 1.4.0 does. The rejected value is never stored, and the previous
+  arm's data is left as it was.
+- A revoked membrane still forwards a call when the policy returns a redirect capability, matching Cap'n Proto 1.4.0. A pass-through call fails with the revoke reason.
+- A senderLoopback aimed at a capability this vat hosts aborts, because
+  that object does not point back at the sender. An unknown export id
+  aborts with the export-id reason. A receiverLoopback
+  aborts unless its embargo id is one this vat issued. A provide disembargo
+  is honoured only from the connection that arranged it. A question id
+  already in use aborts and keeps the earlier export. Question ids past
+  the 64 slot table are answered, and capabilities they published stay
+  callable until Finish. A second Return aborts and keeps the first result.
+  Releasing an unknown export, or more references than it holds, aborts
+  and leaves the count unchanged.
+- A stream window counts message bodies and, on a socket, follows the send buffer, allowing one message of slack.
+- A successful dynamic write or init of a union member now writes only the
+  discriminant and the new value, as Cap'n Proto C++ 1.4.0 does. The data and
+  pointer slots of the previous arm keep their bits. `capnp_dyn_select` still
+  zeroes the previous arm when it switches.
+- A superclass client conversion whose name matches another symbol in the module takes a numeric suffix, as other generated names do.
+- An incoming message already complete in the 8192-word read buffer is read once before the traversal walk, as in Cap'n Proto 1.4.0. Each read fills until the current estimate is in hand, accepts up to the remaining buffer space, and stops at the frame end so later bytes stay in the socket. Call and Return put that root read back. When an incomplete frame's estimate exceeds 4096 words, the remainder is read into its own buffer and skips that root read, so boundary-count lists under the limit echo instead of aborting. A Call's content is charged once per target object when read through any pointer, list, bulk, or copy accessor; `capnp_total_size` counts real object words and leaves zero-size list elements at zero words, matching Cap'n Proto 1.4.0 `targetSize`. A failed traversal charge leaves a null list of length zero and answers the call with the exception Return, while a handler that skips params leaves the list budget unspent.
+- An interface client with several superclasses converts to each further
+  superclass client through `<iface>_as_<Super>(client)`. The result shares
+  the capability handle, so that superclass's methods can be called. The
+  client type still extends the first superclass.
+- An introduction dial with no hook is refused. The hook is what allows a host.
+- An unquoted JSON integer is rounded through a double, matching
+  capnp 1.4.0. `9007199254740993` becomes `9007199254740992`.
+  `{"big":9223372036854775807}` and `{"ubig":18446744073709551615}`
+  are rejected. Quoted forms of those values stay exact.
+  An out-of-range unquoted token stores the same recovered integer
+  capnp 1.4.0 prints, and the decode fails. capnp 1.4.0 reports
+  `Value out-of-range`. This decoder reports `json decode failed`.
+- Answer-slot checks read a `Return.takeFromOtherQuestion` slot only after it is associated. Float scanning and general formatting read a character only while its index lies inside the string.
+- Dynamic readers and generated code reject malformed messages before they
+  read past a segment. List counts stay within the segment and traversal
+  limit, matching Cap'n Proto C++ 1.4.0. Unknown list element types, invalid
+  handles, and integers that do not fit a field report an error. Null struct
+  pointers read as defaults, integer writes to float fields succeed, and
+  clearing a group also clears the unions nested inside it.
+- Float32 text matches capnp 1.4.0 on glibc: subnormals are printed with
+  eight digits, an integer token `-0` decodes as +0, and a decimal
+  literal is parsed as a double and then cast to float32. An integer
+  token is converted to float32 in one rounding.
+- Generated `has` for a union pointer arm returns false when `which()`
+  names another arm. A pointer inside a group arm is absent when that arm
+  is inactive, including a pointer of a union nested in the group.
+- Generated `has` tests the pointer word. A non-null out-of-bounds or
+  over-deep target stays present, and the following get reports the error.
+- Generated getters for a union arm return `CAPNP_ERR_KIND` when `which()`
+  names another arm. The check runs before the slot is read, for numeric,
+  enum, and pointer arms. A scalar union getter takes an optional `err`.
+  A field inside a group arm uses that arm's check. A union nested in the
+  group keeps its own check as well.
+- JSON union keys are applied in document order. An unknown discriminator
+  does not select an arm, but a plain member key in the same object still
+  does. A repeated known tag is rejected, and a void value accepts any
+  payload. A flattened struct is reused for later keys in the same
+  object, and a nested flattened union keeps the tag it already saw.
+- Non-blocking connect flags are read from the host C library.
+- Overwriting a pointer with a child of the object it points to keeps the
+  child's data. The old object is cleared around the replacement.
+- Pixi sets `CAPNP_FORTRAN_ROOT` to the repo root for the test task. The dev-schema probe reads that variable and, with it unset, uses `test/dev_schemas.sh` from the working directory.
+- Reader pointer lookups store one cached copy of each defaulted field on the schema.
+  `capnp_dyn_getp`, `capnp_dyn_get_any_struct`, and `capnp_dyn_get_any_list` take
+  the schema as inout because of that cache. A routine that only holds the schema
+  as in does not compile against them.
+- Resolving a promise releases that promise import once the Resolve is
+  applied, and dropping the client releases the replacement import.
+- Schema probes read `CAPNP_PREFIX` first. With that unset, they resolve the capnp binary through symlinks. All three dev schemas must be present, so a partial install fails the probe.
+- Sockets that `px_tcp_connect_host` and `px_tcp_accept` open have `TCP_NODELAY` set. Without it, Nagle's algorithm and the peer's delayed acknowledgement held each small RPC message for about 40 ms; a call answered by a C++ server took 82 ms on loopback and now takes 0.9 ms.
+- Stream readers free the target message before reading, so a failed read
+  leaves an empty message and no stale root from an earlier read.
+- Stream readers take a reader options value (traversal budget and nesting
+  limit) and builder messages take a builder options value (first segment
+  size and allocation strategy). The defaults stay 8 Mi words, nesting 64,
+  a 1024-word first segment, and doubling of later segments. A first
+  segment above the segment cap is rejected, later segments stop at that
+  cap, and packed input is not expanded past the traversal budget.
+- Text and JSON strings, and hex or base64 data, are copied into one
+  buffer. A buffer that cannot grow reports an allocation error.
+- The adder schema fixture and its generated module match `schema/adder.capnp`.
+- The kindset codegen golden includes input_stanza_payload_has, matching capnpc-fortran.
+- `capnp_dyn_get_text` and `capnp_dyn_get_data` on a builder copy a non-empty
+  schema default into a null Text or Data field, as Cap'n Proto C++ 1.4.0
+  does, while a reader returns that default without writing it.
+- `capnp_dyn_init_list` on a Text or Data field allocates a zeroed blob of `n`
+  bytes and returns it as a byte list, as Cap'n Proto C++ 1.4.0 `init(field,
+  size)` does. A Text blob has one more byte for its trailing NUL.
+- `capnp_dyn_init_struct` and `capnp_dyn_init_list` select a union member
+  before checking the field type, the size, the element schema or the
+  allocation, as Cap'n Proto C++ 1.4.0 `init` does. A failed init therefore
+  makes that member the active arm while storing nothing.
+- `capnp_dyn_init_struct` initializes group and AnyPointer fields as Cap'n Proto
+  C++ 1.4.0 `init` does. A group becomes the active arm, its discriminant-0 arm
+  and non-union members are zeroed, and the struct handle is returned. An
+  AnyPointer field is cleared and the returned handle is null. On a reader, a
+  frozen view or a list handle, `capnp_dyn_init_struct` and `capnp_dyn_init_list`
+  write nothing and return an error. A failed `capnp_dyn_init_struct` returns a
+  null handle.
+- `capnp_dyn_load` frees the partly built schema when a load fails, so a
+  failed load leaves no segments or nodes behind.
+- `capnp_dyn_load` returns `CAPNP_ERR_ARG` when a const, annotation, group,
+  interface method, generic flag, or brand binding fails a Cap'n Proto C++
+  1.4.0 `SchemaLoader` check for a node kind this library reads.
+- `capnp_dyn_load` returns `CAPNP_ERR_ARG` when a struct field offset or union
+  discriminant falls outside the data or pointer section, as Cap'n Proto C++
+  1.4.0 `SchemaLoader` does.
+- `capnp_dyn_load` returns `CAPNP_ERR_ARG` when a struct field, enumerant, or
+  method codeOrder falls outside that member list.
+- `capnp_dyn_load` returns `CAPNP_ERR_ARG` when field, enumerant, or method
+  names repeat, or when code orders and explicit ordinals are not the sequence
+  Cap'n Proto C++ 1.4.0 `SchemaLoader` requires. Names match when their lengths
+  and bytes match.
+- `capnp_dyn_set_capability` takes an optional interface id. A non-zero id
+  is stored when that interface extends the field, as Cap'n Proto C++ 1.4.0
+  `DynamicStruct::Builder::set` does. A mismatch returns `CAPNP_ERR_KIND`
+  and does not store the capability. An absent or zero id is stored with
+  no interface check.
+- `capnp_dyn_set_data` stores the bytes in an AnyPointer field, as Cap'n Proto
+  C++ 1.4.0 does.
+- `capnp_dyn_set_f64` now writes integer fields, converting the way Cap'n Proto
+  C++ 1.4.0 does: the value must be a whole number within the field's range, so
+  2.0 stores 2 while 1.5, NaN and infinities return `CAPNP_ERR_ARG`. Enum and
+  Bool fields still return `CAPNP_ERR_KIND`, as in C++.
+- `capnp_dyn_set_text` accepts the same fields as Cap'n Proto C++ 1.4.0: an Enum
+  field takes the enumerant with that exact name and returns `CAPNP_ERR_ARG` for
+  an unknown one, a Data field stores the text bytes without the trailing NUL,
+  and an AnyPointer field stores the text. `capnp_dyn_setp` stores a struct,
+  list or capability in any AnyPointer field, whatever its declared constraint.
+- `capnp_dyn_setp` accepts a group field, as Cap'n Proto C++ 1.4.0
+  `DynamicStruct::Builder::set` does. The group becomes the active arm and is
+  cleared, then the active union member of the value and each other member that
+  has a value are copied into it. A null active Text, Data, List or struct
+  member is written as its default, as C++ writes it. Pointers are deep copies,
+  also within one message. A value of another struct type clears the group and
+  returns `CAPNP_ERR_KIND`.
+- `capnp_dyn_setp` copies a struct, text, data, or list that already
+  lives in the destination message, as Cap'n Proto C++ 1.4.0
+  `DynamicStruct::Builder::set` does. A later write through the source
+  leaves the stored value unchanged.
+- `capnp_dyn_setp` rejects a capability whose interface walk passes 64
+  visits, as Cap'n Proto C++ 1.4.0 `InterfaceSchema::extends` does. The
+  counter increments before the identity check.
+- `capnp_dyn_setp` stores a struct, or a list of structs, written by an older
+  or newer version of the schema, as Cap'n Proto C++ 1.4.0 does. It checks the
+  type by id: `capnp_dyn_getp` stamps a struct with its id and a struct list
+  with its element id, so a value of another struct type with the same layout
+  is rejected with `CAPNP_ERR_KIND`, as C++ rejects it. A handle without an id
+  is checked by layout as before.
+- `capnpc-fortran` emits a Void constant as an integer parameter equal to 0.
+- `capnpc-fortran` frees the command argument, request buffer, file
+  name, and message on success and on every error exit, so a leak
+  checker sees a clean run.
+- `capnpc-fortran` maps a schema under a `capnp/` directory to a library
+  module only when its file id matches a schema bundled with Cap'n Proto.
+  A user schema at such a path gets its own module, and no generated shim
+  takes the name of a module the library provides.
+- `capnpc-fortran` output now matches Cap'n Proto C++ 1.4.0 for the schema
+  features it used to mishandle. Minimum signed integers and text constants with
+  control characters keep their values, and list defaults are copied into the
+  builder and read through the field getter. Generic instantiations keep every
+  binding, schemas with the same basename in different directories get separate
+  modules, and servers receive the call context and dispatch inherited interface
+  ids. Annotations, `Data` annotations and typed `AnyPointer` fields are emitted. Schemas that
+  import each other compile when both declare interfaces or `AnyPointer` fields,
+  because `any_struct_t`, `any_list_t` and `capability_client_t` now come from
+  the `capnp_any` module under private aliases. Same-named annotations from different files get distinct
+  parameters, long text literals wrap, and a generic interface may extend a plain
+  one.
+  Imported names that the importing module declares itself are renamed on use,
+  annotation constants never repeat another name of the module, overridden
+  methods get distinct bindings, generated lines wrap at 132 columns, and
+  stream procedure names fit 63 characters.
+  Renamed imports are renamed at every use, helper procedure names stay clear of
+  annotation constants, diamond import graphs generate in linear time, and generic
+  arguments that are themselves instantiations stay distinct, including two
+  imported types of the same name. The `rpc_capnp` symbols, names an importer
+  re-exports and private helpers no longer meet the names of imported schemas. A
+  schema in a directory gets a module named from its path, so a run on one file
+  and a run on all of them agree, and a module of the plain basename re-exports
+  it while that name is free.
+  Schemas that compile one file at a time still do. Names written for generic
+  interface instances and for annotation constants carry the module name, and a
+  module imported only for them is read with `use ..., only:`, so two files never
+  declare or import one name twice.
+  Annotation value constants carry the module tag, the `rpc_capnp` symbols are
+  private aliases, and a generated procedure that shares a name with a constant
+  of the module is renamed, so none of them meets an imported name.
+  Generic instantiations keep the names they had, such as `box_box_t`, and only
+  an instantiation that would repeat a taken name is spelled out in full.
+- `capnpc-fortran` writes the most negative integer of each kind as a
+  literal the compiler accepts, for file ids, constants and float bit
+  patterns in annotations.
+- `capnpf --version` prints the package version.
+- `capnpf decode`, `convert`, and `encode` exit 1 when stdout cannot be
+  written. The help and version options, and text eval, exit 0 in that
+  case. JSON, binary, and packed eval exit 1. A write interrupted by a
+  signal is retried.
+- `capnpf` compiles a wrapper for the requested type when `schema-request` is absent, so an unused broken declaration no longer rejects that type.
+- `capnpf` keeps flat input sizes and offsets in 64-bit integers, so input
+  above 2 GiB no longer overflows a default integer.
+- `capnpf` quotes the standard include path, resolves `capnp` symlinks with `readlink` and `cd -P`, and falls back to that path when `CAPNP_PREFIX/include` is missing.
+- `fpm test` skips live schema comparisons when the installed `capnp` has no standard schemas.
+- `rpc_ctx_export_cap` accepts `owned=.true.` for a server this vat
+  allocated. The export table frees that server when its refcount
+  reaches zero, and `rpc_conn_close` drops every export the peer will
+  not Release. A server is not freed while its `dispatch` is running;
+  the free runs once after that call returns.
+- `sendResultsTo` yourself runs the call and returns `resultsSentElsewhere`,
+  and a later `takeFromOtherQuestion` returns those held results. A take
+  from any other answer aborts. A third party tail call aborts the connection.
+
+
 ## [0.4.0] - 2026-11-21
 
 ### Added
@@ -261,6 +568,7 @@ optional C ABI, and two-party RPC).
 - Optional C++ RPC peer and cmocka golden master require the `interop` pixi environment
   and system Cap'n Proto / C++ tooling as documented under `interop/`.
 
+[0.4.1]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/HaoZeke/capnp-fortran/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/HaoZeke/capnp-fortran/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/HaoZeke/capnp-fortran/compare/v0.2.4...v0.3.0
