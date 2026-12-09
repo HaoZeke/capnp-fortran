@@ -8,6 +8,12 @@ Pre-1.0 minor releases may include breaking API changes.
 
 <!-- towncrier release notes start -->
 
+## [0.4.2] - 2026-12-09
+
+### Fixed
+
+- Synchronized `capnpf --version` output in `app/capnpf.f90` with `fpm.toml` package version.
+
 ## [0.4.1] - 2026-12-08
 
 ### Added
