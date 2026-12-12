@@ -13,7 +13,7 @@ contains
 
    subroutine collect_parity(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(15))
+      allocate (testsuite(16))
       testsuite(1)%name = "deep-copy"
       testsuite(1)%test => t_deep_copy
       testsuite(2)%name = "cross-message-setp"
@@ -44,6 +44,8 @@ contains
       testsuite(14)%test => t_packed_stream_unit
       testsuite(15)%name = "total-size"
       testsuite(15)%test => t_total_size
+      testsuite(16)%name = "bit-list-copy-mask"
+      testsuite(16)%test => t_bit_list_copy_mask
    end subroutine collect_parity
 
    subroutine check_(error, cond, name)
@@ -530,5 +532,245 @@ contains
       call check_(error, words == 2_int64, 'total size: primitive list')
       call capnp_message_free(a)
    end subroutine t_total_size
+
+   !> Bit-list copy clears bits past the element count. The source body is
+   !> all ones, so the tail of a partial last byte is ones. The copy keeps
+   !> the data bits and writes zero in the rest of that byte, and in any
+   !> padding past it. Framed source and copy bytes are what Cap'n Proto
+   !> 1.4.0 writes for the same messages (layout.c++ setListPointer,
+   !> lines 1868-1874).
+   subroutine t_bit_list_copy_mask(error)
+      type(error_type), allocatable, intent(out) :: error
+      integer(int64) :: counts(9)
+      integer :: k
+
+      counts = [0_int64, 1_int64, 3_int64, 7_int64, 8_int64, 9_int64, &
+                63_int64, 64_int64, 65_int64]
+      do k = 1, size(counts)
+         call check_bit_copy(error, counts(k))
+         if (allocated(error)) return
+      end do
+      call check_other_lists_unmasked(error)
+   end subroutine t_bit_list_copy_mask
+
+   subroutine check_bit_copy(error, n)
+      type(error_type), allocatable, intent(inout) :: error
+      integer(int64), intent(in) :: n
+      type(capnp_message_t), target :: src, dst
+      type(capnp_ptr_t) :: lst, copied
+      integer(int8), allocatable :: src_bytes(:), dst_bytes(:)
+      integer(int64) :: nwords, nb, j, i, rem
+      integer :: err, bit, tail
+      character(len=4) :: tag
+      logical :: sb, cb
+
+      write (tag, '(i0)') n
+      call capnp_message_init_builder(src, err)
+      lst = capnp_new_list(src, CAPNP_SZ_BIT, n, err)
+      call check_(error, err == CAPNP_OK, 'bit-list '//trim(tag)//' alloc')
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         return
+      end if
+      nwords = (n + 63_int64)/64_int64
+      nb = (n + 7_int64)/8_int64
+      if (nwords > 0_int64) then
+         src%segs(lst%seg)%bytes(lst%off:lst%off + nwords*8_int64 - 1_int64) = -1_int8
+      end if
+      call capnp_set_root(src, lst, err)
+      call capnp_serialize_bytes(src, src_bytes, err)
+      call check_(error, err == CAPNP_OK, 'bit-list '//trim(tag)//' source framed')
+      if (.not. allocated(error)) then
+         call check_(error, wire_is(src_bytes, ref_hex(n, .false.)), &
+                     'bit-list '//trim(tag)//' source matches 1.4.0')
+      end if
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         return
+      end if
+      ! Trailing bits of the source, past the element count, are ones.
+      rem = mod(n, 8_int64)
+      if (rem /= 0_int64) then
+         tail = cp_u8(src%segs(lst%seg)%bytes(lst%off + nb - 1_int64))
+         do bit = int(rem), 7
+            call check_(error, btest(tail, bit), &
+                        'bit-list '//trim(tag)//' source tail bit')
+         end do
+      end if
+      if (nwords > 0_int64) then
+         do j = nb, nwords*8_int64 - 1_int64
+            call check_(error, cp_u8(src%segs(lst%seg)%bytes(lst%off + j)) == 255, &
+                        'bit-list '//trim(tag)//' source pad is ones')
+         end do
+      end if
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         return
+      end if
+
+      call capnp_message_init_builder(dst, err)
+      copied = capnp_copy(dst, lst, err)
+      call check_(error, err == CAPNP_OK, 'bit-list '//trim(tag)//' copy')
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         call capnp_message_free(dst)
+         return
+      end if
+      call capnp_set_root(dst, copied, err)
+      do i = 0_int64, n - 1_int64
+         sb = capnp_list_get_bool(lst, i, err)
+         cb = capnp_list_get_bool(copied, i, err)
+         call check_(error, err == CAPNP_OK .and. sb .and. (sb .eqv. cb), &
+                     'bit-list '//trim(tag)//' data bit')
+         if (allocated(error)) exit
+      end do
+      if (rem /= 0_int64) then
+         tail = cp_u8(dst%segs(copied%seg)%bytes(copied%off + nb - 1_int64))
+         do bit = int(rem), 7
+            call check_(error, .not. btest(tail, bit), &
+                        'bit-list '//trim(tag)//' copy tail bit')
+         end do
+         do bit = 0, int(rem) - 1
+            call check_(error, btest(tail, bit), &
+                        'bit-list '//trim(tag)//' copy data bit in tail byte')
+         end do
+      end if
+      if (nwords > 0_int64) then
+         do j = nb, nwords*8_int64 - 1_int64
+            call check_(error, cp_u8(dst%segs(copied%seg)%bytes(copied%off + j)) == 0, &
+                        'bit-list '//trim(tag)//' copy pad is zero')
+         end do
+      end if
+      call capnp_serialize_bytes(dst, dst_bytes, err)
+      call check_(error, err == CAPNP_OK, 'bit-list '//trim(tag)//' copy framed')
+      if (.not. allocated(error)) then
+         call check_(error, wire_is(dst_bytes, ref_hex(n, .true.)), &
+                     'bit-list '//trim(tag)//' copy matches 1.4.0')
+      end if
+      call capnp_message_free(src)
+      call capnp_message_free(dst)
+   end subroutine check_bit_copy
+
+   !> A non-bit list whose element count is not a multiple of eight keeps
+   !> every byte. The bit-list mask does not apply to it.
+   subroutine check_other_lists_unmasked(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_message_t), target :: src, dst
+      type(capnp_ptr_t) :: lst, copied
+      integer :: err, i
+
+      call capnp_message_init_builder(src, err)
+      lst = capnp_new_list(src, CAPNP_SZ_BYTE, 3_int64, err)
+      src%segs(lst%seg)%bytes(lst%off:lst%off + 2_int64) = -1_int8
+      call capnp_message_init_builder(dst, err)
+      copied = capnp_copy(dst, lst, err)
+      call check_(error, err == CAPNP_OK, 'byte-list copy')
+      if (.not. allocated(error)) then
+         do i = 0, 2
+            call check_(error, &
+                        cp_u8(dst%segs(copied%seg)%bytes(copied%off + int(i, int64))) == 255, &
+                        'byte-list copy keeps 255')
+         end do
+      end if
+      call capnp_message_free(src)
+      call capnp_message_free(dst)
+      if (allocated(error)) return
+
+      call capnp_message_init_builder(src, err)
+      lst = capnp_new_list(src, CAPNP_SZ_FOUR, 1_int64, err)
+      call capnp_list_set_i32(lst, 0_int64, -1_int32, err)
+      call capnp_message_init_builder(dst, err)
+      copied = capnp_copy(dst, lst, err)
+      call check_(error, err == CAPNP_OK, 'i32-list copy')
+      if (.not. allocated(error)) then
+         call check_(error, capnp_list_get_i32(copied, 0_int64, err) == -1_int32, &
+                     'i32-list copy keeps all bits')
+      end if
+      call capnp_message_free(src)
+      call capnp_message_free(dst)
+   end subroutine check_other_lists_unmasked
+
+   !> Framed bytes from Cap'n Proto 1.4.0 for a root bit list of `n`
+   !> elements. `copied` selects the masked copy; otherwise the source,
+   !> whose list body is all ones.
+   pure function ref_hex(n, copied) result(hex)
+      integer(int64), intent(in) :: n
+      logical, intent(in) :: copied
+      character(len=:), allocatable :: hex
+      hex = ''
+      select case (n)
+      case (0_int64)
+         hex = '00000000010000000100000001000000'
+      case (1_int64)
+         if (copied) then
+            hex = '000000000200000001000000090000000100000000000000'
+         else
+            hex = '00000000020000000100000009000000ffffffffffffffff'
+         end if
+      case (3_int64)
+         if (copied) then
+            hex = '000000000200000001000000190000000700000000000000'
+         else
+            hex = '00000000020000000100000019000000ffffffffffffffff'
+         end if
+      case (7_int64)
+         if (copied) then
+            hex = '000000000200000001000000390000007f00000000000000'
+         else
+            hex = '00000000020000000100000039000000ffffffffffffffff'
+         end if
+      case (8_int64)
+         if (copied) then
+            hex = '00000000020000000100000041000000ff00000000000000'
+         else
+            hex = '00000000020000000100000041000000ffffffffffffffff'
+         end if
+      case (9_int64)
+         if (copied) then
+            hex = '00000000020000000100000049000000ff01000000000000'
+         else
+            hex = '00000000020000000100000049000000ffffffffffffffff'
+         end if
+      case (63_int64)
+         if (copied) then
+            hex = '000000000200000001000000f9010000ffffffffffffff7f'
+         else
+            hex = '000000000200000001000000f9010000ffffffffffffffff'
+         end if
+      case (64_int64)
+         if (copied) then
+            hex = '00000000020000000100000001020000ffffffffffffffff'
+         else
+            hex = '00000000020000000100000001020000ffffffffffffffff'
+         end if
+      case (65_int64)
+         if (copied) then
+            hex = '00000000030000000100000009020000' // &
+                  'ffffffffffffffff0100000000000000'
+         else
+            hex = '00000000030000000100000009020000' // &
+                  'ffffffffffffffffffffffffffffffff'
+         end if
+      end select
+   end function ref_hex
+
+   pure function wire_is(got, hex) result(ok)
+      integer(int8), intent(in) :: got(:)
+      character(len=*), intent(in) :: hex
+      logical :: ok
+      integer :: i, b, hi, lo
+      character(len=*), parameter :: digits = '0123456789abcdef'
+      ok = size(got)*2 == len(hex)
+      if (.not. ok) return
+      do i = 1, size(got)
+         b = cp_u8(got(lbound(got, 1) + i - 1))
+         hi = index(digits, hex(2*i - 1:2*i - 1)) - 1
+         lo = index(digits, hex(2*i:2*i)) - 1
+         if (hi < 0 .or. lo < 0 .or. b /= hi*16 + lo) then
+            ok = .false.
+            return
+         end if
+      end do
+   end function wire_is
 
 end module test_parity

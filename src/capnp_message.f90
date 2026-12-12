@@ -3098,6 +3098,15 @@ contains
                   q%msg%segs(q%seg)%bytes(q%off:q%off + nb - 1) = &
                      src%msg%segs(src%seg)%bytes(src%off:src%off + nb - 1)
                end if
+               ! layout.c++ setListPointer (1.4.0 lines 1868-1874) copies
+               ! the whole bytes of a data list, then the leftover bits of
+               ! a partial byte under (1 << leftoverBits) - 1. Only a bit
+               ! list has leftover bits. Other element sizes stay a byte copy.
+               if (src%esize == CAPNP_SZ_BIT .and. mod(src%nelem, 8_int64) /= 0_int64) then
+                  q%msg%segs(q%seg)%bytes(q%off + nb - 1_int64) = int(iand( &
+                     int(q%msg%segs(q%seg)%bytes(q%off + nb - 1_int64), int32), &
+                     ishft(1_int32, int(mod(src%nelem, 8_int64))) - 1_int32), int8)
+               end if
             end select
          end select
       end block copy_walk
