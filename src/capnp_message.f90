@@ -3394,8 +3394,9 @@ contains
    end subroutine upgrade_zero_body
 
    !> Point the slot at dst without zeroing the children, then clear the
-   !> landing pad the old pointer used. The old body is cleared by the caller
-   !> after this returns, so a failed install leaves that body intact.
+   !> landing pad the old pointer used. A near word has no pad, so the pad
+   !> segment stays 0 and is not indexed. The old body is cleared by the
+   !> caller after this returns, so a failed install leaves that body intact.
    subroutine upgrade_install(msg, host, slot, dst, err)
       type(capnp_message_t), intent(inout), target :: msg
       type(capnp_ptr_t), intent(in) :: host, dst
@@ -3408,7 +3409,12 @@ contains
       call upgrade_pad_at(msg, sseg, soff, pseg, poff, pn, has)
       call write_ptr_slot(msg, sseg, soff, dst, err, adopt=.true.)
       if (err /= CAPNP_OK) return
-      if (has .and. msg%segs(pseg)%owned) call zero_bytes(msg, pseg, poff, pn)
+      ! A processor may or may not evaluate the second operand of .and.,
+      ! so the guard cannot rely on either choice. A near word leaves
+      ! pseg at 0, and that index is read only in the nested check.
+      if (has) then
+         if (msg%segs(pseg)%owned) call zero_bytes(msg, pseg, poff, pn)
+      end if
    end subroutine upgrade_install
 
    subroutine upgrade_stamp(dst, obj)

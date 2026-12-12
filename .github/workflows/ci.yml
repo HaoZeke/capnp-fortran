@@ -53,6 +53,8 @@ jobs:
         run: pixi run -- bash scripts/gen-upgrade-canon.sh --check
       - name: test
         run: pixi run test
+      - name: upgrade suite under runtime checks
+        run: pixi run test-upgrade-bounds
       - name: codecs agree across OpenMP threads
         env:
           OMP_NUM_THREADS: 4

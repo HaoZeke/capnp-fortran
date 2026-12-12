@@ -13,7 +13,7 @@ contains
 
    subroutine collect_upgrade(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(17))
+      allocate (testsuite(19))
       testsuite(1)%name = "struct-pointer"
       testsuite(1)%test => t_struct
       testsuite(2)%name = "list-int32"
@@ -48,6 +48,10 @@ contains
       testsuite(16)%test => t_kind_list
       testsuite(17)%name = "orphan-text"
       testsuite(17)%test => t_orphan
+      testsuite(18)%name = "pad-owned"
+      testsuite(18)%test => t_pad_owned
+      testsuite(19)%name = "pad-unowned"
+      testsuite(19)%test => t_pad_unowned
    end subroutine collect_upgrade
 
    subroutine check_(error, cond, name)
@@ -588,5 +592,75 @@ contains
                   byte_at(orphan, 1_int64) == iachar('i'), 'orphan: text survived')
       call capnp_message_free(msg)
    end subroutine t_orphan
+
+   subroutine t_pad_owned(error)
+      type(error_type), allocatable, intent(out) :: error
+      call pad_case(error, .true., 'pad-owned')
+   end subroutine t_pad_owned
+
+   subroutine t_pad_unowned(error)
+      type(error_type), allocatable, intent(out) :: error
+      call pad_case(error, .false., 'pad-unowned')
+   end subroutine t_pad_unowned
+
+   !> A far landing pad is cleared only when its segment is owned.
+   !> Cap'n Proto 1.4.0 zeroPointerAndFars skips a pad that is not writable.
+   subroutine pad_case(error, owned_pad, name)
+      type(error_type), allocatable, intent(inout) :: error
+      logical, intent(in) :: owned_pad
+      character(len=*), intent(in) :: name
+      type(capnp_message_t), target :: msg
+      type(host_t) :: host
+      type(capnp_ptr_t) :: child
+      integer(int64) :: w, poff
+      integer :: err, pseg
+      integer(int8), parameter :: mark = 85_int8
+      logical :: was_owned
+
+      call capnp_message_init_builder(msg, err, first_words=3_int64)
+      host = host_new_root(msg, err)
+      child = capnp_new_struct(msg, 1, 0, err, from_seg=host%p%seg)
+      if (err == CAPNP_OK) call capnp_set_i64(child, 0_int64, 42_int64, err)
+      if (err == CAPNP_OK) call capnp_setp(host%p, 0, child, err)
+      call check_(error, err == CAPNP_OK, name//': build')
+      if (allocated(error)) then
+         call capnp_message_free(msg)
+         return
+      end if
+      w = ptr_word(host%p, 0)
+      call check_(error, wp_kind(w) == CAPNP_WK_FAR .and. .not. wp_far_two(w), &
+                  name//': single far')
+      if (allocated(error)) then
+         call capnp_message_free(msg)
+         return
+      end if
+      pseg = int(wp_far_seg(w)) + 1
+      poff = wp_far_off(w)*8_int64
+      if (pseg < 1 .or. pseg > msg%nsegs) then
+         call note(error, name//': pad span')
+         call capnp_message_free(msg)
+         return
+      end if
+      if (poff < 0_int64 .or. poff + 8_int64 > msg%segs(pseg)%len) then
+         call note(error, name//': pad span')
+         call capnp_message_free(msg)
+         return
+      end if
+      msg%segs(pseg)%bytes(poff:poff + 7_int64) = mark
+      was_owned = msg%segs(pseg)%owned
+      msg%segs(pseg)%owned = owned_pad
+      call capnp_upgrade(host%p, 0, child, 2, 0, err)
+      if (owned_pad) then
+         call check_(error, err == CAPNP_OK .and. &
+                     all(msg%segs(pseg)%bytes(poff:poff + 7_int64) == 0_int8), &
+                     name//': pad cleared')
+      else
+         call check_(error, err == CAPNP_OK .and. &
+                     all(msg%segs(pseg)%bytes(poff:poff + 7_int64) == mark), &
+                     name//': pad kept')
+      end if
+      msg%segs(pseg)%owned = was_owned
+      call capnp_message_free(msg)
+   end subroutine pad_case
 
 end module test_upgrade
