@@ -51,14 +51,29 @@ jobs:
 
       - name: builder upgrade goldens still match capnp 1.4.0
         run: pixi run -- bash scripts/gen-upgrade-canon.sh --check
+
+      - name: depth goldens still match capnp 1.4.0
+        run: pixi run -- bash scripts/gen-depth-parity.sh --check
+
+      - name: check-text goldens still match capnp 1.4.0
+        run: pixi run -- bash scripts/gen-check-text.sh --check
       - name: test
         run: pixi run test
       - name: upgrade suite under runtime checks
         run: pixi run test-upgrade-bounds
+      # gfortran -fcheck=recursion aborts a copy that re-enters copy_depth.
+      # The depth suite is the image that used to abort on a double-far cap.
+      - name: depth suite under gfortran -fcheck=all
+        run: pixi run -- fpm test tester --flag=-fcheck=all -- depth
       - name: codecs agree across OpenMP threads
         env:
           OMP_NUM_THREADS: 4
         run: pixi run -- fpm test --target reentrancy --flag -fopenmp
+      - name: deep copy walk buffer is per call
+        env:
+          OMP_NUM_THREADS: 2
+          OMP_STACKSIZE: 128M
+        run: pixi run -- fpm test --target walk_threads --flag -fopenmp
       - name: codegen output matches checked-in modules
         run: |
           BIN=$(find build -name capnpc-fortran -type f | head -1)

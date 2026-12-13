@@ -1,0 +1,2161 @@
+1080
+root near 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct near 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist near 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size near 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy near 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp near 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct near 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist near 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root near 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct near 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist near 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size near 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy near 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp near 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct near 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist near 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root near 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rstruct near 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist near 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size near 0 2 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy near 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+getp near 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct near 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist near 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root near 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rstruct near 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist near 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size near 0 3 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy near 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+getp near 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct near 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist near 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root near 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rstruct near 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist near 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size near 0 4 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy near 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+getp near 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct near 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist near 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root near 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct near 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist near 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size near 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy near 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp near 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct near 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist near 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root near 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct near 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist near 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size near 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy near 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp near 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct near 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist near 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root near 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct near 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist near 1 2 2 -1 135
+expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size near 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy near 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp near 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct near 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist near 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root near 1 3 0 -1 0
+
+rstruct near 1 3 0 -1 0
+
+rlist near 1 3 2 -1 135
+expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size near 1 3 0 1 0
+
+copy near 1 3 0 -1 0
+
+getp near 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct near 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist near 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root near 1 4 0 -1 0
+
+rstruct near 1 4 0 -1 0
+
+rlist near 1 4 2 -1 135
+expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size near 1 4 0 1 0
+
+copy near 1 4 0 -1 0
+
+getp near 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct near 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist near 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root near 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct near 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist near 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size near 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy near 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp near 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct near 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist near 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root near 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct near 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist near 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size near 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy near 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp near 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct near 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist near 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root near 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct near 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist near 2 2 2 -1 135
+expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size near 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy near 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp near 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct near 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist near 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root near 2 3 0 -1 0
+
+rstruct near 2 3 0 -1 0
+
+rlist near 2 3 2 -1 135
+expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size near 2 3 0 1 0
+
+copy near 2 3 0 -1 0
+
+getp near 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct near 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist near 2 3 2 -1 135
+expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+root near 2 4 0 -1 0
+
+rstruct near 2 4 0 -1 0
+
+rlist near 2 4 2 -1 135
+expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size near 2 4 0 1 0
+
+copy near 2 4 0 -1 0
+
+getp near 2 4 0 -1 0
+
+gstruct near 2 4 0 -1 0
+
+glist near 2 4 2 -1 135
+expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+root far 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct far 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist far 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size far 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy far 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp far 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct far 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist far 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root far 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct far 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist far 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size far 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy far 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp far 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct far 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist far 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root far 0 2 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rstruct far 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist far 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size far 0 2 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy far 0 2 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+getp far 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct far 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist far 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root far 0 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rstruct far 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist far 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size far 0 3 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy far 0 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+getp far 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct far 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist far 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root far 0 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rstruct far 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist far 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size far 0 4 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy far 0 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+getp far 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct far 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist far 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root far 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct far 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist far 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size far 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy far 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp far 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct far 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist far 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root far 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct far 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist far 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size far 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy far 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp far 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct far 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist far 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root far 1 2 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rstruct far 1 2 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rlist far 1 2 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+size far 1 2 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+copy far 1 2 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+getp far 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct far 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist far 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root far 1 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rstruct far 1 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rlist far 1 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+size far 1 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+copy far 1 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+getp far 1 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+gstruct far 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist far 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root far 1 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rstruct far 1 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rlist far 1 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+size far 1 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+copy far 1 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+getp far 1 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+gstruct far 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist far 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root far 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct far 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist far 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size far 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy far 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp far 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct far 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist far 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root far 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct far 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist far 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size far 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy far 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp far 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct far 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist far 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root far 2 2 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rstruct far 2 2 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rlist far 2 2 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+size far 2 2 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+copy far 2 2 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+getp far 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct far 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist far 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root far 2 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rstruct far 2 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rlist far 2 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+size far 2 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+copy far 2 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+getp far 2 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+gstruct far 2 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+glist far 2 3 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+root far 2 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rstruct far 2 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+rlist far 2 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+size far 2 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+copy far 2 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+getp far 2 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+gstruct far 2 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+glist far 2 4 1 -1 363
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+root dfar 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct dfar 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist dfar 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size dfar 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy dfar 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp dfar 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct dfar 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist dfar 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root dfar 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct dfar 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist dfar 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size dfar 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy dfar 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp dfar 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct dfar 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist dfar 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root dfar 0 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct dfar 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist dfar 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size dfar 0 2 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy dfar 0 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp dfar 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct dfar 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist dfar 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root dfar 0 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct dfar 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist dfar 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size dfar 0 3 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy dfar 0 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp dfar 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct dfar 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist dfar 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root dfar 0 4 0 -1 0
+
+rstruct dfar 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist dfar 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size dfar 0 4 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy dfar 0 4 2 -1 45
+Message contained invalid capability pointer.
+getp dfar 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct dfar 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist dfar 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root dfar 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct dfar 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist dfar 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size dfar 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy dfar 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp dfar 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct dfar 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist dfar 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root dfar 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct dfar 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist dfar 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size dfar 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy dfar 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp dfar 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct dfar 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist dfar 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root dfar 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct dfar 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist dfar 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size dfar 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy dfar 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp dfar 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct dfar 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist dfar 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root dfar 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct dfar 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist dfar 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size dfar 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy dfar 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp dfar 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct dfar 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist dfar 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root dfar 1 4 0 -1 0
+
+rstruct dfar 1 4 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist dfar 1 4 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size dfar 1 4 0 0 0
+
+copy dfar 1 4 2 -1 45
+Message contained invalid capability pointer.
+getp dfar 1 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct dfar 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist dfar 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root dfar 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct dfar 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist dfar 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size dfar 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy dfar 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp dfar 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct dfar 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist dfar 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root dfar 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct dfar 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist dfar 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size dfar 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy dfar 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp dfar 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct dfar 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist dfar 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root dfar 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct dfar 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist dfar 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size dfar 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy dfar 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp dfar 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct dfar 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist dfar 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root dfar 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct dfar 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist dfar 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size dfar 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy dfar 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp dfar 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct dfar 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist dfar 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root dfar 2 4 0 -1 0
+
+rstruct dfar 2 4 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist dfar 2 4 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size dfar 2 4 0 0 0
+
+copy dfar 2 4 2 -1 45
+Message contained invalid capability pointer.
+getp dfar 2 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct dfar 2 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist dfar 2 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root badpad 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct badpad 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist badpad 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size badpad 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy badpad 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp badpad 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct badpad 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist badpad 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root badpad 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct badpad 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist badpad 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size badpad 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy badpad 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp badpad 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct badpad 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist badpad 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root badpad 0 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct badpad 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist badpad 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size badpad 0 2 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy badpad 0 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp badpad 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct badpad 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist badpad 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root badpad 0 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct badpad 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist badpad 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size badpad 0 3 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy badpad 0 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp badpad 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct badpad 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist badpad 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root badpad 0 4 2 -1 101
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+rstruct badpad 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist badpad 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size badpad 0 4 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy badpad 0 4 2 -1 101
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+getp badpad 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct badpad 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist badpad 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root badpad 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct badpad 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist badpad 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size badpad 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy badpad 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp badpad 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct badpad 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist badpad 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root badpad 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct badpad 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist badpad 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size badpad 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy badpad 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp badpad 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct badpad 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist badpad 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root badpad 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct badpad 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist badpad 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size badpad 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy badpad 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp badpad 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct badpad 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist badpad 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root badpad 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct badpad 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist badpad 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size badpad 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy badpad 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp badpad 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct badpad 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist badpad 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root badpad 1 4 2 -1 101
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+rstruct badpad 1 4 2 -1 101
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+rlist badpad 1 4 2 -1 101
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+size badpad 1 4 2 -1 101
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+copy badpad 1 4 2 -1 101
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+getp badpad 1 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct badpad 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist badpad 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root badpad 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct badpad 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist badpad 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size badpad 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy badpad 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp badpad 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct badpad 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist badpad 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root badpad 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct badpad 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist badpad 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size badpad 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy badpad 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp badpad 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct badpad 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist badpad 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root badpad 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct badpad 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist badpad 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size badpad 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy badpad 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp badpad 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct badpad 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist badpad 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root badpad 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct badpad 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist badpad 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size badpad 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy badpad 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp badpad 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct badpad 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist badpad 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root badpad 2 4 2 -1 101
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+rstruct badpad 2 4 2 -1 101
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+rlist badpad 2 4 2 -1 101
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+size badpad 2 4 2 -1 101
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+copy badpad 2 4 2 -1 101
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+getp badpad 2 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct badpad 2 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist badpad 2 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unkseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct unkseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist unkseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size unkseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy unkseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp unkseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unkseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unkseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unkseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct unkseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist unkseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size unkseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy unkseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp unkseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unkseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unkseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unkseg 0 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct unkseg 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist unkseg 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size unkseg 0 2 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy unkseg 0 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp unkseg 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct unkseg 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist unkseg 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root unkseg 0 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct unkseg 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist unkseg 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size unkseg 0 3 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy unkseg 0 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp unkseg 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct unkseg 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist unkseg 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root unkseg 0 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct unkseg 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist unkseg 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size unkseg 0 4 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy unkseg 0 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp unkseg 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct unkseg 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist unkseg 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root unkseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct unkseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist unkseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size unkseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy unkseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp unkseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unkseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unkseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unkseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct unkseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist unkseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size unkseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy unkseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp unkseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unkseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unkseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unkseg 1 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct unkseg 1 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rlist unkseg 1 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+size unkseg 1 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+copy unkseg 1 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp unkseg 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unkseg 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unkseg 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unkseg 1 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct unkseg 1 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rlist unkseg 1 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+size unkseg 1 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+copy unkseg 1 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp unkseg 1 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+gstruct unkseg 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist unkseg 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root unkseg 1 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct unkseg 1 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rlist unkseg 1 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+size unkseg 1 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+copy unkseg 1 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp unkseg 1 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+gstruct unkseg 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist unkseg 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root unkseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct unkseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist unkseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size unkseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy unkseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp unkseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unkseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unkseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unkseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct unkseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist unkseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size unkseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy unkseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp unkseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unkseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unkseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unkseg 2 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct unkseg 2 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rlist unkseg 2 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+size unkseg 2 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+copy unkseg 2 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp unkseg 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unkseg 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unkseg 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unkseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct unkseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rlist unkseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+size unkseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+copy unkseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp unkseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+gstruct unkseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+glist unkseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+root unkseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct unkseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rlist unkseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+size unkseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+copy unkseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp unkseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+gstruct unkseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+glist unkseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+root zseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct zseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist zseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size zseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy zseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp zseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct zseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist zseg 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root zseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct zseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist zseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size zseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy zseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp zseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct zseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist zseg 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root zseg 0 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct zseg 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist zseg 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size zseg 0 2 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy zseg 0 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp zseg 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct zseg 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist zseg 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root zseg 0 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct zseg 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist zseg 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size zseg 0 3 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy zseg 0 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp zseg 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct zseg 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist zseg 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root zseg 0 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct zseg 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist zseg 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size zseg 0 4 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy zseg 0 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp zseg 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct zseg 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist zseg 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root zseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct zseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist zseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size zseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy zseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp zseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct zseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist zseg 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root zseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct zseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist zseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size zseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy zseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp zseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct zseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist zseg 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root zseg 1 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct zseg 1 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rlist zseg 1 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+size zseg 1 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+copy zseg 1 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp zseg 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct zseg 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist zseg 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root zseg 1 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct zseg 1 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rlist zseg 1 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+size zseg 1 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+copy zseg 1 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp zseg 1 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+gstruct zseg 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist zseg 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root zseg 1 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct zseg 1 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rlist zseg 1 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+size zseg 1 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+copy zseg 1 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp zseg 1 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+gstruct zseg 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist zseg 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root zseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct zseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist zseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size zseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy zseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp zseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct zseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist zseg 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root zseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct zseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist zseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size zseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy zseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp zseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct zseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist zseg 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root zseg 2 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct zseg 2 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rlist zseg 2 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+size zseg 2 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+copy zseg 2 2 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp zseg 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct zseg 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist zseg 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root zseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct zseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rlist zseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+size zseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+copy zseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp zseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+gstruct zseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+glist zseg 2 3 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+root zseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rstruct zseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+rlist zseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+size zseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+copy zseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+getp zseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+gstruct zseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+glist zseg 2 4 9 -1 92
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+root cap 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct cap 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist cap 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size cap 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy cap 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp cap 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct cap 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist cap 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root cap 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct cap 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist cap 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size cap 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy cap 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp cap 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct cap 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist cap 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root cap 0 2 0 -1 0
+
+rstruct cap 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist cap 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size cap 0 2 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy cap 0 2 2 -1 45
+Message contained invalid capability pointer.
+getp cap 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct cap 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist cap 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root cap 0 3 0 -1 0
+
+rstruct cap 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist cap 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size cap 0 3 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy cap 0 3 2 -1 45
+Message contained invalid capability pointer.
+getp cap 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct cap 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist cap 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root cap 0 4 0 -1 0
+
+rstruct cap 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist cap 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size cap 0 4 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy cap 0 4 2 -1 45
+Message contained invalid capability pointer.
+getp cap 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct cap 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist cap 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root cap 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct cap 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist cap 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size cap 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy cap 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp cap 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct cap 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist cap 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root cap 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct cap 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist cap 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size cap 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy cap 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp cap 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct cap 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist cap 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root cap 1 2 0 -1 0
+
+rstruct cap 1 2 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist cap 1 2 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size cap 1 2 0 0 0
+
+copy cap 1 2 2 -1 45
+Message contained invalid capability pointer.
+getp cap 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct cap 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist cap 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root cap 1 3 0 -1 0
+
+rstruct cap 1 3 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist cap 1 3 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size cap 1 3 0 0 0
+
+copy cap 1 3 2 -1 45
+Message contained invalid capability pointer.
+getp cap 1 3 0 -1 0
+
+gstruct cap 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist cap 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root cap 1 4 0 -1 0
+
+rstruct cap 1 4 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist cap 1 4 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size cap 1 4 0 0 0
+
+copy cap 1 4 2 -1 45
+Message contained invalid capability pointer.
+getp cap 1 4 0 -1 0
+
+gstruct cap 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist cap 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root cap 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct cap 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist cap 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size cap 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy cap 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp cap 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct cap 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist cap 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root cap 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct cap 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist cap 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size cap 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy cap 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp cap 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct cap 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist cap 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root cap 2 2 0 -1 0
+
+rstruct cap 2 2 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist cap 2 2 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size cap 2 2 0 0 0
+
+copy cap 2 2 2 -1 45
+Message contained invalid capability pointer.
+getp cap 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct cap 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist cap 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root cap 2 3 0 -1 0
+
+rstruct cap 2 3 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist cap 2 3 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size cap 2 3 0 0 0
+
+copy cap 2 3 2 -1 45
+Message contained invalid capability pointer.
+getp cap 2 3 0 -1 0
+
+gstruct cap 2 3 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+glist cap 2 3 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+root cap 2 4 0 -1 0
+
+rstruct cap 2 4 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist cap 2 4 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size cap 2 4 0 0 0
+
+copy cap 2 4 2 -1 45
+Message contained invalid capability pointer.
+getp cap 2 4 0 -1 0
+
+gstruct cap 2 4 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+glist cap 2 4 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+root unk 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct unk 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist unk 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size unk 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy unk 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp unk 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unk 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unk 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unk 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct unk 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist unk 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size unk 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy unk 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp unk 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unk 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unk 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unk 0 2 2 -1 50
+expected ptr->isCapability(); unknown pointer type
+rstruct unk 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist unk 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size unk 0 2 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy unk 0 2 2 -1 51
+expected src->isCapability(); Unknown pointer type.
+getp unk 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct unk 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist unk 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root unk 0 3 2 -1 50
+expected ptr->isCapability(); unknown pointer type
+rstruct unk 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist unk 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size unk 0 3 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy unk 0 3 2 -1 51
+expected src->isCapability(); Unknown pointer type.
+getp unk 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct unk 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist unk 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root unk 0 4 2 -1 50
+expected ptr->isCapability(); unknown pointer type
+rstruct unk 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist unk 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size unk 0 4 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy unk 0 4 2 -1 51
+expected src->isCapability(); Unknown pointer type.
+getp unk 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct unk 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist unk 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root unk 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct unk 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist unk 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size unk 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy unk 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp unk 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unk 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unk 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unk 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct unk 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist unk 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size unk 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy unk 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp unk 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unk 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unk 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unk 1 2 2 -1 50
+expected ptr->isCapability(); unknown pointer type
+rstruct unk 1 2 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist unk 1 2 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size unk 1 2 2 -1 21
+Unknown pointer type.
+copy unk 1 2 2 -1 51
+expected src->isCapability(); Unknown pointer type.
+getp unk 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unk 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unk 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unk 1 3 2 -1 50
+expected ptr->isCapability(); unknown pointer type
+rstruct unk 1 3 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist unk 1 3 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size unk 1 3 2 -1 21
+Unknown pointer type.
+copy unk 1 3 2 -1 51
+expected src->isCapability(); Unknown pointer type.
+getp unk 1 3 2 -1 50
+expected ptr->isCapability(); unknown pointer type
+gstruct unk 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist unk 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root unk 1 4 2 -1 50
+expected ptr->isCapability(); unknown pointer type
+rstruct unk 1 4 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist unk 1 4 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size unk 1 4 2 -1 21
+Unknown pointer type.
+copy unk 1 4 2 -1 51
+expected src->isCapability(); Unknown pointer type.
+getp unk 1 4 2 -1 50
+expected ptr->isCapability(); unknown pointer type
+gstruct unk 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist unk 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root unk 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct unk 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist unk 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size unk 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy unk 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp unk 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unk 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unk 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unk 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct unk 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist unk 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size unk 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy unk 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp unk 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unk 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unk 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unk 2 2 2 -1 50
+expected ptr->isCapability(); unknown pointer type
+rstruct unk 2 2 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist unk 2 2 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size unk 2 2 2 -1 21
+Unknown pointer type.
+copy unk 2 2 2 -1 51
+expected src->isCapability(); Unknown pointer type.
+getp unk 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct unk 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist unk 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root unk 2 3 2 -1 50
+expected ptr->isCapability(); unknown pointer type
+rstruct unk 2 3 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist unk 2 3 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size unk 2 3 2 -1 21
+Unknown pointer type.
+copy unk 2 3 2 -1 51
+expected src->isCapability(); Unknown pointer type.
+getp unk 2 3 2 -1 50
+expected ptr->isCapability(); unknown pointer type
+gstruct unk 2 3 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+glist unk 2 3 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+root unk 2 4 2 -1 50
+expected ptr->isCapability(); unknown pointer type
+rstruct unk 2 4 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist unk 2 4 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+size unk 2 4 2 -1 21
+Unknown pointer type.
+copy unk 2 4 2 -1 51
+expected src->isCapability(); Unknown pointer type.
+getp unk 2 4 2 -1 50
+expected ptr->isCapability(); unknown pointer type
+gstruct unk 2 4 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+glist unk 2 4 2 -1 135
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+root void 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct void 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist void 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size void 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy void 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp void 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct void 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist void 0 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root void 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct void 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist void 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size void 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy void 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp void 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct void 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist void 0 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root void 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rstruct void 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist void 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size void 0 2 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy void 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+getp void 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct void 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist void 0 2 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root void 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rstruct void 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist void 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size void 0 3 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy void 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+getp void 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct void 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist void 0 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root void 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rstruct void 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+rlist void 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+size void 0 4 3 -1 64
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+copy void 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+getp void 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct void 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist void 0 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root void 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct void 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist void 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size void 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy void 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp void 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct void 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist void 1 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root void 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct void 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist void 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size void 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy void 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp void 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct void 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist void 1 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root void 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct void 1 2 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist void 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size void 1 2 0 0 0
+
+copy void 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp void 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct void 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist void 1 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root void 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct void 1 3 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist void 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size void 1 3 0 0 0
+
+copy void 1 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp void 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct void 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist void 1 3 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root void 1 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct void 1 4 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist void 1 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size void 1 4 0 0 0
+
+copy void 1 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp void 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+gstruct void 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+glist void 1 4 3 -1 110
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+root void 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct void 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist void 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size void 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy void 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp void 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct void 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist void 2 0 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root void 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct void 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rlist void 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size void 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+copy void 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp void 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct void 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist void 2 1 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root void 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct void 2 2 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist void 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size void 2 2 0 0 0
+
+copy void 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp void 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct void 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+glist void 2 2 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root void 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct void 2 3 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist void 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size void 2 3 0 0 0
+
+copy void 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp void 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct void 2 3 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+glist void 2 3 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+root void 2 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+rstruct void 2 4 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+rlist void 2 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+size void 2 4 0 0 0
+
+copy void 2 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+getp void 2 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+gstruct void 2 4 2 -1 140
+expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+glist void 2 4 4 -1 60
+Exceeded message traversal limit.  See capnp::ReaderOptions.

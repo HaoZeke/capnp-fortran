@@ -3500,8 +3500,10 @@ contains
       end if
    end subroutine run_stream_kind
 
-   !> A struct whose pointer names itself. capnp 1.4.0 exits 1 after
-   !> signal 11. A nest of 100 structs still converts.
+   !> A struct whose pointer names itself. The tool stops that cycle
+   !> with a nesting error and exits 1 well inside the timeout. A hang
+   !> (124) does not pass. Canonical form also exits 1. A nest of 100
+   !> structs still converts.
    subroutine run_cycle_guard(error)
       type(error_type), allocatable, intent(out) :: error
       if (.not. sh('mkdir -p '//tmp//' && '//cap_setup() &
@@ -3537,21 +3539,24 @@ contains
          'd.joinpath("cycle.pk").write_bytes(pack(d.joinpath("cycle.bin").read_bytes()))'//achar(10)// &
          'd.joinpath("deep.pk").write_bytes(pack(d.joinpath("deep.bin").read_bytes()))'//achar(10)// &
          'PY'//achar(10)// &
-         'rc=0; "$CAP" convert binary:binary < '//tmp//'/cycle.bin > ' &
-         //tmp//'/cycle.out 2>'//tmp//'/cycle.err || rc=$?' &
-         //'; test "$rc" -eq 1 && test -s '//tmp//'/cycle.err' &
+         'timeout 1 "$CAP" convert binary:binary < '//tmp//'/cycle.bin > ' &
+         //tmp//'/cycle.out 2>'//tmp//'/cycle.err; test $? -eq 1' &
          //' && "$CAP" convert binary:binary < '//tmp//'/deep.bin > ' &
          //tmp//'/deep.out && test -s '//tmp//'/deep.out' &
-         //' && for spec in binary:canonical binary:flat binary:flat-packed; do' &
-         //' rc=0; "$CAP" convert "$spec" < '//tmp//'/cycle.bin > /dev/null 2>' &
-         //tmp//'/cycle.err || rc=$?; test "$rc" -eq 1 || exit 1;' &
+         //' && timeout 2 "$CAP" convert binary:canonical < '//tmp//'/cycle.bin > /dev/null 2>' &
+         //tmp//'/cycle.err; test $? -eq 1 && test -s '//tmp//'/cycle.err' &
+         //' && "$CAP" convert binary:canonical < '//tmp//'/deep.bin > '//tmp//'/deep.out' &
+         //' && test -s '//tmp//'/deep.out' &
+         //' && for spec in binary:flat binary:flat-packed; do' &
+         //' timeout 1 "$CAP" convert "$spec" < '//tmp//'/cycle.bin > /dev/null 2>' &
+         //tmp//'/cycle.err; test $? -eq 1 || exit 1;' &
          //' "$CAP" convert "$spec" < '//tmp//'/deep.bin > '//tmp//'/deep.out || exit 1;' &
          //' test -s '//tmp//'/deep.out || exit 1; done' &
-         //' && rc=0; "$CAP" convert packed:canonical < '//tmp//'/cycle.pk > /dev/null 2>' &
-         //tmp//'/cycle.err || rc=$?; test "$rc" -eq 1' &
+         //' && timeout 2 "$CAP" convert packed:canonical < '//tmp//'/cycle.pk > /dev/null 2>' &
+         //tmp//'/cycle.err; test $? -eq 1 && test -s '//tmp//'/cycle.err' &
          //' && "$CAP" convert packed:canonical < '//tmp//'/deep.pk > '//tmp//'/deep.out' &
          //' && test -s '//tmp//'/deep.out')) then
-         call test_failed(error, 'cycle: binary copy exits 1')
+         call test_failed(error, 'cycle: self-pointer exit code')
       end if
    end subroutine run_cycle_guard
 

@@ -79,11 +79,17 @@ program capnpf
 
 contains
 
-   !> The capnp tool reads with both limits at the maximum.
+   !> The capnp tool reads with the traversal limit at the maximum.
+   !> Cap'n Proto 1.4.0 copies with nestingLimit at the maximum too, and
+   !> the recursive walk faults the stack, which the tool turns into
+   !> exit 1. This walk is a loop, so a cycle would run until the max
+   !> int. Stop at a finite depth instead: deep enough for a long real
+   !> message, and the process exits 1 on a cycle without faulting.
    function tool_limits() result(opt)
       type(capnp_reader_options_t) :: opt
+      integer, parameter :: tool_nesting_limit = 4096
       opt%traversal_words = huge(0_int64)
-      opt%nesting_limit = huge(0)
+      opt%nesting_limit = tool_nesting_limit
    end function tool_limits
 
    subroutine main_run(rc)

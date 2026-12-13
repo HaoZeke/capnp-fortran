@@ -81,7 +81,19 @@ and =allocation_strategy= (=CAPNP_ALLOC_GROW_HEURISTICALLY= doubles each
 later segment; =CAPNP_ALLOC_FIXED_SIZE= repeats the first-segment size
 unless one object is larger). A first segment above the segment word cap
 is rejected, and heuristic growth stops at that cap. Omitting the options
-keeps those defaults.
+keeps those defaults. A reader applies the configured =depth_limit=.
+Builder total size and copy walk the whole tree: a 1.4.0 builder has no
+nesting limit, and =capnp_message_init_builder= sets that limit to
+=huge(0)=. Pointer zeroing stops after 64 levels
+(=CAPNP_DEFAULT_DEPTH_LIMIT=) on both =zeroObject= paths
+(=layout.c++= lines 625 and 669). 1.4.0 =zeroObject= has no nesting
+counter. Cap'n Proto 1.4.0 defaults =ReaderOptions::nestingLimit= to 64
+(=message.h=) and puts no hard cap on a reader. 1024 is only the
+suggested first-segment size. A reader limit of =huge(0)= walks a chain
+past 1024 links, which is what the capnp tool does by setting
+=nestingLimit= to =kj::maxValue= (=compiler/capnp.c++=).
+=capnp_root_why= stores the 1.4.0 text of a failed root read.
+=capnp_root= returns the error code.
 
 Element-size codes for =capnp_new_list=: =CAPNP_SZ_VOID= (0), =_BIT=,
 =_BYTE=, =_TWO=, =_FOUR=, =_EIGHT=, =_PTR=, =_COMPOSITE= (7). Handle kinds:
@@ -107,26 +119,34 @@ does.
 | Procedure | Signature | Notes |
 |-----------+-----------+-------|
 | =capnp_root= | =(msg, err) result(p)= | resolve the root pointer |
+| =capnp_root_why= | =(msg, err, why) result(p)= | same resolution; =why= is an allocatable character, intent(inout), and receives the Cap'n Proto 1.4.0 text of a failed check |
+| =capnp_root_struct_why= | =(msg, err, why) result(p)= | =readStructPointer=: nesting is checked before a far pad is followed |
+| =capnp_root_list_why= | =(msg, expect, err, why) result(p)= | root read the way =readListPointer= does. =expect= below zero is =AnyList= and skips the element-size check |
 | =capnp_set_root= | =(msg, p, err)= | write the root pointer |
 | =capnp_new_struct= | =(msg, dwords, pwords, err) result(p)= | |
 | =capnp_new_list= | =(msg, esize, count, err) result(p)= | primitive/pointer lists |
 | =capnp_new_composite_list= | =(msg, count, dwords, pwords, err) result(p)= | writes the tag word |
 | =capnp_getp= | =(p, slot, err) result(q)= | read pointer slot; downgrades composite lists when asked for pointers |
+| =capnp_getp_why= | =(p, slot, err, why) result(q)= | =getPointerType=: a far pad is followed before nesting; =why= receives the 1.4.0 text |
+| =capnp_getp_struct_why= | =(p, slot, err, why) result(q)= | field read the way =readStructPointer= does |
+| =capnp_getp_list_why= | =(p, slot, expect, err, why) result(q)= | field read the way =readListPointer= does. =expect= below zero skips the element-size check |
 | =capnp_setp= | =(p, slot, q, err)= | same-segment relative, cross-segment far, cross-message deep copy |
 | =capnp_list_len= | =(l) result(int64)= | |
 | =capnp_list_getp= | =(l, i, err) result(q)= | element of a PTR list |
 | =capnp_list_get_struct= | =(l, i, err) result(q)= | composite element; upgrades primitive lists to struct views |
-| =capnp_copy= | =(dstmsg, src, err [, caps, from_seg, src_ncaps, why]) result(q)= | recursive deep copy into another message |
+| =capnp_copy= | =(dstmsg, src, err [, caps, from_seg, src_ncaps, why]) result(q)= | =copyPointer= into another message. A far pad is followed before nesting |
+| =capnp_copy_root= | =(dstmsg, srcmsg, err [, why]) result(q)= | =copyPointer= of the source root word, then =setRoot= so the copy is the destination root |
 | =capnp_upgrade= | =(host, slot, obj, dwords, pwords, err [, as_list])= | widen a builder struct or struct list in place |
 | =capnp_disown= | =(p, i, err) result(q)= | orphan: zero the slot, return the object; re-link with =capnp_setp= |
-| =capnp_total_size= | =(p, err [, why, budget]) result(int64)= | words reachable from =p= (C++ =totalSize()=); ~budget=.false.~ leaves the read limit alone |
+| =capnp_total_size= | =(p, err [, why, budget]) result(int64)= | words reachable from =p= (C++ =totalSize()=); nesting is checked before the pointer kind; a successful struct or list size gives those words back to the traversal budget (=layout.c++= 2986 and 3234); ~budget=.false.~ leaves the read limit alone |
+| =capnp_target_size= | =(msg, err [, why]) result(int64)= | =getRoot= then =totalSize= of the root word. When a level remains, a near void list adds no words and charges zero words. A single-far void list charges the one-word landing pad, and a double-far void list charges the two-word landing pad. The returned count is zero, so those pad words stay spent (=layout.c++= 586 and 816). The root pointer's counted words stay spent (=layout.c++= 2758) |
 
 =capnp_copy= optional arguments:
 
 - =caps= (=integer(int64), allocatable, intent(inout)=): each capability pointer copied gets the next index of a new cap table, and =caps= lists the source cap index of each entry in order, as C++ =injectCap= numbers them.
 - =from_seg= (=integer=, default 1): segment of the pointer that will hold the copy; objects go there first, otherwise into the latest or a new segment behind a landing-pad word, as =MallocMessageBuilder= places them.
 - =src_ncaps= (=integer(int64)=, optional): length of the source cap table. A capability pointer whose index lies outside that length fails the copy. A passed =caps= argument still renumbers indexes. Omit =src_ncaps= and the range check is skipped.
-- =why= (allocatable character, optional): on failure, the Cap'n Proto 1.4.0 text of the check that failed. Omit it and the error code is the only result.
+- =why= (allocatable character, optional): on failure, the Cap'n Proto 1.4.0 text of the check that failed. Omit it and the error code is the only result. The sentence follows the operation: total size, a struct or list read, and copy each use the wording of that check in layout.c++.
 
 =capnp_upgrade= is what a generated builder get calls when the stored
 object is smaller than the schema. It copies the data words into a new
@@ -344,8 +364,13 @@ capnpf eval [-I DIR] [--short] [-b|-p|--flat|-o FORMAT] SCHEMA NAME
 
 =FROM=, =TO=, and =FORMAT= are =binary=, =packed=, =flat=, =flat-packed=,
 =canonical=, =text=, or =json= (=SCHEMA TYPE= may be omitted on =convert=
-when neither side is =text= or =json=). The reader limits are the
-maximum, matching the capnp tool. =--segment-size= repeats that word
+when neither side is =text= or =json=). The traversal limit is the
+maximum integer, matching the capnp tool. The library nesting limit
+stays the reader default of 64, or whatever =depth_limit= was set to;
+there is no library cap at 1024 or 4096. Cap'n Proto 1.4.0 sets the
+tool's =nestingLimit= to =kj::maxValue= (=compiler/capnp.c++=), and
+that recursive copy then faults the stack on a self-pointer. capnpf
+stops at 4096 so a cycle exits 1. =--segment-size= repeats that word
 count for every segment. Flat, flat-packed, and canonical output
 write every message on the input, one after another. =eval= traverses
 constants, struct field defaults, groups, and arbitrarily deep =.field= and
