@@ -133,7 +133,9 @@ object is smaller than the schema. It copies the data words into a new
 body and moves each pointer word onto the same child. A far word is
 copied as bits. A near word in another segment becomes a far pointer, or
 a double-far landing pad when the child's segment has no spare word.
-Only the old body is cleared. A null struct becomes a zero struct. A
+Only the old body and the old pointer's far landing pad are cleared. A
+pad in a segment the message does not own is left intact, and a near
+pointer has no pad. A null struct becomes a zero struct. A
 null list stays null. A bit list, including an empty one, and any other
 pointer kind return =CAPNP_ERR_KIND= and do not allocate. =slot= below
 zero is the root. =as_list= selects the struct-list rules. Readers and
