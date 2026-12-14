@@ -125,6 +125,86 @@ module capnp_message
       type(capnp_message_t), pointer :: msg => null()
    end type capnp_ptr_t
 
+   !> Deep-walk helpers. size_walk_struct, size_one_slot, and copy_one_slot
+   !> hold a pointer handle. size_far_plain, size_dfar_plain, and
+   !> copy_far_struct_slot hold none. Those three carried the same noinline
+   !> attribute, so they moved with the handles. The bodies are submodule
+   !> procedures, which keeps these frames out of size_struct_rec and
+   !> copy_struct_rec.
+   interface
+      module recursive subroutine size_walk_struct(msg, seg, off, dw, pw, depth, words, err, why, &
+                                  budget)
+         type(capnp_message_t), intent(inout), target :: msg
+         integer, intent(in) :: seg, dw, pw, depth
+         integer(int64), intent(in) :: off
+         integer(int64), intent(inout) :: words
+         integer, intent(out) :: err
+         character(len=:), allocatable, intent(inout), optional :: why
+         logical, intent(in), optional :: budget
+      end subroutine size_walk_struct
+
+      module recursive subroutine size_one_slot(msg, seg, off, dw, pw, depth, slot_i, words, err, &
+                               why, budget)
+         type(capnp_message_t), intent(inout), target :: msg
+         integer, intent(in) :: seg, dw, pw, depth, slot_i
+         integer(int64), intent(in) :: off
+         integer(int64), intent(inout) :: words
+         integer, intent(out) :: err
+         character(len=:), allocatable, intent(inout), optional :: why
+         logical, intent(in), optional :: budget
+      end subroutine size_one_slot
+
+      module function size_far_plain(msg, w, depth, words, err, why, budget, &
+                              oseg, oat, odw, opw) result(took)
+         type(capnp_message_t), intent(inout), target :: msg
+         integer(int64), intent(in) :: w
+         integer, intent(in) :: depth
+         integer(int64), intent(inout) :: words
+         integer, intent(out) :: err
+         character(len=:), allocatable, intent(inout), optional :: why
+         logical, intent(in), optional :: budget
+         integer, intent(out) :: oseg, odw, opw
+         integer(int64), intent(out) :: oat
+         logical :: took
+      end function size_far_plain
+
+      module function size_dfar_plain(msg, w, depth, words, err, why, budget) result(took)
+         type(capnp_message_t), intent(inout), target :: msg
+         integer(int64), intent(in) :: w
+         integer, intent(in) :: depth
+         integer(int64), intent(inout) :: words
+         integer, intent(out) :: err
+         character(len=:), allocatable, intent(inout), optional :: why
+         logical, intent(in), optional :: budget
+         logical :: took
+      end function size_dfar_plain
+
+      module recursive subroutine copy_one_slot(msg, srcmsg, sseg, soff, sdw, spw, dseg, doff, &
+                               slot_i, depth, err, caps, src_ncaps, why)
+         type(capnp_message_t), intent(inout), target :: msg, srcmsg
+         integer, intent(in) :: sseg, sdw, spw, dseg, slot_i, depth
+         integer(int64), intent(in) :: soff, doff
+         integer, intent(out) :: err
+         integer(int64), allocatable, intent(inout), optional :: caps(:)
+         integer(int64), intent(in), optional :: src_ncaps
+         character(len=:), allocatable, intent(inout), optional :: why
+      end subroutine copy_one_slot
+
+      module function copy_far_struct_slot(msg, srcmsg, dst, slot_i, w, depth, err, why, &
+                                   oseg, oat, odw, opw, made) result(took)
+         type(capnp_message_t), intent(inout), target :: msg, srcmsg
+         type(capnp_ptr_t), intent(in) :: dst
+         integer, intent(in) :: slot_i, depth
+         integer(int64), intent(in) :: w
+         integer, intent(out) :: err
+         character(len=:), allocatable, intent(inout), optional :: why
+         integer, intent(out) :: oseg, odw, opw
+         integer(int64), intent(out) :: oat
+         type(capnp_ptr_t), intent(inout) :: made
+         logical :: took
+      end function copy_far_struct_slot
+   end interface
+
 contains
 
    ! ------------------------------------------------------------------
@@ -3719,57 +3799,6 @@ contains
       end if
    end function size_fast
 
-   !> Continue a struct on the iterative walk. The handle lives in this
-   !> frame, which runs once at the handoff.
-   recursive subroutine size_walk_struct(msg, seg, off, dw, pw, depth, words, err, why, &
-                               budget)
-      !GCC$ ATTRIBUTES noinline :: size_walk_struct
-      type(capnp_message_t), intent(inout), target :: msg
-      integer, intent(in) :: seg, dw, pw, depth
-      integer(int64), intent(in) :: off
-      integer(int64), intent(inout) :: words
-      integer, intent(out) :: err
-      character(len=:), allocatable, intent(inout), optional :: why
-      logical, intent(in), optional :: budget
-      type(capnp_ptr_t) :: host
-      host = capnp_ptr_t()
-      host%msg => msg
-      host%kind = CAPNP_PK_STRUCT
-      host%seg = seg
-      host%off = off
-      host%dwords = dw
-      host%pwords = pw
-      host%depth = depth
-      words = words + size_walk(host, depth, err, why, budget)
-   end subroutine size_walk_struct
-
-   !> Hand one slot to size_one. noinline keeps this handle out of
-   !> size_struct_rec. gfortran 15.2.0 -fstack-usage reports
-   !> size_one_slot at 240 bytes with -O0 and at 112 bytes with -O2 and
-   !> with -O3. size_struct_rec is 240 bytes at -O0, 304 bytes at -O2,
-   !> and 288 bytes at -O3.
-   recursive subroutine size_one_slot(msg, seg, off, dw, pw, depth, slot_i, words, err, &
-                            why, budget)
-      !GCC$ ATTRIBUTES noinline :: size_one_slot
-      type(capnp_message_t), intent(inout), target :: msg
-      integer, intent(in) :: seg, dw, pw, depth, slot_i
-      integer(int64), intent(in) :: off
-      integer(int64), intent(inout) :: words
-      integer, intent(out) :: err
-      character(len=:), allocatable, intent(inout), optional :: why
-      logical, intent(in), optional :: budget
-      type(capnp_ptr_t) :: host
-      host = capnp_ptr_t()
-      host%msg => msg
-      host%kind = CAPNP_PK_STRUCT
-      host%seg = seg
-      host%off = off
-      host%dwords = dw
-      host%pwords = pw
-      host%depth = depth
-      call size_one(host, slot_i, depth, words, err, why, budget)
-   end subroutine size_one_slot
-
    !> Count a struct that is already in hand, then its children.
    !> add_body is false when the caller already counted the body, as a
    !> composite list does. A near struct recurses here. Anything else
@@ -3884,178 +3913,6 @@ contains
          if (err /= CAPNP_OK) return
       end do
    end subroutine size_struct_rec
-
-   !> Success path for a single far whose landing pad is a struct or a
-   !> scalar list. A struct with pointers returns the landing position in oseg,
-   !> oat, odw, and opw. The caller counts that body, so this path adds
-   !> those words only when opw is 0. Any other word returns false and
-   !> leaves the error unset, so the general reader still reports it.
-   function size_far_plain(msg, w, depth, words, err, why, budget, &
-                           oseg, oat, odw, opw) result(took)
-      !GCC$ ATTRIBUTES noinline :: size_far_plain
-      type(capnp_message_t), intent(inout), target :: msg
-      integer(int64), intent(in) :: w
-      integer, intent(in) :: depth
-      integer(int64), intent(inout) :: words
-      integer, intent(out) :: err
-      character(len=:), allocatable, intent(inout), optional :: why
-      logical, intent(in), optional :: budget
-      integer, intent(out) :: oseg, odw, opw
-      integer(int64), intent(out) :: oat
-      logical :: took
-      integer(int64) :: tseg64, pad, land, at, need, cnt
-      integer :: tseg, k, cdw, cpw, es, sb
-      logical :: do_budget
-      err = CAPNP_OK
-      took = .false.
-      oseg = 0
-      oat = 0_int64
-      odw = 0
-      opw = 0
-      tseg64 = wp_far_seg(w)
-      pad = wp_far_off(w)*8_int64
-      if (tseg64 < 0_int64 .or. tseg64 >= int(msg%nsegs, int64)) return
-      tseg = int(tseg64) + 1
-      if (msg%segs(tseg)%len == 0_int64 .or. pad < 0_int64 .or. &
-          pad + 8_int64 > msg%segs(tseg)%len) return
-      land = cp_get_i64(msg%segs(tseg)%bytes, pad)
-      if (wp_kind(land) == CAPNP_WK_CAP .and. ibits(land, 2, 30) == 0_int64) return
-      k = wp_kind(land)
-      at = clamp_target(msg, tseg, pad + 8_int64 + int(wp_offset(land), int64)*8_int64)
-      do_budget = .true.
-      if (present(budget)) do_budget = budget
-      if (k == CAPNP_WK_STRUCT) then
-         cdw = wp_struct_dwords(land)
-         cpw = wp_struct_pwords(land)
-         need = int(cdw + cpw, int64)*8_int64
-         if (at < 0_int64 .or. at + need > msg%segs(tseg)%len) return
-         if (depth_exhausted(depth + 1, msg, err, why, short_nest_text)) then
-            took = .true.
-            return
-         end if
-         if (do_budget) then
-            if (.not. charge(msg, 8_int64, err, why)) then
-               took = .true.
-               return
-            end if
-            if (.not. charge(msg, need, err, why)) then
-               took = .true.
-               return
-            end if
-         end if
-         oseg = tseg
-         oat = at
-         odw = cdw
-         opw = cpw
-         if (cpw == 0) words = words + int(cdw, int64)
-         took = .true.
-      else if (k == CAPNP_WK_LIST) then
-         es = wp_list_esize(land)
-         if (es <= CAPNP_SZ_VOID .or. es >= CAPNP_SZ_PTR) return
-         sb = capnp_list_step_bits(es)
-         cnt = wp_list_count(land)
-         need = (int(sb, int64)*cnt + 7_int64)/8_int64
-         if (sb < 0 .or. at < 0_int64 .or. at + need > msg%segs(tseg)%len) return
-         if (depth_exhausted(depth + 1, msg, err, why, short_nest_text)) then
-            took = .true.
-            return
-         end if
-         if (do_budget) then
-            if (.not. charge(msg, 8_int64, err, why)) then
-               took = .true.
-               return
-            end if
-            if (.not. charge(msg, word_round(need), err, why)) then
-               took = .true.
-               return
-            end if
-         end if
-         words = words + (cnt*int(sb, int64) + 63_int64)/64_int64
-         took = .true.
-      end if
-   end function size_far_plain
-
-   !> Success path for a double far whose tag is a struct with no pointer
-   !> section, or a scalar list. Any other word returns false.
-   function size_dfar_plain(msg, w, depth, words, err, why, budget) result(took)
-      !GCC$ ATTRIBUTES noinline :: size_dfar_plain
-      type(capnp_message_t), intent(inout), target :: msg
-      integer(int64), intent(in) :: w
-      integer, intent(in) :: depth
-      integer(int64), intent(inout) :: words
-      integer, intent(out) :: err
-      character(len=:), allocatable, intent(inout), optional :: why
-      logical, intent(in), optional :: budget
-      logical :: took
-      integer(int64) :: tseg64, pad, w0, tag, at, need, cnt, oseg64
-      integer :: tseg, oseg, k, cdw, es, sb
-      logical :: do_budget
-      err = CAPNP_OK
-      took = .false.
-      tseg64 = wp_far_seg(w)
-      pad = wp_far_off(w)*8_int64
-      if (tseg64 < 0_int64 .or. tseg64 >= int(msg%nsegs, int64)) return
-      tseg = int(tseg64) + 1
-      if (msg%segs(tseg)%len == 0_int64 .or. pad < 0_int64 .or. &
-          pad + 16_int64 > msg%segs(tseg)%len) return
-      w0 = cp_get_i64(msg%segs(tseg)%bytes, pad)
-      tag = cp_get_i64(msg%segs(tseg)%bytes, pad + 8_int64)
-      if (wp_kind(tag) == CAPNP_WK_CAP .and. ibits(tag, 2, 30) == 0_int64) return
-      if (wp_kind(w0) /= CAPNP_WK_FAR) return
-      oseg64 = wp_far_seg(w0)
-      if (oseg64 < 0_int64 .or. oseg64 >= int(msg%nsegs, int64)) return
-      oseg = int(oseg64) + 1
-      if (msg%segs(oseg)%len == 0_int64) return
-      at = clamp_target(msg, oseg, wp_far_off(w0)*8_int64)
-      do_budget = .true.
-      if (present(budget)) do_budget = budget
-      k = wp_kind(tag)
-      if (k == CAPNP_WK_STRUCT) then
-         if (wp_struct_pwords(tag) /= 0) return
-         cdw = wp_struct_dwords(tag)
-         need = int(cdw, int64)*8_int64
-         if (at < 0_int64 .or. at + need > msg%segs(oseg)%len) return
-         if (depth_exhausted(depth + 1, msg, err, why, short_nest_text)) then
-            took = .true.
-            return
-         end if
-         if (do_budget) then
-            if (.not. charge(msg, 16_int64, err, why)) then
-               took = .true.
-               return
-            end if
-            if (.not. charge(msg, need, err, why)) then
-               took = .true.
-               return
-            end if
-         end if
-         words = words + int(cdw, int64)
-         took = .true.
-      else if (k == CAPNP_WK_LIST) then
-         es = wp_list_esize(tag)
-         if (es <= CAPNP_SZ_VOID .or. es >= CAPNP_SZ_PTR) return
-         sb = capnp_list_step_bits(es)
-         cnt = wp_list_count(tag)
-         need = (int(sb, int64)*cnt + 7_int64)/8_int64
-         if (sb < 0 .or. at < 0_int64 .or. at + need > msg%segs(oseg)%len) return
-         if (depth_exhausted(depth + 1, msg, err, why, short_nest_text)) then
-            took = .true.
-            return
-         end if
-         if (do_budget) then
-            if (.not. charge(msg, 16_int64, err, why)) then
-               took = .true.
-               return
-            end if
-            if (.not. charge(msg, word_round(need), err, why)) then
-               took = .true.
-               return
-            end if
-         end if
-         words = words + (cnt*int(sb, int64) + 63_int64)/64_int64
-         took = .true.
-      end if
-   end function size_dfar_plain
 
    !> Count a single-far data struct or scalar list. A capability pad returns
    !> false so getp can follow it. Other failures return false after nesting
@@ -5025,37 +4882,6 @@ contains
       end if
    end function copy_fast
 
-   !> One slot through copy_one. The two handles live in this frame.
-   recursive subroutine copy_one_slot(msg, srcmsg, sseg, soff, sdw, spw, dseg, doff, &
-                            slot_i, depth, err, caps, src_ncaps, why)
-      !GCC$ ATTRIBUTES noinline :: copy_one_slot
-      type(capnp_message_t), intent(inout), target :: msg, srcmsg
-      integer, intent(in) :: sseg, sdw, spw, dseg, slot_i, depth
-      integer(int64), intent(in) :: soff, doff
-      integer, intent(out) :: err
-      integer(int64), allocatable, intent(inout), optional :: caps(:)
-      integer(int64), intent(in), optional :: src_ncaps
-      character(len=:), allocatable, intent(inout), optional :: why
-      type(capnp_ptr_t) :: src, dst
-      src = capnp_ptr_t()
-      src%msg => srcmsg
-      src%kind = CAPNP_PK_STRUCT
-      src%seg = sseg
-      src%off = soff
-      src%dwords = sdw
-      src%pwords = spw
-      src%depth = depth
-      dst = capnp_ptr_t()
-      dst%msg => msg
-      dst%kind = CAPNP_PK_STRUCT
-      dst%seg = dseg
-      dst%off = doff
-      dst%dwords = sdw
-      dst%pwords = spw
-      dst%depth = depth
-      call copy_one(msg, src, dst, slot_i, depth, err, caps, src_ncaps, why)
-   end subroutine copy_one_slot
-
    !> Copy the pointer section of a struct whose data bytes are already in
    !> the destination. A near struct is allocated and copied here, and its
    !> own pointers recurse. Every other word goes through copy_one.
@@ -5173,118 +4999,6 @@ contains
          if (err /= CAPNP_OK) return
       end do
    end subroutine copy_struct_rec
-
-   !> Copy one single-far pointer whose landing pad is a struct, or a
-   !> scalar list of at most 8 bytes. A struct hit charges the landing
-   !> pad and the struct body, copies the data words, and returns the
-   !> source landing position in oseg, oat, odw and opw. The caller walks
-   !> children when opw is greater than 0. A list hit copies the bytes
-   !> and sets opw to 0. Any other word returns false and leaves the
-   !> error unset.
-   function copy_far_struct_slot(msg, srcmsg, dst, slot_i, w, depth, err, why, &
-                                 oseg, oat, odw, opw, made) result(took)
-      !GCC$ ATTRIBUTES noinline :: copy_far_struct_slot
-      type(capnp_message_t), intent(inout), target :: msg, srcmsg
-      type(capnp_ptr_t), intent(in) :: dst
-      type(capnp_ptr_t), intent(inout) :: made
-      integer, intent(in) :: slot_i, depth
-      integer(int64), intent(in) :: w
-      integer, intent(out) :: err
-      character(len=:), allocatable, intent(inout), optional :: why
-      integer, intent(out) :: oseg, odw, opw
-      integer(int64), intent(out) :: oat
-      logical :: took
-      integer(int64) :: tseg64, pad, land, at, need, cnt
-      integer :: tseg, dw, pw, es, sb
-      err = CAPNP_OK
-      took = .false.
-      oseg = 0
-      oat = 0_int64
-      odw = 0
-      opw = 0
-      if (wp_kind(w) /= CAPNP_WK_FAR .or. wp_far_two(w)) return
-      if (depth >= huge(0)) return
-      if (.not. srcmsg%is_builder .and. depth + 1 >= srcmsg%depth_limit) return
-      tseg64 = wp_far_seg(w)
-      if (tseg64 < 0_int64 .or. tseg64 >= int(srcmsg%nsegs, int64)) return
-      tseg = int(tseg64) + 1
-      pad = wp_far_off(w)*8_int64
-      if (srcmsg%segs(tseg)%len == 0_int64 .or. pad < 0_int64 .or. &
-          pad + 8_int64 > srcmsg%segs(tseg)%len) return
-      land = cp_get_i64(srcmsg%segs(tseg)%bytes, pad)
-      if (wp_kind(land) == CAPNP_WK_STRUCT) then
-         dw = wp_struct_dwords(land)
-         pw = wp_struct_pwords(land)
-         at = clamp_target(srcmsg, tseg, &
-                           pad + 8_int64 + int(wp_offset(land), int64)*8_int64)
-         need = int(dw + pw, int64)*8_int64
-         if (at < 0_int64 .or. at + need > srcmsg%segs(tseg)%len) return
-         if (.not. charge(srcmsg, 8_int64, err, why)) then
-            took = .true.
-            return
-         end if
-         if (.not. charge(srcmsg, need, err, why)) then
-            took = .true.
-            return
-         end if
-         made = capnp_new_struct(msg, dw, pw, err, dst%seg)
-         if (err /= CAPNP_OK) then
-            took = .true.
-            return
-         end if
-         if (dw > 0) then
-            call capnp_memcpy(c_loc(msg%segs(made%seg)%bytes(made%off)), &
-               c_loc(srcmsg%segs(tseg)%bytes(at)), &
-               int(int(dw, int64)*8_int64, c_size_t))
-         end if
-         call capnp_setp(dst, slot_i, made, err)
-         if (err /= CAPNP_OK) then
-            took = .true.
-            return
-         end if
-         oseg = tseg
-         oat = at
-         odw = dw
-         opw = pw
-         took = .true.
-         return
-      end if
-      if (wp_kind(land) /= CAPNP_WK_LIST) return
-      es = wp_list_esize(land)
-      if (es < CAPNP_SZ_BYTE .or. es > CAPNP_SZ_EIGHT) return
-      sb = capnp_list_step_bits(es)
-      cnt = wp_list_count(land)
-      if (sb < 0) return
-      at = clamp_target(srcmsg, tseg, &
-                        pad + 8_int64 + int(wp_offset(land), int64)*8_int64)
-      need = (int(sb, int64)*cnt + 7_int64)/8_int64
-      if (at < 0_int64 .or. at + need > srcmsg%segs(tseg)%len) return
-      if (need > 8_int64) return
-      if (.not. charge(srcmsg, 8_int64, err, why)) then
-         took = .true.
-         return
-      end if
-      if (.not. charge(srcmsg, word_round(need), err, why)) then
-         took = .true.
-         return
-      end if
-      made = capnp_new_list(msg, es, cnt, err, dst%seg)
-      if (err /= CAPNP_OK) then
-         took = .true.
-         return
-      end if
-      if (need > 0_int64) then
-         made%msg%segs(made%seg)%bytes(made%off:made%off + need - 1_int64) = &
-            srcmsg%segs(tseg)%bytes(at:at + need - 1_int64)
-      end if
-      call capnp_setp(dst, slot_i, made, err)
-      if (err /= CAPNP_OK) then
-         took = .true.
-         return
-      end if
-      opw = 0
-      took = .true.
-   end function copy_far_struct_slot
 
    !> Copy one single-far pointer whose landing pad is a scalar list.
    !> The general resolver still handles every other word. A hit charges the
@@ -6514,3 +6228,379 @@ contains
    end subroutine upgrade_list
 
 end module capnp_message
+
+!> Deep-walk helpers compiled apart from the recursive size and copy routines.
+!>
+!> size_walk_struct, size_one_slot, and copy_one_slot hold a pointer handle
+!> in this unit. size_far_plain, size_dfar_plain, and copy_far_struct_slot
+!> hold none. They carried the same noinline attribute, so they moved with
+!> the three that hold a handle. A submodule procedure keeps these frames
+!> out of size_struct_rec and copy_struct_rec. gfortran 12 rejects that
+!> attribute, and a submodule procedure has the same effect on compilers
+!> which accept it.
+submodule (capnp_message) capnp_message_walk
+   implicit none
+contains
+
+   !> Continue a struct on the iterative walk. The handle lives in this
+   !> frame, which runs once at the handoff.
+   module recursive subroutine size_walk_struct(msg, seg, off, dw, pw, depth, words, err, why, &
+                               budget)
+      type(capnp_message_t), intent(inout), target :: msg
+      integer, intent(in) :: seg, dw, pw, depth
+      integer(int64), intent(in) :: off
+      integer(int64), intent(inout) :: words
+      integer, intent(out) :: err
+      character(len=:), allocatable, intent(inout), optional :: why
+      logical, intent(in), optional :: budget
+      type(capnp_ptr_t) :: host
+      host = capnp_ptr_t()
+      host%msg => msg
+      host%kind = CAPNP_PK_STRUCT
+      host%seg = seg
+      host%off = off
+      host%dwords = dw
+      host%pwords = pw
+      host%depth = depth
+      words = words + size_walk(host, depth, err, why, budget)
+   end subroutine size_walk_struct
+
+   !> Hand one slot to size_one. This procedure is compiled apart from
+   !> size_struct_rec so the handle stays in this frame.
+   !> gfortran 15.2.0 -fstack-usage reports
+   !> size_one_slot at 240 bytes with -O0 and at 112 bytes with -O2 and
+   !> with -O3. size_struct_rec is 240 bytes at -O0, 304 bytes at -O2,
+   !> and 288 bytes at -O3.
+   module recursive subroutine size_one_slot(msg, seg, off, dw, pw, depth, slot_i, words, err, &
+                            why, budget)
+      type(capnp_message_t), intent(inout), target :: msg
+      integer, intent(in) :: seg, dw, pw, depth, slot_i
+      integer(int64), intent(in) :: off
+      integer(int64), intent(inout) :: words
+      integer, intent(out) :: err
+      character(len=:), allocatable, intent(inout), optional :: why
+      logical, intent(in), optional :: budget
+      type(capnp_ptr_t) :: host
+      host = capnp_ptr_t()
+      host%msg => msg
+      host%kind = CAPNP_PK_STRUCT
+      host%seg = seg
+      host%off = off
+      host%dwords = dw
+      host%pwords = pw
+      host%depth = depth
+      call size_one(host, slot_i, depth, words, err, why, budget)
+   end subroutine size_one_slot
+
+   !> Success path for a single far whose landing pad is a struct or a
+   !> scalar list. A struct with pointers returns the landing position in oseg,
+   !> oat, odw, and opw. The caller counts that body, so this path adds
+   !> those words only when opw is 0. Any other word returns false and
+   !> leaves the error unset, so the general reader still reports it.
+   module function size_far_plain(msg, w, depth, words, err, why, budget, &
+                           oseg, oat, odw, opw) result(took)
+      type(capnp_message_t), intent(inout), target :: msg
+      integer(int64), intent(in) :: w
+      integer, intent(in) :: depth
+      integer(int64), intent(inout) :: words
+      integer, intent(out) :: err
+      character(len=:), allocatable, intent(inout), optional :: why
+      logical, intent(in), optional :: budget
+      integer, intent(out) :: oseg, odw, opw
+      integer(int64), intent(out) :: oat
+      logical :: took
+      integer(int64) :: tseg64, pad, land, at, need, cnt
+      integer :: tseg, k, cdw, cpw, es, sb
+      logical :: do_budget
+      err = CAPNP_OK
+      took = .false.
+      oseg = 0
+      oat = 0_int64
+      odw = 0
+      opw = 0
+      tseg64 = wp_far_seg(w)
+      pad = wp_far_off(w)*8_int64
+      if (tseg64 < 0_int64 .or. tseg64 >= int(msg%nsegs, int64)) return
+      tseg = int(tseg64) + 1
+      if (msg%segs(tseg)%len == 0_int64 .or. pad < 0_int64 .or. &
+          pad + 8_int64 > msg%segs(tseg)%len) return
+      land = cp_get_i64(msg%segs(tseg)%bytes, pad)
+      if (wp_kind(land) == CAPNP_WK_CAP .and. ibits(land, 2, 30) == 0_int64) return
+      k = wp_kind(land)
+      at = clamp_target(msg, tseg, pad + 8_int64 + int(wp_offset(land), int64)*8_int64)
+      do_budget = .true.
+      if (present(budget)) do_budget = budget
+      if (k == CAPNP_WK_STRUCT) then
+         cdw = wp_struct_dwords(land)
+         cpw = wp_struct_pwords(land)
+         need = int(cdw + cpw, int64)*8_int64
+         if (at < 0_int64 .or. at + need > msg%segs(tseg)%len) return
+         if (depth_exhausted(depth + 1, msg, err, why, short_nest_text)) then
+            took = .true.
+            return
+         end if
+         if (do_budget) then
+            if (.not. charge(msg, 8_int64, err, why)) then
+               took = .true.
+               return
+            end if
+            if (.not. charge(msg, need, err, why)) then
+               took = .true.
+               return
+            end if
+         end if
+         oseg = tseg
+         oat = at
+         odw = cdw
+         opw = cpw
+         if (cpw == 0) words = words + int(cdw, int64)
+         took = .true.
+      else if (k == CAPNP_WK_LIST) then
+         es = wp_list_esize(land)
+         if (es <= CAPNP_SZ_VOID .or. es >= CAPNP_SZ_PTR) return
+         sb = capnp_list_step_bits(es)
+         cnt = wp_list_count(land)
+         need = (int(sb, int64)*cnt + 7_int64)/8_int64
+         if (sb < 0 .or. at < 0_int64 .or. at + need > msg%segs(tseg)%len) return
+         if (depth_exhausted(depth + 1, msg, err, why, short_nest_text)) then
+            took = .true.
+            return
+         end if
+         if (do_budget) then
+            if (.not. charge(msg, 8_int64, err, why)) then
+               took = .true.
+               return
+            end if
+            if (.not. charge(msg, word_round(need), err, why)) then
+               took = .true.
+               return
+            end if
+         end if
+         words = words + (cnt*int(sb, int64) + 63_int64)/64_int64
+         took = .true.
+      end if
+   end function size_far_plain
+
+   !> Success path for a double far whose tag is a struct with no pointer
+   !> section, or a scalar list. Any other word returns false.
+   module function size_dfar_plain(msg, w, depth, words, err, why, budget) result(took)
+      type(capnp_message_t), intent(inout), target :: msg
+      integer(int64), intent(in) :: w
+      integer, intent(in) :: depth
+      integer(int64), intent(inout) :: words
+      integer, intent(out) :: err
+      character(len=:), allocatable, intent(inout), optional :: why
+      logical, intent(in), optional :: budget
+      logical :: took
+      integer(int64) :: tseg64, pad, w0, tag, at, need, cnt, oseg64
+      integer :: tseg, oseg, k, cdw, es, sb
+      logical :: do_budget
+      err = CAPNP_OK
+      took = .false.
+      tseg64 = wp_far_seg(w)
+      pad = wp_far_off(w)*8_int64
+      if (tseg64 < 0_int64 .or. tseg64 >= int(msg%nsegs, int64)) return
+      tseg = int(tseg64) + 1
+      if (msg%segs(tseg)%len == 0_int64 .or. pad < 0_int64 .or. &
+          pad + 16_int64 > msg%segs(tseg)%len) return
+      w0 = cp_get_i64(msg%segs(tseg)%bytes, pad)
+      tag = cp_get_i64(msg%segs(tseg)%bytes, pad + 8_int64)
+      if (wp_kind(tag) == CAPNP_WK_CAP .and. ibits(tag, 2, 30) == 0_int64) return
+      if (wp_kind(w0) /= CAPNP_WK_FAR) return
+      oseg64 = wp_far_seg(w0)
+      if (oseg64 < 0_int64 .or. oseg64 >= int(msg%nsegs, int64)) return
+      oseg = int(oseg64) + 1
+      if (msg%segs(oseg)%len == 0_int64) return
+      at = clamp_target(msg, oseg, wp_far_off(w0)*8_int64)
+      do_budget = .true.
+      if (present(budget)) do_budget = budget
+      k = wp_kind(tag)
+      if (k == CAPNP_WK_STRUCT) then
+         if (wp_struct_pwords(tag) /= 0) return
+         cdw = wp_struct_dwords(tag)
+         need = int(cdw, int64)*8_int64
+         if (at < 0_int64 .or. at + need > msg%segs(oseg)%len) return
+         if (depth_exhausted(depth + 1, msg, err, why, short_nest_text)) then
+            took = .true.
+            return
+         end if
+         if (do_budget) then
+            if (.not. charge(msg, 16_int64, err, why)) then
+               took = .true.
+               return
+            end if
+            if (.not. charge(msg, need, err, why)) then
+               took = .true.
+               return
+            end if
+         end if
+         words = words + int(cdw, int64)
+         took = .true.
+      else if (k == CAPNP_WK_LIST) then
+         es = wp_list_esize(tag)
+         if (es <= CAPNP_SZ_VOID .or. es >= CAPNP_SZ_PTR) return
+         sb = capnp_list_step_bits(es)
+         cnt = wp_list_count(tag)
+         need = (int(sb, int64)*cnt + 7_int64)/8_int64
+         if (sb < 0 .or. at < 0_int64 .or. at + need > msg%segs(oseg)%len) return
+         if (depth_exhausted(depth + 1, msg, err, why, short_nest_text)) then
+            took = .true.
+            return
+         end if
+         if (do_budget) then
+            if (.not. charge(msg, 16_int64, err, why)) then
+               took = .true.
+               return
+            end if
+            if (.not. charge(msg, word_round(need), err, why)) then
+               took = .true.
+               return
+            end if
+         end if
+         words = words + (cnt*int(sb, int64) + 63_int64)/64_int64
+         took = .true.
+      end if
+   end function size_dfar_plain
+
+   !> One slot through copy_one. The two handles live in this frame.
+   module recursive subroutine copy_one_slot(msg, srcmsg, sseg, soff, sdw, spw, dseg, doff, &
+                            slot_i, depth, err, caps, src_ncaps, why)
+      type(capnp_message_t), intent(inout), target :: msg, srcmsg
+      integer, intent(in) :: sseg, sdw, spw, dseg, slot_i, depth
+      integer(int64), intent(in) :: soff, doff
+      integer, intent(out) :: err
+      integer(int64), allocatable, intent(inout), optional :: caps(:)
+      integer(int64), intent(in), optional :: src_ncaps
+      character(len=:), allocatable, intent(inout), optional :: why
+      type(capnp_ptr_t) :: src, dst
+      src = capnp_ptr_t()
+      src%msg => srcmsg
+      src%kind = CAPNP_PK_STRUCT
+      src%seg = sseg
+      src%off = soff
+      src%dwords = sdw
+      src%pwords = spw
+      src%depth = depth
+      dst = capnp_ptr_t()
+      dst%msg => msg
+      dst%kind = CAPNP_PK_STRUCT
+      dst%seg = dseg
+      dst%off = doff
+      dst%dwords = sdw
+      dst%pwords = spw
+      dst%depth = depth
+      call copy_one(msg, src, dst, slot_i, depth, err, caps, src_ncaps, why)
+   end subroutine copy_one_slot
+
+   !> Copy one single-far pointer whose landing pad is a struct, or a
+   !> scalar list of at most 8 bytes. A struct hit charges the landing
+   !> pad and the struct body, copies the data words, and returns the
+   !> source landing position in oseg, oat, odw and opw. The caller walks
+   !> children when opw is greater than 0. A list hit copies the bytes
+   !> and sets opw to 0. Any other word returns false and leaves the
+   !> error unset.
+   module function copy_far_struct_slot(msg, srcmsg, dst, slot_i, w, depth, err, why, &
+                                 oseg, oat, odw, opw, made) result(took)
+      type(capnp_message_t), intent(inout), target :: msg, srcmsg
+      type(capnp_ptr_t), intent(in) :: dst
+      type(capnp_ptr_t), intent(inout) :: made
+      integer, intent(in) :: slot_i, depth
+      integer(int64), intent(in) :: w
+      integer, intent(out) :: err
+      character(len=:), allocatable, intent(inout), optional :: why
+      integer, intent(out) :: oseg, odw, opw
+      integer(int64), intent(out) :: oat
+      logical :: took
+      integer(int64) :: tseg64, pad, land, at, need, cnt
+      integer :: tseg, dw, pw, es, sb
+      err = CAPNP_OK
+      took = .false.
+      oseg = 0
+      oat = 0_int64
+      odw = 0
+      opw = 0
+      if (wp_kind(w) /= CAPNP_WK_FAR .or. wp_far_two(w)) return
+      if (depth >= huge(0)) return
+      if (.not. srcmsg%is_builder .and. depth + 1 >= srcmsg%depth_limit) return
+      tseg64 = wp_far_seg(w)
+      if (tseg64 < 0_int64 .or. tseg64 >= int(srcmsg%nsegs, int64)) return
+      tseg = int(tseg64) + 1
+      pad = wp_far_off(w)*8_int64
+      if (srcmsg%segs(tseg)%len == 0_int64 .or. pad < 0_int64 .or. &
+          pad + 8_int64 > srcmsg%segs(tseg)%len) return
+      land = cp_get_i64(srcmsg%segs(tseg)%bytes, pad)
+      if (wp_kind(land) == CAPNP_WK_STRUCT) then
+         dw = wp_struct_dwords(land)
+         pw = wp_struct_pwords(land)
+         at = clamp_target(srcmsg, tseg, &
+                           pad + 8_int64 + int(wp_offset(land), int64)*8_int64)
+         need = int(dw + pw, int64)*8_int64
+         if (at < 0_int64 .or. at + need > srcmsg%segs(tseg)%len) return
+         if (.not. charge(srcmsg, 8_int64, err, why)) then
+            took = .true.
+            return
+         end if
+         if (.not. charge(srcmsg, need, err, why)) then
+            took = .true.
+            return
+         end if
+         made = capnp_new_struct(msg, dw, pw, err, dst%seg)
+         if (err /= CAPNP_OK) then
+            took = .true.
+            return
+         end if
+         if (dw > 0) then
+            call capnp_memcpy(c_loc(msg%segs(made%seg)%bytes(made%off)), &
+               c_loc(srcmsg%segs(tseg)%bytes(at)), &
+               int(int(dw, int64)*8_int64, c_size_t))
+         end if
+         call capnp_setp(dst, slot_i, made, err)
+         if (err /= CAPNP_OK) then
+            took = .true.
+            return
+         end if
+         oseg = tseg
+         oat = at
+         odw = dw
+         opw = pw
+         took = .true.
+         return
+      end if
+      if (wp_kind(land) /= CAPNP_WK_LIST) return
+      es = wp_list_esize(land)
+      if (es < CAPNP_SZ_BYTE .or. es > CAPNP_SZ_EIGHT) return
+      sb = capnp_list_step_bits(es)
+      cnt = wp_list_count(land)
+      if (sb < 0) return
+      at = clamp_target(srcmsg, tseg, &
+                        pad + 8_int64 + int(wp_offset(land), int64)*8_int64)
+      need = (int(sb, int64)*cnt + 7_int64)/8_int64
+      if (at < 0_int64 .or. at + need > srcmsg%segs(tseg)%len) return
+      if (need > 8_int64) return
+      if (.not. charge(srcmsg, 8_int64, err, why)) then
+         took = .true.
+         return
+      end if
+      if (.not. charge(srcmsg, word_round(need), err, why)) then
+         took = .true.
+         return
+      end if
+      made = capnp_new_list(msg, es, cnt, err, dst%seg)
+      if (err /= CAPNP_OK) then
+         took = .true.
+         return
+      end if
+      if (need > 0_int64) then
+         made%msg%segs(made%seg)%bytes(made%off:made%off + need - 1_int64) = &
+            srcmsg%segs(tseg)%bytes(at:at + need - 1_int64)
+      end if
+      call capnp_setp(dst, slot_i, made, err)
+      if (err /= CAPNP_OK) then
+         took = .true.
+         return
+      end if
+      opw = 0
+      took = .true.
+   end function copy_far_struct_slot
+
+end submodule capnp_message_walk

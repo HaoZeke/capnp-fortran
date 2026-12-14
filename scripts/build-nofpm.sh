@@ -22,15 +22,9 @@ AR=${AR:-ar}
 # Prefer -O0 under emulation; callers may override FFLAGS.
 FFLAGS=${FFLAGS:--O0 -g}
 OUT=build/nofpm
-mkdir -p "$OUT/app" "$OUT/test"
 RETRIES=${COMPILE_RETRIES:-3}
 TESTDRIVE_DIR=${TESTDRIVE_DIR:-build/dependencies/test-drive}
 read -r -a SUITES <<< "${NOFPM_SUITES:-codecs regress}"
-
-if [ ! -f "$TESTDRIVE_DIR/src/testdrive.F90" ]; then
-  echo "test-drive sources not found under $TESTDRIVE_DIR; set TESTDRIVE_DIR" >&2
-  exit 2
-fi
 
 # Library modules in dependency order.
 LIB_SOURCES=(
@@ -116,6 +110,7 @@ TEST_MODULES=(
   test/test_rpc_callback.f90
   test/test_membrane_redirect.f90
   test/test_upgrade.f90
+  test/test_depth.f90
 )
 
 # Standalone test programs, run after the suites.
@@ -157,31 +152,99 @@ link_exe() {
   with_retries "$FC" $FFLAGS -I "$OUT" "$@" -o "$out"
 }
 
-# tester.f90 names the suites it links. A module left off TEST_MODULES
-# used to surface only at link time, as a missing .mod file.
-require_tester_modules() {
-  local mod src f found missing=0
-  while IFS= read -r mod; do
-    [ -n "$mod" ] || continue
-    src="test/${mod}.f90"
-    found=0
-    for f in "${TEST_MODULES[@]}"; do
-      if [ "$f" = "$src" ]; then
-        found=1
-        break
-      fi
-    done
-    if [ "$found" -eq 0 ]; then
-      echo "build-nofpm: test/tester.f90 uses ${mod} but ${src} is not in TEST_MODULES" >&2
+# Every Fortran file this script compiles must come after the files that
+# define the modules it uses. Names are compared in lowercase. The scan
+# reads the statement forms this tree uses: "module name", "use name"
+# (optionally "use, non_intrinsic ::" or "use ::"), "use, intrinsic",
+# and "submodule (ancestor[:parent]) child". Continuation lines are
+# skipped. --check-modules runs this check and stops.
+require_module_order() {
+  local f missing=0
+  local -a files=(
+    "${LIB_SOURCES[@]}" "${APP_MODULES[@]}" app/capnpf.f90 app/main.f90
+    "${TEST_MODULES[@]}" test/tester.f90 "${TEST_PROGRAMS[@]}"
+  )
+  for f in "${files[@]}"; do
+    if [ ! -f "$f" ]; then
+      echo "build-nofpm: ${f} does not exist" >&2
       missing=1
     fi
-  done < <(sed -n 's/^[[:space:]]*use \(test_[A-Za-z0-9_][A-Za-z0-9_]*\).*/\1/p' test/tester.f90)
-  if [ "$missing" -ne 0 ]; then
-    exit 1
-  fi
+  done
+  [ "$missing" -eq 0 ] || exit 1
+  # Each file is read twice: pass one records definitions, pass two
+  # checks uses against them.
+  awk -v nfiles="${#files[@]}" '
+    function name_at(s) {
+      return match(s, /^[a-z_][a-z0-9_]*/) ? substr(s, 1, RLENGTH) : ""
+    }
+    function builtin(m) {
+      return m == "iso_fortran_env" || m == "iso_c_binding" || m == "omp_lib" || m ~ /^ieee_/
+    }
+    function need(key, label) {
+      if (!(key in at)) {
+        printf "build-nofpm: %s uses %s but no compiled file defines %s\n", FILENAME, label, label
+        bad = 1
+      } else if (at[key] > fno) {
+        printf "build-nofpm: %s uses %s but %s defines it later\n", FILENAME, label, path[at[key]]
+        bad = 1
+      }
+    }
+    FNR == 1 { k++; fno = (k - 1) % nfiles + 1; path[fno] = FILENAME; cont = 0 }
+    {
+      s = tolower($0)
+      sub(/^[ \t]+/, "", s)
+      was_cont = cont
+      t = s
+      sub(/![^"'\'']*$/, "", t)
+      cont = (t ~ /&[ \t]*$/)
+      if (was_cont) next
+    }
+    s ~ /^submodule[ \t]*\(/ {
+      x = s
+      sub(/^submodule[ \t]*\([ \t]*/, "", x)
+      ancestor = name_at(x); x = substr(x, length(ancestor) + 1); sub(/^[ \t]*/, "", x)
+      par = ""
+      if (x ~ /^:/) { sub(/^:[ \t]*/, "", x); par = name_at(x); x = substr(x, length(par) + 1); sub(/^[ \t]*/, "", x) }
+      if (ancestor == "" || x !~ /^\)/) next
+      sub(/^\)[ \t]*/, "", x)
+      child = name_at(x)
+      if (k <= nfiles) {
+        if (child != "" && !((ancestor ":" child) in at)) at[ancestor ":" child] = fno
+      } else {
+        need(ancestor, ancestor)
+        if (par != "") need(ancestor ":" par, "submodule " ancestor ":" par)
+      }
+      next
+    }
+    k <= nfiles && s ~ /^module[ \t]+[a-z_][a-z0-9_]*[ \t]*(!.*)?$/ {
+      x = s; sub(/^module[ \t]+/, "", x); m = name_at(x)
+      if (!(m in at)) at[m] = fno
+      next
+    }
+    k > nfiles && s ~ /^use[ \t,:]/ {
+      if (s ~ /^use[ \t]*,[ \t]*intrinsic/) next
+      x = s
+      sub(/^use[ \t]*/, "", x)
+      sub(/^,[ \t]*non_intrinsic[ \t]*/, "", x)
+      sub(/^::[ \t]*/, "", x)
+      m = name_at(x)
+      if (m == "" || builtin(m)) next
+      need(m, m)
+    }
+    END { exit bad }
+  ' "${files[@]}" "${files[@]}" >&2 || exit 1
 }
 
-require_tester_modules
+require_module_order
+if [ "${1:-}" = "--check-modules" ]; then
+  exit 0
+fi
+
+mkdir -p "$OUT/app" "$OUT/test"
+if [ ! -f "$TESTDRIVE_DIR/src/testdrive.F90" ]; then
+  echo "test-drive sources not found under $TESTDRIVE_DIR; set TESTDRIVE_DIR" >&2
+  exit 2
+fi
 
 LIB_OBJS=()
 for f in "${LIB_SOURCES[@]}"; do

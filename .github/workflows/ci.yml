@@ -59,6 +59,10 @@ jobs:
         run: pixi run -- bash scripts/gen-check-text.sh --check
       - name: test
         run: pixi run test
+      # fpm test fetches test-drive v0.6.1 into build/dependencies.
+      # The module order check reads that tree, so it follows this step.
+      - name: compiler-only test list is in dependency order
+        run: bash scripts/check-nofpm-module-order.sh
       - name: upgrade suite under runtime checks
         run: pixi run test-upgrade-bounds
       # gfortran -fcheck=recursion aborts a copy that re-enters copy_depth.
