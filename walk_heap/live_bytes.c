@@ -96,6 +96,15 @@ static void *boot_alloc(size_t n)
     }
 }
 
+/* A boot block does not record its size. Copy n bytes, or up to the end
+   of the boot buffer when that is closer. */
+static void boot_copy(void *to, const void *from, size_t n)
+{
+    size_t room = (size_t)(boot + sizeof boot - (const char *)from);
+
+    __builtin_memmove(to, from, n < room ? n : room);
+}
+
 static size_t mix(uintptr_t key)
 {
     key >>= 4;
@@ -359,11 +368,19 @@ void *realloc(void *p, size_t n)
     size_t was;
     int held;
 
-    if (resolving || from_boot(p)) {
-        return boot_alloc(n);
+    if (resolving || booting) {
+        q = boot_alloc(n);
+        if (q && from_boot(p)) {
+            boot_copy(q, p, n);
+        }
+        return q;
     }
-    if (booting) {
-        return boot_alloc(n);
+    if (from_boot(p)) {
+        q = malloc(n);
+        if (q) {
+            boot_copy(q, p, n);
+        }
+        return q;
     }
     booting = 1;
     if (sanitizer_owns()) {
