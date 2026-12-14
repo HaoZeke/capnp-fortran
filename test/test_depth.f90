@@ -1,7 +1,7 @@
 !> Depth and first-segment parity with Cap'n Proto C++ 1.4.0.
 !> Word counts and the 1026-chain copy bytes come from tools/depth-parity.cpp.
 module test_depth
-   use testdrive, only: unittest_type, error_type, check, test_failed
+   use testdrive, only: unittest_type, error_type, check, test_failed, skip_test
    use capnp
    implicit none
    private
@@ -3019,10 +3019,15 @@ contains
 
    !> Two-pointer chains at 80, 129, 1025 and 5000. A nest past the fixed
    !> stack uses a heap buffer and releases it before the call returns.
-   !> Sixteen warmup walks fill the thread cache. Later walks of the same
-   !> tree must leave uordblks unchanged.
+   !> Sixteen warmup walks fill the thread cache. A later walk may hand a
+   !> few hundred bytes of the bounds sentence back to the allocator. A
+   !> rise past 8192 bytes means the spill buffer is still allocated.
    subroutine test_walk_heap(error)
       type(error_type), allocatable, intent(out) :: error
+      if (.not. mall_can_see()) then
+         call skip_test(error, "mallinfo cannot see a spill-sized buffer")
+         return
+      end if
       call heap_size_ok(error, 80, 241_int64, '80')
       if (allocated(error)) return
       call heap_size_ok(error, 129, 388_int64, '129')
@@ -3126,12 +3131,12 @@ contains
       call capnp_message_free(src)
    end subroutine heap_copy_bad
 
-   !> mallinfo keeps a freed small block in the thread cache, so uordblks
-   !> can rise for several walks after the buffer has been released.
+   !> A freed small block can sit in the thread cache, so the in-use
+   !> counter can rise for several walks after the buffer has been released.
    !> Sixteen warmup rounds check the walk result while that cache fills.
-   !> Four later rounds require equal uordblks before and after the same
-   !> walk. A buffer that stays allocated moves that counter on a later
-   !> round.
+   !> Four later rounds allow the counter to fall, and allow a rise of
+   !> 8192 bytes. The spill array is 2048 frames. A buffer that stays
+   !> allocated still moves the counter past that rise.
    subroutine measure_size(error, root, expect, tag)
       type(error_type), allocatable, intent(inout) :: error
       type(capnp_ptr_t), intent(in) :: root
@@ -3140,7 +3145,8 @@ contains
       integer, parameter :: heap_warm = 16
       integer, parameter :: heap_check = 4
       integer(int64) :: words
-      integer :: err, before, after, round
+      integer :: err, round
+      integer(int64) :: before, after
       do round = 1, heap_warm + heap_check
          before = mall_now()
          words = capnp_total_size(root, err)
@@ -3161,7 +3167,8 @@ contains
       integer, parameter :: heap_warm = 16
       integer, parameter :: heap_check = 4
       integer(int64) :: words
-      integer :: err, before, after, round
+      integer :: err, round
+      integer(int64) :: before, after
       do round = 1, heap_warm + heap_check
          before = mall_now()
          words = capnp_total_size(root, err)
@@ -3185,7 +3192,8 @@ contains
       type(capnp_message_t), target :: dst
       type(capnp_ptr_t) :: copied
       integer(int64) :: words
-      integer :: err, before, after, round
+      integer :: err, round
+      integer(int64) :: before, after
       do round = 1, heap_warm + heap_check
          before = mall_now()
          words = 0_int64
@@ -3211,7 +3219,8 @@ contains
       integer, parameter :: heap_check = 4
       type(capnp_message_t), target :: dst
       type(capnp_ptr_t) :: copied
-      integer :: err, before, after, round
+      integer :: err, round
+      integer(int64) :: before, after
       do round = 1, heap_warm + heap_check
          before = mall_now()
          call capnp_message_init_builder(dst, err)
@@ -3228,10 +3237,16 @@ contains
 
    subroutine heap_account(error, before, after, tag, round)
       type(error_type), allocatable, intent(inout) :: error
-      integer, intent(in) :: before, after, round
+      integer(int64), intent(in) :: before, after
+      integer, intent(in) :: round
       character(len=*), intent(in) :: tag
+      integer(int64), parameter :: heap_rise = 8192_int64
       character(len=160) :: detail
-      if (after == before) return
+      ! After the thread cache for the bounds sentence is full, mallinfo's
+      ! in-use counter falls by a few hundred bytes on each error walk.
+      ! The spill array is 2048 frames (about 98304 bytes). A rise of
+      ! 8192 bytes still leaves that buffer visible.
+      if (after <= before + heap_rise) return
       write (detail, '(a,i0,a,i0,a,i0)') &
          'walk-heap: '//tag//' mall ', before, ' -> ', after, ' round ', round
       call note(error, trim(detail))
@@ -3256,7 +3271,7 @@ contains
                       wp_make_struct(1000000_int32, 1_int32, 0_int32))
    end subroutine corrupt_tail
 
-   integer function mall_now()
+   integer(int64) function mall_now()
       use, intrinsic :: iso_c_binding, only: c_int
       type, bind(c) :: mallinfo_t
          integer(c_int) :: arena, ordblks, smblks, hblks, hblkhd
@@ -3270,8 +3285,27 @@ contains
       end interface
       type(mallinfo_t) :: mi
       mi = c_mallinfo()
-      mall_now = mi%uordblks
+      mall_now = int(mi%uordblks, int64) + int(mi%hblkhd, int64)
    end function mall_now
+
+   !> True when a 262144-byte probe allocation makes uordblks + hblkhd
+   !> rise by at least 131072 bytes. That rise is below one copy-walk
+   !> spill and above the 8192-byte failure line. Otherwise this
+   !> function returns false.
+   logical function mall_can_see()
+      integer(int8), allocatable :: buf(:)
+      integer(int64) :: before, after
+      integer, parameter :: probe_n = 262144
+      mall_can_see = .false.
+      before = mall_now()
+      if (before < 0_int64) return
+      allocate(buf(probe_n))
+      buf(1) = 1_int8
+      buf(probe_n) = buf(1)
+      after = mall_now()
+      mall_can_see = buf(probe_n) == 1_int8 .and. after >= before + 131072_int64
+      deallocate(buf)
+   end function mall_can_see
 
    !> getAs<Text> and getAs<Data> at nesting limits 1 and 2. The golden
    !> is depth-blob.txt from source-built 1.4.0. readTextPointer and

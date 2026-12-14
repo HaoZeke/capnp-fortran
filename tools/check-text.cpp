@@ -193,7 +193,9 @@ static bool site_ok(int site, const char* op, const Hit& h) {
       if (std::strcmp(op, "size") == 0)
         return t.find("non-STRUCT inline composite") != std::string::npos;
       return t.find("not supported") != std::string::npos;
-    case 12: return t.find("nknown pointer type") != std::string::npos;
+    case 12:
+      return t.find("Unknown pointer type") != std::string::npos ||
+             t.find("unknown pointer type") != std::string::npos;
     case 13: return t.find("invalid capability pointer") != std::string::npos;
     case 14: return t.find("struct pointerwas expected") != std::string::npos;
     case 15: return t.find("list pointer was expected") != std::string::npos;
