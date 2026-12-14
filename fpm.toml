@@ -25,6 +25,11 @@ name = "capnpf"
 source-dir = "app"
 main = "capnpf.f90"
 
+[[test]]
+name = "walk_heap"
+source-dir = "walk_heap"
+main = "walk_heap.f90"
+
 [fortran]
 implicit-typing = false
 implicit-external = false

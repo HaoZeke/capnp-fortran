@@ -1,7 +1,7 @@
 !> Depth and first-segment parity with Cap'n Proto C++ 1.4.0.
 !> Word counts and the 1026-chain copy bytes come from tools/depth-parity.cpp.
 module test_depth
-   use testdrive, only: unittest_type, error_type, check, test_failed, skip_test
+   use testdrive, only: unittest_type, error_type, check, test_failed
    use capnp
    implicit none
    private
@@ -52,7 +52,7 @@ contains
 
    subroutine collect_depth(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(26))
+      allocate (testsuite(25))
       testsuite(1)%name = "chain-totals"
       testsuite(1)%test => test_chain_totals
       testsuite(2)%name = "chain-copy"
@@ -95,16 +95,14 @@ contains
       testsuite(20)%test => test_budget_flag
       testsuite(21)%name = "deep-bit-mask"
       testsuite(21)%test => test_deep_bit_mask
-      testsuite(22)%name = "walk-heap"
-      testsuite(22)%test => test_walk_heap
-      testsuite(23)%name = "blob-nest"
-      testsuite(23)%test => test_blob_nest
-      testsuite(24)%name = "walk-bit-mask"
-      testsuite(24)%test => test_walk_bit_mask
-      testsuite(25)%name = "far-struct-chain"
-      testsuite(25)%test => test_far_struct_chain
-      testsuite(26)%name = "pad-facts"
-      testsuite(26)%test => test_pad_facts
+      testsuite(22)%name = "blob-nest"
+      testsuite(22)%test => test_blob_nest
+      testsuite(23)%name = "walk-bit-mask"
+      testsuite(23)%test => test_walk_bit_mask
+      testsuite(24)%name = "far-struct-chain"
+      testsuite(24)%test => test_far_struct_chain
+      testsuite(25)%name = "pad-facts"
+      testsuite(25)%test => test_pad_facts
    end subroutine collect_depth
 
    subroutine check_(error, cond, name)
@@ -3017,292 +3015,6 @@ contains
       call capnp_message_free(dst)
    end subroutine test_walk_bit_mask
 
-   !> Two-pointer chains at 80, 129, 1025 and 5000. A nest past the fixed
-   !> stack uses a heap buffer and releases it before the call returns.
-   !> Sixteen warmup walks fill the thread cache. A later walk may hand a
-   !> few hundred bytes of the bounds sentence back to the allocator. Any
-   !> rise means the walk kept a buffer allocated.
-   subroutine test_walk_heap(error)
-      type(error_type), allocatable, intent(out) :: error
-      if (.not. mall_can_see()) then
-         call skip_test(error, "mallinfo cannot see a spill-sized buffer")
-         return
-      end if
-      call heap_size_ok(error, 80, 241_int64, '80')
-      if (allocated(error)) return
-      call heap_size_ok(error, 129, 388_int64, '129')
-      if (allocated(error)) return
-      call heap_size_ok(error, 1025, 3076_int64, '1025')
-      if (allocated(error)) return
-      call heap_size_ok(error, 5000, 15001_int64, '5000')
-      if (allocated(error)) return
-      call heap_size_bad(error, 5000, '5000')
-      if (allocated(error)) return
-      call heap_copy_ok(error, 68, 205_int64, '68')
-      if (allocated(error)) return
-      call heap_copy_ok(error, 129, 388_int64, '129')
-      if (allocated(error)) return
-      call heap_copy_ok(error, 1025, 3076_int64, '1025')
-      if (allocated(error)) return
-      call heap_copy_ok(error, 5000, 15001_int64, '5000')
-      if (allocated(error)) return
-      call heap_copy_bad(error, 5000, '5000')
-   end subroutine test_walk_heap
-
-   subroutine heap_size_ok(error, n, expect, tag)
-      type(error_type), allocatable, intent(inout) :: error
-      integer, intent(in) :: n
-      integer(int64), intent(in) :: expect
-      character(len=*), intent(in) :: tag
-      type(capnp_message_t), target :: src
-      type(capnp_ptr_t) :: root
-      integer :: err
-      call build_wide(src, n, root, err)
-      call check_(error, err == CAPNP_OK, 'walk-heap: build '//tag)
-      if (allocated(error)) then
-         call capnp_message_free(src)
-         return
-      end if
-      call measure_size(error, root, expect, 'size '//tag)
-      call capnp_message_free(src)
-   end subroutine heap_size_ok
-
-   subroutine heap_size_bad(error, n, tag)
-      type(error_type), allocatable, intent(inout) :: error
-      integer, intent(in) :: n
-      character(len=*), intent(in) :: tag
-      type(capnp_message_t), target :: src
-      type(capnp_ptr_t) :: root
-      integer :: err
-      call build_wide(src, n, root, err)
-      call check_(error, err == CAPNP_OK, 'walk-heap: bad build '//tag)
-      if (allocated(error)) then
-         call capnp_message_free(src)
-         return
-      end if
-      call corrupt_tail(root, err)
-      call check_(error, err == CAPNP_OK, 'walk-heap: corrupt '//tag)
-      if (allocated(error)) then
-         call capnp_message_free(src)
-         return
-      end if
-      call measure_size_bad(error, root, 'size error '//tag)
-      call capnp_message_free(src)
-   end subroutine heap_size_bad
-
-   subroutine heap_copy_ok(error, n, expect, tag)
-      type(error_type), allocatable, intent(inout) :: error
-      integer, intent(in) :: n
-      integer(int64), intent(in) :: expect
-      character(len=*), intent(in) :: tag
-      type(capnp_message_t), target :: src
-      type(capnp_ptr_t) :: root
-      integer :: err
-      call build_wide(src, n, root, err)
-      call check_(error, err == CAPNP_OK, 'walk-heap: copy build '//tag)
-      if (allocated(error)) then
-         call capnp_message_free(src)
-         return
-      end if
-      call measure_copy(error, root, expect, 'copy '//tag)
-      call capnp_message_free(src)
-   end subroutine heap_copy_ok
-
-   subroutine heap_copy_bad(error, n, tag)
-      type(error_type), allocatable, intent(inout) :: error
-      integer, intent(in) :: n
-      character(len=*), intent(in) :: tag
-      type(capnp_message_t), target :: src
-      type(capnp_ptr_t) :: root
-      integer :: err
-      call build_wide(src, n, root, err)
-      call check_(error, err == CAPNP_OK, 'walk-heap: copy bad build '//tag)
-      if (allocated(error)) then
-         call capnp_message_free(src)
-         return
-      end if
-      call corrupt_tail(root, err)
-      call check_(error, err == CAPNP_OK, 'walk-heap: copy corrupt '//tag)
-      if (allocated(error)) then
-         call capnp_message_free(src)
-         return
-      end if
-      call measure_copy_bad(error, root, 'copy error '//tag)
-      call capnp_message_free(src)
-   end subroutine heap_copy_bad
-
-   !> A freed small block can sit in the thread cache, so the in-use
-   !> counter can rise for several walks after the buffer has been released.
-   !> Sixteen warmup rounds check the walk result while that cache fills.
-   !> Four later rounds allow the counter to fall but not to rise. A
-   !> buffer that stays allocated, even a small one, moves it up.
-   subroutine measure_size(error, root, expect, tag)
-      type(error_type), allocatable, intent(inout) :: error
-      type(capnp_ptr_t), intent(in) :: root
-      integer(int64), intent(in) :: expect
-      character(len=*), intent(in) :: tag
-      integer, parameter :: heap_warm = 16
-      integer, parameter :: heap_check = 4
-      integer(int64) :: words
-      integer :: err, round
-      integer(int64) :: before, after
-      do round = 1, heap_warm + heap_check
-         before = mall_now()
-         words = capnp_total_size(root, err)
-         after = mall_now()
-         call check_(error, err == CAPNP_OK .and. words == expect, &
-                     'walk-heap: '//tag)
-         if (allocated(error)) return
-         if (round <= heap_warm) cycle
-         call heap_account(error, before, after, tag, round)
-         if (allocated(error)) return
-      end do
-   end subroutine measure_size
-
-   subroutine measure_size_bad(error, root, tag)
-      type(error_type), allocatable, intent(inout) :: error
-      type(capnp_ptr_t), intent(in) :: root
-      character(len=*), intent(in) :: tag
-      integer, parameter :: heap_warm = 16
-      integer, parameter :: heap_check = 4
-      integer(int64) :: words
-      integer :: err, round
-      integer(int64) :: before, after
-      do round = 1, heap_warm + heap_check
-         before = mall_now()
-         words = capnp_total_size(root, err)
-         after = mall_now()
-         call check_(error, err == CAPNP_ERR_BOUNDS .and. words == 0_int64, &
-                     'walk-heap: '//tag)
-         if (allocated(error)) return
-         if (round <= heap_warm) cycle
-         call heap_account(error, before, after, tag, round)
-         if (allocated(error)) return
-      end do
-   end subroutine measure_size_bad
-
-   subroutine measure_copy(error, root, expect, tag)
-      type(error_type), allocatable, intent(inout) :: error
-      type(capnp_ptr_t), intent(in) :: root
-      integer(int64), intent(in) :: expect
-      character(len=*), intent(in) :: tag
-      integer, parameter :: heap_warm = 16
-      integer, parameter :: heap_check = 4
-      type(capnp_message_t), target :: dst
-      type(capnp_ptr_t) :: copied
-      integer(int64) :: words
-      integer :: err, round
-      integer(int64) :: before, after
-      do round = 1, heap_warm + heap_check
-         before = mall_now()
-         words = 0_int64
-         call capnp_message_init_builder(dst, err)
-         if (err == CAPNP_OK) copied = capnp_copy(dst, root, err)
-         if (err == CAPNP_OK) words = capnp_total_size(copied, err)
-         call capnp_message_free(dst)
-         after = mall_now()
-         call check_(error, err == CAPNP_OK .and. words == expect, &
-                     'walk-heap: '//tag)
-         if (allocated(error)) return
-         if (round <= heap_warm) cycle
-         call heap_account(error, before, after, tag, round)
-         if (allocated(error)) return
-      end do
-   end subroutine measure_copy
-
-   subroutine measure_copy_bad(error, root, tag)
-      type(error_type), allocatable, intent(inout) :: error
-      type(capnp_ptr_t), intent(in) :: root
-      character(len=*), intent(in) :: tag
-      integer, parameter :: heap_warm = 16
-      integer, parameter :: heap_check = 4
-      type(capnp_message_t), target :: dst
-      type(capnp_ptr_t) :: copied
-      integer :: err, round
-      integer(int64) :: before, after
-      do round = 1, heap_warm + heap_check
-         before = mall_now()
-         call capnp_message_init_builder(dst, err)
-         if (err == CAPNP_OK) copied = capnp_copy(dst, root, err)
-         call capnp_message_free(dst)
-         after = mall_now()
-         call check_(error, err == CAPNP_ERR_BOUNDS, 'walk-heap: '//tag)
-         if (allocated(error)) return
-         if (round <= heap_warm) cycle
-         call heap_account(error, before, after, tag, round)
-         if (allocated(error)) return
-      end do
-   end subroutine measure_copy_bad
-
-   subroutine heap_account(error, before, after, tag, round)
-      type(error_type), allocatable, intent(inout) :: error
-      integer(int64), intent(in) :: before, after
-      integer, intent(in) :: round
-      character(len=*), intent(in) :: tag
-      character(len=160) :: detail
-      ! After the thread cache for the bounds sentence is full, mallinfo's
-      ! in-use counter can fall by a few hundred bytes on an error walk.
-      ! A fall is not a leak. A rise of any size is.
-      if (after <= before) return
-      write (detail, '(a,i0,a,i0,a,i0)') &
-         'walk-heap: '//tag//' mall ', before, ' -> ', after, ' round ', round
-      call note(error, trim(detail))
-   end subroutine heap_account
-
-   !> Point the last chain slot past the segment so the deep walk errors
-   !> after it has spilled.
-   subroutine corrupt_tail(root, err)
-      type(capnp_ptr_t), intent(in) :: root
-      integer, intent(out) :: err
-      type(capnp_ptr_t) :: p
-      integer(int64) :: slot
-      integer :: i
-      err = CAPNP_OK
-      p = root
-      do i = 1, 4999
-         p = capnp_getp(p, 0, err)
-         if (err /= CAPNP_OK) return
-      end do
-      slot = p%off + int(p%dwords, int64)*8_int64
-      call cp_put_i64(p%msg%segs(p%seg)%bytes, slot, &
-                      wp_make_struct(1000000_int32, 1_int32, 0_int32))
-   end subroutine corrupt_tail
-
-   integer(int64) function mall_now()
-      use, intrinsic :: iso_c_binding, only: c_int
-      type, bind(c) :: mallinfo_t
-         integer(c_int) :: arena, ordblks, smblks, hblks, hblkhd
-         integer(c_int) :: usmblks, fsmblks, uordblks, fordblks, keepcost
-      end type mallinfo_t
-      interface
-         function c_mallinfo() bind(c, name="mallinfo") result(m)
-            import :: mallinfo_t
-            type(mallinfo_t) :: m
-         end function c_mallinfo
-      end interface
-      type(mallinfo_t) :: mi
-      mi = c_mallinfo()
-      mall_now = int(mi%uordblks, int64) + int(mi%hblkhd, int64)
-   end function mall_now
-
-   !> True when a 262144-byte probe allocation makes uordblks + hblkhd
-   !> rise by at least 131072 bytes. That rise is below one copy-walk
-   !> spill. Otherwise this function returns false.
-   logical function mall_can_see()
-      integer(int8), allocatable :: buf(:)
-      integer(int64) :: before, after
-      integer, parameter :: probe_n = 262144
-      mall_can_see = .false.
-      before = mall_now()
-      if (before < 0_int64) return
-      allocate(buf(probe_n))
-      buf(1) = 1_int8
-      buf(probe_n) = buf(1)
-      after = mall_now()
-      mall_can_see = buf(probe_n) == 1_int8 .and. after >= before + 131072_int64
-      deallocate(buf)
-   end function mall_can_see
-
    !> getAs<Text> and getAs<Data> at nesting limits 1 and 2. The golden
    !> is depth-blob.txt from source-built 1.4.0. readTextPointer and
    !> readDataPointer do not check nesting, so limit 1 returns both.
@@ -3375,38 +3087,6 @@ contains
       end if
       call capnp_message_free(reader)
    end subroutine blob_at
-
-   subroutine build_wide(msg, n, head, err)
-      type(capnp_message_t), intent(inout), target :: msg
-      integer, intent(in) :: n
-      type(capnp_ptr_t), intent(out) :: head
-      integer, intent(out) :: err
-      type(capnp_ptr_t) :: cur, nxt, side
-      integer :: i
-      call capnp_message_init_builder(msg, err)
-      if (err /= CAPNP_OK) return
-      head = capnp_new_struct(msg, 0, 2, err)
-      if (err /= CAPNP_OK) return
-      cur = head
-      do i = 2, n
-         nxt = capnp_new_struct(msg, 0, 2, err)
-         if (err /= CAPNP_OK) return
-         side = capnp_new_struct(msg, 1, 0, err)
-         if (err /= CAPNP_OK) return
-         call capnp_setp(cur, 0, nxt, err)
-         if (err /= CAPNP_OK) return
-         call capnp_setp(cur, 1, side, err)
-         if (err /= CAPNP_OK) return
-         cur = nxt
-      end do
-      nxt = capnp_new_struct(msg, 1, 0, err)
-      if (err /= CAPNP_OK) return
-      side = capnp_new_struct(msg, 1, 0, err)
-      if (err /= CAPNP_OK) return
-      call capnp_setp(cur, 0, nxt, err)
-      if (err /= CAPNP_OK) return
-      call capnp_setp(cur, 1, side, err)
-   end subroutine build_wide
 
    !> Each node is struct(1,1) in its own 4-word segment, reached by a
    !> single far pointer. 16 nodes count 32 words. 64 nodes count 128.
