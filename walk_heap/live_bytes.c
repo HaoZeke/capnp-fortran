@@ -13,6 +13,7 @@
    to the deallocator. An address sanitizer compiled into this file, or
    already loaded in the process, owns malloc. capnp_live_bytes then
    reads that sanitizer's allocated-byte counter. */
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -23,6 +24,15 @@ size_t __sanitizer_get_current_allocated_bytes(void);
 int64_t capnp_live_bytes(void)
 {
     return (int64_t)__sanitizer_get_current_allocated_bytes();
+}
+
+#elif !defined(__GLIBC__)
+
+/* The counter forwards to glibc's __libc_* entry points. Without them
+   it never moves, and walk_heap exits 77. */
+int64_t capnp_live_bytes(void)
+{
+    return 0;
 }
 
 #else
