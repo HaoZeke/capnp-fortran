@@ -1,0 +1,19 @@
+schema_version = 1
+
+[project]
+name = "capnp-fortran"
+slug = "capnp-fortran"
+docs_url = "https://capnp-fortran.rgoswami.me"
+repo = "HaoZeke/capnp-fortran"
+
+[antics]
+mode = "dashboard"
+domain = "capnp-fortran.rgoswami.me"
+embed = false
+
+[output]
+format = "org"
+json = "docs/source/_static/stats.json"
+svg = "docs/build/meerkat/adoption_summary.svg"
+page = "docs/build/meerkat/stats.org"
+stats_json_url = "https://capnp-fortran.rgoswami.me/_static/stats.json"

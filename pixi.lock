@@ -265,6 +265,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/sysroot_linux-64-2.28-h4ee821c_9.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2025c-hc9c84f9_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/urllib3-2.7.0-pyhd8ed1ab_0.conda
+      - pypi: git+https://github.com/TurtleTech-ehf/ookcite-ssg.git?subdirectory=packages%2Fsphinx-ookcite&rev=a53493ec66e133fcf2d3129acd828f49b39baae8#a53493ec66e133fcf2d3129acd828f49b39baae8
       - pypi: https://files.pythonhosted.org/packages/11/b1/ce1f4596211efb5410e178a803f08e59b20bedb66837dcf41e21c54f9ec1/pybtex_docutils-1.0.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/30/cf/45dd359f6ca0c3762ce0490f681da242f0530c49c81050c035c016bfdd3a/sphinx_design-0.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/f6/775eb92e865b28cdb4ad1f2bed7a5446197516f76b58a950faa3be3fd08d/pybtex-0.26.1-py3-none-any.whl
@@ -3232,6 +3233,12 @@ packages:
   run_exports: {}
   size: 103560
   timestamp: 1778188657149
+- pypi: git+https://github.com/TurtleTech-ehf/ookcite-ssg.git?subdirectory=packages%2Fsphinx-ookcite&rev=a53493ec66e133fcf2d3129acd828f49b39baae8#a53493ec66e133fcf2d3129acd828f49b39baae8
+  name: sphinx-ookcite
+  version: 0.1.1.dev7+ga53493ec6
+  requires_dist:
+  - sphinx>=7
+  requires_python: '>=3.10'
 - pypi: https://files.pythonhosted.org/packages/11/b1/ce1f4596211efb5410e178a803f08e59b20bedb66837dcf41e21c54f9ec1/pybtex_docutils-1.0.3-py3-none-any.whl
   name: pybtex-docutils
   version: 1.0.3

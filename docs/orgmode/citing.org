@@ -1,0 +1,14 @@
+#+title: Citing capnp-fortran
+#+options: toc:nil num:nil
+
+Use the version that wrote or read your messages. The citation below
+comes from the release metadata in [[https://github.com/HaoZeke/capnp-fortran/blob/main/CITATION.cff][CITATION.cff]].
+Include the schema with your data so the next reader can decode it.
+
+#+begin_export rst
+.. ookcite-cite::
+   :cff: ../../CITATION.cff
+   :heading: Cite capnp-fortran
+
+:download:`Download the repository bibliography <references.bib>`
+#+end_export

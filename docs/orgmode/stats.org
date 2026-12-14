@@ -1,0 +1,16 @@
+#+title: Release downloads
+#+options: toc:nil num:nil
+
+#+begin_export rst
+As of |meter-date| UTC, GitHub recorded |meter-downloads| asset downloads
+across |meter-releases| releases of capnp-fortran.
+
+:download:`Download the counts as JSON <_static/stats.json>`
+#+end_export
+
+GitHub counts downloads of files attached to [[https://github.com/HaoZeke/capnp-fortran/releases][releases]].
+Clones and source builds fall outside that count. Repeat downloads count
+each time. The Fortran library sends no usage data.
+
+Run =meerkat fetch= in the source tree with [[https://meerkat.turtletech.us/][Meerkat]] installed to update
+the snapshot that Sphinx reads.

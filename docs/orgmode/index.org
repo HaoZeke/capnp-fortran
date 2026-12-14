@@ -163,6 +163,8 @@ Parity table and honesty about L3/L4 (unimplemented, same as C++): see the proje
    :hidden:
 
    reference
+   citing
+   stats
 
 .. footbibliography::
 #+end_export

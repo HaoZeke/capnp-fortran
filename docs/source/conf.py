@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 project = "capnp-fortran"
@@ -8,6 +9,7 @@ release = "0.4.2"
 extensions = [
     "sphinx.ext.graphviz",
     "sphinxcontrib.bibtex",
+    "sphinx_ookcite",
     "sphinx_copybutton",
     "sphinx_design",
     "sphinxcontrib.mermaid",
@@ -16,6 +18,14 @@ extensions = [
 bibtex_bibfiles = ["references.bib"]
 bibtex_default_style = "alpha"
 bibtex_reference_style = "author_year"
+
+_snapshot = Path(__file__).parent / "_static" / "stats.json"
+_stats = json.loads(_snapshot.read_text(encoding="utf-8"))
+rst_epilog = f"""
+.. |meter-date| replace:: {_stats['updated_utc'][:10]}
+.. |meter-downloads| replace:: {_stats['github']['release_downloads']:,}
+.. |meter-releases| replace:: {_stats['github']['release_count']:,}
+"""
 
 templates_path = ["_templates"]
 exclude_patterns = ["_build"]

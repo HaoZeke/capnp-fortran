@@ -24,6 +24,7 @@ cmake = ">=3.16"
 [feature.docs]
 dependencies = { python = ">=3.10", sphinx = ">=7,<9", graphviz = "*", emacs = "*" }
 [feature.docs.pypi-dependencies]
+sphinx-ookcite = { git = "https://github.com/TurtleTech-ehf/ookcite-ssg.git", rev = "a53493ec66e133fcf2d3129acd828f49b39baae8", subdirectory = "packages/sphinx-ookcite" }
 shibuya = ">=2026.1.9, <2027"
 sphinxcontrib-bibtex = ">=2.6, <3"
 sphinx-copybutton = ">=0.5.2, <1"
