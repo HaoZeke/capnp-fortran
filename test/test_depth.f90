@@ -3020,8 +3020,8 @@ contains
    !> Two-pointer chains at 80, 129, 1025 and 5000. A nest past the fixed
    !> stack uses a heap buffer and releases it before the call returns.
    !> Sixteen warmup walks fill the thread cache. A later walk may hand a
-   !> few hundred bytes of the bounds sentence back to the allocator. A
-   !> rise past 8192 bytes means the spill buffer is still allocated.
+   !> few hundred bytes of the bounds sentence back to the allocator. Any
+   !> rise means the walk kept a buffer allocated.
    subroutine test_walk_heap(error)
       type(error_type), allocatable, intent(out) :: error
       if (.not. mall_can_see()) then
@@ -3134,9 +3134,8 @@ contains
    !> A freed small block can sit in the thread cache, so the in-use
    !> counter can rise for several walks after the buffer has been released.
    !> Sixteen warmup rounds check the walk result while that cache fills.
-   !> Four later rounds allow the counter to fall, and allow a rise of
-   !> 8192 bytes. The spill array is 2048 frames. A buffer that stays
-   !> allocated still moves the counter past that rise.
+   !> Four later rounds allow the counter to fall but not to rise. A
+   !> buffer that stays allocated, even a small one, moves it up.
    subroutine measure_size(error, root, expect, tag)
       type(error_type), allocatable, intent(inout) :: error
       type(capnp_ptr_t), intent(in) :: root
@@ -3240,13 +3239,11 @@ contains
       integer(int64), intent(in) :: before, after
       integer, intent(in) :: round
       character(len=*), intent(in) :: tag
-      integer(int64), parameter :: heap_rise = 8192_int64
       character(len=160) :: detail
       ! After the thread cache for the bounds sentence is full, mallinfo's
-      ! in-use counter falls by a few hundred bytes on each error walk.
-      ! The spill array is 2048 frames (about 98304 bytes). A rise of
-      ! 8192 bytes still leaves that buffer visible.
-      if (after <= before + heap_rise) return
+      ! in-use counter can fall by a few hundred bytes on an error walk.
+      ! A fall is not a leak. A rise of any size is.
+      if (after <= before) return
       write (detail, '(a,i0,a,i0,a,i0)') &
          'walk-heap: '//tag//' mall ', before, ' -> ', after, ' round ', round
       call note(error, trim(detail))
@@ -3290,8 +3287,7 @@ contains
 
    !> True when a 262144-byte probe allocation makes uordblks + hblkhd
    !> rise by at least 131072 bytes. That rise is below one copy-walk
-   !> spill and above the 8192-byte failure line. Otherwise this
-   !> function returns false.
+   !> spill. Otherwise this function returns false.
    logical function mall_can_see()
       integer(int8), allocatable :: buf(:)
       integer(int64) :: before, after
