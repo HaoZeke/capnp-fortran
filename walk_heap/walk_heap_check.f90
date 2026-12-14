@@ -7,7 +7,7 @@ module walk_heap_check
    use capnp
    implicit none
    private
-   public :: collect_walk_heap, live_path_open, prime_suite, prime_format
+   public :: collect_walk_heap, live_path_open, prime_format
 
    interface
       function c_malloc(n) bind(c, name="malloc") result(p)
@@ -59,24 +59,6 @@ contains
       moved = held - before
       restored = after - before
    end subroutine live_path_open
-
-   !> Build and copy the wide chains, then release them, so the measured
-   !> walks run after other heap traffic in this process.
-   subroutine prime_suite()
-      type(capnp_message_t), target :: src, dst
-      type(capnp_ptr_t) :: root, copied
-      integer :: err, cycle, n
-      integer, parameter :: sizes(4) = [80, 129, 1025, 5000]
-      do cycle = 1, 2
-         do n = 1, 4
-            call build_wide(src, sizes(n), root, err)
-            if (err == CAPNP_OK) call capnp_message_init_builder(dst, err)
-            if (err == CAPNP_OK) copied = capnp_copy(dst, root, err)
-            call capnp_message_free(dst)
-            call capnp_message_free(src)
-         end do
-      end do
-   end subroutine prime_suite
 
    subroutine check_(error, cond, name)
       type(error_type), allocatable, intent(inout) :: error
