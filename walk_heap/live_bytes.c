@@ -203,14 +203,14 @@ static void track(void *p, size_t n)
     used++;
 }
 
-static void untrack(void *p)
+static int untrack(void *p, size_t *was)
 {
     uintptr_t key;
     size_t i;
     size_t steps;
 
     if (!p || cap == 0) {
-        return;
+        return 0;
     }
     key = (uintptr_t)p;
     i = mix(key) & (cap - 1);
@@ -218,19 +218,21 @@ static void untrack(void *p)
         uintptr_t k = tab[i].key;
 
         if (k == 0) {
-            return;
+            return 0;
         }
         if (k == key) {
+            *was = tab[i].n;
             live -= (int64_t)tab[i].n;
             tab[i].key = 1;
             tab[i].n = 0;
             if (used > 0) {
                 used--;
             }
-            return;
+            return 1;
         }
         i = (i + 1) & (cap - 1);
     }
+    return 0;
 }
 
 /* Resolve libc and build the table before main. A malloc that libc makes
@@ -292,6 +294,8 @@ void *malloc(size_t n)
 
 void free(void *p)
 {
+    size_t was;
+
     if (!p || resolving || from_boot(p)) {
         return;
     }
@@ -306,7 +310,7 @@ void free(void *p)
         return;
     }
     lock();
-    untrack(p);
+    untrack(p, &was);
     unlock();
     __libc_free(p);
 }
@@ -352,6 +356,8 @@ void *calloc(size_t a, size_t b)
 void *realloc(void *p, size_t n)
 {
     void *q;
+    size_t was;
+    int held;
 
     if (resolving || from_boot(p)) {
         return boot_alloc(n);
@@ -367,20 +373,23 @@ void *realloc(void *p, size_t n)
         resolving = 0;
         return q;
     }
+    /* Untrack p before libc releases it. Once released, another thread
+       can receive the same address and track it. */
+    was = 0;
+    lock();
+    held = untrack(p, &was);
+    unlock();
     q = __libc_realloc(p, n);
     if (!q) {
-        if (n == 0 && p) {
+        if (held && n != 0) {
             lock();
-            untrack(p);
+            track(p, was);
             unlock();
         }
         booting = 0;
         return 0;
     }
     lock();
-    if (p) {
-        untrack(p);
-    }
     track(q, n);
     unlock();
     booting = 0;
