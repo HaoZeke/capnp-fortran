@@ -56,6 +56,7 @@ html_sidebars = {
 }
 
 html_theme_options = {
+    "show_ai_links": False,
     "github_url": "https://github.com/HaoZeke/capnp-fortran",
     "accent_color": "indigo",
     "dark_code": True,
