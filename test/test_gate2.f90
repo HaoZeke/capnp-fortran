@@ -888,6 +888,8 @@ contains
          'req.bin; test $? -eq 0 && test -s /tmp/g2-req.bin')
    end subroutine case_36
 
+   !> Canonical form rejects this cycle without walking it, so the
+   !> process exits 1. The short timeout only stops a hang.
    subroutine case_37()
       call gate('case_37', &
          'printf ' // &
@@ -903,10 +905,12 @@ contains
          achar(39) // &
          ' > /tmp/g2-cyc.in' // &
          achar(10) // &
-         'timeout 60 "$CAP" convert binary:canonical /tmp/g2-cyc.capnp' // &
+         'timeout 1 "$CAP" convert binary:canonical /tmp/g2-cyc.capnp' // &
          ' N < /tmp/g2-cyc.in > /dev/null 2>&1; test $? -eq 1')
    end subroutine case_37
 
+   !> A self-pointer stops with a nesting error. The process exits 1
+   !> well inside the timeout. A hang (124) does not pass.
    subroutine case_38()
       call gate('case_38', &
          'printf ' // &
@@ -924,7 +928,7 @@ contains
          achar(10) // &
          'for t in binary packed flat flat-packed; do' // &
          achar(10) // &
-         '  timeout 60 "$CAP" convert binary:$t /tmp/g2-cyc.capnp N < ' // &
+         '  timeout 1 "$CAP" convert binary:$t /tmp/g2-cyc.capnp N < ' // &
          '/tmp/g2-cyc.in > /dev/null 2>&1; test $? -eq 1 || exit 1' // &
          achar(10) // &
          'done')

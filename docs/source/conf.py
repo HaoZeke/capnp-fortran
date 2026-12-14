@@ -4,7 +4,7 @@ from pathlib import Path
 project = "capnp-fortran"
 copyright = "2026, Rohit Goswami"
 author = "Rohit Goswami"
-release = "0.4.2"
+release = "0.4.3"
 
 extensions = [
     "sphinx.ext.graphviz",

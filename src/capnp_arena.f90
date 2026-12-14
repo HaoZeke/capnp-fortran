@@ -89,9 +89,11 @@ contains
             return
          end if
          ! An explicit first_words replaces the size, so only the size that
-         ! is actually used has to sit inside the segment cap.
+         ! is actually used has to sit inside the segment cap. The 29-bit
+         ! segment count stops at 536870911 words. Compare with that last
+         ! legal count so 536870912 is rejected and 536870911 is kept.
          if (.not. present(first_words) .and. &
-             options%first_segment_words > MAX_SEGMENT_WORDS) then
+             options%first_segment_words > MAX_SEGMENT_WORDS - 1_int64) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -99,8 +101,10 @@ contains
          strategy = options%allocation_strategy
       end if
       ! The historical keyword still means "at least one word".
+      ! The same last legal count as the options path: 536870912 is
+      ! rejected and 536870911 is kept.
       if (present(first_words)) then
-         if (first_words > MAX_SEGMENT_WORDS) then
+         if (first_words > MAX_SEGMENT_WORDS - 1_int64) then
             err = CAPNP_ERR_ARG
             return
          end if

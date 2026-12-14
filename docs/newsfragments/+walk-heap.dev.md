@@ -1,0 +1,1 @@
+The deep-walk heap check counts requested bytes allocated minus requested bytes freed during the call. The difference is the total requested size of the blocks the call still holds. The walk-heap test program owns that counter.

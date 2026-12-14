@@ -11353,23 +11353,11 @@ contains
       type(capnp_ptr_t) :: copied
       character(len=:), allocatable :: why
       integer(int64) :: words, seg_words
-      logical :: have_budget
       err = CAPNP_OK
-      words = 0_int64
-      have_budget = .false.
-      if (associated(msg%p%msg)) have_budget = .true.
+      ! capnp_total_size already gives a successful struct or list count
+      ! back (StructReader::totalSize, layout.c++:2986). Adding it here
+      ! again would walk the copy with a budget 1.4.0 has already spent.
       words = capnp_total_size(msg%p, err, why)
-      ! StructReader::totalSize adds back only the word count it
-      ! returned (layout.c++). The walk charged a reader. A builder is
-      ! exempt from that charge, so its counter stays put. A sum that
-      ! would wrap the counter stays put too, as in ReadLimiter::unread.
-      if (err == CAPNP_OK .and. have_budget .and. words >= 0_int64) then
-         if (.not. msg%p%msg%is_builder) then
-            if (msg%p%msg%traversal_words <= huge(0_int64) - words) then
-               msg%p%msg%traversal_words = msg%p%msg%traversal_words + words
-            end if
-         end if
-      end if
       ! The first segment holds the copied message and the unimplemented
       ! wrapper. 64 words is the floor used by the small echoes. The
       ! serializer writes the words the echo uses.

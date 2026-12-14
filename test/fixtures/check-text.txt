@@ -1,0 +1,385 @@
+26 128
+1 root 0 -1 -1 3 2 110 nest-root
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+4294967296 0
+1 rstruct 0 -1 -1 3 2 110 nest-root
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+4294967296 0
+1 rlist 0 -1 -1 3 2 110 nest-root
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+4294967296 0
+1 copy 0 -1 -1 3 2 110 nest-root
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+4294967296 0
+1 size 1 -1 -1 3 3 64 nest-size
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested.
+281474976710656 4294967296 0
+1 copy 1 -1 -1 3 3 110 nest-copy-child
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+281474976710656 4294967296 0
+1 getp 1 -1 -1 3 3 110 nest-getp
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+281474976710656 4294967296 0
+1 gstruct 1 -1 -1 3 3 110 nest-gstruct
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+281474976710656 4294967296 0
+1 glist 1 -1 -1 3 3 110 nest-glist
+expected nestingLimit > 0 [0 > 0]; Message is too deeply-nested or contains cycles.  See capnp::ReaderOptions.
+281474976710656 4294967296 0
+2 root 2 -1 -1 1 1 363 far-pad
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+402
+2 rstruct 2 -1 -1 1 1 363 far-pad
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+402
+2 rlist 2 -1 -1 1 1 363 far-pad
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+402
+2 size 2 -1 -1 1 1 363 far-pad
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+402
+2 copy 2 -1 -1 1 1 363 far-pad
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+402
+2 getp 2 -1 -1 1 2 363 far-pad-getp
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 402
+2 gstruct 2 -1 -1 1 2 363 far-pad-gstruct
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 402
+2 glist 2 -1 -1 1 2 363 far-pad-glist
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 402
+2 size 2 -1 -1 1 2 363 far-pad-size-c
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 402
+2 copy 2 -1 -1 1 2 363 far-pad-copy-c
+expected boundsCheck(segment, ptr, padWords); Message contains out-of-bounds far pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 402
+3 root 2 -1 -1 9 1 92 far-seg
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+12884901890
+3 rstruct 2 -1 -1 9 1 92 far-seg
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+12884901890
+3 rlist 2 -1 -1 9 1 92 far-seg
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+12884901890
+3 size 2 -1 -1 9 1 92 far-seg
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+12884901890
+3 copy 2 -1 -1 9 1 92 far-seg
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+12884901890
+3 getp 2 -1 -1 9 2 92 far-seg-getp
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+281474976710656 12884901890
+3 size 2 -1 -1 9 2 92 far-seg-size-c
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+281474976710656 12884901890
+3 copy 2 -1 -1 9 2 92 far-seg-copy-c
+expected segment != nullptr [0 != nullptr]; Message contains far pointer to unknown segment.
+281474976710656 12884901890
+4 root 2 -1 -1 9 3 102 dfar-seg
+expected newSegment != nullptr [0 != nullptr]; Message contains double-far pointer to unknown segment.
+14 12884901890 0
+4 rstruct 2 -1 -1 9 3 102 dfar-seg
+expected newSegment != nullptr [0 != nullptr]; Message contains double-far pointer to unknown segment.
+14 12884901890 0
+4 rlist 2 -1 -1 9 3 102 dfar-seg
+expected newSegment != nullptr [0 != nullptr]; Message contains double-far pointer to unknown segment.
+14 12884901890 0
+4 size 2 -1 -1 9 3 102 dfar-seg
+expected newSegment != nullptr [0 != nullptr]; Message contains double-far pointer to unknown segment.
+14 12884901890 0
+4 copy 2 -1 -1 9 3 102 dfar-seg
+expected newSegment != nullptr [0 != nullptr]; Message contains double-far pointer to unknown segment.
+14 12884901890 0
+4 getp 2 -1 -1 9 4 102 dfar-seg-getp
+expected newSegment != nullptr [0 != nullptr]; Message contains double-far pointer to unknown segment.
+281474976710656 22 12884901890 0
+4 size 2 -1 -1 9 4 102 dfar-seg-size-c
+expected newSegment != nullptr [0 != nullptr]; Message contains double-far pointer to unknown segment.
+281474976710656 22 12884901890 0
+4 copy 2 -1 -1 9 4 102 dfar-seg-copy-c
+expected newSegment != nullptr [0 != nullptr]; Message contains double-far pointer to unknown segment.
+281474976710656 22 12884901890 0
+5 root 2 -1 -1 2 3 101 dfar-kind
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+14 0 0
+5 rstruct 2 -1 -1 2 3 101 dfar-kind
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+14 0 0
+5 rlist 2 -1 -1 2 3 101 dfar-kind
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+14 0 0
+5 size 2 -1 -1 2 3 101 dfar-kind
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+14 0 0
+5 copy 2 -1 -1 2 3 101 dfar-kind
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+14 0 0
+5 getp 2 -1 -1 2 4 101 dfar-kind-getp
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+281474976710656 22 0 0
+5 size 2 -1 -1 2 4 101 dfar-kind-size-c
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+281474976710656 22 0 0
+5 copy 2 -1 -1 2 4 101 dfar-kind-copy-c
+expected pad->kind() == WirePointer::FAR [0 == 2]; Second word of double-far pad must be far pointer.
+281474976710656 22 0 0
+6 root 2 -1 -1 1 1 384 struct-oob
+expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+17179869184
+6 rstruct 2 -1 -1 1 1 384 struct-oob
+expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+17179869184
+6 size 2 -1 -1 1 1 384 struct-oob
+expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+17179869184
+15 rlist 2 -1 -1 2 1 135 struct-oob-rlist
+expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+17179869184
+6 getp 2 -1 -1 1 2 384 struct-oob-getp
+expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 17179869184
+6 gstruct 2 -1 -1 1 2 384 struct-oob-gstruct
+expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 17179869184
+6 size 2 -1 -1 1 2 384 struct-oob-size-c
+expected boundsCheck(segment, ptr, ref->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 17179869184
+6 copy 2 -1 -1 1 2 387 struct-oob-copy-c
+expected boundsCheck(srcSegment, ptr, src->structRef.wordSize()); Message contained out-of-bounds struct pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 17179869184
+7 root 2 -1 -1 1 1 365 byte-oob
+expected boundsCheck(segment, ptr, wordCount); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+3444563771393
+7 rlist 2 -1 -1 1 1 365 byte-oob
+expected boundsCheck(segment, ptr, wordCount); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+3444563771393
+14 rstruct 2 -1 -1 2 1 140 byte-oob-rstruct
+expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+3444563771393
+7 getp 2 -1 -1 1 2 365 byte-oob-getp
+expected boundsCheck(segment, ptr, wordCount); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 3444563771393
+7 glist 2 -1 -1 1 2 365 byte-oob-glist
+expected boundsCheck(segment, ptr, wordCount); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 3444563771393
+7 size 2 -1 -1 1 2 367 byte-oob-size-c
+expected boundsCheck(segment, ptr, totalWords); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 3444563771393
+7 copy 2 -1 -1 1 2 368 byte-oob-copy-c
+expected boundsCheck(srcSegment, ptr, wordCount); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 3444563771393
+8 root 2 -1 -1 1 1 365 ptr-oob
+expected boundsCheck(segment, ptr, wordCount); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+300647710721
+8 rlist 2 -1 -1 1 1 365 ptr-oob
+expected boundsCheck(segment, ptr, wordCount); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+300647710721
+8 getp 2 -1 -1 1 2 365 ptr-oob-getp
+expected boundsCheck(segment, ptr, wordCount); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 300647710721
+8 size 2 -1 -1 1 2 382 ptr-oob-size-c
+expected boundsCheck(segment, ptr, count * WORDS_PER_POINTER); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 300647710721
+8 copy 2 -1 -1 1 2 368 ptr-oob-copy-c
+expected boundsCheck(srcSegment, ptr, wordCount); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 300647710721
+9 root 2 -1 -1 1 1 389 comp-oob
+expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+30064771073
+9 rlist 2 -1 -1 1 1 389 comp-oob
+expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+30064771073
+9 getp 2 -1 -1 1 2 389 comp-oob-getp
+expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 30064771073
+9 size 2 -1 -1 1 2 390 comp-oob-size-c
+expected boundsCheck(segment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contained out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 30064771073
+9 copy 2 -1 -1 1 2 392 comp-oob-copy-c
+expected boundsCheck(srcSegment, ptr, wordCount + POINTER_SIZE_IN_WORDS); Message contains out-of-bounds list pointer. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 30064771073
+10 root 2 -1 -1 1 4 135 over
+expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [4 <= 2]; INLINE_COMPOSITE list's elements overrun its word count.
+98784247809 4294967312 0 0
+10 rlist 2 -1 -1 1 4 135 over
+expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [4 <= 2]; INLINE_COMPOSITE list's elements overrun its word count.
+98784247809 4294967312 0 0
+10 getp 2 -1 -1 1 5 135 over-getp
+expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [4 <= 2]; INLINE_COMPOSITE list's elements overrun its word count.
+281474976710656 98784247809 4294967312 0 0
+10 glist 2 -1 -1 1 5 135 over-glist
+expected upgradeBound<uint64_t>(size) * wordsPerElement <= wordCount [4 <= 2]; INLINE_COMPOSITE list's elements overrun its word count.
+281474976710656 98784247809 4294967312 0 0
+10 size 2 -1 -1 1 5 361 over-size-c
+expected actualSize <= wordCount [4 <= 2]; Struct list pointer's elements overran size. This usually indicates that the input data was corrupted, used a different encoding than specified (e.g. packed vs. non-packed), or was not a Cap'n Proto message to begin with. Note that this error is NOT due to a schema mismatch; the input is invalid regardless of schema.
+281474976710656 98784247809 4294967312 0 0
+10 copy 2 -1 -1 1 5 143 over-copy-c
+expected wordsPerElement * upgradeBound<uint64_t>(elementCount) <= wordCount [4 <= 2]; INLINE_COMPOSITE list's elements overrun its word count.
+281474976710656 98784247809 4294967312 0 0
+11 root 2 -1 -1 2 3 114 nonstr
+expected tag->kind() == WirePointer::STRUCT [1 == 0]; INLINE_COMPOSITE lists of non-STRUCT type are not supported.
+64424509441 42949672961 0
+11 rlist 2 -1 -1 2 3 114 nonstr
+expected tag->kind() == WirePointer::STRUCT [1 == 0]; INLINE_COMPOSITE lists of non-STRUCT type are not supported.
+64424509441 42949672961 0
+11 copy 2 -1 -1 2 3 114 nonstr
+expected tag->kind() == WirePointer::STRUCT [1 == 0]; INLINE_COMPOSITE lists of non-STRUCT type are not supported.
+64424509441 42949672961 0
+11 getp 2 -1 -1 2 4 114 nonstr-getp
+expected tag->kind() == WirePointer::STRUCT [1 == 0]; INLINE_COMPOSITE lists of non-STRUCT type are not supported.
+281474976710656 64424509441 42949672961 0
+11 glist 2 -1 -1 2 4 114 nonstr-glist
+expected tag->kind() == WirePointer::STRUCT [1 == 0]; INLINE_COMPOSITE lists of non-STRUCT type are not supported.
+281474976710656 64424509441 42949672961 0
+11 size 2 -1 -1 2 4 114 nonstr-size-c
+expected elementTag->kind() == WirePointer::STRUCT [1 == 0]; Don't know how to handle non-STRUCT inline composite.
+281474976710656 64424509441 42949672961 0
+11 copy 2 -1 -1 2 4 114 nonstr-copy-c
+expected tag->kind() == WirePointer::STRUCT [1 == 0]; INLINE_COMPOSITE lists of non-STRUCT type are not supported.
+281474976710656 64424509441 42949672961 0
+12 root 2 -1 -1 2 1 50 unk-root
+expected ptr->isCapability(); unknown pointer type
+7
+14 rstruct 2 -1 -1 2 1 140 unk-rstruct
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+7
+15 rlist 2 -1 -1 2 1 135 unk-rlist
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+7
+12 size 2 -1 -1 2 2 21 unk-size
+Unknown pointer type.
+281474976710656 7
+12 copy 2 -1 -1 2 2 51 unk-copy
+expected src->isCapability(); Unknown pointer type.
+281474976710656 7
+12 getp 2 -1 -1 2 2 50 unk-getp
+expected ptr->isCapability(); unknown pointer type
+281474976710656 7
+14 gstruct 2 -1 -1 2 2 140 unk-gstruct
+expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+281474976710656 7
+15 glist 2 -1 -1 2 2 135 unk-glist
+expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+281474976710656 7
+13 copy 2 -1 -1 2 1 45 cap-copy
+Message contained invalid capability pointer.
+3
+13 copy 2 -1 -1 2 2 45 cap-copy-c
+Message contained invalid capability pointer.
+281474976710656 3
+14 rstruct 2 -1 -1 2 2 140 want-struct-list
+expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+146028888065 0
+14 gstruct 2 -1 -1 2 3 140 want-struct-g
+expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+281474976710656 146028888065 0
+15 rlist 2 -1 -1 2 2 135 want-list-struct
+expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+4294967296 0
+15 glist 2 -1 -1 2 3 135 want-list-g
+expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+281474976710656 4294967296 0
+16 rlist 2 -1 4 2 2 105 bit-u32
+Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
+279172874241 0
+16 glist 2 -1 4 2 3 105 bit-u32-g
+Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
+281474976710656 279172874241 0
+17 rlist 2 -1 1 2 3 105 comp-bit
+Found struct list where bit list was expected; upgrading boolean lists to structs is no longer supported.
+64424509441 281474976710660 0
+17 glist 2 -1 1 2 4 105 comp-bit-g
+Found struct list where bit list was expected; upgrading boolean lists to structs is no longer supported.
+281474976710656 64424509441 281474976710660 0
+18 rlist 2 -1 4 2 3 146 need-data
+expected tag->structRef.dataSize.get() > ZERO * WORDS [0 > 0]; Schema mismatch: Expected a primitive list, but got a list of pointer-only structs.
+64424509441 281474976710660 0
+18 glist 2 -1 4 2 4 146 need-data-g
+expected tag->structRef.dataSize.get() > ZERO * WORDS [0 > 0]; Schema mismatch: Expected a primitive list, but got a list of pointer-only structs.
+281474976710656 64424509441 281474976710660 0
+19 rlist 2 -1 6 2 3 144 need-ptr
+expected tag->structRef.ptrCount.get() > ZERO * POINTERS [0 > 0]; Schema mismatch: Expected a pointer list, but got a list of data-only structs.
+64424509441 4294967300 0
+19 glist 2 -1 6 2 4 144 need-ptr-g
+expected tag->structRef.ptrCount.get() > ZERO * POINTERS [0 > 0]; Schema mismatch: Expected a pointer list, but got a list of data-only structs.
+281474976710656 64424509441 4294967300 0
+20 rlist 2 -1 4 2 2 130 elem-bits
+expected expectedDataBitsPerElement <= dataSize [32 <= 8]; Schema mismatch: Message contained list with incompatible element type.
+146028888065 0
+20 glist 2 -1 4 2 3 130 elem-bits-g
+expected expectedDataBitsPerElement <= dataSize [32 <= 8]; Schema mismatch: Message contained list with incompatible element type.
+281474976710656 146028888065 0
+21 rlist 2 -1 6 2 2 133 elem-ptrs
+expected expectedPointersPerElement <= pointerCount [1 <= 0]; Schema mismatch: Message contained list with incompatible element type.
+146028888065 0
+21 glist 2 -1 6 2 3 133 elem-ptrs-g
+expected expectedPointersPerElement <= pointerCount [1 <= 0]; Schema mismatch: Message contained list with incompatible element type.
+281474976710656 146028888065 0
+22 root 2 -1 -1 1 0 129 no-root
+expected segment != nullptr && segment->checkObject(segment->getStartPtr(), ONE * WORDS); Message did not contain a root pointer.
+
+22 rstruct 2 -1 -1 1 0 129 no-root
+expected segment != nullptr && segment->checkObject(segment->getStartPtr(), ONE * WORDS); Message did not contain a root pointer.
+
+22 rlist 2 -1 -1 1 0 129 no-root
+expected segment != nullptr && segment->checkObject(segment->getStartPtr(), ONE * WORDS); Message did not contain a root pointer.
+
+23 root 2 4 -1 4 1 60 trav-root
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+3435973836800001
+23 size 2 4 -1 4 11 60 trav-size
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+42949672960 0 0 0 0 0 0 0 0 0 0
+23 copy 2 4 -1 4 1 60 trav-copy
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+3435973836800001
+23 rlist 2 4 -1 4 1 60 trav-rlist
+Exceeded message traversal limit.  See capnp::ReaderOptions.
+3435973836800001
+24 size 2 -1 -1 2 2 23 unexp
+Unexpected FAR pointer.
+10 2
+24 copy 2 -1 -1 2 2 23 unexp
+Unexpected FAR pointer.
+10 2
+24 size 2 -1 -1 2 3 23 unexp-size-c
+Unexpected FAR pointer.
+281474976710656 18 2
+24 copy 2 -1 -1 2 3 23 unexp-copy-c
+Unexpected FAR pointer.
+281474976710656 18 2
+25 root 0 -1 -1 0 1 0 null
+
+0
+25 rstruct 0 -1 -1 0 1 0 null
+
+0
+25 rlist 0 -1 -1 0 1 0 null
+
+0
+25 size 0 -1 -1 0 1 0 null
+
+0
+25 copy 0 -1 -1 0 1 0 null
+
+0
+25 getp 1 -1 -1 0 2 0 null-getp
+
+281474976710656 0
+26 root 2 -1 -1 0 1 0 cap-root
+
+3
+26 size 2 -1 -1 0 1 0 cap-size
+
+3
+26 getp 2 -1 -1 0 2 0 cap-getp
+
+281474976710656 3
+26 size 2 -1 -1 0 2 0 cap-size-c
+
+281474976710656 3
