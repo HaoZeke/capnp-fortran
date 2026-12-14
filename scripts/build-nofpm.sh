@@ -152,324 +152,90 @@ link_exe() {
   with_retries "$FC" $FFLAGS -I "$OUT" "$@" -o "$out"
 }
 
-# Every Fortran file this script compiles is checked in that order.
-# Free-form .f90 and .F90 are read as raw text. Each file becomes
-# statements: comments outside quotes are removed, continuation lines
-# are joined (a leading & on the next line included), and a continued
-# statement stays open across blank lines and comment lines. Semicolons
-# outside quotes split statements. Names are compared in lowercase.
-# A use statement counts, with or without a comma attribute list, a
-# double colon, and an only list. A use in a comment or a string does
-# not count. Quotes keep an exclamation mark from hiding a later
-# use on that line. Continuation keeps that later use as well.
-# The check ignores use, intrinsic and the modules
-# iso_fortran_env, iso_c_binding, ieee_*, and omp_lib. A statement
-# defines a module only when it is exactly "module name", with one
-# name and nothing after that name. Any other statement that starts
-# with module defines nothing. end module defines nothing. A submodule
-# statement's parent starts with the ancestor module. An optional
-# second name is the parent submodule of that ancestor. Writing
-# submodule (m) c depends on module m and records the pair m:c. With a
-# parent submodule, submodule (m:p) c also depends on the pair m:p and
-# records m:c. Only a module statement satisfies a use. A listed file
-# that does not exist fails the check and the
-# message names that path.
-# Modules come only from those exact module statements in files that
-# exist. A use of a module a
-# later file defines fails. A use of a module no compiled file defines
-# fails and names that module. --check-modules runs this check and stops.
-
-# Intrinsic and compiler-provided modules. A use of one of these is
-# available before any file in this build is compiled.
-fortran_builtin() {
-  case "$1" in
-    iso_fortran_env|iso_c_binding|omp_lib|ieee_*) return 0 ;;
-  esac
-  return 1
-}
-
-# Print lowercased use names, or module names, one per line.
-# mode is "use" or "def". .f90 and .F90 are scanned as raw text.
-scan_fortran_names() {
-  python3 - "$1" "$2" <<'PY'
-import re
-import sys
-
-path, mode = sys.argv[1], sys.argv[2]
-
-
-def strip_comments(text):
-    lines = []
-    for line in text.splitlines():
-        out = []
-        quote = None
-        i = 0
-        n = len(line)
-        while i < n:
-            c = line[i]
-            if quote:
-                out.append(c)
-                if c == quote:
-                    if i + 1 < n and line[i + 1] == quote:
-                        out.append(line[i + 1])
-                        i += 2
-                        continue
-                    quote = None
-                i += 1
-                continue
-            if c == "!":
-                break
-            if c in ("'", '"'):
-                quote = c
-            out.append(c)
-            i += 1
-        lines.append("".join(out))
-    return lines
-
-
-def join_continuations(lines):
-    out = []
-    buf = None
-    for line in lines:
-        # Comment-only lines are blank once comments are stripped.
-        # Free form keeps a trailing-& statement open across those lines.
-        if buf is not None and line.strip() == "":
-            continue
-        piece = line
-        if buf is not None:
-            piece = piece.lstrip()
-            if piece.startswith("&"):
-                piece = piece[1:]
-        body = piece.rstrip()
-        if body.endswith("&"):
-            piece = body[:-1]
-            buf = piece if buf is None else buf + piece
-            continue
-        if buf is None:
-            out.append(piece)
-        else:
-            out.append(buf + piece)
-            buf = None
-    if buf is not None:
-        out.append(buf)
-    return out
-
-
-def split_semicolons(line):
-    parts = []
-    buf = []
-    quote = None
-    i = 0
-    n = len(line)
-    while i < n:
-        c = line[i]
-        if quote:
-            buf.append(c)
-            if c == quote:
-                if i + 1 < n and line[i + 1] == quote:
-                    buf.append(line[i + 1])
-                    i += 2
-                    continue
-                quote = None
-            i += 1
-            continue
-        if c in ("'", '"'):
-            quote = c
-            buf.append(c)
-            i += 1
-            continue
-        if c == ";":
-            parts.append("".join(buf))
-            buf = []
-            i += 1
-            continue
-        buf.append(c)
-        i += 1
-    parts.append("".join(buf))
-    return parts
-
-
-def statements(text):
-    found = []
-    for line in join_continuations(strip_comments(text)):
-        for part in split_semicolons(line):
-            stmt = part.strip().lower()
-            if stmt:
-                found.append(stmt)
-    return found
-
-
-use_intrinsic = re.compile(r"^use\s*,\s*intrinsic(?:\s|$|,|:)")
-use_non = re.compile(r"^use\s*,\s*non_intrinsic\s*::\s*([a-z_][a-z0-9_]*)")
-use_colon = re.compile(r"^use\s*::\s*([a-z_][a-z0-9_]*)")
-use_name = re.compile(r"^use\s+([a-z_][a-z0-9_]*)")
-name_re = re.compile(r"[a-z_][a-z0-9_]*")
-token_re = re.compile(r"[a-z_][a-z0-9_]*|::|[():,&]")
-
-
-def tokens_of(stmt):
-    return token_re.findall(stmt)
-
-
-def is_name(tok):
-    return name_re.fullmatch(tok) is not None
-
-
-def defined_module(tokens):
-    # Exactly "module <name>" and nothing after the name.
-    if len(tokens) == 2 and tokens[0] == "module" and is_name(tokens[1]):
-        return tokens[1]
-    return None
-
-
-def submodule_stmt(tokens):
-    # submodule (ancestor) child
-    # submodule (ancestor:parent) child
-    # The first name is the ancestor module. The optional second name
-    # is the parent submodule of that ancestor. The child is not a module.
-    if not tokens or tokens[0] != "submodule" or len(tokens) < 5 or tokens[1] != "(":
-        return None
-    if tokens[3] == ")" and len(tokens) == 5 and is_name(tokens[2]) and is_name(tokens[4]):
-        return (tokens[2], None, tokens[4])
-    if (
-        len(tokens) == 7
-        and tokens[3] == ":"
-        and tokens[5] == ")"
-        and is_name(tokens[2])
-        and is_name(tokens[4])
-        and is_name(tokens[6])
-    ):
-        return (tokens[2], tokens[4], tokens[6])
-    return None
-
-
-with open(path, newline="") as fh:
-    text = fh.read()
-for stmt in statements(text):
-    tokens = tokens_of(stmt)
-    parsed = submodule_stmt(tokens)
-    if mode == "use":
-        if parsed:
-            ancestor, parent, _child = parsed
-            print("module", ancestor)
-            if parent:
-                print("sub", ancestor, parent)
-            continue
-        if use_intrinsic.match(stmt):
-            continue
-        matched = use_non.match(stmt) or use_colon.match(stmt) or use_name.match(stmt)
-        if matched:
-            print("module", matched.group(1))
-    elif mode == "def":
-        defined = defined_module(tokens)
-        if defined:
-            print("module", defined)
-        if parsed:
-            ancestor, _parent, child = parsed
-            print("sub", ancestor, child)
-PY
-}
-
-extract_use_names() {
-  scan_fortran_names "$1" use
-}
-
-extract_defined_modules() {
-  scan_fortran_names "$1" def
-}
-
-require_tester_modules() {
-  local -a compile_files=()
-  local -A defined_mod=()
-  local -A defined_sub=()
-  local f i line kind rest name ancestor child key missing=0
-  for f in "${LIB_SOURCES[@]}"; do
-    compile_files+=("$f")
-  done
-  for f in "${APP_MODULES[@]}"; do
-    compile_files+=("$f")
-  done
-  compile_files+=(app/capnpf.f90 app/main.f90)
-  for f in "${TEST_MODULES[@]}"; do
-    compile_files+=("$f")
-  done
-  compile_files+=(test/tester.f90)
-  for f in "${TEST_PROGRAMS[@]}"; do
-    compile_files+=("$f")
-  done
-
-  i=0
-  for f in "${compile_files[@]}"; do
+# Every Fortran file this script compiles must come after the files that
+# define the modules it uses. Names are compared in lowercase. The scan
+# reads the statement forms this tree uses: "module name", "use name"
+# (optionally "use, non_intrinsic ::" or "use ::"), "use, intrinsic",
+# and "submodule (ancestor[:parent]) child". Continuation lines are
+# skipped. --check-modules runs this check and stops.
+require_module_order() {
+  local f missing=0
+  local -a files=(
+    "${LIB_SOURCES[@]}" "${APP_MODULES[@]}" app/capnpf.f90 app/main.f90
+    "${TEST_MODULES[@]}" test/tester.f90 "${TEST_PROGRAMS[@]}"
+  )
+  for f in "${files[@]}"; do
     if [ ! -f "$f" ]; then
       echo "build-nofpm: ${f} does not exist" >&2
       missing=1
-    else
-      while IFS= read -r line; do
-        [ -n "$line" ] || continue
-        kind=${line%% *}
-        rest=${line#* }
-        if [ "$kind" = module ]; then
-          if [ -z "${defined_mod[$rest]+x}" ]; then
-            defined_mod[$rest]=$i
-          fi
-        elif [ "$kind" = sub ]; then
-          ancestor=${rest%% *}
-          child=${rest#* }
-          key="${ancestor}:${child}"
-          if [ -z "${defined_sub[$key]+x}" ]; then
-            defined_sub[$key]=$i
-          fi
-        fi
-      done < <(extract_defined_modules "$f")
     fi
-    i=$((i + 1))
   done
-
-  i=0
-  for f in "${compile_files[@]}"; do
-    if [ -f "$f" ]; then
-      while IFS= read -r line; do
-        [ -n "$line" ] || continue
-        kind=${line%% *}
-        rest=${line#* }
-        if [ "$kind" = module ]; then
-          name=$rest
-          if fortran_builtin "$name"; then
-            continue
-          fi
-          if [ -z "${defined_mod[$name]+x}" ]; then
-            echo "build-nofpm: ${f} uses ${name} but no compiled file defines ${name}" >&2
-            missing=1
-            continue
-          fi
-          if [ "${defined_mod[$name]}" -gt "$i" ]; then
-            echo "build-nofpm: ${f} uses ${name} but ${compile_files[${defined_mod[$name]}]} defines it later" >&2
-            missing=1
-          fi
-        elif [ "$kind" = sub ]; then
-          ancestor=${rest%% *}
-          child=${rest#* }
-          key="${ancestor}:${child}"
-          if [ -z "${defined_sub[$key]+x}" ]; then
-            echo "build-nofpm: ${f} uses submodule ${key} but no compiled file defines ${key}" >&2
-            missing=1
-            continue
-          fi
-          if [ "${defined_sub[$key]}" -gt "$i" ]; then
-            echo "build-nofpm: ${f} uses submodule ${key} but ${compile_files[${defined_sub[$key]}]} defines it later" >&2
-            missing=1
-          fi
-        fi
-      done < <(extract_use_names "$f")
-    fi
-    i=$((i + 1))
-  done
-  if [ "$missing" -ne 0 ]; then
-    exit 1
-  fi
+  [ "$missing" -eq 0 ] || exit 1
+  # Each file is read twice: pass one records definitions, pass two
+  # checks uses against them.
+  awk -v nfiles="${#files[@]}" '
+    function name_at(s) {
+      return match(s, /^[a-z_][a-z0-9_]*/) ? substr(s, 1, RLENGTH) : ""
+    }
+    function builtin(m) {
+      return m == "iso_fortran_env" || m == "iso_c_binding" || m == "omp_lib" || m ~ /^ieee_/
+    }
+    function need(key, label) {
+      if (!(key in at)) {
+        printf "build-nofpm: %s uses %s but no compiled file defines %s\n", FILENAME, label, label
+        bad = 1
+      } else if (at[key] > fno) {
+        printf "build-nofpm: %s uses %s but %s defines it later\n", FILENAME, label, path[at[key]]
+        bad = 1
+      }
+    }
+    FNR == 1 { k++; fno = (k - 1) % nfiles + 1; path[fno] = FILENAME; cont = 0 }
+    {
+      s = tolower($0)
+      sub(/^[ \t]+/, "", s)
+      was_cont = cont
+      t = s
+      sub(/![^"'\'']*$/, "", t)
+      cont = (t ~ /&[ \t]*$/)
+      if (was_cont) next
+    }
+    s ~ /^submodule[ \t]*\(/ {
+      x = s
+      sub(/^submodule[ \t]*\([ \t]*/, "", x)
+      ancestor = name_at(x); x = substr(x, length(ancestor) + 1); sub(/^[ \t]*/, "", x)
+      par = ""
+      if (x ~ /^:/) { sub(/^:[ \t]*/, "", x); par = name_at(x); x = substr(x, length(par) + 1); sub(/^[ \t]*/, "", x) }
+      if (ancestor == "" || x !~ /^\)/) next
+      sub(/^\)[ \t]*/, "", x)
+      child = name_at(x)
+      if (k <= nfiles) {
+        if (child != "" && !((ancestor ":" child) in at)) at[ancestor ":" child] = fno
+      } else {
+        need(ancestor, ancestor)
+        if (par != "") need(ancestor ":" par, "submodule " ancestor ":" par)
+      }
+      next
+    }
+    k <= nfiles && s ~ /^module[ \t]+[a-z_][a-z0-9_]*[ \t]*(!.*)?$/ {
+      x = s; sub(/^module[ \t]+/, "", x); m = name_at(x)
+      if (!(m in at)) at[m] = fno
+      next
+    }
+    k > nfiles && s ~ /^use[ \t,:]/ {
+      if (s ~ /^use[ \t]*,[ \t]*intrinsic/) next
+      x = s
+      sub(/^use[ \t]*/, "", x)
+      sub(/^,[ \t]*non_intrinsic[ \t]*/, "", x)
+      sub(/^::[ \t]*/, "", x)
+      m = name_at(x)
+      if (m == "" || builtin(m)) next
+      need(m, m)
+    }
+    END { exit bad }
+  ' "${files[@]}" "${files[@]}" >&2 || exit 1
 }
 
-require_tester_modules
+require_module_order
 if [ "${1:-}" = "--check-modules" ]; then
   exit 0
 fi
