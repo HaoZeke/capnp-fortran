@@ -176,12 +176,41 @@ code passes declared defaults straight through:
 
 List element accessors mirror them: =capnp_list_get_<T> (l, i, err)= /
 =capnp_list_set_<T> (l, i, v, err)= for i8..i64, f32, f64, plus
-=capnp_list_get_bool/set_bool= for bit lists. Whole-list transfers
-(=capn_getv=/=capn_setv= parity): =capnp_list_get_all_<T> (l, arr, err)=
-allocates and fills =arr=; =capnp_list_set_all_<T>= requires
-=size(arr)= equal to the list length. Element reads also work through
-schema-evolution views (primitive list read as struct, composite list read
-as primitive via field =@0=).
+=capnp_list_get_bool/set_bool= for bit lists.
+Whole-list transfers match =capn_getv= and =capn_setv=.
+=capnp_list_get_all_<U>= allocates and fills =arr=.
+=capnp_list_set_all_<U>= requires =size(arr)= equal to the list length.
+=U= is i8, i16, i32, i64, or bool.
+Element reads also work through schema-evolution views.
+A primitive list can be read as a struct.
+A composite list can be read as a primitive via field =@0=.
+
+=capnp_list_get_items_<T>= copies one whole list into =arr=.
+=capnp_list_set_items_<T>= writes one whole list from =arr=.
+=size(arr)= equals the list length for those two calls.
+A whole-list call checks kind and the length.
+A passing check calls the slice.
+That slice call checks kind and =arr= again.
+That slice call also checks the bounds.
+=capnp_list_get_slice_<T>= copies a slice into =arr=.
+=capnp_list_set_slice_<T>= writes a slice from =arr=.
+A slice call checks kind, bounds, and =arr= once.
+The slice arguments are an offset and a count.
+=size(arr)= is at least the count for a slice.
+=<T>= is i8, i16, i32, i64, f32, f64, or bool.
+A count of zero copies nothing.
+The offset then runs from zero through the length.
+A negative count returns =CAPNP_ERR_ARG=.
+A slice outside the list returns =CAPNP_ERR_BOUNDS=.
+A short =arr= returns =CAPNP_ERR_ARG=.
+The wrong element kind returns =CAPNP_ERR_KIND=.
+A frozen handle returns =CAPNP_ERR_ARG= on a write.
+A failed copy leaves =arr= and the message bytes unchanged.
+=capnp_list_set_all_<U>= checks the length.
+A mismatched length returns before the slice copy.
+A length of zero returns before the slice copy.
+A positive length calls the slice copy.
+=U= is i8, i16, i32, i64, or bool.
 
 ** Text and Data
 

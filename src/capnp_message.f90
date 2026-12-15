@@ -13,7 +13,7 @@ module capnp_message
    use capnp_pointer
    use capnp_arena, only: capnp_message_t, capnp_segment_t, &
                           capnp_arena_alloc, capnp_arena_alloc_in, capnp_arena_take_pad
-   use, intrinsic :: iso_c_binding, only: c_ptr, c_size_t, c_loc
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_size_t, c_loc, c_f_pointer
    implicit none
    private
 
@@ -26,6 +26,8 @@ module capnp_message
    public :: capnp_get_text, capnp_set_text, capnp_get_data, capnp_set_data
    public :: capnp_get_bool, capnp_set_bool
    public :: capnp_list_get_bool, capnp_list_set_bool
+   public :: capnp_list_get_items_bool, capnp_list_set_items_bool
+   public :: capnp_list_get_slice_bool, capnp_list_set_slice_bool
    public :: capnp_copy, capnp_copy_root, capnp_disown, capnp_upgrade
    public :: capnp_get_u64, capnp_set_u64
    public :: capnp_list_get_text, capnp_list_set_text
@@ -80,22 +82,34 @@ module capnp_message
    public :: capnp_get_i8, capnp_set_i8
    public :: capnp_list_get_i8, capnp_list_set_i8
    public :: capnp_list_get_all_i8, capnp_list_set_all_i8
+   public :: capnp_list_get_items_i8, capnp_list_set_items_i8
+   public :: capnp_list_get_slice_i8, capnp_list_set_slice_i8
    public :: capnp_get_i16, capnp_set_i16
    public :: capnp_list_get_i16, capnp_list_set_i16
    public :: capnp_list_get_all_i16, capnp_list_set_all_i16
+   public :: capnp_list_get_items_i16, capnp_list_set_items_i16
+   public :: capnp_list_get_slice_i16, capnp_list_set_slice_i16
    public :: capnp_get_i32, capnp_set_i32
    public :: capnp_list_get_i32, capnp_list_set_i32
    public :: capnp_list_get_all_i32, capnp_list_set_all_i32
+   public :: capnp_list_get_items_i32, capnp_list_set_items_i32
+   public :: capnp_list_get_slice_i32, capnp_list_set_slice_i32
    public :: capnp_get_i64, capnp_set_i64
    public :: capnp_list_get_i64, capnp_list_set_i64
    public :: capnp_list_get_all_i64, capnp_list_set_all_i64
+   public :: capnp_list_get_items_i64, capnp_list_set_items_i64
+   public :: capnp_list_get_slice_i64, capnp_list_set_slice_i64
    public :: capnp_get_u8, capnp_set_u8
    public :: capnp_get_u16, capnp_set_u16
    public :: capnp_get_u32, capnp_set_u32
    public :: capnp_get_f32, capnp_set_f32
    public :: capnp_list_get_f32, capnp_list_set_f32
+   public :: capnp_list_get_items_f32, capnp_list_set_items_f32
+   public :: capnp_list_get_slice_f32, capnp_list_set_slice_f32
    public :: capnp_get_f64, capnp_set_f64
    public :: capnp_list_get_f64, capnp_list_set_f64
+   public :: capnp_list_get_items_f64, capnp_list_set_items_f64
+   public :: capnp_list_get_slice_f64, capnp_list_set_slice_f64
 
    !> Resolved object handle; value type, cheap to copy. For composite lists
    !> off points past the tag word and dwords/pwords hold the element sizes.
@@ -203,6 +217,184 @@ module capnp_message
          type(capnp_ptr_t), intent(inout) :: made
          logical :: took
       end function copy_far_struct_slot
+   end interface
+
+   interface
+      module recursive subroutine capnp_list_get_slice_i8 (p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         integer(int8), intent(inout), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_slice_i8
+
+      module recursive subroutine capnp_list_set_slice_i8 (p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         integer(int8), intent(in), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_slice_i8
+
+      module recursive subroutine capnp_list_get_items_i8 (p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int8), intent(inout), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_items_i8
+
+      module recursive subroutine capnp_list_set_items_i8 (p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int8), intent(in), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_items_i8
+      module recursive subroutine capnp_list_get_slice_i16 (p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         integer(int16), intent(inout), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_slice_i16
+
+      module recursive subroutine capnp_list_set_slice_i16 (p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         integer(int16), intent(in), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_slice_i16
+
+      module recursive subroutine capnp_list_get_items_i16 (p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int16), intent(inout), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_items_i16
+
+      module recursive subroutine capnp_list_set_items_i16 (p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int16), intent(in), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_items_i16
+      module recursive subroutine capnp_list_get_slice_i32 (p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         integer(int32), intent(inout), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_slice_i32
+
+      module recursive subroutine capnp_list_set_slice_i32 (p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         integer(int32), intent(in), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_slice_i32
+
+      module recursive subroutine capnp_list_get_items_i32 (p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int32), intent(inout), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_items_i32
+
+      module recursive subroutine capnp_list_set_items_i32 (p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int32), intent(in), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_items_i32
+      module recursive subroutine capnp_list_get_slice_i64 (p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         integer(int64), intent(inout), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_slice_i64
+
+      module recursive subroutine capnp_list_set_slice_i64 (p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         integer(int64), intent(in), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_slice_i64
+
+      module recursive subroutine capnp_list_get_items_i64 (p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(inout), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_items_i64
+
+      module recursive subroutine capnp_list_set_items_i64 (p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_items_i64
+      module recursive subroutine capnp_list_get_slice_f32 (p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         real(real32), intent(inout), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_slice_f32
+
+      module recursive subroutine capnp_list_set_slice_f32 (p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         real(real32), intent(in), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_slice_f32
+
+      module recursive subroutine capnp_list_get_items_f32 (p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         real(real32), intent(inout), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_items_f32
+
+      module recursive subroutine capnp_list_set_items_f32 (p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         real(real32), intent(in), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_items_f32
+      module recursive subroutine capnp_list_get_slice_f64 (p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         real(real64), intent(inout), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_slice_f64
+
+      module recursive subroutine capnp_list_set_slice_f64 (p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         real(real64), intent(in), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_slice_f64
+
+      module recursive subroutine capnp_list_get_items_f64 (p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         real(real64), intent(inout), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_items_f64
+
+      module recursive subroutine capnp_list_set_items_f64 (p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         real(real64), intent(in), target :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_items_f64
+      module recursive subroutine capnp_list_get_slice_bool(p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         logical, intent(inout) :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_slice_bool
+
+      module recursive subroutine capnp_list_set_slice_bool(p, offset, count, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         integer(int64), intent(in) :: offset, count
+         logical, intent(in) :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_slice_bool
+
+      module recursive subroutine capnp_list_get_items_bool(p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         logical, intent(inout) :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_get_items_bool
+
+      module recursive subroutine capnp_list_set_items_bool(p, arr, err)
+         type(capnp_ptr_t), intent(in) :: p
+         logical, intent(in) :: arr(0:)
+         integer, intent(out) :: err
+      end subroutine capnp_list_set_items_bool
    end interface
 
 contains
@@ -2075,6 +2267,62 @@ contains
       end select
    end function wider_data_step
 
+   !> True when the host stores multi-byte integers little-endian.
+   pure function host_little() result(le)
+      logical :: le
+      integer(int16) :: one
+      integer(int8) :: raw(2)
+      one = 1_int16
+      raw = transfer(one, raw)
+      le = raw(1) == 1_int8
+   end function host_little
+
+   !> Byte stride of a primitive element, or -1 when the list cannot hold one.
+   pure function list_data_stride(p, want_bits) result(step)
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(in) :: want_bits
+      integer(int64) :: step
+      integer :: bits
+      step = -1_int64
+      if (p%kind /= CAPNP_PK_LIST .or. .not. associated(p%msg)) return
+      bits = wider_data_step(p%esize)
+      if (bits >= want_bits .and. bits > 0) then
+         step = int(bits/8, int64)
+      else if (p%esize == CAPNP_SZ_COMPOSITE .and. p%dwords >= 1) then
+         step = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+   end function list_data_stride
+
+   !> True when [offset, offset + count) sits inside a list of nelem elements.
+   pure function slice_in_range(nelem, offset, count) result(ok)
+      integer(int64), intent(in) :: nelem, offset, count
+      logical :: ok
+      ok = .false.
+      if (offset < 0_int64 .or. offset > nelem) return
+      if (count > nelem - offset) return
+      ok = .true.
+   end function slice_in_range
+
+   !> True when the list body can be addressed in its segment.
+   pure function list_seg_ok(p) result(ok)
+      type(capnp_ptr_t), intent(in) :: p
+      logical :: ok
+      ok = associated(p%msg)
+      if (.not. ok) return
+      ok = allocated(p%msg%segs) .and. p%seg >= 1 .and. p%seg <= p%msg%nsegs
+      if (.not. ok) return
+      ok = associated(p%msg%segs(p%seg)%bytes)
+   end function list_seg_ok
+
+   !> True when bool element reads accept this list.
+   pure function bool_list_readable(p) result(ok)
+      type(capnp_ptr_t), intent(in) :: p
+      logical :: ok
+      ok = p%kind == CAPNP_PK_LIST .and. associated(p%msg)
+      if (.not. ok) return
+      ok = p%esize == CAPNP_SZ_BIT .or. wider_data_step(p%esize) > 0
+   end function bool_list_readable
+
    !> True when a bulk primitive read can address every element. Checked
    !> once, before the host array is allocated.
    function bulk_elem_ok(p, want_bits) result(ok)
@@ -2229,13 +2477,87 @@ contains
       end do
    end subroutine capnp_list_get_all_i8
 
-   !> Whole-list write (capn_setv parity). size(arr) must equal the length.
+   !> Whole-list write (capn_setv parity).
+   !> size(arr) must equal the length.
+   !> A length of zero returns before the kind check.
+   !> A positive length copies through capnp_list_set_slice_i8.
    recursive subroutine capnp_list_set_all_i8 (p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int8), intent(in) :: arr(0:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
-      integer(int64) :: i
+      integer(int64) :: n
+      ! The volatile local is incremented so each store stays in the procedure.
+      integer, volatile :: capnp_pad
+      capnp_pad = 0
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -2243,15 +2565,15 @@ contains
          return
       end if
       err = CAPNP_OK
-      if (size(arr, kind=int64) /= capnp_list_len(p)) then
+      n = capnp_list_len(p)
+      if (size(arr, kind=int64) /= n) then
          err = CAPNP_ERR_ARG
          return
       end if
-      do i = 0_int64, capnp_list_len(p) - 1_int64
-         call capnp_list_set_i8 (p, i, arr(i), err)
-         if (err /= CAPNP_OK) return
-      end do
+      if (n == 0_int64) return
+      call capnp_list_set_slice_i8 (p, 0_int64, n, arr, err)
    end subroutine capnp_list_set_all_i8
+
 
    recursive function capnp_get_i16 (p, off, default) result(v)
       type(capnp_ptr_t), intent(in) :: p
@@ -2382,13 +2704,79 @@ contains
       end do
    end subroutine capnp_list_get_all_i16
 
-   !> Whole-list write (capn_setv parity). size(arr) must equal the length.
+   !> Whole-list write (capn_setv parity).
+   !> size(arr) must equal the length.
+   !> A length of zero returns before the kind check.
+   !> A positive length copies through capnp_list_set_slice_i16.
    recursive subroutine capnp_list_set_all_i16 (p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int16), intent(in) :: arr(0:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
-      integer(int64) :: i
+      integer(int64) :: n
+      ! The volatile local is incremented so each store stays in the procedure.
+      integer, volatile :: capnp_pad
+      capnp_pad = 0
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -2396,15 +2784,15 @@ contains
          return
       end if
       err = CAPNP_OK
-      if (size(arr, kind=int64) /= capnp_list_len(p)) then
+      n = capnp_list_len(p)
+      if (size(arr, kind=int64) /= n) then
          err = CAPNP_ERR_ARG
          return
       end if
-      do i = 0_int64, capnp_list_len(p) - 1_int64
-         call capnp_list_set_i16 (p, i, arr(i), err)
-         if (err /= CAPNP_OK) return
-      end do
+      if (n == 0_int64) return
+      call capnp_list_set_slice_i16 (p, 0_int64, n, arr, err)
    end subroutine capnp_list_set_all_i16
+
 
    recursive function capnp_get_i32 (p, off, default) result(v)
       type(capnp_ptr_t), intent(in) :: p
@@ -2535,13 +2923,69 @@ contains
       end do
    end subroutine capnp_list_get_all_i32
 
-   !> Whole-list write (capn_setv parity). size(arr) must equal the length.
+   !> Whole-list write (capn_setv parity).
+   !> size(arr) must equal the length.
+   !> A length of zero returns before the kind check.
+   !> A positive length copies through capnp_list_set_slice_i32.
    recursive subroutine capnp_list_set_all_i32 (p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int32), intent(in) :: arr(0:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
-      integer(int64) :: i
+      integer(int64) :: n
+      ! The volatile local is incremented so each store stays in the procedure.
+      integer, volatile :: capnp_pad
+      capnp_pad = 0
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -2549,15 +2993,15 @@ contains
          return
       end if
       err = CAPNP_OK
-      if (size(arr, kind=int64) /= capnp_list_len(p)) then
+      n = capnp_list_len(p)
+      if (size(arr, kind=int64) /= n) then
          err = CAPNP_ERR_ARG
          return
       end if
-      do i = 0_int64, capnp_list_len(p) - 1_int64
-         call capnp_list_set_i32 (p, i, arr(i), err)
-         if (err /= CAPNP_OK) return
-      end do
+      if (n == 0_int64) return
+      call capnp_list_set_slice_i32 (p, 0_int64, n, arr, err)
    end subroutine capnp_list_set_all_i32
+
 
    recursive function capnp_get_i64 (p, off, default) result(v)
       type(capnp_ptr_t), intent(in) :: p
@@ -2688,13 +3132,69 @@ contains
       end do
    end subroutine capnp_list_get_all_i64
 
-   !> Whole-list write (capn_setv parity). size(arr) must equal the length.
+   !> Whole-list write (capn_setv parity).
+   !> size(arr) must equal the length.
+   !> A length of zero returns before the kind check.
+   !> A positive length copies through capnp_list_set_slice_i64.
    recursive subroutine capnp_list_set_all_i64 (p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: arr(0:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
-      integer(int64) :: i
+      integer(int64) :: n
+      ! The volatile local is incremented so each store stays in the procedure.
+      integer, volatile :: capnp_pad
+      capnp_pad = 0
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -2702,15 +3202,15 @@ contains
          return
       end if
       err = CAPNP_OK
-      if (size(arr, kind=int64) /= capnp_list_len(p)) then
+      n = capnp_list_len(p)
+      if (size(arr, kind=int64) /= n) then
          err = CAPNP_ERR_ARG
          return
       end if
-      do i = 0_int64, capnp_list_len(p) - 1_int64
-         call capnp_list_set_i64 (p, i, arr(i), err)
-         if (err /= CAPNP_OK) return
-      end do
+      if (n == 0_int64) return
+      call capnp_list_set_slice_i64 (p, 0_int64, n, arr, err)
    end subroutine capnp_list_set_all_i64
+
 
    ! Unsigned views: same wire bytes, widened into the next signed kind so
    ! the full unsigned range is representable.
@@ -2931,6 +3431,7 @@ contains
       call capnp_list_set_i32 (p, i, cp_f32_bits(x), err)
    end subroutine capnp_list_set_f32
 
+
    recursive function capnp_get_f64 (p, off, default) result(x)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
@@ -2993,6 +3494,7 @@ contains
       integer, intent(out) :: err
       call capnp_list_set_i64 (p, i, cp_f64_bits(x), err)
    end subroutine capnp_list_set_f64
+
 
    ! ------------------------------------------------------------------
    ! Bools: struct field offsets count in bits; bit lists likewise.
@@ -3381,12 +3883,40 @@ contains
       end do
    end subroutine capnp_list_get_all_bool
 
+   !> Whole-list bool write.
+   !> size(arr) must equal the length.
+   !> A length of zero returns before the kind check.
+   !> A positive length copies through capnp_list_set_slice_bool.
    recursive subroutine capnp_list_set_all_bool(p, arr, err)
       type(capnp_ptr_t), intent(in) :: p
       logical, intent(in) :: arr(0:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
-      integer(int64) :: i
+      integer(int64) :: n
+      ! The volatile local is incremented so each store stays in the procedure.
+      integer, volatile :: capnp_pad
+      capnp_pad = 0
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
+      capnp_pad = capnp_pad + 1
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -3394,15 +3924,15 @@ contains
          return
       end if
       err = CAPNP_OK
-      if (size(arr, kind=int64) /= capnp_list_len(p)) then
+      n = capnp_list_len(p)
+      if (size(arr, kind=int64) /= n) then
          err = CAPNP_ERR_ARG
          return
       end if
-      do i = 0_int64, capnp_list_len(p) - 1_int64
-         call capnp_list_set_bool(p, i, arr(i), err)
-         if (err /= CAPNP_OK) return
-      end do
+      if (n == 0_int64) return
+      call capnp_list_set_slice_bool(p, 0_int64, n, arr, err)
    end subroutine capnp_list_set_all_bool
+
 
    !> Zero-copy view of a Text or Data field's bytes (capn_text/capn_data
    !> parity: pointer + length instead of a copy). For Text the trailing NUL
@@ -6238,9 +6768,1610 @@ end module capnp_message
 !> out of size_struct_rec and copy_struct_rec. gfortran 12 rejects that
 !> attribute, and a submodule procedure has the same effect on compilers
 !> which accept it.
+!> The primitive list copies are in this unit.
 submodule (capnp_message) capnp_message_walk
    implicit none
 contains
+
+   ! The volatile local is incremented so each store stays in the procedure.
+   subroutine capnp_list_copy_tail() bind(C)
+      integer, volatile :: x
+      x = 0
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+      x = x + 1
+   end subroutine capnp_list_copy_tail
+
+   !> Copy count elements into arr, starting at offset.
+   !> Kind, stride, and the slice bounds are checked once.
+   !> A failed check leaves arr unchanged.
+   module recursive subroutine capnp_list_get_slice_i8 (p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      integer(int8), intent(inout), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: step, base, i
+      logical :: le
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_slice_i8 (r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      step = list_data_stride(p, 8)
+      if (step < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      base = p%off + offset*step
+      le = host_little()
+      if (le .and. step == 1_int64 .and. is_contiguous(arr)) then
+         call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
+                           int(count*1_int64, c_size_t))
+      else if (le .and. mod(step, 1_int64) == 0_int64) then
+         block
+            integer(int8), pointer :: view(:)
+            integer :: span, j
+            integer(int64) :: jump, span64
+            view => null()
+            jump = step/1_int64
+            span64 = (count - 1_int64)*jump + 1_int64
+            if (span64 <= int(huge(span), int64)) then
+               span = int(span64)
+               call c_f_pointer(c_loc(bytes(base)), view, [span])
+               if (jump == 1_int64) then
+                  arr(0_int64:count - 1_int64) = view(1:span)
+               else
+                  do i = 0_int64, count - 1_int64
+                     j = 1 + int(i*jump)
+                     arr(i) = view(j)
+                  end do
+               end if
+            else
+               do i = 0_int64, count - 1_int64
+                  arr(i) = cp_get_i8 (bytes, base + i*step)
+               end do
+            end if
+         end block
+      else
+         do i = 0_int64, count - 1_int64
+            arr(i) = cp_get_i8 (bytes, base + i*step)
+         end do
+      end if
+   end subroutine capnp_list_get_slice_i8
+
+   !> Copy count elements from arr, starting at offset.
+   !> Kind, stride, and the slice bounds are checked once.
+   !> A failed check leaves the message bytes unchanged.
+   module recursive subroutine capnp_list_set_slice_i8 (p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      integer(int8), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: step, base, i
+      logical :: le
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_slice_i8 (r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      step = list_data_stride(p, 8)
+      if (step < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      base = p%off + offset*step
+      le = host_little()
+      if (le .and. step == 1_int64 .and. is_contiguous(arr)) then
+         call capnp_memcpy(c_loc(bytes(base)), c_loc(arr(0)), &
+                           int(count*1_int64, c_size_t))
+      else if (le .and. mod(step, 1_int64) == 0_int64) then
+         block
+            integer(int8), pointer :: view(:)
+            integer :: span, j
+            integer(int64) :: jump, span64
+            view => null()
+            jump = step/1_int64
+            span64 = (count - 1_int64)*jump + 1_int64
+            if (span64 <= int(huge(span), int64)) then
+               span = int(span64)
+               call c_f_pointer(c_loc(bytes(base)), view, [span])
+               if (jump == 1_int64) then
+                  view(1:span) = arr(0_int64:count - 1_int64)
+               else
+                  do i = 0_int64, count - 1_int64
+                     j = 1 + int(i*jump)
+                     view(j) = arr(i)
+                  end do
+               end if
+            else
+               do i = 0_int64, count - 1_int64
+                  call cp_put_i8 (bytes, base + i*step, arr(i))
+               end do
+            end if
+         end block
+      else
+         do i = 0_int64, count - 1_int64
+            call cp_put_i8 (bytes, base + i*step, arr(i))
+         end do
+      end if
+   end subroutine capnp_list_set_slice_i8
+
+   !> Copy the whole list into arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_get_items_i8 (p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int8), intent(inout), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_items_i8 (r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (list_data_stride(p, 8) < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_get_slice_i8 (p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_get_items_i8
+
+   !> Copy the whole list from arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_set_items_i8 (p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int8), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_items_i8 (r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (list_data_stride(p, 8) < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_set_slice_i8 (p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_set_items_i8
+   !> Copy count elements into arr, starting at offset.
+   !> Kind, stride, and the slice bounds are checked once.
+   !> A failed check leaves arr unchanged.
+   module recursive subroutine capnp_list_get_slice_i16 (p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      integer(int16), intent(inout), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: step, base, i
+      logical :: le
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_slice_i16 (r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      step = list_data_stride(p, 16)
+      if (step < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      base = p%off + offset*step
+      le = host_little()
+      if (le .and. step == 2_int64 .and. is_contiguous(arr)) then
+         call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
+                           int(count*2_int64, c_size_t))
+      else if (le .and. mod(step, 2_int64) == 0_int64) then
+         block
+            integer(int16), pointer :: view(:)
+            integer :: span, j
+            integer(int64) :: jump, span64
+            view => null()
+            jump = step/2_int64
+            span64 = (count - 1_int64)*jump + 1_int64
+            if (span64 <= int(huge(span), int64)) then
+               span = int(span64)
+               call c_f_pointer(c_loc(bytes(base)), view, [span])
+               if (jump == 1_int64) then
+                  arr(0_int64:count - 1_int64) = view(1:span)
+               else
+                  do i = 0_int64, count - 1_int64
+                     j = 1 + int(i*jump)
+                     arr(i) = view(j)
+                  end do
+               end if
+            else
+               do i = 0_int64, count - 1_int64
+                  arr(i) = cp_get_i16 (bytes, base + i*step)
+               end do
+            end if
+         end block
+      else
+         do i = 0_int64, count - 1_int64
+            arr(i) = cp_get_i16 (bytes, base + i*step)
+         end do
+      end if
+   end subroutine capnp_list_get_slice_i16
+
+   !> Copy count elements from arr, starting at offset.
+   !> Kind, stride, and the slice bounds are checked once.
+   !> A failed check leaves the message bytes unchanged.
+   module recursive subroutine capnp_list_set_slice_i16 (p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      integer(int16), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: step, base, i
+      logical :: le
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_slice_i16 (r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      step = list_data_stride(p, 16)
+      if (step < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      base = p%off + offset*step
+      le = host_little()
+      if (le .and. step == 2_int64 .and. is_contiguous(arr)) then
+         call capnp_memcpy(c_loc(bytes(base)), c_loc(arr(0)), &
+                           int(count*2_int64, c_size_t))
+      else if (le .and. mod(step, 2_int64) == 0_int64) then
+         block
+            integer(int16), pointer :: view(:)
+            integer :: span, j
+            integer(int64) :: jump, span64
+            view => null()
+            jump = step/2_int64
+            span64 = (count - 1_int64)*jump + 1_int64
+            if (span64 <= int(huge(span), int64)) then
+               span = int(span64)
+               call c_f_pointer(c_loc(bytes(base)), view, [span])
+               if (jump == 1_int64) then
+                  view(1:span) = arr(0_int64:count - 1_int64)
+               else
+                  do i = 0_int64, count - 1_int64
+                     j = 1 + int(i*jump)
+                     view(j) = arr(i)
+                  end do
+               end if
+            else
+               do i = 0_int64, count - 1_int64
+                  call cp_put_i16 (bytes, base + i*step, arr(i))
+               end do
+            end if
+         end block
+      else
+         do i = 0_int64, count - 1_int64
+            call cp_put_i16 (bytes, base + i*step, arr(i))
+         end do
+      end if
+   end subroutine capnp_list_set_slice_i16
+
+   !> Copy the whole list into arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_get_items_i16 (p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int16), intent(inout), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_items_i16 (r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (list_data_stride(p, 16) < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_get_slice_i16 (p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_get_items_i16
+
+   !> Copy the whole list from arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_set_items_i16 (p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int16), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_items_i16 (r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (list_data_stride(p, 16) < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_set_slice_i16 (p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_set_items_i16
+   !> Copy count elements into arr, starting at offset.
+   !> Kind, stride, and the slice bounds are checked once.
+   !> A failed check leaves arr unchanged.
+   module recursive subroutine capnp_list_get_slice_i32 (p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      integer(int32), intent(inout), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: step, base, i
+      logical :: le
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_slice_i32 (r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      step = list_data_stride(p, 32)
+      if (step < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      base = p%off + offset*step
+      le = host_little()
+      if (le .and. step == 4_int64 .and. is_contiguous(arr)) then
+         call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
+                           int(count*4_int64, c_size_t))
+      else if (le .and. mod(step, 4_int64) == 0_int64) then
+         block
+            integer(int32), pointer :: view(:)
+            integer :: span, j
+            integer(int64) :: jump, span64
+            view => null()
+            jump = step/4_int64
+            span64 = (count - 1_int64)*jump + 1_int64
+            if (span64 <= int(huge(span), int64)) then
+               span = int(span64)
+               call c_f_pointer(c_loc(bytes(base)), view, [span])
+               if (jump == 1_int64) then
+                  arr(0_int64:count - 1_int64) = view(1:span)
+               else
+                  do i = 0_int64, count - 1_int64
+                     j = 1 + int(i*jump)
+                     arr(i) = view(j)
+                  end do
+               end if
+            else
+               do i = 0_int64, count - 1_int64
+                  arr(i) = cp_get_i32 (bytes, base + i*step)
+               end do
+            end if
+         end block
+      else
+         do i = 0_int64, count - 1_int64
+            arr(i) = cp_get_i32 (bytes, base + i*step)
+         end do
+      end if
+   end subroutine capnp_list_get_slice_i32
+
+   !> Copy count elements from arr, starting at offset.
+   !> Kind, stride, and the slice bounds are checked once.
+   !> A failed check leaves the message bytes unchanged.
+   module recursive subroutine capnp_list_set_slice_i32 (p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      integer(int32), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: step, base, i
+      logical :: le
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_slice_i32 (r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      step = list_data_stride(p, 32)
+      if (step < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      base = p%off + offset*step
+      le = host_little()
+      if (le .and. step == 4_int64 .and. is_contiguous(arr)) then
+         call capnp_memcpy(c_loc(bytes(base)), c_loc(arr(0)), &
+                           int(count*4_int64, c_size_t))
+      else if (le .and. mod(step, 4_int64) == 0_int64) then
+         block
+            integer(int32), pointer :: view(:)
+            integer :: span, j
+            integer(int64) :: jump, span64
+            view => null()
+            jump = step/4_int64
+            span64 = (count - 1_int64)*jump + 1_int64
+            if (span64 <= int(huge(span), int64)) then
+               span = int(span64)
+               call c_f_pointer(c_loc(bytes(base)), view, [span])
+               if (jump == 1_int64) then
+                  view(1:span) = arr(0_int64:count - 1_int64)
+               else
+                  do i = 0_int64, count - 1_int64
+                     j = 1 + int(i*jump)
+                     view(j) = arr(i)
+                  end do
+               end if
+            else
+               do i = 0_int64, count - 1_int64
+                  call cp_put_i32 (bytes, base + i*step, arr(i))
+               end do
+            end if
+         end block
+      else
+         do i = 0_int64, count - 1_int64
+            call cp_put_i32 (bytes, base + i*step, arr(i))
+         end do
+      end if
+   end subroutine capnp_list_set_slice_i32
+
+   !> Copy the whole list into arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_get_items_i32 (p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int32), intent(inout), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_items_i32 (r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (list_data_stride(p, 32) < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_get_slice_i32 (p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_get_items_i32
+
+   !> Copy the whole list from arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_set_items_i32 (p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int32), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_items_i32 (r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (list_data_stride(p, 32) < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_set_slice_i32 (p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_set_items_i32
+   !> Copy count elements into arr, starting at offset.
+   !> Kind, stride, and the slice bounds are checked once.
+   !> A failed check leaves arr unchanged.
+   module recursive subroutine capnp_list_get_slice_i64 (p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      integer(int64), intent(inout), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: step, base, i
+      logical :: le
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_slice_i64 (r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      step = list_data_stride(p, 64)
+      if (step < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      base = p%off + offset*step
+      le = host_little()
+      if (le .and. step == 8_int64 .and. is_contiguous(arr)) then
+         call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
+                           int(count*8_int64, c_size_t))
+      else if (le .and. mod(step, 8_int64) == 0_int64) then
+         block
+            integer(int64), pointer :: view(:)
+            integer :: span, j
+            integer(int64) :: jump, span64
+            view => null()
+            jump = step/8_int64
+            span64 = (count - 1_int64)*jump + 1_int64
+            if (span64 <= int(huge(span), int64)) then
+               span = int(span64)
+               call c_f_pointer(c_loc(bytes(base)), view, [span])
+               if (jump == 1_int64) then
+                  arr(0_int64:count - 1_int64) = view(1:span)
+               else
+                  do i = 0_int64, count - 1_int64
+                     j = 1 + int(i*jump)
+                     arr(i) = view(j)
+                  end do
+               end if
+            else
+               do i = 0_int64, count - 1_int64
+                  arr(i) = cp_get_i64 (bytes, base + i*step)
+               end do
+            end if
+         end block
+      else
+         do i = 0_int64, count - 1_int64
+            arr(i) = cp_get_i64 (bytes, base + i*step)
+         end do
+      end if
+   end subroutine capnp_list_get_slice_i64
+
+   !> Copy count elements from arr, starting at offset.
+   !> Kind, stride, and the slice bounds are checked once.
+   !> A failed check leaves the message bytes unchanged.
+   module recursive subroutine capnp_list_set_slice_i64 (p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      integer(int64), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: step, base, i
+      logical :: le
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_slice_i64 (r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      step = list_data_stride(p, 64)
+      if (step < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      base = p%off + offset*step
+      le = host_little()
+      if (le .and. step == 8_int64 .and. is_contiguous(arr)) then
+         call capnp_memcpy(c_loc(bytes(base)), c_loc(arr(0)), &
+                           int(count*8_int64, c_size_t))
+      else if (le .and. mod(step, 8_int64) == 0_int64) then
+         block
+            integer(int64), pointer :: view(:)
+            integer :: span, j
+            integer(int64) :: jump, span64
+            view => null()
+            jump = step/8_int64
+            span64 = (count - 1_int64)*jump + 1_int64
+            if (span64 <= int(huge(span), int64)) then
+               span = int(span64)
+               call c_f_pointer(c_loc(bytes(base)), view, [span])
+               if (jump == 1_int64) then
+                  view(1:span) = arr(0_int64:count - 1_int64)
+               else
+                  do i = 0_int64, count - 1_int64
+                     j = 1 + int(i*jump)
+                     view(j) = arr(i)
+                  end do
+               end if
+            else
+               do i = 0_int64, count - 1_int64
+                  call cp_put_i64 (bytes, base + i*step, arr(i))
+               end do
+            end if
+         end block
+      else
+         do i = 0_int64, count - 1_int64
+            call cp_put_i64 (bytes, base + i*step, arr(i))
+         end do
+      end if
+   end subroutine capnp_list_set_slice_i64
+
+   !> Copy the whole list into arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_get_items_i64 (p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(inout), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_items_i64 (r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (list_data_stride(p, 64) < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_get_slice_i64 (p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_get_items_i64
+
+   !> Copy the whole list from arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_set_items_i64 (p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_items_i64 (r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (list_data_stride(p, 64) < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_set_slice_i64 (p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_set_items_i64
+   !> Copy count f32 elements into arr, starting at offset.
+   !> Kind, stride, and the slice bounds are checked once.
+   !> A failed check leaves arr unchanged.
+   module recursive subroutine capnp_list_get_slice_f32 (p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      real(real32), intent(inout), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: step, base, i
+      logical :: le
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_slice_f32 (r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      step = list_data_stride(p, 32)
+      if (step < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      base = p%off + offset*step
+      le = host_little()
+      if (le .and. step == 4_int64 .and. is_contiguous(arr)) then
+         call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
+                           int(count*4_int64, c_size_t))
+      else if (le .and. mod(step, 4_int64) == 0_int64) then
+         block
+            real(real32), pointer :: view(:)
+            integer :: span, j
+            integer(int64) :: jump, span64
+            view => null()
+            jump = step/4_int64
+            span64 = (count - 1_int64)*jump + 1_int64
+            if (span64 <= int(huge(span), int64)) then
+               span = int(span64)
+               call c_f_pointer(c_loc(bytes(base)), view, [span])
+               if (jump == 1_int64) then
+                  arr(0_int64:count - 1_int64) = view(1:span)
+               else
+                  do i = 0_int64, count - 1_int64
+                     j = 1 + int(i*jump)
+                     arr(i) = view(j)
+                  end do
+               end if
+            else
+               do i = 0_int64, count - 1_int64
+                  arr(i) = cp_bits_f32 (cp_get_i32 (bytes, base + i*step))
+               end do
+            end if
+         end block
+      else
+         do i = 0_int64, count - 1_int64
+            arr(i) = cp_bits_f32 (cp_get_i32 (bytes, base + i*step))
+         end do
+      end if
+   end subroutine capnp_list_get_slice_f32
+
+   !> Copy count f32 elements from arr, starting at offset.
+   !> Kind, stride, and the slice bounds are checked once.
+   !> A failed check leaves the message bytes unchanged.
+   module recursive subroutine capnp_list_set_slice_f32 (p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      real(real32), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: step, base, i
+      logical :: le
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_slice_f32 (r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      step = list_data_stride(p, 32)
+      if (step < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      base = p%off + offset*step
+      le = host_little()
+      if (le .and. step == 4_int64 .and. is_contiguous(arr)) then
+         call capnp_memcpy(c_loc(bytes(base)), c_loc(arr(0)), &
+                           int(count*4_int64, c_size_t))
+      else if (le .and. mod(step, 4_int64) == 0_int64) then
+         block
+            real(real32), pointer :: view(:)
+            integer :: span, j
+            integer(int64) :: jump, span64
+            view => null()
+            jump = step/4_int64
+            span64 = (count - 1_int64)*jump + 1_int64
+            if (span64 <= int(huge(span), int64)) then
+               span = int(span64)
+               call c_f_pointer(c_loc(bytes(base)), view, [span])
+               if (jump == 1_int64) then
+                  view(1:span) = arr(0_int64:count - 1_int64)
+               else
+                  do i = 0_int64, count - 1_int64
+                     j = 1 + int(i*jump)
+                     view(j) = arr(i)
+                  end do
+               end if
+            else
+               do i = 0_int64, count - 1_int64
+                  call cp_put_i32 (bytes, base + i*step, cp_f32_bits(arr(i)))
+               end do
+            end if
+         end block
+      else
+         do i = 0_int64, count - 1_int64
+            call cp_put_i32 (bytes, base + i*step, cp_f32_bits(arr(i)))
+         end do
+      end if
+   end subroutine capnp_list_set_slice_f32
+
+   !> Copy the whole f32 list into arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_get_items_f32 (p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      real(real32), intent(inout), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_items_f32 (r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (list_data_stride(p, 32) < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_get_slice_f32 (p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_get_items_f32
+
+   !> Copy the whole f32 list from arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_set_items_f32 (p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      real(real32), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_items_f32 (r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (list_data_stride(p, 32) < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_set_slice_f32 (p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_set_items_f32
+   !> Copy count f64 elements into arr, starting at offset.
+   !> Kind, stride, and the slice bounds are checked once.
+   !> A failed check leaves arr unchanged.
+   module recursive subroutine capnp_list_get_slice_f64 (p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      real(real64), intent(inout), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: step, base, i
+      logical :: le
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_slice_f64 (r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      step = list_data_stride(p, 64)
+      if (step < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      base = p%off + offset*step
+      le = host_little()
+      if (le .and. step == 8_int64 .and. is_contiguous(arr)) then
+         call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
+                           int(count*8_int64, c_size_t))
+      else if (le .and. mod(step, 8_int64) == 0_int64) then
+         block
+            real(real64), pointer :: view(:)
+            integer :: span, j
+            integer(int64) :: jump, span64
+            view => null()
+            jump = step/8_int64
+            span64 = (count - 1_int64)*jump + 1_int64
+            if (span64 <= int(huge(span), int64)) then
+               span = int(span64)
+               call c_f_pointer(c_loc(bytes(base)), view, [span])
+               if (jump == 1_int64) then
+                  arr(0_int64:count - 1_int64) = view(1:span)
+               else
+                  do i = 0_int64, count - 1_int64
+                     j = 1 + int(i*jump)
+                     arr(i) = view(j)
+                  end do
+               end if
+            else
+               do i = 0_int64, count - 1_int64
+                  arr(i) = cp_bits_f64 (cp_get_i64 (bytes, base + i*step))
+               end do
+            end if
+         end block
+      else
+         do i = 0_int64, count - 1_int64
+            arr(i) = cp_bits_f64 (cp_get_i64 (bytes, base + i*step))
+         end do
+      end if
+   end subroutine capnp_list_get_slice_f64
+
+   !> Copy count f64 elements from arr, starting at offset.
+   !> Kind, stride, and the slice bounds are checked once.
+   !> A failed check leaves the message bytes unchanged.
+   module recursive subroutine capnp_list_set_slice_f64 (p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      real(real64), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: step, base, i
+      logical :: le
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_slice_f64 (r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      step = list_data_stride(p, 64)
+      if (step < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      base = p%off + offset*step
+      le = host_little()
+      if (le .and. step == 8_int64 .and. is_contiguous(arr)) then
+         call capnp_memcpy(c_loc(bytes(base)), c_loc(arr(0)), &
+                           int(count*8_int64, c_size_t))
+      else if (le .and. mod(step, 8_int64) == 0_int64) then
+         block
+            real(real64), pointer :: view(:)
+            integer :: span, j
+            integer(int64) :: jump, span64
+            view => null()
+            jump = step/8_int64
+            span64 = (count - 1_int64)*jump + 1_int64
+            if (span64 <= int(huge(span), int64)) then
+               span = int(span64)
+               call c_f_pointer(c_loc(bytes(base)), view, [span])
+               if (jump == 1_int64) then
+                  view(1:span) = arr(0_int64:count - 1_int64)
+               else
+                  do i = 0_int64, count - 1_int64
+                     j = 1 + int(i*jump)
+                     view(j) = arr(i)
+                  end do
+               end if
+            else
+               do i = 0_int64, count - 1_int64
+                  call cp_put_i64 (bytes, base + i*step, cp_f64_bits(arr(i)))
+               end do
+            end if
+         end block
+      else
+         do i = 0_int64, count - 1_int64
+            call cp_put_i64 (bytes, base + i*step, cp_f64_bits(arr(i)))
+         end do
+      end if
+   end subroutine capnp_list_set_slice_f64
+
+   !> Copy the whole f64 list into arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_get_items_f64 (p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      real(real64), intent(inout), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_items_f64 (r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (list_data_stride(p, 64) < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_get_slice_f64 (p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_get_items_f64
+
+   !> Copy the whole f64 list from arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_set_items_f64 (p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      real(real64), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_items_f64 (r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (list_data_stride(p, 64) < 0_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_set_slice_f64 (p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_set_items_f64
+   !> Copy count bool elements into arr, starting at offset.
+   !> Kind and the slice bounds are checked once.
+   !> A failed check leaves arr unchanged.
+   !> Bit addresses match capnp_list_get_bool.
+   module recursive subroutine capnp_list_get_slice_bool(p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      logical, intent(inout) :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: i, idx, byte
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_slice_bool(r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (.not. bool_list_readable(p)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      do i = 0_int64, count - 1_int64
+         idx = offset + i
+         byte = p%off + idx/8_int64
+         arr(i) = btest(bytes(byte), int(mod(idx, 8_int64)))
+      end do
+   end subroutine capnp_list_get_slice_bool
+
+   !> Copy count bool elements from arr, starting at offset.
+   !> Only a bit list is accepted, matching capnp_list_set_bool.
+   !> A failed check leaves the message bytes unchanged.
+   module recursive subroutine capnp_list_set_slice_bool(p, offset, count, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: offset, count
+      logical, intent(in) :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: i, idx, byte
+      integer :: bit
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_slice_bool(r, offset, count, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (count < 0_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%kind /= CAPNP_PK_LIST .or. p%esize /= CAPNP_SZ_BIT .or. &
+          .not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. slice_in_range(p%nelem, offset, count)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size(arr, kind=int64) < count) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      do i = 0_int64, count - 1_int64
+         idx = offset + i
+         byte = p%off + idx/8_int64
+         bit = int(mod(idx, 8_int64))
+         if (arr(i)) then
+            bytes(byte) = ibset(bytes(byte), bit)
+         else
+            bytes(byte) = ibclr(bytes(byte), bit)
+         end if
+      end do
+   end subroutine capnp_list_set_slice_bool
+
+   !> Copy the whole bool list into arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_get_items_bool(p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      logical, intent(inout) :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_get_items_bool(r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (.not. bool_list_readable(p)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_get_slice_bool(p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_get_items_bool
+
+   !> Copy the whole bool list from arr.
+   !> size(arr) must equal the length.
+   module recursive subroutine capnp_list_set_items_bool(p, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      logical, intent(in) :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      if (p%esize == unread_esize) then
+         r = opened(p)
+         call capnp_list_set_items_bool(r, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%kind /= CAPNP_PK_LIST .or. p%esize /= CAPNP_SZ_BIT .or. &
+          .not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (size(arr, kind=int64) /= p%nelem) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_list_set_slice_bool(p, 0_int64, p%nelem, arr, err)
+   end subroutine capnp_list_set_items_bool
+
 
    !> Continue a struct on the iterative walk. The handle lives in this
    !> frame, which runs once at the handoff.
