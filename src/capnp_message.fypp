@@ -3118,7 +3118,19 @@ contains
    !> stay out of the returned word count. An object already in hand at
    !> depth 0 is counted. budget=.false. leaves the traversal counter
    !> unchanged. A near void list adds no words (816). A far void list
-   !> still charges its landing-pad words.
+   !> still charges its landing-pad words. The walk continues in place
+   !> for a struct with one nonzero pointer and for a list with one
+   !> pointer slot, near or far. A second nonzero pointer in a struct, or
+   !> a second slot in a list, pushes a resume frame. That frame stays
+   !> while a later slot of the same struct or list is still pending. The
+   !> frame stack grows without bound when the walk follows a pointer into
+   !> the cycle while such a later slot is still pending, on a reader with
+   !> depth huge(0) and budget=.false. A cycle entered only by that
+   !> in-place step, or only as the last slot of each struct or list, loops
+   !> without growing memory. That pending slot grows the frame stack on a
+   !> builder with the default budget, because a builder skips the
+   !> traversal charge. A reader of untrusted data should keep the default
+   !> budget or a finite depth.
    function capnp_total_size(p, err, why, budget) result(words)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(out) :: err

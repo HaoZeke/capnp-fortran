@@ -24,6 +24,8 @@ module capnp_arena
 
    integer(int64), parameter :: DEFAULT_FIRST_WORDS = CAPNP_SUGGESTED_FIRST_SEGMENT_WORDS
    integer(int64), parameter :: MAX_SEGMENT_WORDS = 536870912_int64
+   ! Last legal first-segment word count. One below the segment cap.
+   integer(int64), parameter :: LAST_LEGAL_SEGMENT_WORDS = MAX_SEGMENT_WORDS - 1_int64
 
    type :: capnp_segment_t
       !> Storage, 0-based. Capacity is size(bytes); len is the used prefix.
@@ -90,10 +92,10 @@ contains
          end if
          ! An explicit first_words replaces the size, so only the size that
          ! is actually used has to sit inside the segment cap. The 29-bit
-         ! segment count stops at 536870911 words. Compare with that last
-         ! legal count so 536870912 is rejected and 536870911 is kept.
+         ! segment count stops at LAST_LEGAL_SEGMENT_WORDS. Compare with
+         ! that count so 536870912 is rejected and 536870911 is kept.
          if (.not. present(first_words) .and. &
-             options%first_segment_words > MAX_SEGMENT_WORDS - 1_int64) then
+            options%first_segment_words > LAST_LEGAL_SEGMENT_WORDS) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -104,7 +106,7 @@ contains
       ! The same last legal count as the options path: 536870912 is
       ! rejected and 536870911 is kept.
       if (present(first_words)) then
-         if (first_words > MAX_SEGMENT_WORDS - 1_int64) then
+         if (first_words > LAST_LEGAL_SEGMENT_WORDS) then
             err = CAPNP_ERR_ARG
             return
          end if

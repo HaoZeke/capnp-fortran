@@ -84,7 +84,18 @@ is rejected, and heuristic growth stops at that cap. Omitting the options
 keeps those defaults. A reader applies the configured =depth_limit=.
 Builder total size and copy walk the whole tree: a 1.4.0 builder has no
 nesting limit, and =capnp_message_init_builder= sets that limit to
-=huge(0)=. Pointer zeroing stops after 64 levels
+=huge(0)=.
+The =capnp_total_size= walk continues in place for a struct with one nonzero pointer.
+It also continues in place for a list with one pointer slot, near or far.
+A second nonzero pointer in a struct, or a second slot in a list, pushes a resume frame.
+That frame stays while a later slot of the same struct or list is still pending.
+The frame stack grows without bound when the walk enters the cycle while such a slot is pending.
+That holds on a reader with depth =huge(0)= and ~budget=.false.~.
+A cycle entered only by the in-place step, or only as each last slot, loops without growing memory.
+A pending slot also grows the frame stack on a builder with the default budget.
+A builder skips the traversal charge.
+A reader of untrusted data should keep the default budget or a finite depth.
+Pointer zeroing stops after 64 levels
 (=CAPNP_DEFAULT_DEPTH_LIMIT=) on both =zeroObject= paths
 (=layout.c++= lines 625 and 669). 1.4.0 =zeroObject= has no nesting
 counter. Cap'n Proto 1.4.0 defaults =ReaderOptions::nestingLimit= to 64
@@ -138,7 +149,7 @@ does.
 | =capnp_copy_root= | =(dstmsg, srcmsg, err [, why]) result(q)= | =copyPointer= of the source root word, then =setRoot= so the copy is the destination root |
 | =capnp_upgrade= | =(host, slot, obj, dwords, pwords, err [, as_list])= | widen a builder struct or struct list in place |
 | =capnp_disown= | =(p, i, err) result(q)= | orphan: zero the slot, return the object; re-link with =capnp_setp= |
-| =capnp_total_size= | =(p, err [, why, budget]) result(int64)= | words reachable from =p= (C++ =totalSize()=); nesting is checked before the pointer kind; a successful struct or list size gives those words back to the traversal budget (=layout.c++= 2986 and 3234); ~budget=.false.~ leaves the read limit alone |
+| =capnp_total_size= | =(p, err [, why, budget]) result(int64)= | words reachable from =p= (C++ =totalSize()=); nesting is checked before the pointer kind; a successful struct or list size gives those words back to the traversal budget (=layout.c++= 2986 and 3234); ~budget=.false.~ leaves the read limit alone. A pending later slot, including a list slot or a far pointer, grows the frame stack, including on a builder with the default budget |
 | =capnp_target_size= | =(msg, err [, why]) result(int64)= | =getRoot= then =totalSize= of the root word. When a level remains, a near void list adds no words and charges zero words. A single-far void list charges the one-word landing pad, and a double-far void list charges the two-word landing pad. The returned count is zero, so those pad words stay spent (=layout.c++= 586 and 816). The root pointer's counted words stay spent (=layout.c++= 2758) |
 
 =capnp_copy= optional arguments:
