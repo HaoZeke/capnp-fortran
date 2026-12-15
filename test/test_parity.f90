@@ -783,6 +783,7 @@ contains
       call bulk_slices(error)
       call bulk_stride_views(error)
       call bulk_reject(error)
+      call bulk_empty_lists(error)
       call bulk_far_and_limit(error)
       call bulk_ten_million(error)
    end subroutine t_bulk_list_copy
@@ -1086,6 +1087,51 @@ contains
                   'composite: pointer word stays')
       call capnp_message_free(msg)
    end subroutine bulk_stride_views
+
+   subroutine bulk_empty_lists(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: st, nul, vd
+      integer(int64), allocatable :: all64(:)
+      integer(int64) :: none(0:-1), one(0:0)
+      real(real64) :: nonef(0:-1)
+      logical :: noneb(0:-1), oneb(0:0)
+      integer :: err, e1
+      call capnp_message_init_builder(msg, err)
+      st = capnp_new_struct(msg, 1, 1, err)
+      nul = capnp_getp(st, 0, err)
+      call check_(error, err == CAPNP_OK .and. capnp_list_len(nul) == 0_int64, &
+                  'empty: unset pointer has length 0')
+      call capnp_list_get_all_i64(nul, all64, e1)
+      call capnp_list_get_items_i64(nul, none, err)
+      call check_(error, e1 == CAPNP_OK .and. err == CAPNP_OK, 'empty: null get_items matches get_all')
+      call capnp_list_set_items_i64(nul, none, err)
+      call check_(error, err == CAPNP_OK, 'empty: null set_items')
+      call capnp_list_get_items_f64(nul, nonef, err)
+      call check_(error, err == CAPNP_OK, 'empty: null get_items f64')
+      call capnp_list_get_items_bool(nul, noneb, err)
+      call check_(error, err == CAPNP_OK, 'empty: null get_items bool')
+      call capnp_list_set_items_bool(nul, noneb, err)
+      call check_(error, err == CAPNP_OK, 'empty: null set_items bool')
+      one = -4_int64
+      call capnp_list_get_slice_i64(nul, 0_int64, 0_int64, one, err)
+      call check_(error, err == CAPNP_OK .and. one(0) == -4_int64, 'empty: null zero slice')
+      call capnp_list_set_slice_i64(nul, 0_int64, 0_int64, one, err)
+      call check_(error, err == CAPNP_OK, 'empty: null zero set slice')
+      oneb = .true.
+      call capnp_list_get_slice_bool(nul, 0_int64, 0_int64, oneb, err)
+      call check_(error, err == CAPNP_OK .and. oneb(0), 'empty: null zero bool slice')
+      call capnp_list_get_slice_i64(nul, 0_int64, 1_int64, one, err)
+      call check_(error, err == CAPNP_ERR_KIND .and. one(0) == -4_int64, &
+                  'empty: null positive count is a kind error')
+      call capnp_list_get_items_i64(nul, one, err)
+      call check_(error, err == CAPNP_ERR_KIND, 'empty: null with a nonempty array')
+      vd = capnp_new_list(msg, CAPNP_SZ_VOID, 0_int64, err)
+      call capnp_list_get_all_i64(vd, all64, e1)
+      call capnp_list_get_items_i64(vd, none, err)
+      call check_(error, e1 == CAPNP_OK .and. err == CAPNP_OK, 'empty: void list matches get_all')
+      call capnp_message_free(msg)
+   end subroutine bulk_empty_lists
 
    subroutine bulk_reject(error)
       type(error_type), allocatable, intent(inout) :: error

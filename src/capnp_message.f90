@@ -6971,6 +6971,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       step = list_data_stride(p, 8)
       if (step < 0_int64) then
          err = CAPNP_ERR_KIND
@@ -7053,6 +7054,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       step = list_data_stride(p, 8)
       if (step < 0_int64) then
          err = CAPNP_ERR_KIND
@@ -7122,6 +7124,7 @@ contains
          return
       end if
       err = CAPNP_OK
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (list_data_stride(p, 8) < 0_int64) then
          err = CAPNP_ERR_KIND
          return
@@ -7150,6 +7153,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (list_data_stride(p, 8) < 0_int64) then
          err = CAPNP_ERR_KIND
          return
@@ -7182,6 +7186,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       step = list_data_stride(p, 16)
       if (step < 0_int64) then
          err = CAPNP_ERR_KIND
@@ -7264,6 +7269,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       step = list_data_stride(p, 16)
       if (step < 0_int64) then
          err = CAPNP_ERR_KIND
@@ -7333,6 +7339,7 @@ contains
          return
       end if
       err = CAPNP_OK
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (list_data_stride(p, 16) < 0_int64) then
          err = CAPNP_ERR_KIND
          return
@@ -7361,6 +7368,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (list_data_stride(p, 16) < 0_int64) then
          err = CAPNP_ERR_KIND
          return
@@ -7393,6 +7401,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       step = list_data_stride(p, 32)
       if (step < 0_int64) then
          err = CAPNP_ERR_KIND
@@ -7475,6 +7484,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       step = list_data_stride(p, 32)
       if (step < 0_int64) then
          err = CAPNP_ERR_KIND
@@ -7544,6 +7554,7 @@ contains
          return
       end if
       err = CAPNP_OK
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (list_data_stride(p, 32) < 0_int64) then
          err = CAPNP_ERR_KIND
          return
@@ -7572,6 +7583,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (list_data_stride(p, 32) < 0_int64) then
          err = CAPNP_ERR_KIND
          return
@@ -7604,6 +7616,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       step = list_data_stride(p, 64)
       if (step < 0_int64) then
          err = CAPNP_ERR_KIND
@@ -7686,6 +7699,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       step = list_data_stride(p, 64)
       if (step < 0_int64) then
          err = CAPNP_ERR_KIND
@@ -7755,6 +7769,7 @@ contains
          return
       end if
       err = CAPNP_OK
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (list_data_stride(p, 64) < 0_int64) then
          err = CAPNP_ERR_KIND
          return
@@ -7783,6 +7798,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (list_data_stride(p, 64) < 0_int64) then
          err = CAPNP_ERR_KIND
          return
@@ -7815,6 +7831,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       step = list_data_stride(p, 32)
       if (step < 0_int64) then
          err = CAPNP_ERR_KIND
@@ -7897,6 +7914,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       step = list_data_stride(p, 32)
       if (step < 0_int64) then
          err = CAPNP_ERR_KIND
@@ -7966,6 +7984,7 @@ contains
          return
       end if
       err = CAPNP_OK
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (list_data_stride(p, 32) < 0_int64) then
          err = CAPNP_ERR_KIND
          return
@@ -7994,6 +8013,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (list_data_stride(p, 32) < 0_int64) then
          err = CAPNP_ERR_KIND
          return
@@ -8026,6 +8046,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       step = list_data_stride(p, 64)
       if (step < 0_int64) then
          err = CAPNP_ERR_KIND
@@ -8108,6 +8129,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       step = list_data_stride(p, 64)
       if (step < 0_int64) then
          err = CAPNP_ERR_KIND
@@ -8177,6 +8199,7 @@ contains
          return
       end if
       err = CAPNP_OK
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (list_data_stride(p, 64) < 0_int64) then
          err = CAPNP_ERR_KIND
          return
@@ -8205,6 +8228,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (list_data_stride(p, 64) < 0_int64) then
          err = CAPNP_ERR_KIND
          return
@@ -8237,6 +8261,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (.not. bool_list_readable(p)) then
          err = CAPNP_ERR_KIND
          return
@@ -8288,6 +8313,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count == 0_int64 .and. offset == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (p%kind /= CAPNP_PK_LIST .or. p%esize /= CAPNP_SZ_BIT .or. &
           .not. associated(p%msg)) then
          err = CAPNP_ERR_KIND
@@ -8332,6 +8358,7 @@ contains
          return
       end if
       err = CAPNP_OK
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (.not. bool_list_readable(p)) then
          err = CAPNP_ERR_KIND
          return
@@ -8360,6 +8387,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (size(arr, kind=int64) == 0_int64 .and. capnp_list_len(p) == 0_int64) return
       if (p%kind /= CAPNP_PK_LIST .or. p%esize /= CAPNP_SZ_BIT .or. &
           .not. associated(p%msg)) then
          err = CAPNP_ERR_KIND

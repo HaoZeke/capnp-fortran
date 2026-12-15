@@ -204,6 +204,9 @@ A negative count returns =CAPNP_ERR_ARG=.
 A slice outside the list returns =CAPNP_ERR_BOUNDS=.
 A short =arr= returns =CAPNP_ERR_ARG=.
 The wrong element kind returns =CAPNP_ERR_KIND=.
+A list of length zero skips the kind check when =arr= is empty.
+A zero count at offset zero skips it too.
+A null pointer is a list of length zero.
 A frozen handle returns =CAPNP_ERR_ARG= on a write.
 A failed copy leaves =arr= and the message bytes unchanged.
 =capnp_list_set_all_<U>= checks the length.
