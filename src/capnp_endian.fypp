@@ -1,9 +1,24 @@
 #:set WIDTHS = [16, 32, 64]
-!> Little-endian byte assembly. All wire access goes through these helpers so
-!> the library never depends on host byte order or unaligned word transfers.
-!> Buffers are 0-based byte arrays; offsets are byte offsets.
+!> These helpers read and write integer and real wire values.
+!> Each buffer stores bytes and starts at index 0.
+!> Each offset counts bytes.
+!> `cp_get_i64` assembles the value from bytes in source order.
+!> Under `__OPTIMIZE__`, little-endian `cp_get_i64` has a path.
+!> That path requires a contiguous buffer.
+!> That path passes the eight bytes to `cp_oct_i64`, which transfers them.
+!> Any other `cp_get_i64` walks the bytes in source order.
+!> Under `__OPTIMIZE__`, `cp_get_f64` has a little-endian path.
+!> That path also requires a contiguous buffer.
+!> That branch also reads the bytes through `cp_oct_i64`.
+!> Under `__OPTIMIZE__`, any other `cp_get_f64` assembles an integer.
+!> That branch transfers the integer.
+!> Without `__OPTIMIZE__`, `cp_get_f64` calls `cp_get_i64`.
+!> Under `__OPTIMIZE__`, `cp_put_i64` has a little-endian path.
+!> That path requires a contiguous buffer too.
+!> That branch uses transfer and assigns the bytes to the buffer.
 !>
-!> Generated from capnp_endian.fypp; edit the template, then `pixi run gen`.
+!> Generated from `capnp_endian.fypp`.
+!> Edit the template, then run `pixi run gen`.
 module capnp_endian
    use capnp_kinds, only: int8, int16, int32, int64, real32, real64
    implicit none
@@ -11,11 +26,16 @@ module capnp_endian
 
    public :: cp_u8, cp_i8b
    public :: cp_get_i8, cp_put_i8
+   public :: cp_host_le
 #:for W in WIDTHS
    public :: cp_get_i${W}$, cp_put_i${W}$
 #:endfor
    public :: cp_get_f32, cp_get_f64, cp_put_f32, cp_put_f64
    public :: cp_f32_bits, cp_f64_bits, cp_bits_f32, cp_bits_f64
+
+   !> True when the first byte of a transferred 1_int16 is 1.
+   integer(int8), parameter :: le_probe(2) = transfer(1_int16, [0_int8, 0_int8])
+   logical, parameter :: cp_host_le = le_probe(1) == 1_int8
 
 contains
 
@@ -58,6 +78,14 @@ contains
       integer(int${W}$) :: v
       integer(int64) :: u
       integer :: i
+#:if W == 64
+#ifdef __OPTIMIZE__
+      if (cp_host_le .and. is_contiguous(buf)) then
+         v = cp_oct_i64(buf(off:off + ${NB - 1}$_int64))
+         return
+      end if
+#endif
+#:endif
       u = 0_int64
       do i = ${NB - 1}$, 0, -1
          u = ior(shiftl(u, 8), int(cp_u8(buf(off + i)), int64))
@@ -73,6 +101,35 @@ contains
       integer(int64), intent(in) :: off
       integer(int${W}$), intent(in) :: v
       integer :: i
+#:if W == 64
+#ifdef __OPTIMIZE__
+      if (cp_host_le) then
+         if (is_contiguous(buf)) then
+            block
+               type :: cp_oct
+                  integer(int8) :: b(${NB}$)
+               end type cp_oct
+               type(cp_oct) :: oct
+               oct = transfer(v, oct)
+               buf(off:off + ${NB - 1}$_int64) = oct%b
+            end block
+         else
+            do i = 0, ${NB - 1}$
+               buf(off + i) = cp_i8b(int(iand(shiftr(int(v, int64), 8*i), 255_int64), int32))
+            end do
+         end if
+         return
+      end if
+#else
+      if (cp_host_le) then
+         ! The arithmetic shift leaves -128..127, so the int8 result is representable.
+         do i = 0, ${NB - 1}$
+            buf(off + i) = int(shifta(shiftl(int(v, int64), 56 - 8*i), 56), int8)
+         end do
+         return
+      end if
+#endif
+#:endif
       do i = 0, ${NB - 1}$
          buf(off + i) = cp_i8b(int(iand(shiftr(int(v, int64), 8*i), 255_int64), int32))
       end do
@@ -80,6 +137,7 @@ contains
 
 #:endfor
 #:for W, R in [(32, "real32"), (64, "real64")]
+#:set NB = W // 8
    pure function cp_f${W}$_bits(x) result(b)
       real(${R}$), intent(in) :: x
       integer(int${W}$) :: b
@@ -96,15 +154,78 @@ contains
       integer(int8), intent(in) :: buf(0:)
       integer(int64), intent(in) :: off
       real(${R}$) :: x
+#:if W == 64
+#ifdef __OPTIMIZE__
+      if (cp_host_le) then
+         if (is_contiguous(buf)) then
+            x = transfer(cp_oct_i64(buf(off:off + ${NB - 1}$_int64)), x)
+            return
+         end if
+      end if
+      block
+         integer(int64) :: u
+         integer :: i
+         u = 0_int64
+         do i = ${NB - 1}$, 0, -1
+            u = ior(shiftl(u, 8), int(iand(int(buf(off + i), int32), 255), int64))
+         end do
+         x = transfer(u, x)
+      end block
+#else
       x = cp_bits_f${W}$ (cp_get_i${W}$ (buf, off))
+#endif
+#:else
+      x = cp_bits_f${W}$ (cp_get_i${W}$ (buf, off))
+#:endif
    end function cp_get_f${W}$
 
    pure subroutine cp_put_f${W}$ (buf, off, x)
       integer(int8), intent(inout) :: buf(0:)
       integer(int64), intent(in) :: off
       real(${R}$), intent(in) :: x
+#:if W == 64
+#ifdef __OPTIMIZE__
+      if (cp_host_le) then
+         if (is_contiguous(buf)) then
+            block
+               type :: cp_oct
+                  integer(int8) :: b(${NB}$)
+               end type cp_oct
+               type(cp_oct) :: oct
+               oct = transfer(x, oct)
+               buf(off:off + ${NB - 1}$_int64) = oct%b
+            end block
+            return
+         end if
+      end if
+      block
+         integer(int64) :: bits
+         integer :: i
+         bits = transfer(x, bits)
+         ! The arithmetic shift leaves -128..127, so the int8 result is representable.
+         do i = 0, ${NB - 1}$
+            buf(off + i) = int(shifta(shiftl(bits, 56), 56), int8)
+            bits = shiftr(bits, 8)
+         end do
+      end block
+#else
       call cp_put_i${W}$ (buf, off, cp_f${W}$_bits(x))
+#endif
+#:else
+      call cp_put_i${W}$ (buf, off, cp_f${W}$_bits(x))
+#:endif
    end subroutine cp_put_f${W}$
 
 #:endfor
+#ifdef __OPTIMIZE__
+   !> Reinterpret eight contiguous little-endian bytes as an int64.
+   !> An explicit-shape dummy lets -O1 load the word at once; a copy
+   !> into a local array stores single bytes and stalls the wide load.
+   pure function cp_oct_i64(b) result(v)
+      integer(int8), intent(in) :: b(8)
+      integer(int64) :: v
+      v = transfer(b, v)
+   end function cp_oct_i64
+
+#endif
 end module capnp_endian

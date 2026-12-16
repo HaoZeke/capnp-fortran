@@ -272,7 +272,7 @@ To depend on it, name the git source and a tag in your own `fpm.toml`:
 
 ```toml
 [dependencies]
-capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.4.3" }
+capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.4.4" }
 ```
 
 then `use capnp` and build as usual. This is the supported route:
@@ -294,7 +294,7 @@ Add `subprojects/capnp-fortran.wrap` to a Meson project:
 ```ini
 [wrap-git]
 url = https://github.com/HaoZeke/capnp-fortran.git
-revision = v0.4.3
+revision = v0.4.4
 ```
 
 Then request the dependency and link it:
@@ -318,7 +318,7 @@ include(FetchContent)
 FetchContent_Declare(
   capnp_fortran
   GIT_REPOSITORY https://github.com/HaoZeke/capnp-fortran.git
-  GIT_TAG        v0.4.3
+  GIT_TAG        v0.4.4
 )
 FetchContent_MakeAvailable(capnp_fortran)
 target_link_libraries(myapp PRIVATE capnp_fortran::capnp_fortran)

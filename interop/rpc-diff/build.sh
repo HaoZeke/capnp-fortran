@@ -40,7 +40,7 @@ cxxlibs="$(pkg-config --libs capnp-rpc) -Wl,-rpath,$libdir"
 
 # Library modules in dependency order, as in scripts/build-nofpm.sh.
 LIB_SOURCES=(
-  capnp_kinds.f90 capnp_endian.f90 capnp_pointer.f90 capnp_arena.f90
+  capnp_kinds.f90 capnp_endian.F90 capnp_pointer.f90 capnp_arena.f90
   capnp_message.f90 capnp_any.f90 capnp_serialize.f90 capnp_packed.f90
   capnp_union.f90 capnp_stream.f90 capnp_canonical.f90 capnp.f90
   capnp_cabi.f90
@@ -57,7 +57,8 @@ done
 
 objs=()
 for f in "${LIB_SOURCES[@]}"; do
-  o="$OUT/f/${f%.f90}.o"
+  stem="${f%.*}"
+  o="$OUT/f/${stem}.o"
   # shellcheck disable=SC2086
   "$FC" $FFLAGS -J"$OUT/f" -c "$SRC/src/$f" -o "$o"
   objs+=("$o")

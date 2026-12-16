@@ -13,7 +13,7 @@ contains
 
    subroutine collect_parity(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(16))
+      allocate (testsuite(19))
       testsuite(1)%name = "deep-copy"
       testsuite(1)%test => t_deep_copy
       testsuite(2)%name = "cross-message-setp"
@@ -46,6 +46,12 @@ contains
       testsuite(15)%test => t_total_size
       testsuite(16)%name = "bit-list-copy-mask"
       testsuite(16)%test => t_bit_list_copy_mask
+      testsuite(17)%name = "bulk-list-copy"
+      testsuite(17)%test => t_bulk_list_copy
+      testsuite(18)%name = "exact-width-bytes"
+      testsuite(18)%test => t_exact_width_bytes
+      testsuite(19)%name = "wide-helper-bytes"
+      testsuite(19)%test => t_wide_helper_bytes
    end subroutine collect_parity
 
    subroutine check_(error, cond, name)
@@ -772,5 +778,662 @@ contains
          end if
       end do
    end function wire_is
+
+   subroutine t_bulk_list_copy(error)
+      type(error_type), allocatable, intent(out) :: error
+      call bulk_round_ints(error)
+      call bulk_round_floats(error)
+      call bulk_round_bool(error)
+      call bulk_slices(error)
+      call bulk_stride_views(error)
+      call bulk_reject(error)
+      call bulk_empty_lists(error)
+      call bulk_far_and_limit(error)
+      call bulk_ten_million(error)
+   end subroutine t_bulk_list_copy
+
+   subroutine save_wire(msg, snap)
+      type(capnp_message_t), intent(in) :: msg
+      integer(int8), allocatable, intent(out) :: snap(:)
+      integer(int64) :: n, at
+      integer :: k
+      n = 0_int64
+      if (allocated(msg%segs)) then
+         do k = 1, msg%nsegs
+            n = n + max(0_int64, msg%segs(k)%len)
+         end do
+      end if
+      if (n == 0_int64) then
+         allocate (snap(0:-1))
+         return
+      end if
+      allocate (snap(0:n - 1))
+      at = 0_int64
+      do k = 1, msg%nsegs
+         if (msg%segs(k)%len <= 0_int64) cycle
+         snap(at:at + msg%segs(k)%len - 1) = &
+            msg%segs(k)%bytes(0:msg%segs(k)%len - 1)
+         at = at + msg%segs(k)%len
+      end do
+   end subroutine save_wire
+
+   function wire_same(msg, snap) result(ok)
+      type(capnp_message_t), intent(in) :: msg
+      integer(int8), intent(in) :: snap(0:)
+      logical :: ok
+      integer(int8), allocatable :: now(:)
+      call save_wire(msg, now)
+      ok = size(now) == size(snap)
+      if (ok .and. size(snap) > 0) ok = all(now == snap)
+   end function wire_same
+
+   subroutine unread_at(msg, seg, off, p)
+      type(capnp_message_t), intent(inout), target :: msg
+      integer, intent(in) :: seg
+      integer(int64), intent(in) :: off
+      type(capnp_ptr_t), intent(out) :: p
+      p = capnp_ptr_t()
+      p%msg => msg
+      p%seg = seg
+      p%off = off
+      p%depth = 0
+      ! -2 marks a wire word that the next read opens.
+      p%esize = -2
+   end subroutine unread_at
+
+   subroutine bulk_round_ints(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_message_t), target :: msg, elem
+      type(capnp_ptr_t) :: lst, other, st
+      integer(int64) :: s64(0:3), g64(0:3), one(0:0), none(0:-1)
+      integer(int32) :: s32(0:3), g32(0:3)
+      integer(int16) :: s16(0:3), g16(0:3)
+      integer(int8) :: s8(0:3), g8(0:3)
+      integer(int8) :: body_a(0:31), body_b(0:31)
+      integer :: err, i
+      s64 = [-2_int64, 0_int64, 1_int64, 4294967299_int64]
+      s32 = [-2147483647_int32, -2_int32, 0_int32, 2147483647_int32]
+      s16 = [-huge(0_int16) - 1_int16, -2_int16, 257_int16, huge(0_int16)]
+      s8 = [-huge(0_int8) - 1_int8, -1_int8, 0_int8, huge(0_int8)]
+
+      call capnp_message_init_builder(elem, err)
+      other = capnp_new_list(elem, CAPNP_SZ_EIGHT, 4_int64, err)
+      do i = 0, 3
+         call capnp_list_set_i64(other, int(i, int64), s64(i), err)
+      end do
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 4_int64, err)
+      call capnp_list_set_items_i64(lst, s64, err)
+      call check_(error, err == CAPNP_OK, 'i64: set items')
+      body_a = elem%segs(other%seg)%bytes(other%off:other%off + 31)
+      body_b = msg%segs(lst%seg)%bytes(lst%off:lst%off + 31)
+      call check_(error, all(body_a == body_b), 'i64: bytes match element sets')
+      call capnp_list_get_items_i64(lst, g64, err)
+      call check_(error, err == CAPNP_OK .and. all(g64 == s64), 'i64: get items')
+      call check_(error, capnp_list_get_i64(lst, 3_int64, err) == s64(3), &
+                  'i64: element read after bulk set')
+      call capnp_list_set_all_i64(lst, s64, err)
+      call check_(error, err == CAPNP_OK, 'i64: set_all')
+      call capnp_message_free(elem)
+
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_FOUR, 4_int64, err)
+      call capnp_list_set_items_i32(lst, s32, err)
+      call capnp_list_get_items_i32(lst, g32, err)
+      call check_(error, err == CAPNP_OK .and. all(g32 == s32), 'i32: round trip')
+      call check_(error, capnp_list_get_i32(lst, 0_int64, err) == s32(0), &
+                  'i32: element read')
+
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_TWO, 4_int64, err)
+      call capnp_list_set_items_i16(lst, s16, err)
+      call capnp_list_get_items_i16(lst, g16, err)
+      call check_(error, err == CAPNP_OK .and. all(g16 == s16), 'i16: round trip')
+      call check_(error, capnp_list_get_i16(lst, 1_int64, err) == s16(1), &
+                  'i16: element read')
+
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_BYTE, 4_int64, err)
+      call capnp_list_set_items_i8(lst, s8, err)
+      call capnp_list_get_items_i8(lst, g8, err)
+      call check_(error, err == CAPNP_OK .and. all(g8 == s8), 'i8: round trip')
+      call check_(error, capnp_list_get_i8(lst, 0_int64, err) == s8(0), &
+                  'i8: element read')
+
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 0_int64, err)
+      call capnp_list_get_items_i64(lst, none, err)
+      call check_(error, err == CAPNP_OK, 'i64: empty get')
+      call capnp_list_set_items_i64(lst, none, err)
+      call check_(error, err == CAPNP_OK, 'i64: empty set')
+      call capnp_list_set_all_i64(lst, none, err)
+      call check_(error, err == CAPNP_OK, 'i64: empty set_all')
+      st = capnp_new_struct(msg, 1, 0, err)
+      call capnp_list_set_all_i64(st, none, err)
+      call check_(error, err == CAPNP_OK, 'i64: empty set_all on a struct')
+      one = -9_int64
+      call capnp_list_get_slice_i64(lst, 0_int64, 0_int64, one, err)
+      call check_(error, err == CAPNP_OK .and. one(0) == -9_int64, &
+                  'i64: count 0 leaves the caller array')
+      call capnp_message_free(msg)
+   end subroutine bulk_round_ints
+
+   subroutine bulk_round_floats(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_message_t), target :: msg, elem
+      type(capnp_ptr_t) :: lst, other
+      real(real64) :: s64(0:3), g64(0:3)
+      real(real32) :: s32(0:3), g32(0:3)
+      integer(int8) :: body_a(0:31), body_b(0:31)
+      integer :: err, i
+      s64 = [-1.5_real64, 0.0_real64, 2.25_real64, 1099511627776.0_real64]
+      s32 = [-1.5_real32, 0.0_real32, 2.25_real32, -0.5_real32]
+      call capnp_message_init_builder(elem, err)
+      other = capnp_new_list(elem, CAPNP_SZ_EIGHT, 4_int64, err)
+      do i = 0, 3
+         call capnp_list_set_f64(other, int(i, int64), s64(i), err)
+      end do
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 4_int64, err)
+      call capnp_list_set_items_f64(lst, s64, err)
+      call check_(error, err == CAPNP_OK, 'f64: set items')
+      body_a = elem%segs(other%seg)%bytes(other%off:other%off + 31)
+      body_b = msg%segs(lst%seg)%bytes(lst%off:lst%off + 31)
+      call check_(error, all(body_a == body_b), 'f64: bytes match element sets')
+      call capnp_list_get_items_f64(lst, g64, err)
+      call check_(error, err == CAPNP_OK .and. all(g64 == s64), 'f64: get items')
+      call check_(error, capnp_list_get_f64(lst, 3_int64, err) == s64(3), &
+                  'f64: element read after bulk set')
+      call capnp_message_free(elem)
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_FOUR, 4_int64, err)
+      call capnp_list_set_items_f32(lst, s32, err)
+      call capnp_list_get_items_f32(lst, g32, err)
+      call check_(error, err == CAPNP_OK .and. all(g32 == s32), 'f32: round trip')
+      call check_(error, capnp_list_get_f32(lst, 0_int64, err) == s32(0), &
+                  'f32: element read')
+      call capnp_message_free(msg)
+   end subroutine bulk_round_floats
+
+   subroutine bulk_round_bool(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst
+      logical :: src(0:15), got(0:15), mid(0:3), hold(0:15)
+      integer :: err, i
+      logical :: bit
+      src = .false.
+      src(0) = .true.
+      src(1) = .true.
+      src(7) = .true.
+      src(8) = .true.
+      src(15) = .true.
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_BIT, 16_int64, err)
+      call capnp_list_set_items_bool(lst, src, err)
+      call check_(error, err == CAPNP_OK, 'bool: set items')
+      call capnp_list_get_items_bool(lst, got, err)
+      call check_(error, err == CAPNP_OK .and. all(got .eqv. src), 'bool: get items')
+      call check_(error, capnp_list_get_bool(lst, 8_int64, err) .eqv. .true., &
+                  'bool: element read')
+      mid = [.false., .true., .true., .false.]
+      call capnp_list_set_slice_bool(lst, 4_int64, 4_int64, mid, err)
+      call check_(error, err == CAPNP_OK, 'bool: set slice')
+      call check_(error, capnp_list_get_bool(lst, 3_int64, err) .eqv. src(3), &
+                  'bool: bit before the slice stays')
+      call check_(error, capnp_list_get_bool(lst, 5_int64, err) .eqv. .true., &
+                  'bool: slice bit')
+      call check_(error, capnp_list_get_bool(lst, 8_int64, err) .eqv. .true., &
+                  'bool: bit after the slice stays')
+      call capnp_list_set_all_bool(lst, src, err)
+      call check_(error, err == CAPNP_OK, 'bool: set_all')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_BYTE, 16_int64, err)
+      call capnp_list_set_i8(lst, 0_int64, -91_int8, err)
+      call capnp_list_set_i8(lst, 1_int64, 60_int8, err)
+      call capnp_list_get_items_bool(lst, hold, err)
+      call check_(error, err == CAPNP_OK, 'bool: byte list get')
+      do i = 0, 15
+         bit = capnp_list_get_bool(lst, int(i, int64), err)
+         if (err /= CAPNP_OK .or. (hold(i) .neqv. bit)) then
+            call check_(error, .false., 'bool: byte list matches element get')
+            exit
+         end if
+      end do
+      call capnp_message_free(msg)
+   end subroutine bulk_round_bool
+
+   subroutine bulk_slices(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst
+      integer(int64) :: src(0:4), got(0:1), wide(0:6), back(0:3)
+      integer(int64) :: pad(0:3)
+      integer :: err
+      src = [10_int64, 20_int64, 30_int64, 40_int64, 50_int64]
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 5_int64, err)
+      call capnp_list_set_items_i64(lst, src, err)
+      call capnp_list_get_slice_i64(lst, 1_int64, 2_int64, got, err)
+      call check_(error, err == CAPNP_OK .and. all(got == [20_int64, 30_int64]), &
+                  'slice: get middle')
+      pad = [-9_int64, -9_int64, -9_int64, -9_int64]
+      call capnp_list_get_slice_i64(lst, 4_int64, 1_int64, pad, err)
+      call check_(error, err == CAPNP_OK .and. pad(0) == 50_int64, 'slice: count 1')
+      call check_(error, all(pad(1:3) == -9_int64), 'slice: tail of the caller array stays')
+      pad = [-9_int64, -9_int64, -9_int64, -9_int64]
+      call capnp_list_get_slice_i64(lst, 5_int64, 0_int64, pad, err)
+      call check_(error, err == CAPNP_OK .and. all(pad == -9_int64), &
+                  'slice: count 0 at the length')
+      call capnp_list_get_slice_i64(lst, 0_int64, 0_int64, pad, err)
+      call check_(error, err == CAPNP_OK .and. all(pad == -9_int64), &
+                  'slice: count 0 at the start')
+      wide = [1_int64, 9_int64, 2_int64, 9_int64, 3_int64, 9_int64, 4_int64]
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 4_int64, err)
+      call capnp_list_set_slice_i64(lst, 0_int64, 4_int64, wide(0:6:2), err)
+      call check_(error, err == CAPNP_OK, 'slice: noncontiguous set')
+      call capnp_list_get_items_i64(lst, back, err)
+      call check_(error, all(back == [1_int64, 2_int64, 3_int64, 4_int64]), &
+                  'slice: noncontiguous values')
+      call capnp_message_free(msg)
+   end subroutine bulk_slices
+
+   subroutine bulk_stride_views(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst, el, kid
+      integer(int64) :: s64(0:2)
+      integer(int32) :: g32(0:2), lo(0:2)
+      integer :: err, i
+      integer(int32) :: elem
+      s64 = [1_int64, -2_int64, 4294967299_int64]
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 3_int64, err)
+      call capnp_list_set_items_i64(lst, s64, err)
+      call capnp_list_get_items_i32(lst, g32, err)
+      call check_(error, err == CAPNP_OK, 'wide: i32 get from i64 list')
+      do i = 0, 2
+         elem = capnp_list_get_i32(lst, int(i, int64), err)
+         if (err /= CAPNP_OK .or. g32(i) /= elem) then
+            call check_(error, .false., 'wide: i32 bulk matches element get')
+            exit
+         end if
+      end do
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_composite_list(msg, 3_int64, 2, 1, err)
+      do i = 0, 2
+         call capnp_list_set_i64(lst, int(i, int64), s64(i), err)
+         el = capnp_list_get_struct(lst, i, err)
+         kid = capnp_new_struct(msg, 1, 0, err)
+         call capnp_set_i32(kid, 0_int64, int(100 + i, int32), err)
+         call capnp_setp(el, 0, kid, err)
+      end do
+      lo = [7_int32, 8_int32, 9_int32]
+      call capnp_list_set_items_i32(lst, lo, err)
+      call check_(error, err == CAPNP_OK, 'composite: set i32 items')
+      call check_(error, capnp_list_get_i32(lst, 1_int64, err) == 8_int32, &
+                  'composite: low word')
+      el = capnp_list_get_struct(lst, 1, err)
+      kid = capnp_getp(el, 0, err)
+      call check_(error, err == CAPNP_OK .and. capnp_get_i32(kid, 0_int64) == 101_int32, &
+                  'composite: pointer word stays')
+      call capnp_message_free(msg)
+   end subroutine bulk_stride_views
+
+   subroutine bulk_empty_lists(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: st, nul, vd
+      integer(int64), allocatable :: all64(:)
+      integer(int64) :: none(0:-1), one(0:0)
+      real(real64) :: nonef(0:-1)
+      logical :: noneb(0:-1), oneb(0:0)
+      integer :: err, e1
+      call capnp_message_init_builder(msg, err)
+      st = capnp_new_struct(msg, 1, 1, err)
+      nul = capnp_getp(st, 0, err)
+      call check_(error, err == CAPNP_OK .and. capnp_list_len(nul) == 0_int64, &
+                  'empty: unset pointer has length 0')
+      call capnp_list_get_all_i64(nul, all64, e1)
+      call capnp_list_get_items_i64(nul, none, err)
+      call check_(error, e1 == CAPNP_OK .and. err == CAPNP_OK, 'empty: null get_items matches get_all')
+      call capnp_list_set_items_i64(nul, none, err)
+      call check_(error, err == CAPNP_OK, 'empty: null set_items')
+      call capnp_list_get_items_f64(nul, nonef, err)
+      call check_(error, err == CAPNP_OK, 'empty: null get_items f64')
+      call capnp_list_get_items_bool(nul, noneb, err)
+      call check_(error, err == CAPNP_OK, 'empty: null get_items bool')
+      call capnp_list_set_items_bool(nul, noneb, err)
+      call check_(error, err == CAPNP_OK, 'empty: null set_items bool')
+      one = -4_int64
+      call capnp_list_get_slice_i64(nul, 0_int64, 0_int64, one, err)
+      call check_(error, err == CAPNP_OK .and. one(0) == -4_int64, 'empty: null zero slice')
+      call capnp_list_set_slice_i64(nul, 0_int64, 0_int64, one, err)
+      call check_(error, err == CAPNP_OK, 'empty: null zero set slice')
+      oneb = .true.
+      call capnp_list_get_slice_bool(nul, 0_int64, 0_int64, oneb, err)
+      call check_(error, err == CAPNP_OK .and. oneb(0), 'empty: null zero bool slice')
+      call capnp_list_get_slice_i64(nul, 0_int64, 1_int64, one, err)
+      call check_(error, err == CAPNP_ERR_KIND .and. one(0) == -4_int64, &
+                  'empty: null positive count is a kind error')
+      call capnp_list_get_items_i64(nul, one, err)
+      call check_(error, err == CAPNP_ERR_KIND, 'empty: null with a nonempty array')
+      vd = capnp_new_list(msg, CAPNP_SZ_VOID, 0_int64, err)
+      call capnp_list_get_all_i64(vd, all64, e1)
+      call capnp_list_get_items_i64(vd, none, err)
+      call check_(error, e1 == CAPNP_OK .and. err == CAPNP_OK, 'empty: void list matches get_all')
+      call capnp_message_free(msg)
+   end subroutine bulk_empty_lists
+
+   subroutine bulk_reject(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst, st, ptrs
+      integer(int64) :: keep(0:3), short1(0:0), three(0:2)
+      integer(int8), allocatable :: before(:)
+      integer :: err, e1
+      integer(int64) :: v
+      keep = [4_int64, 5_int64, 6_int64, 7_int64]
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 4_int64, err)
+      call capnp_list_set_items_i64(lst, keep, err)
+      st = capnp_new_struct(msg, 1, 0, err)
+      three = [-3_int64, -3_int64, -3_int64]
+      call save_wire(msg, before)
+      call capnp_list_get_items_i64(st, three, err)
+      v = capnp_list_get_i64(st, 0_int64, e1)
+      call check_(error, err == e1 .and. err == CAPNP_ERR_KIND, 'reject: struct kind')
+      call check_(error, all(three == -3_int64) .and. wire_same(msg, before), &
+                  'reject: struct leaves arrays and bytes')
+      ptrs = capnp_new_list(msg, CAPNP_SZ_PTR, 3_int64, err)
+      call save_wire(msg, before)
+      three = [-3_int64, -3_int64, -3_int64]
+      call capnp_list_set_items_i64(ptrs, three, err)
+      call capnp_list_set_i64(ptrs, 0_int64, 1_int64, e1)
+      call check_(error, err == e1 .and. err == CAPNP_ERR_KIND, 'reject: pointer list')
+      call check_(error, wire_same(msg, before), 'reject: pointer list bytes')
+      short1 = -5_int64
+      call save_wire(msg, before)
+      call capnp_list_get_slice_i64(lst, 0_int64, 3_int64, short1, err)
+      v = capnp_list_get_i64(lst, 0_int64, e1)
+      call check_(error, err == CAPNP_ERR_ARG .and. e1 == CAPNP_OK, &
+                  'reject: short array')
+      call check_(error, short1(0) == -5_int64 .and. wire_same(msg, before), &
+                  'reject: short array writes nothing')
+      call save_wire(msg, before)
+      call capnp_list_set_slice_i64(lst, 2_int64, 3_int64, three, err)
+      v = capnp_list_get_i64(lst, 4_int64, e1)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. e1 == CAPNP_ERR_BOUNDS, &
+                  'reject: slice past the end')
+      call check_(error, wire_same(msg, before), 'reject: past-end bytes')
+      call check_(error, capnp_list_get_i64(lst, 2_int64, e1) == keep(2), &
+                  'reject: earlier element stays')
+      call capnp_list_get_slice_i64(lst, -1_int64, 1_int64, three, err)
+      v = capnp_list_get_i64(lst, -1_int64, e1)
+      call check_(error, err == e1 .and. err == CAPNP_ERR_BOUNDS, 'reject: negative offset')
+      call capnp_list_get_slice_i64(lst, 0_int64, -1_int64, three, err)
+      call check_(error, err == CAPNP_ERR_ARG, 'reject: negative count')
+      call capnp_list_get_slice_i64(lst, 5_int64, 0_int64, three, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS, 'reject: count 0 past the length')
+      lst%frozen = .true.
+      call save_wire(msg, before)
+      call capnp_list_set_items_i64(lst, keep, err)
+      call capnp_list_set_i64(lst, 0_int64, 1_int64, e1)
+      call check_(error, err == e1 .and. err == CAPNP_ERR_ARG, 'reject: frozen')
+      call check_(error, wire_same(msg, before), 'reject: frozen bytes')
+      call capnp_message_free(msg)
+   end subroutine bulk_reject
+
+   subroutine bulk_far_and_limit(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_message_t), target :: msg, rd
+      type(capnp_ptr_t) :: root, lst, unread
+      integer(int64) :: src(0:3), got(0:3), probe(0:0)
+      integer(int8), allocatable :: bytes(:), before(:)
+      integer :: err, e1, e2
+      integer(int64) :: v
+      src = [11_int64, 22_int64, 33_int64, 44_int64]
+      call capnp_message_init_builder(msg, err, first_words=2_int64)
+      root = capnp_new_struct(msg, 0, 1, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 4_int64, err)
+      call capnp_list_set_items_i64(lst, src, err)
+      call capnp_setp(root, 0, lst, err)
+      call check_(error, err == CAPNP_OK .and. lst%seg /= root%seg, 'far: list is in another segment')
+      call unread_at(msg, root%seg, root%off, unread)
+      call capnp_list_get_items_i64(unread, got, err)
+      v = capnp_list_get_i64(unread, 0_int64, e1)
+      call check_(error, err == CAPNP_OK .and. e1 == CAPNP_OK .and. all(got == src), &
+                  'far: opened list matches')
+      call check_(error, v == src(0), 'far: element value')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err, first_words=4_int64)
+      msg%segs(1)%len = 32_int64
+      msg%segs(1)%bytes = 0_int8
+      call cp_put_i64(msg%segs(1)%bytes, 0_int64, wp_make_far(.false., 0_int64, 9_int64))
+      msg%is_builder = .false.
+      msg%traversal_words = 1000_int64
+      call unread_at(msg, 1, 0_int64, unread)
+      probe = 42_int64
+      call save_wire(msg, before)
+      v = capnp_list_get_i64(unread, 0_int64, e1)
+      msg%traversal_words = 1000_int64
+      call capnp_list_get_slice_i64(unread, 0_int64, 1_int64, probe, e2)
+      call check_(error, e2 == e1 .and. e1 == CAPNP_ERR_KIND, 'far: bad segment matches one element')
+      call check_(error, probe(0) == 42_int64 .and. wire_same(msg, before), &
+                  'far: bad segment writes nothing')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err, first_words=8_int64)
+      msg%segs(1)%len = 64_int64
+      msg%segs(1)%bytes = 0_int8
+      call cp_put_i64(msg%segs(1)%bytes, 0_int64, wp_make_far(.true., 2_int64, 0_int64))
+      call cp_put_i64(msg%segs(1)%bytes, 16_int64, wp_make_far(.false., 0_int64, 9_int64))
+      call cp_put_i64(msg%segs(1)%bytes, 24_int64, &
+                      wp_make_list(0_int32, CAPNP_SZ_EIGHT, 1_int64))
+      msg%is_builder = .false.
+      msg%traversal_words = 1000_int64
+      call unread_at(msg, 1, 0_int64, unread)
+      probe = 42_int64
+      call save_wire(msg, before)
+      v = capnp_list_get_i64(unread, 0_int64, e1)
+      msg%traversal_words = 1000_int64
+      call capnp_list_set_slice_i64(unread, 0_int64, 1_int64, probe, e2)
+      call check_(error, e2 == e1 .and. e1 == CAPNP_ERR_KIND, 'dfar: same error as one element')
+      call check_(error, probe(0) == 42_int64 .and. wire_same(msg, before), &
+                  'dfar: writes nothing')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 8_int64, err)
+      call capnp_list_set_i64(lst, 0_int64, 7_int64, err)
+      call capnp_set_root(msg, lst, err)
+      call capnp_serialize_bytes(msg, bytes, err)
+      call capnp_deserialize_bytes(bytes, rd, err)
+      call check_(error, err == CAPNP_OK, 'limit: deserialized')
+      rd%traversal_words = 0_int64
+      call unread_at(rd, 1, 0_int64, unread)
+      probe = 42_int64
+      call save_wire(rd, before)
+      v = capnp_list_get_i64(unread, 0_int64, e1)
+      rd%traversal_words = 0_int64
+      call capnp_list_get_items_i64(unread, probe, e2)
+      call check_(error, e2 == e1 .and. e1 == CAPNP_ERR_KIND, 'limit: same error as one element')
+      call check_(error, probe(0) == 42_int64 .and. wire_same(rd, before), &
+                  'limit: writes nothing')
+      call capnp_message_free(msg)
+      call capnp_message_free(rd)
+   end subroutine bulk_far_and_limit
+
+   subroutine bulk_ten_million(error)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst
+      integer(int64), parameter :: n = 10000000_int64
+      integer(int64), allocatable :: src(:), got(:)
+      integer(int64) :: one(0:0), spot
+      integer :: err, stat
+      integer(int64) :: i
+      allocate (src(0:n - 1), got(0:n - 1), stat=stat)
+      call check_(error, stat == 0, '1e7: allocate')
+      if (stat /= 0) return
+      do i = 0_int64, n - 1_int64
+         src(i) = i*3_int64 + 1_int64
+      end do
+      call capnp_message_init_builder(msg, err, first_words=n + 8_int64)
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, n, err)
+      call check_(error, err == CAPNP_OK, '1e7: list')
+      call capnp_list_set_items_i64(lst, src, err)
+      call check_(error, err == CAPNP_OK, '1e7: set')
+      spot = capnp_list_get_i64(lst, 0_int64, err)
+      call check_(error, err == CAPNP_OK .and. spot == src(0), '1e7: first element')
+      spot = capnp_list_get_i64(lst, 1_int64, err)
+      call check_(error, spot == src(1), '1e7: count 1 neighbour')
+      spot = capnp_list_get_i64(lst, n/2_int64, err)
+      call check_(error, spot == src(n/2_int64), '1e7: middle element')
+      spot = capnp_list_get_i64(lst, n - 1_int64, err)
+      call check_(error, spot == src(n - 1), '1e7: last element')
+      one = -9_int64
+      call capnp_list_get_slice_i64(lst, n, 0_int64, one, err)
+      call check_(error, err == CAPNP_OK .and. one(0) == -9_int64, '1e7: count 0')
+      call capnp_list_get_slice_i64(lst, n - 1_int64, 1_int64, one, err)
+      call check_(error, err == CAPNP_OK .and. one(0) == src(n - 1), '1e7: count 1')
+      call capnp_list_get_items_i64(lst, got, err)
+      call check_(error, err == CAPNP_OK .and. all(got == src), '1e7: get items')
+      call capnp_message_free(msg)
+      deallocate (src, got)
+   end subroutine bulk_ten_million
+
+   !> Expected wire bytes are a right shift of the host bit pattern.
+   !> The formula does not depend on which accessor stored the value.
+   subroutine t_exact_width_bytes(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: root, lst, q
+      real(real64) :: xs(0:3), got
+      integer(int64) :: bits
+      integer(int8) :: wire(0:7), b4(0:3)
+      integer(int32) :: back, expect, seen
+      character(len=:), allocatable :: text
+      character(len=3) :: sample
+      integer :: err, i, k
+      xs(0) = 0.0_real64
+      xs(1) = 1.5_real64
+      xs(2) = -2.25_real64
+      xs(3) = -0.0_real64
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 4_int64, err)
+      call check_(error, err == CAPNP_OK, 'f64 list')
+      do i = 0, 3
+         call capnp_list_set_f64(lst, int(i, int64), xs(i), err)
+         call check_(error, err == CAPNP_OK, 'f64 set')
+         bits = transfer(xs(i), 0_int64)
+         wire = msg%segs(lst%seg)%bytes(lst%off + int(i, int64)*8_int64: &
+                                         lst%off + int(i, int64)*8_int64 + 7_int64)
+         do k = 0, 7
+            expect = int(iand(shiftr(bits, 8*k), 255_int64), int32)
+            seen = iand(int(wire(k), int32), 255_int32)
+            call check_(error, seen == expect, 'f64 wire byte')
+         end do
+      end do
+      got = capnp_list_get_f64(lst, 3_int64, err)
+      call check_(error, err == CAPNP_OK, 'f64 get')
+      call check_(error, transfer(got, 0_int64) == transfer(xs(3), 0_int64), &
+                  'negative zero bits')
+      call capnp_list_set_f64(lst, -1_int64, 1.0_real64, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS, 'index below zero')
+      call capnp_list_set_f64(lst, 4_int64, 1.0_real64, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS, 'index past the end')
+      bits = transfer(xs(0), 0_int64)
+      wire = msg%segs(lst%seg)%bytes(lst%off:lst%off + 7_int64)
+      call check_(error, iand(int(wire(0), int32), 255_int32) == &
+                  int(iand(bits, 255_int64), int32), 'first element stays')
+      root = capnp_new_struct(msg, 1, 1, err)
+      call check_(error, err == CAPNP_OK, 'struct')
+      call capnp_set_i32(root, 0_int64, 7_int32, err, default=3_int32)
+      call check_(error, err == CAPNP_OK, 'i32 set')
+      b4 = msg%segs(root%seg)%bytes(root%off:root%off + 3_int64)
+      call check_(error, iand(int(b4(0), int32), 255_int32) == 4, 'xor low byte')
+      call check_(error, iand(int(b4(1), int32), 255_int32) == 0, 'xor byte 1')
+      call check_(error, iand(int(b4(2), int32), 255_int32) == 0, 'xor byte 2')
+      call check_(error, iand(int(b4(3), int32), 255_int32) == 0, 'xor byte 3')
+      back = capnp_get_i32(root, 0_int64, default=3_int32)
+      call check_(error, back == 7_int32, 'read with the default')
+      back = capnp_get_i32(root, 0_int64)
+      call check_(error, back == 4_int32, 'read of the stored field')
+      sample = achar(0)//achar(200)//'A'
+      call capnp_set_text(root, 0, sample, err)
+      call check_(error, err == CAPNP_OK, 'text set')
+      call capnp_get_text(root, 0, text, err)
+      call check_(error, err == CAPNP_OK .and. text == sample, 'text round trip')
+      q = capnp_getp(root, 0, err)
+      call check_(error, err == CAPNP_OK, 'text pointer')
+      call check_(error, iand(int(msg%segs(q%seg)%bytes(q%off), int32), 255_int32) == 0, &
+                  'text byte 0')
+      call check_(error, iand(int(msg%segs(q%seg)%bytes(q%off + 1), int32), 255_int32) == 200, &
+                  'text byte 1')
+      call check_(error, iand(int(msg%segs(q%seg)%bytes(q%off + 2), int32), 255_int32) == 65, &
+                  'text byte 2')
+      call check_(error, iand(int(msg%segs(q%seg)%bytes(q%off + 3), int32), 255_int32) == 0, &
+                  'text trailing nul')
+      call capnp_message_free(msg)
+   end subroutine t_exact_width_bytes
+
+   !> Every byte of each pattern differs, so a swapped byte changes the result.
+   !> The stride-2 section is not contiguous and takes the byte loops.
+   subroutine t_wide_helper_bytes(error)
+      type(error_type), allocatable, intent(out) :: error
+      integer(int8), target :: buf(0:47)
+      integer(int64) :: pats(2), v, bits
+      integer :: k, j
+      pats(1) = int(z'0102030405060708', int64)
+      pats(2) = not(int(z'0E1D2C3B4A596877', int64))
+      do k = 1, 2
+         v = pats(k)
+         buf = 0_int8
+         call cp_put_i64(buf, 3_int64, v)
+         call check_(error, wire_ok(buf(3:10), v), 'i64 put bytes')
+         call check_(error, cp_get_i64(buf, 3_int64) == v, 'i64 get')
+         call cp_put_f64(buf, 13_int64, transfer(v, 1.0_real64))
+         call check_(error, wire_ok(buf(13:20), v), 'f64 put bytes')
+         bits = transfer(cp_get_f64(buf, 13_int64), 0_int64)
+         call check_(error, bits == v, 'f64 get bits')
+         buf = 0_int8
+         call cp_put_i64(buf(0::2), 2_int64, v)
+         call check_(error, wire_ok(buf(4:18:2), v), 'strided i64 put bytes')
+         call check_(error, cp_get_i64(buf(0::2), 2_int64) == v, 'strided i64 get')
+         call cp_put_f64(buf(1::2), 11_int64, transfer(v, 1.0_real64))
+         call check_(error, wire_ok(buf(23:37:2), v), 'strided f64 put bytes')
+         bits = transfer(cp_get_f64(buf(1::2), 11_int64), 0_int64)
+         call check_(error, bits == v, 'strided f64 get bits')
+         do j = 0, 47, 2
+            if (j >= 4 .and. j <= 18) cycle
+            call check_(error, buf(j) == 0_int8, 'strided put stays in its slots')
+         end do
+      end do
+   contains
+      pure logical function wire_ok(b, val)
+         integer(int8), intent(in) :: b(0:)
+         integer(int64), intent(in) :: val
+         integer :: i
+         wire_ok = size(b) == 8
+         do i = 0, 7
+            wire_ok = wire_ok .and. iand(int(b(i), int64), 255_int64) == &
+                      iand(shiftr(val, 8*i), 255_int64)
+         end do
+      end function wire_ok
+   end subroutine t_wide_helper_bytes
 
 end module test_parity

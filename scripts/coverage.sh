@@ -51,10 +51,13 @@ GCDA_N="$(find "$OBJ_DIR" -name 'src_*.gcda' | wc -l | tr -d ' ')"
 echo "==> object dir $OBJ_DIR ($GCDA_N src_*.gcda)"
 
 # gcov resolves Source:src/foo.f90 relative to the object directory.
+# fpm keeps the .F90 suffix, so the preprocessed endian module is included.
 mkdir -p "$OBJ_DIR/src"
-for f in "$ROOT"/src/*.f90; do
+shopt -s nullglob
+for f in "$ROOT"/src/*.f90 "$ROOT"/src/*.F90; do
   ln -sfn "$f" "$OBJ_DIR/src/$(basename "$f")"
 done
+shopt -u nullglob
 
 GCOV_WORK="$(cd "$OUT_DIR" && pwd)/gcov-work"
 rm -rf "$GCOV_WORK"

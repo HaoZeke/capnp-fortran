@@ -7,7 +7,7 @@
 #   FetchContent_Declare(
 #     capnp_fortran
 #     GIT_REPOSITORY https://github.com/HaoZeke/capnp-fortran.git
-#     GIT_TAG        v0.4.3
+#     GIT_TAG        v0.4.4
 #   )
 #   FetchContent_MakeAvailable(capnp_fortran)
 #   target_link_libraries(myapp PRIVATE capnp_fortran::capnp_fortran)
@@ -20,7 +20,7 @@ cmake_minimum_required(VERSION 3.16)
 
 project(
   capnp_fortran
-  VERSION 0.4.3
+  VERSION 0.4.4
   DESCRIPTION "Native modern-Fortran Cap'n Proto (wire, packed, canonical, RPC, capnpc-fortran)"
   LANGUAGES Fortran C
 )
@@ -43,7 +43,7 @@ option(CAPNP_FORTRAN_INSTALL "Install targets and package config" ${_capnp_fortr
 # Same source set as meson.build (interop tier); order is irrelevant for modern CMake+gfortran.
 set(CAPNP_FORTRAN_SOURCES
   src/capnp_kinds.f90
-  src/capnp_endian.f90
+  src/capnp_endian.F90
   src/capnp_pointer.f90
   src/capnp_arena.f90
   src/capnp_message.f90

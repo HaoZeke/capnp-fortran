@@ -1,1 +1,0 @@
-The compiler-only test build includes the depth suite, and its module check now fails when any compiled file uses a module that a later file, or no file, defines. The deep-walk helpers that carried a `noinline` attribute are submodule procedures, so the sources compile with gfortran 12 on the big-endian job.

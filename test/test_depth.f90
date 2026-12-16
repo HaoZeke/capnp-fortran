@@ -52,7 +52,7 @@ contains
 
    subroutine collect_depth(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(25))
+      allocate (testsuite(26))
       testsuite(1)%name = "chain-totals"
       testsuite(1)%test => test_chain_totals
       testsuite(2)%name = "chain-copy"
@@ -103,6 +103,8 @@ contains
       testsuite(24)%test => test_far_struct_chain
       testsuite(25)%name = "pad-facts"
       testsuite(25)%test => test_pad_facts
+      testsuite(26)%name = "cycle-stack"
+      testsuite(26)%test => test_cycle_stack
    end subroutine collect_depth
 
    subroutine check_(error, cond, name)
@@ -3280,5 +3282,260 @@ contains
          end if
       end do
    end subroutine build_far_struct_chain
+
+   !> RSS rises when a later slot of the same struct or list is still pending
+   !> while the walk follows a pointer into the cycle. A cycle taken only as
+   !> the last slot of that struct or list stays within 12000 KiB. An
+   !> instrumented allocator can add several megabytes on that flat walk.
+   !> A growing walk passes once it has risen by more than 15000 KiB, sampled
+   !> every 50 ms for up to 5 s, so a slow runner only takes longer. A flat
+   !> walk is sampled after half a second. Each walk is then killed. A missing
+   !> VmRSS fails this check, and so does a walk that ends.
+   subroutine test_cycle_stack(error)
+      type(error_type), allocatable, intent(out) :: error
+      integer(int8), allocatable :: bytes(:)
+      call frame_words([wp_make_struct(0_int32, 0_int32, 2_int32), &
+                        wp_make_struct(-1_int32, 0_int32, 2_int32), &
+                        wp_make_struct(-2_int32, 0_int32, 2_int32)], bytes)
+      call expect_cycle(error, bytes, .true., 'two pointers')
+      if (allocated(error)) return
+      call frame_words([wp_make_struct(0_int32, 0_int32, 1_int32), &
+                        wp_make_struct(-1_int32, 0_int32, 1_int32)], bytes)
+      call expect_cycle(error, bytes, .false., 'one pointer')
+      if (allocated(error)) return
+      call frame_words([wp_make_struct(0_int32, 0_int32, 2_int32), &
+                        wp_make_struct(-1_int32, 0_int32, 2_int32), &
+                        wp_make_struct(0_int32, 1_int32, 0_int32), &
+                        0_int64], bytes)
+      call expect_cycle(error, bytes, .true., 'later slot')
+      if (allocated(error)) return
+      call frame_words([wp_make_struct(0_int32, 0_int32, 2_int32), &
+                        wp_make_struct(1_int32, 1_int32, 0_int32), &
+                        wp_make_struct(-2_int32, 0_int32, 2_int32), &
+                        0_int64], bytes)
+      call expect_cycle(error, bytes, .false., 'last slot')
+      if (allocated(error)) return
+      call frame_words([wp_make_list(0_int32, CAPNP_SZ_PTR, 2_int64), &
+                        wp_make_list(-1_int32, CAPNP_SZ_PTR, 2_int64), &
+                        0_int64], bytes)
+      call expect_cycle(error, bytes, .true., 'list later slot')
+      if (allocated(error)) return
+      call frame_words([wp_make_list(0_int32, CAPNP_SZ_PTR, 2_int64), &
+                        0_int64, &
+                        wp_make_list(-2_int32, CAPNP_SZ_PTR, 2_int64)], bytes)
+      call expect_cycle(error, bytes, .false., 'list last slot')
+      if (allocated(error)) return
+      call frame_two([wp_make_struct(0_int32, 0_int32, 2_int32), &
+                      wp_make_far(.false., 0_int64, 1_int64), &
+                      wp_make_struct(0_int32, 1_int32, 0_int32), &
+                      0_int64, &
+                      wp_make_struct(-4_int32, 0_int32, 2_int32)], &
+                     [wp_make_struct(0_int32, 0_int32, 1_int32), &
+                      wp_make_far(.false., 4_int64, 0_int64)], bytes)
+      call expect_cycle(error, bytes, .true., 'far later slot')
+      if (allocated(error)) return
+      call frame_two([wp_make_struct(0_int32, 0_int32, 2_int32), &
+                      wp_make_struct(1_int32, 1_int32, 0_int32), &
+                      wp_make_far(.false., 0_int64, 1_int64), &
+                      0_int64, &
+                      wp_make_struct(-4_int32, 0_int32, 2_int32)], &
+                     [wp_make_struct(0_int32, 0_int32, 1_int32), &
+                      wp_make_far(.false., 4_int64, 0_int64)], bytes)
+      call expect_cycle(error, bytes, .false., 'far last slot')
+      if (allocated(error)) return
+      ! The pending slot is a double-far pointer back to the root struct.
+      call frame_two([wp_make_struct(0_int32, 0_int32, 2_int32), &
+                      wp_make_far(.true., 0_int64, 1_int64), &
+                      wp_make_struct(0_int32, 1_int32, 0_int32), &
+                      0_int64], &
+                     [wp_make_far(.false., 1_int64, 0_int64), &
+                      wp_make_struct(0_int32, 0_int32, 2_int32)], bytes)
+      call expect_cycle(error, bytes, .true., 'double-far later slot')
+      if (allocated(error)) return
+      call frame_words([wp_make_list(0_int32, CAPNP_SZ_PTR, 1_int64), &
+                        wp_make_list(-1_int32, CAPNP_SZ_PTR, 1_int64)], bytes)
+      call expect_cycle(error, bytes, .false., 'list one slot')
+      if (allocated(error)) return
+      call frame_two([wp_make_list(0_int32, CAPNP_SZ_PTR, 1_int64), &
+                      wp_make_far(.false., 0_int64, 1_int64), &
+                      wp_make_list(-2_int32, CAPNP_SZ_PTR, 1_int64)], &
+                     [wp_make_list(0_int32, CAPNP_SZ_PTR, 1_int64), &
+                      wp_make_far(.false., 2_int64, 0_int64)], bytes)
+      call expect_cycle(error, bytes, .false., 'far list one slot')
+      if (allocated(error)) return
+      call frame_two([wp_make_list(0_int32, CAPNP_SZ_PTR, 1_int64), &
+                      wp_make_far(.true., 0_int64, 1_int64)], &
+                     [wp_make_far(.false., 1_int64, 0_int64), &
+                      wp_make_list(0_int32, CAPNP_SZ_PTR, 1_int64)], bytes)
+      call expect_cycle(error, bytes, .false., 'double-far list one slot')
+      if (allocated(error)) return
+      call expect_cycle(error, bytes, .true., 'builder later slot', builder_slot=0)
+      if (allocated(error)) return
+      call expect_cycle(error, bytes, .false., 'builder last slot', builder_slot=1)
+   end subroutine test_cycle_stack
+
+   !> builder_slot names the root slot that points back at the root on a
+   !> builder; the other slot holds a data struct. bytes is then unused.
+   subroutine expect_cycle(error, bytes, grow, tag, builder_slot)
+      type(error_type), allocatable, intent(inout) :: error
+      integer(int8), intent(in) :: bytes(0:)
+      logical, intent(in) :: grow
+      character(len=*), intent(in) :: tag
+      integer, intent(in), optional :: builder_slot
+      integer :: before, after, slot
+      character(len=96) :: msg
+      slot = -1
+      if (present(builder_slot)) slot = builder_slot
+      call sample_cycle(bytes, grow, slot, before, after)
+      if (before <= 0 .or. after <= 0) then
+         write (msg, '(a,a)') 'cycle-stack: VmRSS unreadable or walk ended ', tag
+         call check_(error, .false., trim(msg))
+         return
+      end if
+      write (msg, '(a,a,a,i0,a,i0)') 'cycle-stack: ', tag, ' ', before, ' -> ', after
+      if (grow) then
+         call check_(error, after - before > 15000, trim(msg))
+      else
+         call check_(error, after - before < 12000, trim(msg))
+      end if
+   end subroutine expect_cycle
+
+   !> Two segments. The stream header is one count word plus one size word
+   !> per segment, padded to a word boundary, then the segment bodies.
+   subroutine frame_two(first, second, bytes)
+      integer(int64), intent(in) :: first(:), second(:)
+      integer(int8), allocatable, intent(out) :: bytes(:)
+      integer :: i
+      integer(int64) :: pos
+      allocate (bytes(0:16 + (size(first) + size(second))*8 - 1))
+      bytes = 0_int8
+      call cp_put_i32(bytes, 0_int64, 1_int32)
+      call cp_put_i32(bytes, 4_int64, int(size(first), int32))
+      call cp_put_i32(bytes, 8_int64, int(size(second), int32))
+      pos = 16_int64
+      do i = 1, size(first)
+         call cp_put_i64(bytes, pos, first(i))
+         pos = pos + 8_int64
+      end do
+      do i = 1, size(second)
+         call cp_put_i64(bytes, pos, second(i))
+         pos = pos + 8_int64
+      end do
+   end subroutine frame_two
+
+   !> slot >= 0 walks a builder from builder_cycle with the default budget.
+   !> Otherwise the child reads bytes with depth huge(0) and budget=.false.
+   subroutine sample_cycle(bytes, grow, slot, before, after)
+      use, intrinsic :: iso_c_binding, only: c_int, c_ptr, c_loc
+      integer(int8), intent(in) :: bytes(0:)
+      logical, intent(in) :: grow
+      integer, intent(in) :: slot
+      integer, intent(out) :: before, after
+      interface
+         function c_fork() bind(c, name='fork') result(pid)
+            import c_int
+            integer(c_int) :: pid
+         end function c_fork
+         function c_kill(pid, sig) bind(c, name='kill') result(rc)
+            import c_int
+            integer(c_int), value :: pid, sig
+            integer(c_int) :: rc
+         end function c_kill
+         function c_waitpid(pid, status, flags) bind(c, name='waitpid') result(rc)
+            import c_int, c_ptr
+            integer(c_int), value :: pid, flags
+            type(c_ptr), value :: status
+            integer(c_int) :: rc
+         end function c_waitpid
+         subroutine c_usleep(usec) bind(c, name='usleep')
+            import c_int
+            integer(c_int), value :: usec
+         end subroutine c_usleep
+         subroutine c_exit(code) bind(c, name='_exit')
+            import c_int
+            integer(c_int), value :: code
+         end subroutine c_exit
+      end interface
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: root
+      integer(c_int), target :: pid, st, rc
+      integer(int64) :: words
+      integer :: err, k
+      before = -1
+      after = -1
+      pid = c_fork()
+      if (pid < 0_c_int) return
+      if (pid == 0_c_int) then
+         call c_usleep(200000_c_int)
+         if (slot >= 0) then
+            call builder_cycle(msg, slot, root, err)
+            if (err /= 0) call c_exit(1_c_int)
+            words = capnp_total_size(root, err)
+         else
+            call capnp_deserialize_bytes(bytes, msg, err, depth_limit=huge(0))
+            if (err /= 0) call c_exit(1_c_int)
+            root = capnp_root(msg, err)
+            if (err /= 0) call c_exit(1_c_int)
+            words = capnp_total_size(root, err, budget=.false.)
+         end if
+         if (err /= 0) call c_exit(1_c_int)
+         call c_exit(0_c_int)
+      end if
+      call c_usleep(80000_c_int)
+      call read_rss(pid, before)
+      if (grow) then
+         do k = 1, 100
+            call c_usleep(50000_c_int)
+            call read_rss(pid, after)
+            if (after <= 0 .or. after - before > 15000) exit
+         end do
+      else
+         call c_usleep(500000_c_int)
+         call read_rss(pid, after)
+      end if
+      rc = c_kill(pid, 9_c_int)
+      rc = c_waitpid(pid, c_loc(st), 0_c_int)
+   end subroutine sample_cycle
+
+   !> A builder root struct with two pointers. Root slot `slot` points back
+   !> at the root and the other slot points at a one-word data struct.
+   subroutine builder_cycle(msg, slot, root, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      integer, intent(in) :: slot
+      type(capnp_ptr_t), intent(out) :: root
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: child
+      call capnp_message_init_builder(msg, err)
+      if (err /= CAPNP_OK) return
+      root = capnp_new_struct(msg, 0, 2, err)
+      if (err == CAPNP_OK) call capnp_set_root(msg, root, err)
+      if (err == CAPNP_OK) child = capnp_new_struct(msg, 1, 0, err)
+      if (err == CAPNP_OK) call capnp_setp(root, 1 - slot, child, err)
+      if (err /= CAPNP_OK) return
+      call cp_put_i64(msg%segs(root%seg)%bytes, root%off + int(slot, int64)*8_int64, &
+                      wp_make_struct(-1_int32 - int(slot, int32), 0_int32, 2_int32))
+   end subroutine builder_cycle
+
+   subroutine read_rss(pid, kb)
+      use, intrinsic :: iso_c_binding, only: c_int
+      integer(c_int), intent(in) :: pid
+      integer, intent(out) :: kb
+      integer :: u, ios, n
+      character(len=80) :: path, line
+      kb = -1
+      write (path, '(a,i0,a)') '/proc/', pid, '/status'
+      open (newunit=u, file=trim(path), status='old', action='read', iostat=ios)
+      if (ios /= 0) return
+      do
+         read (u, '(a)', iostat=ios) line
+         if (ios /= 0) exit
+         if (line(1:6) == 'VmRSS:') then
+            read (line(7:), *, iostat=ios) n
+            if (ios == 0) kb = n
+            exit
+         end if
+      end do
+      close (u)
+   end subroutine read_rss
 
 end module test_depth
