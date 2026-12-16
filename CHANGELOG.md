@@ -8,6 +8,67 @@ Pre-1.0 minor releases may include breaking API changes.
 
 <!-- towncrier release notes start -->
 
+## [0.4.4] - 2026-12-16
+
+### Added
+
+- A slice copy checks kind, bounds, and the caller array once.
+  A whole-list copy checks kind and the caller length.
+  A passing check calls the slice copy.
+  That call checks kind and the caller array again.
+  That call also checks the bounds.
+  capnp_list_get_items_<T> copies a whole list into the caller array.
+  capnp_list_set_items_<T> writes a whole list from the caller array.
+  capnp_list_get_slice_<T> copies a slice into the caller array.
+  capnp_list_set_slice_<T> writes a slice from the caller array.
+  The slice is an offset plus a count.
+  T is i8, i16, i32, i64, f32, f64, or bool.
+  A null or zero-length list with an empty copy returns CAPNP_OK.
+  set_all checks the caller length.
+  A mismatched length returns before the slice copy.
+  A length of zero returns before the slice copy.
+  A positive length calls the slice copy.
+  U is i8, i16, i32, i64, or bool.
+
+### Developer
+
+- The compiler-only test build includes the depth suite, and its module check now fails when any compiled file uses a module that a later file, or no file, defines. The deep-walk helpers that carried a `noinline` attribute are submodule procedures, so the sources compile with gfortran 12 on the big-endian job.
+- The deep-walk heap check counts requested bytes allocated minus requested bytes freed during the call. The difference is the total requested size of the blocks the call still holds. The walk-heap test program owns that counter.
+- The manual includes a citation card from the release metadata, a BibTeX download and a link to the public release counts.
+
+### Changed
+
+- The `capnp_total_size` walk continues in place for a struct with one nonzero pointer.
+  It also continues in place for a list with one pointer slot, near or far.
+  A second nonzero pointer in a struct, or a second slot in a list, pushes a resume frame.
+  That frame stays while a later slot of the same struct or list is still pending.
+  The frame stack grows without bound when the walk enters the cycle while such a slot is pending.
+  That holds on a reader with depth `huge(0)` and `budget=.false.`.
+  A cycle entered only by the in-place step, or only as each last slot, loops without growing memory.
+  A pending slot also grows the frame stack on a builder with the default budget.
+  A builder skips the traversal charge.
+  A reader of untrusted data should keep the default budget or a finite depth.
+- Under `__OPTIMIZE__`, contiguous little-endian `cp_get_i64` has a path.
+  That path passes the eight bytes to an explicit-shape helper that transfers them.
+  Any other `cp_get_i64` walks the bytes in source order.
+  Under `__OPTIMIZE__`, `cp_get_f64` has a contiguous little-endian path.
+  That branch reads the bytes through the same helper.
+  Under `__OPTIMIZE__`, any other `cp_get_f64` assembles an integer.
+  That branch transfers the integer.
+  Without `__OPTIMIZE__`, `cp_get_f64` calls `cp_get_i64`.
+  Under `__OPTIMIZE__`, `cp_put_i64` has a contiguous little-endian path.
+  That branch uses transfer and assigns the resulting bytes to the buffer.
+  Wall time depends on the host.
+  The table is big_build `cp_put_i64` on gfortran 13.3.
+  Each tip cost is lower.
+  The unit is the `Ir` count from `callgrind_annotate`.
+
+      -O0 301001505 269001345
+      -O1 119000595 67000335
+      -O2 108000540 8000040
+      -O3 54000270 8000040
+
+
 ## [0.4.3] - 2026-12-13
 
 ### Fixed
@@ -583,6 +644,7 @@ optional C ABI, and two-party RPC).
 - Optional C++ RPC peer and cmocka golden master require the `interop` pixi environment
   and system Cap'n Proto / C++ tooling as documented under `interop/`.
 
+[0.4.4]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.2...v0.4.3
 [0.4.1]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/HaoZeke/capnp-fortran/compare/v0.3.1...v0.4.0
