@@ -126,8 +126,9 @@ contains
       end if
 #else
       if (cp_host_le) then
+         ! The arithmetic shift leaves -128..127, so the int8 result is representable.
          do i = 0, ${NB - 1}$
-            buf(off + i) = int(iand(shiftr(int(v, int64), 8*i), 255_int64), int8)
+            buf(off + i) = int(shifta(shiftl(int(v, int64), 56 - 8*i), 56), int8)
          end do
          return
       end if
@@ -209,8 +210,10 @@ contains
          integer(int64) :: bits
          integer :: i
          bits = transfer(x, bits)
+         ! The arithmetic shift leaves -128..127, so the int8 result is representable.
          do i = 0, ${NB - 1}$
-            buf(off + i) = int(iand(shiftr(bits, 8*i), 255_int64), int8)
+            buf(off + i) = int(shifta(shiftl(bits, 56), 56), int8)
+            bits = shiftr(bits, 8)
          end do
       end block
 #else
