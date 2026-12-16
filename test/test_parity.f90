@@ -13,7 +13,7 @@ contains
 
    subroutine collect_parity(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(17))
+      allocate (testsuite(18))
       testsuite(1)%name = "deep-copy"
       testsuite(1)%test => t_deep_copy
       testsuite(2)%name = "cross-message-setp"
@@ -48,6 +48,8 @@ contains
       testsuite(16)%test => t_bit_list_copy_mask
       testsuite(17)%name = "bulk-list-copy"
       testsuite(17)%test => t_bulk_list_copy
+      testsuite(18)%name = "exact-width-bytes"
+      testsuite(18)%test => t_exact_width_bytes
    end subroutine collect_parity
 
    subroutine check_(error, cond, name)
@@ -1311,5 +1313,80 @@ contains
       call capnp_message_free(msg)
       deallocate (src, got)
    end subroutine bulk_ten_million
+
+   !> Expected wire bytes are a right shift of the host bit pattern.
+   !> The formula does not depend on which accessor stored the value.
+   subroutine t_exact_width_bytes(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: root, lst, q
+      real(real64) :: xs(0:3), got
+      integer(int64) :: bits
+      integer(int8) :: wire(0:7), b4(0:3)
+      integer(int32) :: back, expect, seen
+      character(len=:), allocatable :: text
+      character(len=3) :: sample
+      integer :: err, i, k
+      xs(0) = 0.0_real64
+      xs(1) = 1.5_real64
+      xs(2) = -2.25_real64
+      xs(3) = -0.0_real64
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 4_int64, err)
+      call check_(error, err == CAPNP_OK, 'f64 list')
+      do i = 0, 3
+         call capnp_list_set_f64(lst, int(i, int64), xs(i), err)
+         call check_(error, err == CAPNP_OK, 'f64 set')
+         bits = transfer(xs(i), 0_int64)
+         wire = msg%segs(lst%seg)%bytes(lst%off + int(i, int64)*8_int64: &
+                                         lst%off + int(i, int64)*8_int64 + 7_int64)
+         do k = 0, 7
+            expect = int(iand(shiftr(bits, 8*k), 255_int64), int32)
+            seen = iand(int(wire(k), int32), 255_int32)
+            call check_(error, seen == expect, 'f64 wire byte')
+         end do
+      end do
+      got = capnp_list_get_f64(lst, 3_int64, err)
+      call check_(error, err == CAPNP_OK, 'f64 get')
+      call check_(error, transfer(got, 0_int64) == transfer(xs(3), 0_int64), &
+                  'negative zero bits')
+      call capnp_list_set_f64(lst, -1_int64, 1.0_real64, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS, 'index below zero')
+      call capnp_list_set_f64(lst, 4_int64, 1.0_real64, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS, 'index past the end')
+      bits = transfer(xs(0), 0_int64)
+      wire = msg%segs(lst%seg)%bytes(lst%off:lst%off + 7_int64)
+      call check_(error, iand(int(wire(0), int32), 255_int32) == &
+                  int(iand(bits, 255_int64), int32), 'first element stays')
+      root = capnp_new_struct(msg, 1, 1, err)
+      call check_(error, err == CAPNP_OK, 'struct')
+      call capnp_set_i32(root, 0_int64, 7_int32, err, default=3_int32)
+      call check_(error, err == CAPNP_OK, 'i32 set')
+      b4 = msg%segs(root%seg)%bytes(root%off:root%off + 3_int64)
+      call check_(error, iand(int(b4(0), int32), 255_int32) == 4, 'xor low byte')
+      call check_(error, iand(int(b4(1), int32), 255_int32) == 0, 'xor byte 1')
+      call check_(error, iand(int(b4(2), int32), 255_int32) == 0, 'xor byte 2')
+      call check_(error, iand(int(b4(3), int32), 255_int32) == 0, 'xor byte 3')
+      back = capnp_get_i32(root, 0_int64, default=3_int32)
+      call check_(error, back == 7_int32, 'read with the default')
+      back = capnp_get_i32(root, 0_int64)
+      call check_(error, back == 4_int32, 'read of the stored field')
+      sample = achar(0)//achar(200)//'A'
+      call capnp_set_text(root, 0, sample, err)
+      call check_(error, err == CAPNP_OK, 'text set')
+      call capnp_get_text(root, 0, text, err)
+      call check_(error, err == CAPNP_OK .and. text == sample, 'text round trip')
+      q = capnp_getp(root, 0, err)
+      call check_(error, err == CAPNP_OK, 'text pointer')
+      call check_(error, iand(int(msg%segs(q%seg)%bytes(q%off), int32), 255_int32) == 0, &
+                  'text byte 0')
+      call check_(error, iand(int(msg%segs(q%seg)%bytes(q%off + 1), int32), 255_int32) == 200, &
+                  'text byte 1')
+      call check_(error, iand(int(msg%segs(q%seg)%bytes(q%off + 2), int32), 255_int32) == 65, &
+                  'text byte 2')
+      call check_(error, iand(int(msg%segs(q%seg)%bytes(q%off + 3), int32), 255_int32) == 0, &
+                  'text trailing nul')
+      call capnp_message_free(msg)
+   end subroutine t_exact_width_bytes
 
 end module test_parity

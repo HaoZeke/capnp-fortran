@@ -11,7 +11,7 @@ project(
 # module dependencies, so source order here is irrelevant.
 capnp_fsrc = files(
   'src/capnp_kinds.f90',
-  'src/capnp_endian.f90',
+  'src/capnp_endian.F90',
   'src/capnp_pointer.f90',
   'src/capnp_arena.f90',
   'src/capnp_message.f90',

@@ -40,7 +40,10 @@ contains
          err = CAPNP_ERR_ALLOC
          return
       end if
-      bytes = 0_int8
+      ! An even segment count leaves four zero bytes after the sizes.
+      ! An odd segment count fills the header exactly.
+      ! The loop below assigns each segment's bytes.
+      bytes(0:header_bytes - 1) = 0_int8
       call cp_put_i32(bytes, 0_int64, u32_wire(int(msg%nsegs - 1, int64)))
       do i = 1, msg%nsegs
          call cp_put_i32(bytes, int(i, int64)*4_int64, &

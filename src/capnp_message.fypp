@@ -2722,19 +2722,21 @@ contains
    subroutine capnp_set_text(p, i, str, err)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
-      character(len=*), intent(in) :: str
+      character(len=*), intent(in), target :: str
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
-      integer(int64) :: j
+      integer(int64) :: n
       if (p%frozen .or. .not. associated(p%msg)) then
          err = CAPNP_ERR_ARG
          return
       end if
-      q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, len(str, kind=int64) + 1_int64, err)
+      n = len(str, kind=int64)
+      q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, n + 1_int64, err)
       if (err /= CAPNP_OK) return
-      do j = 1_int64, len(str, kind=int64)
-         q%msg%segs(q%seg)%bytes(q%off + j - 1) = cp_i8b(int(iachar(str(j:j)), int32))
-      end do
+      if (n > 0_int64) then
+         call capnp_memcpy(c_loc(q%msg%segs(q%seg)%bytes(q%off)), c_loc(str), &
+                           int(n, c_size_t))
+      end if
       ! Trailing NUL is already zero from the arena.
       call capnp_setp(p, i, q, err)
    end subroutine capnp_set_text
