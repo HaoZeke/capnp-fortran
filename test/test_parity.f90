@@ -13,7 +13,7 @@ contains
 
    subroutine collect_parity(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(18))
+      allocate (testsuite(19))
       testsuite(1)%name = "deep-copy"
       testsuite(1)%test => t_deep_copy
       testsuite(2)%name = "cross-message-setp"
@@ -50,6 +50,8 @@ contains
       testsuite(17)%test => t_bulk_list_copy
       testsuite(18)%name = "exact-width-bytes"
       testsuite(18)%test => t_exact_width_bytes
+      testsuite(19)%name = "wide-helper-bytes"
+      testsuite(19)%test => t_wide_helper_bytes
    end subroutine collect_parity
 
    subroutine check_(error, cond, name)
@@ -1388,5 +1390,50 @@ contains
                   'text trailing nul')
       call capnp_message_free(msg)
    end subroutine t_exact_width_bytes
+
+   !> Every byte of each pattern differs, so a swapped byte changes the result.
+   !> The stride-2 section is not contiguous and takes the byte loops.
+   subroutine t_wide_helper_bytes(error)
+      type(error_type), allocatable, intent(out) :: error
+      integer(int8), target :: buf(0:47)
+      integer(int64) :: pats(2), v, bits
+      integer :: k, j
+      pats(1) = int(z'0102030405060708', int64)
+      pats(2) = not(int(z'0E1D2C3B4A596877', int64))
+      do k = 1, 2
+         v = pats(k)
+         buf = 0_int8
+         call cp_put_i64(buf, 3_int64, v)
+         call check_(error, wire_ok(buf(3:10), v), 'i64 put bytes')
+         call check_(error, cp_get_i64(buf, 3_int64) == v, 'i64 get')
+         call cp_put_f64(buf, 13_int64, transfer(v, 1.0_real64))
+         call check_(error, wire_ok(buf(13:20), v), 'f64 put bytes')
+         bits = transfer(cp_get_f64(buf, 13_int64), 0_int64)
+         call check_(error, bits == v, 'f64 get bits')
+         buf = 0_int8
+         call cp_put_i64(buf(0::2), 2_int64, v)
+         call check_(error, wire_ok(buf(4:18:2), v), 'strided i64 put bytes')
+         call check_(error, cp_get_i64(buf(0::2), 2_int64) == v, 'strided i64 get')
+         call cp_put_f64(buf(1::2), 11_int64, transfer(v, 1.0_real64))
+         call check_(error, wire_ok(buf(23:37:2), v), 'strided f64 put bytes')
+         bits = transfer(cp_get_f64(buf(1::2), 11_int64), 0_int64)
+         call check_(error, bits == v, 'strided f64 get bits')
+         do j = 0, 47, 2
+            if (j >= 4 .and. j <= 18) cycle
+            call check_(error, buf(j) == 0_int8, 'strided put stays in its slots')
+         end do
+      end do
+   contains
+      pure logical function wire_ok(b, val)
+         integer(int8), intent(in) :: b(0:)
+         integer(int64), intent(in) :: val
+         integer :: i
+         wire_ok = size(b) == 8
+         do i = 0, 7
+            wire_ok = wire_ok .and. iand(int(b(i), int64), 255_int64) == &
+                      iand(shiftr(val, 8*i), 255_int64)
+         end do
+      end function wire_ok
+   end subroutine t_wide_helper_bytes
 
 end module test_parity
