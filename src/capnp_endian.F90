@@ -4,11 +4,11 @@
 !> `cp_get_i64` assembles the value from bytes in source order.
 !> Under `__OPTIMIZE__`, little-endian `cp_get_i64` has a path.
 !> That path requires a contiguous buffer.
-!> That path assigns the buffer bytes to a local array and transfers it.
+!> That path passes the eight bytes to `cp_oct_i64`, which transfers them.
 !> Any other `cp_get_i64` walks the bytes in source order.
 !> Under `__OPTIMIZE__`, `cp_get_f64` has a little-endian path.
 !> That path also requires a contiguous buffer.
-!> That branch assigns buffer bytes to a local array and transfers it.
+!> That branch also reads the bytes through `cp_oct_i64`.
 !> Under `__OPTIMIZE__`, any other `cp_get_f64` assembles an integer.
 !> That branch transfers the integer.
 !> Without `__OPTIMIZE__`, `cp_get_f64` calls `cp_get_i64`.
@@ -125,11 +125,7 @@ contains
       integer :: i
 #ifdef __OPTIMIZE__
       if (cp_host_le .and. is_contiguous(buf)) then
-         block
-            integer(int8) :: b(8)
-            b = buf(off:off + 7_int64)
-            v = transfer(b, v)
-         end block
+         v = cp_oct_i64(buf(off:off + 7_int64))
          return
       end if
 #endif
@@ -222,11 +218,7 @@ contains
 #ifdef __OPTIMIZE__
       if (cp_host_le) then
          if (is_contiguous(buf)) then
-            block
-               integer(int8) :: b(8)
-               b = buf(off:off + 7_int64)
-               x = transfer(b, x)
-            end block
+            x = transfer(cp_oct_i64(buf(off:off + 7_int64)), x)
             return
          end if
       end if
@@ -277,4 +269,15 @@ contains
 #endif
    end subroutine cp_put_f64
 
+#ifdef __OPTIMIZE__
+   !> Reinterpret eight contiguous little-endian bytes as an int64.
+   !> An explicit-shape dummy lets -O1 load the word at once; a copy
+   !> into a local array stores single bytes and stalls the wide load.
+   pure function cp_oct_i64(b) result(v)
+      integer(int8), intent(in) :: b(8)
+      integer(int64) :: v
+      v = transfer(b, v)
+   end function cp_oct_i64
+
+#endif
 end module capnp_endian

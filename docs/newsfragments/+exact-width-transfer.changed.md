@@ -1,8 +1,8 @@
 Under `__OPTIMIZE__`, contiguous little-endian `cp_get_i64` has a path.
-That path assigns the buffer bytes to a local array and transfers it.
+That path passes the eight bytes to an explicit-shape helper that transfers them.
 Any other `cp_get_i64` walks the bytes in source order.
 Under `__OPTIMIZE__`, `cp_get_f64` has a contiguous little-endian path.
-That branch assigns the buffer bytes to a local array and transfers it.
+That branch reads the bytes through the same helper.
 Under `__OPTIMIZE__`, any other `cp_get_f64` assembles an integer.
 That branch transfers the integer.
 Without `__OPTIMIZE__`, `cp_get_f64` calls `cp_get_i64`.
