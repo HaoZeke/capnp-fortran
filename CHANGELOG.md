@@ -8,6 +8,36 @@ Pre-1.0 minor releases may include breaking API changes.
 
 <!-- towncrier release notes start -->
 
+## [0.4.5] - 2026-12-19
+
+### Added
+
+- The manual uses Atkinson Hyperlegible Next. Choose **One sentence per line** in the footer to change the reading layout. The control remembers your choice across pages.
+
+### Fixed
+
+- Keep packed runs inside each framing region so that messages with empty
+  trailing segments round-trip. Reject runs that cross the segment table
+  and validate far pointer tags during canonical checks.
+  Text and JSON conversion read a Boolean list from wider data in the same
+  way as the element reader. Decimal overflow follows the platform conversion
+  routine. The offline generator writes its report to standard output and
+  keeps diagnostics on standard error.
+  The C interface checks buffer sizes and null pointers before copying data.
+  Socket reads, writes and polls retry interrupted calls. The release tools
+  keep `capnpf --version` in step with the fpm package.
+- Pointer reads, totalSize, and copy keep the full 1.4.0 failure sentence.
+  The caller's why receives that sentence from the public entry.
+  A quiet copy allocates no sentence on the message.
+  A failed sentence allocation returns the allocation error.
+  The builder returns that error when its first segment table fails.
+  Growing the segment table returns the same error on the next allocation.
+  A copy reports that allocation error when its capability table fails.
+  Failed allocation of an empty byte table returns the allocation error.
+  A failed empty view table returns that same error.
+  A text read returns that error when its empty string allocation fails.
+  test/alloc_status.f90 keeps one row for each of those returns.
+
 ## [0.4.4] - 2026-12-16
 
 ### Added
@@ -644,6 +674,7 @@ optional C ABI, and two-party RPC).
 - Optional C++ RPC peer and cmocka golden master require the `interop` pixi environment
   and system Cap'n Proto / C++ tooling as documented under `interop/`.
 
+[0.4.5]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.2...v0.4.3
 [0.4.1]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.0...v0.4.1
