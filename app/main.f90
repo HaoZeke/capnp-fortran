@@ -14,7 +14,7 @@ program capnpc_fortran
    use capnp
    use capnp_schema
    use capnpc_emit
-   use, intrinsic :: iso_fortran_env, only: error_unit
+   use, intrinsic :: iso_fortran_env, only: error_unit, output_unit
    implicit none
 
    type(capnp_message_t), target :: msg
@@ -26,6 +26,7 @@ program capnpc_fortran
    logical :: exists
    integer(int64) :: n64
    integer :: err, i, n, alen
+   integer :: diagnostic_unit = error_unit
 
    if (command_argument_count() >= 1) then
       call get_command_argument(1, length=alen)
@@ -40,6 +41,8 @@ program capnpc_fortran
       else
          inquire (file=arg, exist=exists)
          if (exists) then
+            ! Offline callers read the report on stdout. Plugin stdout is reserved.
+            diagnostic_unit = output_unit
             call capnp_read_file(arg, bytes, err)
          else
             outdir = arg
@@ -152,7 +155,7 @@ contains
       character(len=*), intent(in) :: what
       integer, intent(in) :: code
       call release_cli()
-      write (error_unit, '(a,a,a,i0)') 'capnpc-fortran: ', what, ', err=', code
+      write (diagnostic_unit, '(a,a,a,i0)') 'capnpc-fortran: ', what, ', err=', code
       ! stop runs atexit handlers, so a leak checker reports an error-path leak.
       stop 1
    end subroutine die

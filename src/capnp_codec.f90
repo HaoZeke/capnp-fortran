@@ -161,7 +161,8 @@ contains
    !> The whole token as C-locale strtod reads it, which is what KJ's
    !> NoLocaleStrtod gives: the radix is '.' whatever the process locale.
    !> A decimal goes through Fortran list input, which never follows the
-   !> C locale and rounds as the C library does.
+   !> C locale and rounds as the C library does. A valid decimal outside
+   !> the representable range rounds to signed infinity, as in strtod.
    subroutine capnp_parse_f64(tok, x, err)
       character(len=*), intent(in) :: tok
       real(real64), intent(out) :: x
@@ -175,7 +176,7 @@ contains
       select case (form)
       case (FLT_DEC)
          read (tok(a:), *, iostat=ios) x
-         if (ios /= 0 .or. .not. ieee_is_finite(x)) then
+         if (ios /= 0) then
             x = 0.0_real64
             err = CAPNP_ERR_ARG
          else if (neg .and. x == 0.0_real64) then
@@ -211,7 +212,7 @@ contains
       select case (form)
       case (FLT_DEC)
          read (tok(a:), *, iostat=ios) x
-         if (ios /= 0 .or. .not. ieee_is_finite(x)) then
+         if (ios /= 0) then
             x = 0.0_real32
             err = CAPNP_ERR_ARG
          else if (neg .and. x == 0.0_real32) then
