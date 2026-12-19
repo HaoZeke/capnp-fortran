@@ -46,6 +46,12 @@ module capnp_codec
    end type capnp_brand_env_t
 
    integer, parameter :: FLT_BAD = 0, FLT_DEC = 1, FLT_HEX = 2, FLT_INF = 3, FLT_NAN = 4
+   ! List element count is 29 bits. A composite tag stores its element count
+   ! in the 30-bit struct offset. Tag plus body share the 29-bit word count.
+   ! Struct data-word and pointer counts are 16 bits each.
+   integer, parameter :: WIRE_LIST_MAX = 536870911
+   integer, parameter :: WIRE_COMP_MAX = 1073741823
+   integer, parameter :: WIRE_STRUCT_MAX = 65535
 
    !> IEEE binary64 and binary32 layouts for the hex and NaN paths.
    type :: float_fmt_t
@@ -169,9 +175,11 @@ contains
       select case (form)
       case (FLT_DEC)
          read (tok(a:), *, iostat=ios) x
-         if (ios /= 0) then
+         if (ios /= 0 .or. .not. ieee_is_finite(x)) then
             x = 0.0_real64
             err = CAPNP_ERR_ARG
+         else if (neg .and. x == 0.0_real64) then
+            x = transfer(ibset(transfer(x, 0_int64), 63), x)
          end if
          return
       case (FLT_HEX)
@@ -203,9 +211,11 @@ contains
       select case (form)
       case (FLT_DEC)
          read (tok(a:), *, iostat=ios) x
-         if (ios /= 0) then
+         if (ios /= 0 .or. .not. ieee_is_finite(x)) then
             x = 0.0_real32
             err = CAPNP_ERR_ARG
+         else if (neg .and. x == 0.0_real32) then
+            x = transfer(ibset(transfer(x, 0_int32), 31), x)
          end if
          return
       case (FLT_HEX)
@@ -718,6 +728,19 @@ contains
       character(len=:), allocatable :: nm
       integer :: i, n
       err = CAPNP_OK
+      f%kind = CAPNP_PK_NULL
+      if (.not. schema%loaded .or. .not. allocated(schema%nodes)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (idx < 1) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (idx > size(schema%nodes)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       fl = node_struct_fields(schema%nodes(idx), err)
       if (err /= CAPNP_OK) return
       n = int(capnp_list_len(fl))
@@ -731,6 +754,7 @@ contains
          end if
       end do
       err = CAPNP_ERR_ARG
+      f%kind = CAPNP_PK_NULL
    end subroutine capnp_codec_find_field
 
    function capnp_codec_field_present(f, p, err) result(y)
@@ -767,6 +791,15 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       type(capnp_message_t), pointer :: m
+      q%kind = CAPNP_PK_NULL
+      if (.not. associated(p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (dw < 0 .or. pw < 0 .or. dw > WIRE_STRUCT_MAX .or. pw > WIRE_STRUCT_MAX) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       m => p%msg
       q = capnp_new_struct(m, dw, pw, err)
    end function capnp_codec_new_struct
@@ -780,11 +813,27 @@ contains
       type(capnp_ptr_t) :: lst, rt
       type(capnp_message_t), pointer :: m
       integer :: tw, idx, dw, pw, es
-      m => parent%msg
+      integer(int64) :: stride
+      lst%kind = CAPNP_PK_NULL
       err = CAPNP_OK
+      if (.not. associated(parent%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (n < 0) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      m => parent%msg
       rt = et
       if (present(env)) rt = capnp_brand_resolve(env, et)
       tw = type_which(rt)
+      if (tw == TYPE_ANY_POINTER) then
+         if (type_anyptr_which(rt) == ANYPTR_PARAMETER) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+      end if
       if (tw == TYPE_STRUCT) then
          idx = capnp_codec_find_id(schema, type_type_id(rt))
          if (idx == 0) then
@@ -793,11 +842,30 @@ contains
          end if
          dw = node_struct_data_words(schema%nodes(idx))
          pw = node_struct_pointer_count(schema%nodes(idx))
+         if (dw < 0 .or. pw < 0 .or. dw > WIRE_STRUCT_MAX .or. pw > WIRE_STRUCT_MAX) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         stride = int(dw, int64) + int(pw, int64)
+         if (int(n, int64) > int(WIRE_COMP_MAX, int64)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         if (stride > 0_int64) then
+            if (int(n, int64) > (int(WIRE_LIST_MAX, int64) - 1_int64)/stride) then
+               err = CAPNP_ERR_ALLOC
+               return
+            end if
+         end if
          lst = capnp_new_composite_list(m, int(n, int64), dw, pw, err)
       else
          es = capnp_codec_elem_esize(tw)
          if (es < 0) then
             err = CAPNP_ERR_KIND
+            return
+         end if
+         if (n > WIRE_LIST_MAX) then
+            err = CAPNP_ERR_ALLOC
             return
          end if
          lst = capnp_new_list(m, es, int(n, int64), err)
@@ -828,7 +896,7 @@ contains
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: expect
       logical :: ok
-      integer :: wb, eb, wp, ep
+      integer :: wb, eb
       ok = .false.
       if (p%kind /= CAPNP_PK_LIST) return
       if (p%esize == CAPNP_SZ_COMPOSITE) then
@@ -842,14 +910,24 @@ contains
          end select
          return
       end if
-      if (p%esize == CAPNP_SZ_BIT .and. expect /= CAPNP_SZ_BIT) return
+      if (p%esize == CAPNP_SZ_BIT .or. expect == CAPNP_SZ_BIT) then
+         ok = p%esize == CAPNP_SZ_BIT .and. expect == CAPNP_SZ_BIT
+         return
+      end if
+      if (p%esize == CAPNP_SZ_PTR) then
+         ok = expect == CAPNP_SZ_PTR .or. expect == CAPNP_SZ_COMPOSITE
+         return
+      end if
+      if (expect == CAPNP_SZ_PTR) return
+      if (expect == CAPNP_SZ_COMPOSITE .or. expect == CAPNP_SZ_VOID) then
+         ok = p%esize == CAPNP_SZ_VOID .or. p%esize == CAPNP_SZ_BYTE .or. &
+              p%esize == CAPNP_SZ_TWO .or. p%esize == CAPNP_SZ_FOUR .or. &
+              p%esize == CAPNP_SZ_EIGHT
+         return
+      end if
       wb = fit_bits(p%esize)
       eb = fit_bits(expect)
-      wp = 0
-      if (p%esize == CAPNP_SZ_PTR) wp = 1
-      ep = 0
-      if (expect == CAPNP_SZ_PTR) ep = 1
-      ok = eb <= wb .and. ep <= wp
+      ok = eb > 0 .and. wb > 0 .and. eb <= wb
    end function capnp_list_fits
 
    pure function fit_bits(esize) result(bits)

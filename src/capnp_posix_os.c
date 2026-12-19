@@ -39,3 +39,16 @@ int capnp_posix_tcp_nodelay(int fd)
     int one = 1;
     return setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
 }
+
+/* errno is thread-local. glibc and musl use __errno_location; Apple,
+   FreeBSD, and DragonFly use __error; OpenBSD and NetBSD use __errno. */
+int *capnp_posix_errno_loc(void)
+{
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__DragonFly__)
+    return __error();
+#elif defined(__OpenBSD__) || defined(__NetBSD__)
+    return __errno();
+#else
+    return __errno_location();
+#endif
+}

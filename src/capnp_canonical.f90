@@ -144,18 +144,40 @@ contains
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       integer(int64) :: heads(1), nwords
+      integer :: i, level
       logical :: root_ok
       is_canonical = .false.
       err = CAPNP_OK
-      if (msg%nsegs < 1) return
-      if (msg%segs(1)%len == 0_int64) return
+      if (msg%nsegs < 1 .or. .not. allocated(msg%segs)) return
+      if (msg%nsegs > size(msg%segs)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (.not. associated(msg%segs(1)%bytes)) return
+      if (msg%segs(1)%len < CAPNP_WORD_BYTES) return
+      if (mod(msg%segs(1)%len, CAPNP_WORD_BYTES) /= 0_int64) return
+      if (msg%segs(1)%len > size(msg%segs(1)%bytes, kind=int64)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (msg%nsegs >= 2) then
-         if (msg%segs(2)%len > 0_int64) return
+         do i = 2, msg%nsegs
+            if (msg%segs(i)%len < 0_int64) then
+               err = CAPNP_ERR_BOUNDS
+               return
+            end if
+            if (msg%segs(i)%len > 0_int64) return
+         end do
       end if
       nwords = msg%segs(1)%len/CAPNP_WORD_BYTES
       if (.not. bill(msg, 1_int64, err)) return
       heads(1) = 1_int64
-      root_ok = walk_ptr(msg, nwords, 0_int64, heads, 1, msg%depth_limit, err)
+      ! Builders store depth_limit = huge(0). A pointer cycle would recurse
+      ! until the C stack dies; readers are already capped at 64.
+      level = msg%depth_limit
+      if (msg%is_builder .and. level > CAPNP_DEFAULT_DEPTH_LIMIT) &
+         level = CAPNP_DEFAULT_DEPTH_LIMIT
+      root_ok = walk_ptr(msg, nwords, 0_int64, heads, 1, level, err)
       if (err /= CAPNP_OK) return
       is_canonical = root_ok .and. heads(1) == nwords
    end function capnp_is_canonical
@@ -167,12 +189,20 @@ contains
       integer, intent(out) :: err
       err = CAPNP_OK
       bill = .true.
+      if (words < 0_int64) then
+         err = CAPNP_ERR_ARG
+         bill = .false.
+         return
+      end if
       if (msg%is_builder) return
-      msg%traversal_words = msg%traversal_words - words
-      if (msg%traversal_words < 0_int64) then
+      if (msg%traversal_words < words) then
          err = CAPNP_ERR_TRAVERSAL
          bill = .false.
+         if (msg%traversal_words > 0_int64) &
+            msg%traversal_words = msg%traversal_words - words
+         return
       end if
+      msg%traversal_words = msg%traversal_words - words
    end function bill
 
    !> Bounds-check an object of `size` words at word `tgt`, then bill it.
@@ -182,7 +212,11 @@ contains
       integer, intent(out) :: err
       err = CAPNP_OK
       claim = .false.
-      if (tgt + size > nwords) then
+      if (size < 0_int64 .or. tgt < 0_int64 .or. tgt > nwords) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (size > nwords - tgt) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
@@ -193,9 +227,16 @@ contains
    !> segment resolves to its end, as `SegmentReader::checkOffset` does.
    pure function target_word(w, slot, nwords) result(tgt)
       integer(int64), intent(in) :: w, slot, nwords
-      integer(int64) :: tgt
-      tgt = slot + 1_int64 + int(wp_offset(w), int64)
-      if (tgt < 0_int64 .or. tgt > nwords) tgt = nwords
+      integer(int64) :: tgt, off
+      off = int(wp_offset(w), int64)
+      tgt = nwords
+      if (slot < 0_int64 .or. slot >= nwords) return
+      if (off >= 0_int64) then
+         if (slot + 1_int64 > nwords - off) return
+      else if (off < -(slot + 1_int64)) then
+         return
+      end if
+      tgt = slot + 1_int64 + off
    end function target_word
 
    !> `PointerReader::isCanonical` for the pointer in word `slot` of
@@ -210,6 +251,14 @@ contains
       integer(int64) :: w
       ok = .false.
       err = CAPNP_OK
+      if (slot < 0_int64 .or. .not. associated(msg%segs(1)%bytes)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (slot >= size(msg%segs(1)%bytes, kind=int64)/CAPNP_WORD_BYTES) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       w = cp_get_i64(msg%segs(1)%bytes, slot*CAPNP_WORD_BYTES)
       if (w == 0_int64) then
          ok = .true.
@@ -314,7 +363,8 @@ contains
          end if
          seg_words = msg%segs(tseg)%len/CAPNP_WORD_BYTES
          pad = wp_far_off(w)
-         if (pad + 1_int64 + merge(1_int64, 0_int64, two) > seg_words) then
+         if (pad < 0_int64 .or. seg_words < 1_int64 + merge(1_int64, 0_int64, two) .or. &
+             pad > seg_words - (1_int64 + merge(1_int64, 0_int64, two))) then
             err = CAPNP_ERR_BOUNDS
             return
          end if
@@ -350,6 +400,9 @@ contains
       segment_present = .false.
       if (id < 0_int64 .or. id >= int(msg%nsegs, int64)) return
       idx = int(id) + 1
+      if (.not. associated(msg%segs(idx)%bytes)) return
+      if (msg%segs(idx)%len < 0_int64) return
+      if (msg%segs(idx)%len > size(msg%segs(idx)%bytes, kind=int64)) return
       segment_present = msg%segs(idx)%len > 0_int64
    end function segment_present
 
@@ -713,7 +766,8 @@ contains
             nb = (int(capnp_list_step_bits(p%esize), int64)*p%nelem + 7_int64)/8_int64
             if (nb > 0_int64) q%msg%segs(q%seg)%bytes(q%off:q%off + nb - 1) = &
                p%msg%segs(p%seg)%bytes(p%off:p%off + nb - 1)
-            if (p%esize == CAPNP_SZ_BIT .and. mod(p%nelem, 8_int64) /= 0_int64) then
+            if (p%esize == CAPNP_SZ_BIT .and. p%nelem > 0_int64 .and. &
+                mod(p%nelem, 8_int64) /= 0_int64) then
                q%msg%segs(q%seg)%bytes(q%off + nb - 1_int64) = int(iand( &
                   int(q%msg%segs(q%seg)%bytes(q%off + nb - 1_int64), int32), &
                   ishft(1_int32, int(mod(p%nelem, 8_int64))) - 1_int32), int8)

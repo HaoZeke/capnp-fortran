@@ -31,6 +31,8 @@ module capnp_posix
    integer(c_short), parameter :: POLLIN = 1_c_short
    integer(c_short), parameter :: POLLOUT = 4_c_short
    integer(c_short), parameter :: POLLERR = 8_c_short
+   integer(c_short), parameter :: POLLHUP = 16_c_short
+   integer(c_short), parameter :: POLLNVAL = 32_c_short
    integer(c_int), parameter :: F_GETFL = 3_c_int
    integer(c_int), parameter :: F_SETFL = 4_c_int
    integer(c_int), parameter :: SO_ERROR = 4_c_int
@@ -113,7 +115,7 @@ module capnp_posix
          integer(c_long) :: got
       end function c_recv
 
-      function c_errno_location() bind(c, name='__errno_location') result(location)
+      function c_errno_location() bind(c, name='capnp_posix_errno_loc') result(location)
          import :: c_ptr
          type(c_ptr) :: location
       end function c_errno_location
@@ -260,7 +262,12 @@ contains
       do while (off < n)
          sent = c_send(int(fd, c_int), c_loc(bytes(lbound(bytes, 1) + off)), &
                        int(n - off, c_size_t))
-         if (sent <= 0_c_long) then
+         if (sent < 0_c_long) then
+            if (px_errno() == capnp_posix_eintr()) cycle
+            err = CAPNP_ERR_IO
+            return
+         end if
+         if (sent == 0_c_long) then
             err = CAPNP_ERR_IO
             return
          end if
@@ -304,12 +311,16 @@ contains
       integer(c_long) :: r
       err = CAPNP_OK
       got = 0_int64
-      r = c_recv(int(fd, c_int), c_loc(bytes(lbound(bytes, 1))), &
-                 int(size(bytes, kind=int64), c_size_t), 0_c_int)
-      if (r < 0_c_long) then
-         err = CAPNP_ERR_IO
-         return
-      end if
+      do
+         r = c_recv(int(fd, c_int), c_loc(bytes(lbound(bytes, 1))), &
+                    int(size(bytes, kind=int64), c_size_t), 0_c_int)
+         if (r < 0_c_long) then
+            if (px_errno() == capnp_posix_eintr()) cycle
+            err = CAPNP_ERR_IO
+            return
+         end if
+         exit
+      end do
       got = int(r, int64)
    end subroutine px_recv_some
 
@@ -378,7 +389,7 @@ contains
       integer, intent(in), optional :: timeout_ms
       type(c_sockaddr_in), target :: sa
       type(c_pollfd), target :: pfd
-      integer(c_int) :: sfd, flags, cerr, rc_nodelay
+      integer(c_int) :: sfd, flags, cerr, rc_nodelay, nready
       integer(c_int), target :: soerr, optlen
       character(kind=c_char), allocatable, target :: hostz(:)
       integer :: i, n
@@ -435,8 +446,18 @@ contains
          end if
          pfd%fd = sfd
          pfd%events = ior(POLLOUT, POLLERR)
-         pfd%revents = 0_c_short
-         if (c_poll(c_loc(pfd), 1_c_long, int(timeout_ms, c_int)) <= 0_c_int) then
+         do
+            pfd%revents = 0_c_short
+            nready = c_poll(c_loc(pfd), 1_c_long, int(timeout_ms, c_int))
+            if (nready < 0_c_int) then
+               if (px_errno() == capnp_posix_eintr()) cycle
+               err = CAPNP_ERR_IO
+               call px_close(int(sfd))
+               return
+            end if
+            exit
+         end do
+         if (nready == 0_c_int) then
             err = CAPNP_ERR_IO
             call px_close(int(sfd))
             return
@@ -481,18 +502,23 @@ contains
       logical, intent(out) :: readable
       integer, intent(out) :: err
       type(c_pollfd), target :: p
-      integer(c_int) :: n
+      integer(c_int) :: n, ready
       err = CAPNP_OK
       readable = .false.
       p%fd = int(fd, c_int)
       p%events = POLLIN
-      p%revents = 0_c_short
-      n = c_poll(c_loc(p), 1_c_long, int(timeout_ms, c_int))
-      if (n < 0_c_int) then
-         err = CAPNP_ERR_IO
-         return
-      end if
-      readable = iand(int(p%revents), int(POLLIN)) /= 0
+      ready = int(ior(POLLIN, ior(POLLERR, ior(POLLHUP, POLLNVAL))))
+      do
+         p%revents = 0_c_short
+         n = c_poll(c_loc(p), 1_c_long, int(timeout_ms, c_int))
+         if (n < 0_c_int) then
+            if (px_errno() == capnp_posix_eintr()) cycle
+            err = CAPNP_ERR_IO
+            return
+         end if
+         exit
+      end do
+      readable = iand(int(p%revents), ready) /= 0
    end subroutine px_poll_in
 
    !> Port to network byte order in a signed int16 container.

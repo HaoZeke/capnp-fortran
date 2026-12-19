@@ -23,17 +23,39 @@ contains
       type(capnp_message_t), intent(in) :: msg
       integer(int8), allocatable, intent(out) :: bytes(:)
       integer, intent(out) :: err
-      integer(int64) :: header_bytes, total, pos, n
+      integer(int64) :: header_bytes, total, pos, n, nsegs64
       integer :: i, stat
       err = CAPNP_OK
-      if (msg%nsegs < 1) then
+      nsegs64 = int(msg%nsegs, int64)
+      if (nsegs64 < 1_int64 .or. nsegs64 > 4294967296_int64) then
          err = CAPNP_ERR_ARG
          return
       end if
-      header_bytes = (int(1 + msg%nsegs, int64)*4_int64 + 7_int64)/8_int64*8_int64
+      header_bytes = ((nsegs64 + 1_int64)*4_int64 + 7_int64)/8_int64*8_int64
       total = header_bytes
       do i = 1, msg%nsegs
-         total = total + msg%segs(i)%len
+         n = msg%segs(i)%len
+         if (n < 0_int64 .or. mod(n, CAPNP_WORD_BYTES) /= 0_int64) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (n/CAPNP_WORD_BYTES > 4294967295_int64) then
+            err = CAPNP_ERR_FRAMING
+            return
+         end if
+         if (n > 0_int64) then
+            if (.not. associated(msg%segs(i)%bytes) .or. &
+                lbound(msg%segs(i)%bytes, 1, kind=int64) > 0_int64 .or. &
+                ubound(msg%segs(i)%bytes, 1, kind=int64) < n - 1_int64) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         end if
+         if (n > huge(0_int64) - total) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         total = total + n
       end do
       allocate (bytes(0:total - 1), stat=stat)
       if (stat /= 0) then
@@ -44,7 +66,7 @@ contains
       ! An odd segment count fills the header exactly.
       ! The loop below assigns each segment's bytes.
       bytes(0:header_bytes - 1) = 0_int8
-      call cp_put_i32(bytes, 0_int64, u32_wire(int(msg%nsegs - 1, int64)))
+      call cp_put_i32(bytes, 0_int64, u32_wire(nsegs64 - 1_int64))
       do i = 1, msg%nsegs
          call cp_put_i32(bytes, int(i, int64)*4_int64, &
                          u32_wire(msg%segs(i)%len/CAPNP_WORD_BYTES))
@@ -104,13 +126,15 @@ contains
       do i = 1, nsegs
          nwords = wire_u32(cp_get_i32(bytes, int(i, int64)*4_int64))
          n = nwords*CAPNP_WORD_BYTES
-         if (pos + n > size(bytes, kind=int64)) then
+         if (pos > size(bytes, kind=int64) .or. n > size(bytes, kind=int64) - pos) then
             err = CAPNP_ERR_FRAMING
+            call release_partial(msg, i - 1)
             return
          end if
          allocate (msg%segs(i)%bytes(0:max(n, 8_int64) - 1), stat=stat)
          if (stat /= 0) then
             err = CAPNP_ERR_ALLOC
+            call release_partial(msg, i - 1)
             return
          end if
          msg%segs(i)%owned = .true.
@@ -122,8 +146,10 @@ contains
    end subroutine capnp_deserialize_bytes
 
    !> Zero-copy variant (capn_init_mem parity): segments alias slices of the
-   !> caller's buffer, which must be a target and outlive the message. The
-   !> message is a reader; builders always own their storage.
+   !> caller's buffer. The actual argument must be a whole target array
+   !> (not an array section) and must outlive the message; a section actual
+   !> leaves the segment pointers undefined on return (Fortran 2018 15.5.2.4).
+   !> The message is a reader; builders always own their storage.
    subroutine capnp_deserialize_view(bytes, msg, err, traversal_words, depth_limit, options)
       integer(int8), intent(in), target :: bytes(0:)
       type(capnp_message_t), intent(inout) :: msg
@@ -168,8 +194,9 @@ contains
       do i = 1, nsegs
          nwords = wire_u32(cp_get_i32(bytes, int(i, int64)*4_int64))
          n = nwords*CAPNP_WORD_BYTES
-         if (pos + n > size(bytes, kind=int64)) then
+         if (pos > size(bytes, kind=int64) .or. n > size(bytes, kind=int64) - pos) then
             err = CAPNP_ERR_FRAMING
+            call release_partial(msg, i - 1)
             return
          end if
          if (n > 0_int64) then
@@ -241,7 +268,12 @@ contains
          err = CAPNP_ERR_IO
          return
       end if
-      inquire (unit=unit, size=sz)
+      inquire (unit=unit, size=sz, iostat=ios)
+      if (ios /= 0 .or. sz < 0_int64) then
+         close (unit)
+         err = CAPNP_ERR_IO
+         return
+      end if
       allocate (bytes(0:max(sz, 0_int64) - 1), stat=stat)
       if (stat /= 0) then
          close (unit)
@@ -250,8 +282,31 @@ contains
       end if
       if (sz > 0_int64) read (unit, iostat=ios) bytes(0:sz - 1)
       close (unit)
-      if (ios /= 0) err = CAPNP_ERR_IO
+      if (ios /= 0) then
+         deallocate (bytes)
+         err = CAPNP_ERR_IO
+      end if
    end subroutine capnp_read_file
+
+   !> Drop a half-built reader. Pointer segments are nullified, not freed.
+   subroutine release_partial(msg, nfilled)
+      type(capnp_message_t), intent(inout) :: msg
+      integer, intent(in) :: nfilled
+      integer :: k
+      if (allocated(msg%segs)) then
+         do k = 1, nfilled
+            if (msg%segs(k)%owned .and. associated(msg%segs(k)%bytes)) then
+               deallocate (msg%segs(k)%bytes)
+            else
+               nullify (msg%segs(k)%bytes)
+            end if
+            msg%segs(k)%owned = .false.
+            msg%segs(k)%len = 0_int64
+         end do
+         deallocate (msg%segs)
+      end if
+      msg%nsegs = 0
+   end subroutine release_partial
 
    !> Unsigned u32 wire value from a signed int32 container.
    pure function wire_u32(v) result(u)
