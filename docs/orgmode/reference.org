@@ -281,11 +281,12 @@ Copy, total size, canonicalization, and the text and JSON codecs keep
 their working state in locals, so they can run on several threads at once.
 Each concurrent call needs its own messages and its own loaded schema: a
 read bills the reader message's traversal budget, and a schema is a reader
-message. A failed read writes the caller's why.
+message. =test/reentrancy.f90= checks this under OpenMP.
+A failed read writes the caller's why.
 The shared message is not freed or reallocated for that sentence.
-Concurrent reads of one message still share the traversal budget.
-That shared budget matches develop.
-=test/reentrancy.f90= checks this under OpenMP.
+Concurrent reads of one message still share the traversal budget,
+and a thread can overwrite another thread's charge, as in Cap'n Proto 1.4.0.
+=test/why_threads.f90= checks two readers' sentences under OpenMP.
 
 * Text format (=capnp_text=)
 
