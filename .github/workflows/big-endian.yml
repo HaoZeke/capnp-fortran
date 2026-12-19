@@ -20,44 +20,44 @@ jobs:
       # workspace is shared with it.
       - name: fetch test-drive
         run: git clone --depth 1 --branch v0.6.1 https://github.com/fortran-lang/test-drive.git build/test-drive
-      - name: codec and regress suites on emulated s390x (big-endian)
-        uses: uraimo/run-on-arch-action@ac33288c3728ca72563c97b8b88dda5a65a84448 # v2
+      - name: Register the s390x emulator
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
-          arch: s390x
-          distro: bookworm
-          # Do not pass githubToken: GHCR package create is denied for this
-          # account and is not required for the suite itself.
-          install: |
-            apt-get update -q -y
-            # The fixtures need the interpreter and standard library. The
-            # python3 metapackage also runs bytecode compilation under QEMU.
-            apt-get install -q -y gfortran gcc locales python3-minimal libpython3-stdlib capnproto libcapnp-dev
-            python3 --version
-            # float-comma-locale needs a locale whose radix is a comma.
-            sed -i 's/^# *de_DE.UTF-8/de_DE.UTF-8/' /etc/locale.gen
-            locale-gen
-          run: |
-            set -euo pipefail
-            uname -m
-            gfortran --version | head -1
-            # Outer retries: whole nofpm path can die mid-compile under qemu.
-            # Status 3 is a failing suite, which a rebuild cannot fix.
-            for attempt in 1 2 3; do
-              echo "=== nofpm suite attempt $attempt ==="
-              rm -rf build/nofpm
-              rc=0
-              TESTDRIVE_DIR=build/test-drive FFLAGS="-O0 -g" COMPILE_RETRIES=3 \
-                ./scripts/build-nofpm.sh || rc=$?
-              if [ "$rc" -eq 0 ]; then
-                echo "=== nofpm suite OK on attempt $attempt ==="
-                exit 0
-              fi
-              if [ "$rc" -eq 3 ]; then
-                echo "=== nofpm suites failed ===" >&2
-                exit 1
-              fi
-              echo "=== nofpm build failed on attempt $attempt (rc=$rc) ===" >&2
-              sleep 2
-            done
-            echo "nofpm suite failed after 3 attempts" >&2
-            exit 1
+          platforms: s390x
+      - name: Run the codecs and regression suites on big-endian Linux
+        run: |
+          docker run --platform linux/s390x -i \
+            --volume "$GITHUB_WORKSPACE:/work" --workdir /work \
+            --env DEBIAN_FRONTEND=noninteractive \
+            python:3.11-slim-trixie bash -seuo pipefail <<'S390X'
+          test "$(dpkg --print-architecture)" = s390x
+          uname -m
+          python3 -c 'import sys; assert sys.byteorder == "big", sys.byteorder'
+          apt-get update -q -y
+          apt-get install -q -y --no-install-recommends gfortran gcc libc6-dev locales capnproto libcapnp-dev
+          # float-comma-locale needs a locale whose radix is a comma.
+          sed -i 's/^# *de_DE.UTF-8/de_DE.UTF-8/' /etc/locale.gen
+          locale-gen
+          gfortran --version | head -1
+          # Outer retries: whole nofpm path can die mid-compile under qemu.
+          # Status 3 is a failing suite, which a rebuild cannot fix.
+          for attempt in 1 2 3; do
+            echo "=== nofpm suite attempt $attempt ==="
+            if [ -d build/nofpm ]; then mv build/nofpm "build/compile-attempt-$attempt"; fi
+            rc=0
+            TESTDRIVE_DIR=build/test-drive FFLAGS="-O0 -g" COMPILE_RETRIES=3 \
+              ./scripts/build-nofpm.sh || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "=== nofpm suite OK on attempt $attempt ==="
+              exit 0
+            fi
+            if [ "$rc" -eq 3 ]; then
+              echo "=== nofpm suites failed ===" >&2
+              exit 1
+            fi
+            echo "=== nofpm build failed on attempt $attempt (rc=$rc) ===" >&2
+            sleep 2
+          done
+          echo "nofpm suite failed after 3 attempts" >&2
+          exit 1
+          S390X
