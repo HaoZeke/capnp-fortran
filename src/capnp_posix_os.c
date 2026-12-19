@@ -1,6 +1,10 @@
 /* Host values for the flags a non-blocking connect has to recognise.
    The numeric values are not the same on every Unix. */
+/* MSG_NOSIGNAL is a glibc GNU extension. Feature-test it before any include
+   so the send() path below can request EPIPE instead of SIGPIPE. */
+#define _GNU_SOURCE
 #include <errno.h>
+#include <stddef.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>

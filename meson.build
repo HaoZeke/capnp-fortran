@@ -77,6 +77,7 @@ capnpf = executable(
   'capnpf',
   ['app/os_errno.c', 'app/os_errno.f90', 'app/capnpf.f90'],
   link_with: capnp_flib,
+  link_language: 'fortran',
   install: true,
 )
 
