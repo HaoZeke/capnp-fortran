@@ -78,7 +78,7 @@ contains
       integer(int64), intent(in), optional :: first_words
       type(capnp_builder_options_t), intent(in), optional :: options
       integer(int64) :: cap, preferred
-      integer :: strategy
+      integer :: strategy, alloc_stat
       err = CAPNP_OK
       call capnp_message_free(msg)
       preferred = DEFAULT_FIRST_WORDS
@@ -125,7 +125,13 @@ contains
       msg%alloc_strategy = strategy
       msg%segment_words = preferred
       msg%next_words = cap
-      allocate (msg%segs(4))
+      allocate (msg%segs(4), stat=alloc_stat)
+      if (alloc_stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         msg%nsegs = 0
+         msg%is_builder = .false.
+         return
+      end if
       msg%nsegs = 1
       call seg_reserve(msg%segs(1), cap*CAPNP_WORD_BYTES, err)
       if (err /= CAPNP_OK) then
@@ -312,10 +318,15 @@ contains
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
       type(capnp_segment_t), allocatable :: tmp(:)
-      integer :: i
+      integer :: i, nseg, stat
       err = CAPNP_OK
       if (msg%nsegs == size(msg%segs)) then
-         allocate (tmp(2*size(msg%segs)))
+         nseg = size(msg%segs)
+         allocate (tmp(2*nseg), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
          do i = 1, msg%nsegs
             tmp(i)%bytes => msg%segs(i)%bytes
             tmp(i)%len = msg%segs(i)%len

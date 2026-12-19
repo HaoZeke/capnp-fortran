@@ -80,7 +80,11 @@ contains
          if (present(depth_limit)) msg%depth_limit = depth_limit
          msg%is_builder = .false.
          msg%nsegs = 0
-         allocate (msg%segs(0))
+         allocate (msg%segs(0), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
          err = CAPNP_OK
          return
       end if
@@ -144,7 +148,11 @@ contains
          if (present(depth_limit)) msg%depth_limit = depth_limit
          msg%is_builder = .false.
          msg%nsegs = 0
-         allocate (msg%segs(0))
+         allocate (msg%segs(0), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
          err = CAPNP_OK
          return
       end if
