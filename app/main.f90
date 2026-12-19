@@ -6,13 +6,15 @@
 !> <schema>_capnp.f90 module per requested file. The module name is the
 !> basename. A directory in the requested filename is kept, matching
 !> capnpc-c++ writeFile, so two schemas can share a basename.
-!> A file argument replaces stdin for offline runs:
+!> capnp compile -ocapnpc-fortran:DIR passes DIR as argv(1) and the request
+!> on stdin. An existing regular file is an offline request instead:
 !>
 !>   capnp compile -o- schema.capnp > req.bin && capnpc-fortran req.bin
 program capnpc_fortran
    use capnp
    use capnp_schema
    use capnpc_emit
+   use, intrinsic :: iso_fortran_env, only: error_unit
    implicit none
 
    type(capnp_message_t), target :: msg
@@ -20,6 +22,8 @@ program capnpc_fortran
    integer(int8), allocatable :: bytes(:)
    character(len=:), allocatable :: fname
    character(len=:), allocatable :: arg
+   character(len=:), allocatable :: outdir
+   logical :: exists
    integer(int64) :: n64
    integer :: err, i, n, alen
 
@@ -28,7 +32,20 @@ program capnpc_fortran
       if (alen < 0) alen = 0
       allocate (character(len=alen) :: arg)
       if (alen > 0) call get_command_argument(1, arg)
-      call capnp_read_file(arg, bytes, err)
+      if (alen == 0) then
+         call read_stdin(bytes, err)
+      else if (path_is_dir(arg)) then
+         outdir = arg
+         call read_stdin(bytes, err)
+      else
+         inquire (file=arg, exist=exists)
+         if (exists) then
+            call capnp_read_file(arg, bytes, err)
+         else
+            outdir = arg
+            call read_stdin(bytes, err)
+         end if
+      end if
    else
       call read_stdin(bytes, err)
    end if
@@ -55,6 +72,7 @@ program capnpc_fortran
       if (err /= CAPNP_OK) call die('cannot read requested file', err)
       call reqfile_filename(rf, fname, err)
       if (err /= CAPNP_OK) call die('cannot read filename', err)
+      call qualify_output(fname)
       call emit_file(root, reqfile_id(rf), fname, err)
       if (err /= CAPNP_OK) call die('emit failed for '//fname, err)
    end do
@@ -68,6 +86,7 @@ contains
    subroutine release_cli()
       if (allocated(arg)) deallocate (arg)
       if (allocated(fname)) deallocate (fname)
+      if (allocated(outdir)) deallocate (outdir)
       if (allocated(bytes)) deallocate (bytes)
       call capnp_message_free(msg)
    end subroutine release_cli
@@ -98,7 +117,12 @@ contains
       n = 0_int64
       do
          read (unit, iostat=ios) byte
-         if (ios /= 0) exit
+         if (ios < 0) exit
+         if (ios > 0) then
+            close (unit)
+            err = CAPNP_ERR_IO
+            return
+         end if
          if (n == cap) then
             allocate (tmp(0:2*cap - 1), stat=stat)
             if (stat /= 0) then
@@ -128,9 +152,32 @@ contains
       character(len=*), intent(in) :: what
       integer, intent(in) :: code
       call release_cli()
-      write (*, '(a,a,a,i0)') 'capnpc-fortran: ', what, ', err=', code
+      write (error_unit, '(a,a,a,i0)') 'capnpc-fortran: ', what, ', err=', code
       ! stop runs atexit handlers, so a leak checker reports an error-path leak.
       stop 1
    end subroutine die
+
+   logical function path_is_dir(path)
+      character(len=*), intent(in) :: path
+      logical :: ex
+      path_is_dir = .false.
+      if (len_trim(path) == 0) return
+      inquire (file=trim(path)//'/.', exist=ex)
+      path_is_dir = ex
+   end function path_is_dir
+
+   subroutine qualify_output(name)
+      character(len=:), allocatable, intent(inout) :: name
+      if (.not. allocated(outdir)) return
+      if (len(outdir) == 0) return
+      if (len(name) > 0) then
+         if (name(1:1) == '/') return
+      end if
+      if (outdir(len(outdir):len(outdir)) == '/') then
+         name = outdir//name
+      else
+         name = outdir//'/'//name
+      end if
+   end subroutine qualify_output
 
 end program capnpc_fortran

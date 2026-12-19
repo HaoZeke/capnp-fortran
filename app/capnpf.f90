@@ -1490,7 +1490,7 @@ contains
       type(capnp_ptr_t) :: root
       rc = 0
       if (from == 'flat-packed') then
-         call capnp_unpack(raw, unpacked, err)
+         call capnp_unpack(raw, unpacked, err, max_words=huge(0_int64))
          if (err /= CAPNP_OK) then
             call fail('bad flat-packed input', rc)
             return

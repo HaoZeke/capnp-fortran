@@ -78,10 +78,6 @@ contains
          if (err /= CAPNP_OK) return
          hdr((i - 1_int64)*8_int64:(i - 1_int64)*8_int64 + 7_int64) = w8
       end do
-      if (run_pending(st)) then
-         err = CAPNP_ERR_PACKED
-         return
-      end if
       total_words = 0_int64
       do i = 1_int64, nsegs64
          n = iand(int(cp_get_i32(hdr, i*4_int64), int64), 4294967295_int64)
@@ -207,18 +203,24 @@ contains
       integer(int64), intent(in), optional :: traversal_words
       integer, intent(in), optional :: depth_limit
       type(capnp_reader_options_t), intent(in), optional :: options
-      integer(int8) :: head(0:3)
+      integer(int8) :: head(0:3), b0
       integer(int8), allocatable :: table(:), body(:), whole(:)
       integer(int64) :: nsegs64, header_bytes, total, limit, i, n
       integer :: ios, stat
       call capnp_message_free(msg)
       err = CAPNP_OK
       limit = reader_word_limit(traversal_words, options)
-      read (unit, iostat=ios) head
+      read (unit, iostat=ios) b0
       if (ios /= 0) then
          err = CAPNP_ERR_IO
          return
       end if
+      read (unit, iostat=ios) head(1:3)
+      if (ios /= 0) then
+         err = CAPNP_ERR_FRAMING
+         return
+      end if
+      head(0) = b0
       nsegs64 = iand(int(cp_get_i32(head, 0_int64), int64), 4294967295_int64) + 1_int64
       if (nsegs64 < 1_int64 .or. nsegs64 > 511_int64) then
          err = CAPNP_ERR_FRAMING
@@ -311,10 +313,6 @@ contains
          if (err /= CAPNP_OK) return
          hdr((i - 1_int64)*8_int64:(i - 1_int64)*8_int64 + 7_int64) = w8
       end do
-      if (run_pending(st)) then
-         err = CAPNP_ERR_PACKED
-         return
-      end if
       total_words = 0_int64
       do i = 1_int64, nsegs64
          n = iand(int(cp_get_i32(hdr, i*4_int64), int64), 4294967295_int64)

@@ -78,20 +78,38 @@ contains
    end function push_obj
 
    !> Copy a NUL-terminated C string into a Fortran string.
-   function c_to_f(cstr) result(s)
+   !> Stops at huge(default integer) so the index cannot wrap. A missing NUL
+   !> inside a shorter buffer is still the caller's contract.
+   subroutine c_to_f(cstr, s, err)
       character(kind=c_char), intent(in) :: cstr(*)
-      character(len=:), allocatable :: s
-      integer :: n, i
-      n = 0
+      character(len=:), allocatable, intent(out) :: s
+      integer, intent(out) :: err
+      integer(int64) :: n
+      integer :: i, stat
+      err = CAPNP_OK
+      n = 0_int64
       do
-         if (cstr(n + 1) == c_null_char) exit
-         n = n + 1
+         if (n >= int(huge(0), int64)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (cstr(int(n) + 1) == c_null_char) exit
+         n = n + 1_int64
       end do
-      allocate (character(len=n) :: s)
-      do i = 1, n
+      allocate (character(len=int(n)) :: s, stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      do i = 1, int(n)
          s(i:i) = char(iachar(cstr(i)))
       end do
-   end function c_to_f
+   end subroutine c_to_f
+
+   logical function c_span_ok(n)
+      integer(c_int64_t), intent(in) :: n
+      c_span_ok = n >= 0_c_int64_t .and. n <= int(huge(0), c_int64_t)
+   end function c_span_ok
 
    !> Find a free message slot; -1 if none.
    integer function alloc_slot()
@@ -263,10 +281,16 @@ contains
       bind(c, name='cabi_set_text')
       integer(c_int), value :: h, obj_id, slot
       character(kind=c_char), intent(in) :: str(*)
+      character(len=:), allocatable :: text
       integer :: err
       cabi_set_text = CAPNP_ERR_ARG
       if (.not. obj_ok(int(h), int(obj_id))) return
-      call capnp_set_text(g_obj(h, obj_id), int(slot), c_to_f(str), err)
+      call c_to_f(str, text, err)
+      if (err /= CAPNP_OK) then
+         cabi_set_text = err
+         return
+      end if
+      call capnp_set_text(g_obj(h, obj_id), int(slot), text, err)
       cabi_set_text = err
    end function cabi_set_text
 
@@ -296,13 +320,17 @@ contains
       end if
       total = size(b, kind=int64)
       written = int(total, c_int64_t)
-      if (total > cap) then
+      if (total > cap .or. total > int(huge(0), int64)) then
          cabi_serialize = CAPNP_ERR_ARG
          return
       end if
       if (total > 0_int64) then
+         if (.not. c_associated(buf)) then
+            cabi_serialize = CAPNP_ERR_ARG
+            return
+         end if
          call c_f_pointer(buf, fb, [int(total)])
-         fb(1:total) = b(0:total - 1)
+         fb(1:total) = b(lbound(b, 1):lbound(b, 1) + total - 1)
       end if
       cabi_serialize = CAPNP_OK
    end function cabi_serialize
@@ -314,16 +342,21 @@ contains
       integer(c_int64_t), value :: length
       integer(int8), pointer :: fb(:)
       integer(int8), allocatable :: b(:)
-      integer :: h, err
+      integer :: h, err, stat
       cabi_deserialize = -1
       if (length < 1_c_int64_t) return
+      if (.not. c_span_ok(length) .or. .not. c_associated(buf)) return
       h = alloc_slot()
       if (h < 0) return
       call c_f_pointer(buf, fb, [int(length)])
-      allocate (b(0:length - 1))
+      allocate (b(0:length - 1), stat=stat)
+      if (stat /= 0) return
       b = fb(1:length)
       call capnp_deserialize_bytes(b, g_pool(h), err)
-      if (err /= CAPNP_OK) return
+      if (err /= CAPNP_OK) then
+         call capnp_message_free(g_pool(h))
+         return
+      end if
       g_used(h) = .true.
       g_nobj(h) = 0
       cabi_deserialize = h
@@ -418,8 +451,17 @@ contains
       end if
       n = len(s, kind=int64)
       written = int(n, c_int64_t)
+      if (cap < 0_c_int64_t) return
       m = min(n, cap)
+      if (m > int(huge(0), int64)) then
+         cabi_get_text = CAPNP_ERR_ARG
+         return
+      end if
       if (m > 0_int64) then
+         if (.not. c_associated(buf)) then
+            cabi_get_text = CAPNP_ERR_ARG
+            return
+         end if
          call c_f_pointer(buf, fb, [int(m)])
          do i = 1_int64, m
             fb(i) = cp_i8b(int(iachar(s(i:i)), int32))
@@ -545,10 +587,16 @@ contains
       bind(c, name='cabi_list_set_text')
       integer(c_int), value :: h, list_id, i
       character(kind=c_char), intent(in) :: str(*)
+      character(len=:), allocatable :: text
       integer :: err
       cabi_list_set_text = CAPNP_ERR_ARG
       if (.not. obj_ok(int(h), int(list_id))) return
-      call capnp_list_set_text(g_obj(h, list_id), int(i), c_to_f(str), err)
+      call c_to_f(str, text, err)
+      if (err /= CAPNP_OK) then
+         cabi_list_set_text = err
+         return
+      end if
+      call capnp_list_set_text(g_obj(h, list_id), int(i), text, err)
       cabi_list_set_text = err
    end function cabi_list_set_text
 
@@ -563,15 +611,22 @@ contains
       integer(c_int64_t), value :: length
       integer(int8), pointer :: fb(:)
       integer(int8), allocatable :: b(:)
-      integer :: err
+      integer :: err, stat
       cabi_set_data = CAPNP_ERR_ARG
       if (.not. obj_ok(int(h), int(obj_id))) return
-      allocate (b(0:max(length, 1_c_int64_t) - 1))
+      if (.not. c_span_ok(length)) return
+      if (length > 0_c_int64_t .and. .not. c_associated(buf)) return
+      allocate (b(0:max(length, 1_c_int64_t) - 1), stat=stat)
+      if (stat /= 0) then
+         cabi_set_data = CAPNP_ERR_ALLOC
+         return
+      end if
       if (length > 0_c_int64_t) then
          call c_f_pointer(buf, fb, [int(length)])
          b(0:length - 1) = fb(1:length)
       end if
-      call capnp_set_data(g_obj(h, obj_id), int(slot), b(0:length - 1), err)
+      call capnp_set_data(g_obj(h, obj_id), int(slot), &
+                          b(0:max(length, 0_c_int64_t) - 1), err)
       cabi_set_data = err
    end function cabi_set_data
 
@@ -597,8 +652,17 @@ contains
       end if
       n = size(b, kind=int64)
       written = int(n, c_int64_t)
+      if (cap < 0_c_int64_t) return
       m = min(n, cap)
+      if (m > int(huge(0), int64)) then
+         cabi_get_data = CAPNP_ERR_ARG
+         return
+      end if
       if (m > 0_int64) then
+         if (.not. c_associated(buf)) then
+            cabi_get_data = CAPNP_ERR_ARG
+            return
+         end if
          call c_f_pointer(buf, fb, [int(m)])
          fb(1:m) = b(lbound(b, 1):lbound(b, 1) + m - 1)
       end if
@@ -651,11 +715,15 @@ contains
       end if
       total = size(b, kind=int64)
       written = int(total, c_int64_t)
-      if (total > cap) then
+      if (total > cap .or. total > int(huge(0), int64)) then
          cabi_serialize_packed = CAPNP_ERR_ARG
          return
       end if
       if (total > 0_int64) then
+         if (.not. c_associated(buf)) then
+            cabi_serialize_packed = CAPNP_ERR_ARG
+            return
+         end if
          call c_f_pointer(buf, fb, [int(total)])
          fb(1:total) = b(lbound(b, 1):lbound(b, 1) + total - 1)
       end if
@@ -668,16 +736,21 @@ contains
       integer(c_int64_t), value :: length
       integer(int8), pointer :: fb(:)
       integer(int8), allocatable :: b(:)
-      integer :: h, err
+      integer :: h, err, stat
       cabi_deserialize_packed = -1
       if (length < 1_c_int64_t) return
+      if (.not. c_span_ok(length) .or. .not. c_associated(buf)) return
       h = alloc_slot()
       if (h < 0) return
       call c_f_pointer(buf, fb, [int(length)])
-      allocate (b(0:length - 1))
+      allocate (b(0:length - 1), stat=stat)
+      if (stat /= 0) return
       b = fb(1:length)
       call capnp_deserialize_packed_bytes(b, g_pool(h), err)
-      if (err /= CAPNP_OK) return
+      if (err /= CAPNP_OK) then
+         call capnp_message_free(g_pool(h))
+         return
+      end if
       g_used(h) = .true.
       g_nobj(h) = 0
       cabi_deserialize_packed = h
@@ -705,11 +778,15 @@ contains
       end if
       total = size(b, kind=int64)
       written = int(total, c_int64_t)
-      if (total > cap) then
+      if (total > cap .or. total > int(huge(0), int64)) then
          cabi_canonicalize = CAPNP_ERR_ARG
          return
       end if
       if (total > 0_int64) then
+         if (.not. c_associated(buf)) then
+            cabi_canonicalize = CAPNP_ERR_ARG
+            return
+         end if
          call c_f_pointer(buf, fb, [int(total)])
          fb(1:total) = b(lbound(b, 1):lbound(b, 1) + total - 1)
       end if

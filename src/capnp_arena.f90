@@ -5,6 +5,7 @@
 !> memory; `owned` records who deallocates.
 module capnp_arena
    use capnp_kinds, only: int8, int64, CAPNP_OK, CAPNP_ERR_ALLOC, CAPNP_ERR_ARG, &
+                          CAPNP_ERR_SEGMENT, &
                           CAPNP_WORD_BYTES, CAPNP_DEFAULT_TRAVERSAL_WORDS, &
                           CAPNP_DEFAULT_DEPTH_LIMIT, CAPNP_ALLOC_FIXED_SIZE, &
                           CAPNP_ALLOC_GROW_HEURISTICALLY, &
@@ -78,7 +79,7 @@ contains
       integer(int64), intent(in), optional :: first_words
       type(capnp_builder_options_t), intent(in), optional :: options
       integer(int64) :: cap, preferred
-      integer :: strategy, alloc_stat
+      integer :: strategy, stat
       err = CAPNP_OK
       call capnp_message_free(msg)
       preferred = DEFAULT_FIRST_WORDS
@@ -125,11 +126,10 @@ contains
       msg%alloc_strategy = strategy
       msg%segment_words = preferred
       msg%next_words = cap
-      allocate (msg%segs(4), stat=alloc_stat)
-      if (alloc_stat /= 0) then
+      allocate (msg%segs(4), stat=stat)
+      if (stat /= 0) then
          err = CAPNP_ERR_ALLOC
-         msg%nsegs = 0
-         msg%is_builder = .false.
+         call capnp_message_free(msg)
          return
       end if
       msg%nsegs = 1
@@ -149,9 +149,20 @@ contains
       type(capnp_segment_t), intent(inout) :: seg
       integer(int8), intent(in), pointer :: buf(:)
       integer(int64), intent(in) :: nbytes
-      seg%bytes(0:) => buf
-      seg%len = nbytes
+      integer(int64) :: n
+      if (associated(seg%bytes) .and. seg%owned) deallocate (seg%bytes)
       seg%owned = .false.
+      seg%far_pad = .false.
+      if (.not. associated(buf)) then
+         seg%bytes => null()
+         seg%len = 0_int64
+         return
+      end if
+      n = nbytes
+      if (n < 0_int64) n = 0_int64
+      if (n > size(buf, kind=int64)) n = size(buf, kind=int64)
+      seg%bytes(0:) => buf
+      seg%len = n
    end subroutine capnp_segment_view
 
    subroutine capnp_message_free(msg)
@@ -203,11 +214,13 @@ contains
       end if
       need = nwords*CAPNP_WORD_BYTES
       if (present(from_seg)) then
-         if (from_seg >= 1 .and. from_seg <= msg%nsegs) then
-            if (seg_try(msg%segs(from_seg), nwords, byte_off)) then
-               seg_idx = from_seg
-               return
-            end if
+         if (from_seg < 1 .or. from_seg > msg%nsegs) then
+            err = CAPNP_ERR_SEGMENT
+            return
+         end if
+         if (seg_try(msg%segs(from_seg), nwords, byte_off)) then
+            seg_idx = from_seg
+            return
          end if
          ! The object did not fit beside the pointer. The next try is one
          ! extra word so the landing pad can sit immediately in front.
@@ -215,7 +228,10 @@ contains
             if (seg_try(msg%segs(msg%nsegs), nwords + 1_int64, byte_off)) then
                seg_idx = msg%nsegs
                call note_pad(msg, seg_idx, byte_off/CAPNP_WORD_BYTES, err)
-               if (err /= CAPNP_OK) return
+               if (err /= CAPNP_OK) then
+                  msg%segs(seg_idx)%len = byte_off
+                  return
+               end if
                byte_off = byte_off + CAPNP_WORD_BYTES
                return
             end if
@@ -453,7 +469,14 @@ contains
          err = CAPNP_ERR_ALLOC
          return
       end if
-      if (seg%len > 0_int64) tmp(0:seg%len - 1) = seg%bytes(0:seg%len - 1)
+      if (seg%len > 0_int64) then
+         if (seg%len > size(seg%bytes, kind=int64) .or. seg%len > cap_bytes) then
+            deallocate (tmp)
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         tmp(0:seg%len - 1) = seg%bytes(0:seg%len - 1)
+      end if
       if (seg%owned) deallocate (seg%bytes)
       seg%bytes => tmp
       seg%owned = .true.

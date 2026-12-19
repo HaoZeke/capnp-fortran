@@ -1,6 +1,10 @@
 /* Host values for the flags a non-blocking connect has to recognise.
    The numeric values are not the same on every Unix. */
+/* MSG_NOSIGNAL is a glibc GNU extension. Feature-test it before any include
+   so the send() path below can request EPIPE instead of SIGPIPE. */
+#define _GNU_SOURCE
 #include <errno.h>
+#include <stddef.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -34,4 +38,17 @@ int capnp_posix_tcp_nodelay(int fd)
 {
     int one = 1;
     return setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+}
+
+/* errno is thread-local. glibc and musl use __errno_location; Apple,
+   FreeBSD, and DragonFly use __error; OpenBSD and NetBSD use __errno. */
+int *capnp_posix_errno_loc(void)
+{
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__DragonFly__)
+    return __error();
+#elif defined(__OpenBSD__) || defined(__NetBSD__)
+    return __errno();
+#else
+    return __errno_location();
+#endif
 }

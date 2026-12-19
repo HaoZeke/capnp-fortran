@@ -23,6 +23,9 @@ module capnp_packed
    integer, parameter :: US_ZERO_COUNT = 2 !< expecting the zero-run count byte
    integer, parameter :: US_RAW_COUNT = 3  !< expecting the raw-run count byte
    integer, parameter :: US_RAW = 4        !< copying raw words verbatim
+   ! 8 Mi words = 64 MiB. Same default as capnproto traversalLimitInWords.
+   integer(int64), parameter :: CAPNP_DEFAULT_UNPACK_BYTES = &
+      CAPNP_DEFAULT_TRAVERSAL_WORDS*CAPNP_WORD_BYTES
 
    type :: capnp_unpacker_t
       integer :: state = US_TAG
@@ -66,6 +69,10 @@ contains
       end if
       nwords = size(inb, kind=int64)/8_int64
       ! Worst case: tag + 8 bytes per word, plus one count byte per 0xff run.
+      if (max(nwords, 1_int64) > huge(0_int64)/10_int64) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
       allocate (buf(0:10_int64*max(nwords, 1_int64) - 1), stat=stat)
       if (stat /= 0) then
          err = CAPNP_ERR_ALLOC
@@ -139,7 +146,7 @@ contains
       integer :: tag, k, cnt, stat
       err = CAPNP_OK
       n = size(inb, kind=int64)
-      limit = huge(0_int64)
+      limit = CAPNP_DEFAULT_UNPACK_BYTES
       if (present(max_words)) then
          if (max_words < 0_int64) then
             err = CAPNP_ERR_ARG
@@ -151,7 +158,11 @@ contains
             limit = max_words*CAPNP_WORD_BYTES
          end if
       end if
-      cap = min(max(8_int64*n, 64_int64), max(limit, 1_int64))
+      if (n > (huge(0_int64) - 64_int64)/8_int64) then
+         cap = max(limit, 1_int64)
+      else
+         cap = min(max(8_int64*n, 64_int64), max(limit, 1_int64))
+      end if
       allocate (buf(0:cap - 1), stat=stat)
       if (stat /= 0) then
          err = CAPNP_ERR_ALLOC
@@ -204,7 +215,7 @@ contains
             end if
             cnt = cp_u8(inb(ipos))
             ipos = ipos + 1
-            if (ipos + int(cnt, int64)*8_int64 > n) then
+            if (int(cnt, int64)*8_int64 > n - ipos) then
                err = CAPNP_ERR_PACKED
                return
             end if
@@ -391,7 +402,11 @@ contains
       err = CAPNP_OK
       cap = 0_int64
       if (.not. allocated(out)) then
-         allocate (out(0:max(2_int64*hint, 64_int64) - 1), stat=stat)
+         if (hint > huge(0_int64)/2_int64) then
+            allocate (out(0:63), stat=stat)
+         else
+            allocate (out(0:max(2_int64*hint, 64_int64) - 1), stat=stat)
+         end if
          if (stat /= 0) then
             err = CAPNP_ERR_ALLOC
             return
@@ -414,9 +429,17 @@ contains
       integer(int64) :: ipos, n, take, cap
       integer :: b, k, stat
       err = CAPNP_OK
+      if (u%state < 0) then
+         err = CAPNP_ERR_PACKED
+         return
+      end if
       n = size(chunk, kind=int64)
       if (.not. allocated(out)) then
-         allocate (out(0:max(8_int64*n, 64_int64) - 1), stat=stat)
+         if (n > huge(0_int64)/8_int64) then
+            allocate (out(0:63), stat=stat)
+         else
+            allocate (out(0:max(8_int64*n, 64_int64) - 1), stat=stat)
+         end if
          if (stat /= 0) then
             err = CAPNP_ERR_ALLOC
             return
@@ -445,8 +468,16 @@ contains
                   ipos = ipos + 1
                end if
             end do
+            call unpack_room(outn, 8_int64, err)
+            if (err /= CAPNP_OK) then
+               u%state = -1
+               return
+            end if
             call ensure(out, cap, outn + 8_int64, err)
-            if (err /= CAPNP_OK) return
+            if (err /= CAPNP_OK) then
+               u%state = -1
+               return
+            end if
             out(outn:outn + 7) = u%word
             outn = outn + 8
             if (u%tag == 0) then
@@ -458,11 +489,19 @@ contains
             end if
          case (US_ZERO_COUNT)
             b = cp_u8(chunk(ipos))
-            ipos = ipos + 1
+            call unpack_room(outn, int(b, int64)*8_int64, err)
+            if (err /= CAPNP_OK) then
+               u%state = -1
+               return
+            end if
             call ensure(out, cap, outn + int(b, int64)*8_int64, err)
-            if (err /= CAPNP_OK) return
-            out(outn:outn + int(b, int64)*8_int64 - 1) = 0_int8
+            if (err /= CAPNP_OK) then
+               u%state = -1
+               return
+            end if
+            if (b > 0) out(outn:outn + int(b, int64)*8_int64 - 1) = 0_int8
             outn = outn + int(b, int64)*8_int64
+            ipos = ipos + 1
             u%state = US_TAG
          case (US_RAW_COUNT)
             b = cp_u8(chunk(ipos))
@@ -475,13 +514,25 @@ contains
             end if
          case (US_RAW)
             take = min(u%raw_left, n - ipos)
+            call unpack_room(outn, take, err)
+            if (err /= CAPNP_OK) then
+               u%state = -1
+               return
+            end if
             call ensure(out, cap, outn + take, err)
-            if (err /= CAPNP_OK) return
+            if (err /= CAPNP_OK) then
+               u%state = -1
+               return
+            end if
             out(outn:outn + take - 1) = chunk(ipos:ipos + take - 1)
             outn = outn + take
             ipos = ipos + take
             u%raw_left = u%raw_left - take
             if (u%raw_left == 0_int64) u%state = US_TAG
+         case default
+            err = CAPNP_ERR_PACKED
+            u%state = -1
+            return
          end select
       end do
    end subroutine capnp_unpack_push
@@ -514,10 +565,14 @@ contains
       integer(int64) :: ncap, oldn
       integer :: stat
       err = CAPNP_OK
+      if (need < 0_int64) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
       if (need <= cap) return
       ncap = max(cap, 64_int64)
       do while (ncap < need)
-         if (ncap > shiftr(huge(0_int64), 1)) then
+         if (ncap >= shiftr(huge(0_int64), 1)) then
             ncap = need
             exit
          end if
@@ -534,5 +589,16 @@ contains
       call move_alloc(tmp, buf)
       cap = ncap
    end subroutine ensure
+
+   !> Fail when a packed expand would pass the default traversal budget.
+   subroutine unpack_room(outn, add, err)
+      integer(int64), intent(in) :: outn, add
+      integer, intent(out) :: err
+      err = CAPNP_OK
+      if (add < 0_int64 .or. outn < 0_int64 .or. outn > CAPNP_DEFAULT_UNPACK_BYTES .or. &
+          add > CAPNP_DEFAULT_UNPACK_BYTES - outn) then
+         err = CAPNP_ERR_TRAVERSAL
+      end if
+   end subroutine unpack_room
 
 end module capnp_packed
