@@ -4,7 +4,7 @@ module capnp_stream
    use capnp_arena, only: capnp_message_t, capnp_message_free
    use capnp_serialize, only: capnp_serialize_bytes, capnp_deserialize_bytes, &
                               capnp_write_file, capnp_read_file
-   use capnp_packed, only: capnp_pack
+   use capnp_packed, only: capnp_pack_regions
    implicit none
    private
 
@@ -30,7 +30,8 @@ contains
       integer(int8), allocatable :: flat(:)
       call capnp_serialize_bytes(msg, flat, err)
       if (err /= CAPNP_OK) return
-      call capnp_pack(flat, bytes, err)
+      ! Two segment lengths fit in a word. The count takes the first slot.
+      call capnp_pack_regions(flat, bytes, err, 1_int64 + int(msg%nsegs, int64)/2_int64)
    end subroutine capnp_serialize_packed_bytes
 
    subroutine capnp_deserialize_packed_bytes(bytes, msg, err, traversal_words, &

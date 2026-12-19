@@ -15,4 +15,5 @@ module capnp
    use capnp_canonical
    implicit none
    public
+   private :: capnp_pack_regions
 end module capnp

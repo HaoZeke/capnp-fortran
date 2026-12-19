@@ -11,7 +11,7 @@ module capnp_packed
    implicit none
    private
 
-   public :: capnp_pack, capnp_unpack
+   public :: capnp_pack, capnp_unpack, capnp_pack_regions
    public :: capnp_unpacker_t, capnp_unpack_push, capnp_unpack_finish
    public :: capnp_packer_t, capnp_pack_push, capnp_pack_finish
 
@@ -59,8 +59,19 @@ contains
       integer(int8), intent(in) :: inb(0:)
       integer(int8), allocatable, intent(out) :: outb(:)
       integer, intent(out) :: err
+      call capnp_pack_regions(inb, outb, err, 0_int64)
+   end subroutine capnp_pack
+
+   !> Pack a frame in a single pass. The reader requests the first word,
+   !> the rest of the segment table and the payload in separate reads.
+   !> A zero header length denotes a single unframed region.
+   subroutine capnp_pack_regions(inb, outb, err, header_words)
+      integer(int8), intent(in) :: inb(0:)
+      integer(int8), allocatable, intent(out) :: outb(:)
+      integer, intent(out) :: err
+      integer(int64), intent(in) :: header_words
       integer(int8), allocatable :: buf(:)
-      integer(int64) :: nwords, w, run, opos, j
+      integer(int64) :: nwords, w, run, opos, j, region_end
       integer :: tag, nz, k, stat
       err = CAPNP_OK
       if (mod(size(inb, kind=int64), 8_int64) /= 0_int64) then
@@ -68,6 +79,10 @@ contains
          return
       end if
       nwords = size(inb, kind=int64)/8_int64
+      if (header_words < 0_int64 .or. header_words > nwords) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       ! Worst case: tag + 8 bytes per word, plus one count byte per 0xff run.
       if (max(nwords, 1_int64) > huge(0_int64)/10_int64) then
          err = CAPNP_ERR_ALLOC
@@ -81,6 +96,9 @@ contains
       opos = 0_int64
       w = 0_int64
       do while (w < nwords)
+         region_end = nwords
+         if (w < header_words) region_end = header_words
+         if (w == 0_int64 .and. header_words > 0_int64) region_end = 1_int64
          tag = 0
          nz = 0
          do k = 0, 7
@@ -100,7 +118,7 @@ contains
          w = w + 1
          if (tag == 0) then
             run = 0_int64
-            do while (w + run < nwords .and. run < 255_int64)
+            do while (w + run < region_end .and. run < 255_int64)
                if (any(inb((w + run)*8:(w + run)*8 + 7) /= 0_int8)) exit
                run = run + 1
             end do
@@ -109,7 +127,7 @@ contains
             w = w + run
          else if (nz == 8) then
             run = 0_int64
-            do while (w + run < nwords .and. run < 255_int64)
+            do while (w + run < region_end .and. run < 255_int64)
                if (word_zero_count(inb((w + run)*8:(w + run)*8 + 7)) >= 2) exit
                run = run + 1
             end do
@@ -133,7 +151,7 @@ contains
          allocate (outb(0), stat=stat)
          if (stat /= 0) err = CAPNP_ERR_ALLOC
       end if
-   end subroutine capnp_pack
+   end subroutine capnp_pack_regions
 
    !> Unpack into a word-aligned buffer.
    subroutine capnp_unpack(inb, outb, err, max_words)
