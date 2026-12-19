@@ -78,6 +78,11 @@ contains
          if (err /= CAPNP_OK) return
          hdr((i - 1_int64)*8_int64:(i - 1_int64)*8_int64 + 7_int64) = w8
       end do
+      ! The segment table and payload are separate packed write regions.
+      if (run_pending(st)) then
+         err = CAPNP_ERR_PACKED
+         return
+      end if
       total_words = 0_int64
       do i = 1_int64, nsegs64
          n = iand(int(cp_get_i32(hdr, i*4_int64), int64), 4294967295_int64)
@@ -313,6 +318,11 @@ contains
          if (err /= CAPNP_OK) return
          hdr((i - 1_int64)*8_int64:(i - 1_int64)*8_int64 + 7_int64) = w8
       end do
+      ! The segment table and payload are separate packed write regions.
+      if (run_pending(st)) then
+         err = CAPNP_ERR_PACKED
+         return
+      end if
       total_words = 0_int64
       do i = 1_int64, nsegs64
          n = iand(int(cp_get_i32(hdr, i*4_int64), int64), 4294967295_int64)

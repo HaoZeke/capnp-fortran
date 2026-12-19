@@ -145,7 +145,7 @@ contains
       integer, intent(out) :: err
       integer(int64) :: heads(1), nwords
       integer :: i, level
-      logical :: root_ok
+      logical :: root_ok, has_extra_data
       is_canonical = .false.
       err = CAPNP_OK
       if (msg%nsegs < 1 .or. .not. allocated(msg%segs)) return
@@ -160,13 +160,15 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
+      ! Check the root and its landing pads even if other segments contain data.
+      has_extra_data = .false.
       if (msg%nsegs >= 2) then
          do i = 2, msg%nsegs
             if (msg%segs(i)%len < 0_int64) then
                err = CAPNP_ERR_BOUNDS
                return
             end if
-            if (msg%segs(i)%len > 0_int64) return
+            if (msg%segs(i)%len > 0_int64) has_extra_data = .true.
          end do
       end if
       nwords = msg%segs(1)%len/CAPNP_WORD_BYTES
@@ -179,7 +181,7 @@ contains
          level = CAPNP_DEFAULT_DEPTH_LIMIT
       root_ok = walk_ptr(msg, nwords, 0_int64, heads, 1, level, err)
       if (err /= CAPNP_OK) return
-      is_canonical = root_ok .and. heads(1) == nwords
+      is_canonical = root_ok .and. heads(1) == nwords .and. .not. has_extra_data
    end function capnp_is_canonical
 
    !> Bill `words` against a reader's traversal budget (builders are exempt).
