@@ -275,6 +275,27 @@ The reader limits are optional and positional in that order, so pass
 | =capnp_unpacker_t= + =capnp_unpack_push= | =(u, chunk, out, outn, err)= | incremental; chunks may split anywhere |
 | =capnp_packer_t= + =capnp_pack_push= / =capnp_pack_finish= | =(pk, chunk, out, outn, err)= | incremental; byte-identical to =capnp_pack= |
 
+** A message with an empty final segment
+
+Use =capnp_serialize_packed_bytes= to write a framed message.
+The raw buffer codec =capnp_pack= sees only words, so it can join two
+runs that a message reader needs to read separately.
+
+Take two segments of lengths one and zero, with a null root in the first.
+The frame occupies 24 bytes. Each row below represents one unpacked word.
+
+| Contents                         | Unpacked bytes (hex)      | Packed bytes (hex) |
+|----------------------------------+---------------------------+--------------------|
+| Segment count minus one, length  | =01 00 00 00 01 00 00 00= | =11 01 01=         |
+| Second length and padding        | =00 00 00 00 00 00 00 00= | =00 00=            |
+| Null root in the first segment   | =00 00 00 00 00 00 00 00= | =00 00=            |
+
+The two =00 00= pairs each encode one zero word. Combining them into
+=00 01= crosses the boundary between the table and the payload.
+Both =capnp_deserialize_packed_bytes= and =capnp_read_message_packed_unit=
+return =CAPNP_ERR_PACKED= for that input. With the seven bytes above,
+both readers recover the two segments and the original 24 bytes.
+
 * Concurrency
 
 Copy, total size, canonicalization, and the text and JSON codecs keep

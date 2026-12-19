@@ -3,7 +3,7 @@
 Versions follow Semantic Versioning, with the pre-1.0 note in the changelog
 header. A new public procedure or a new argument on a public reader bumps the
 minor version. A fix-only release bumps the patch. A wire or API break is
-recorded under Breaking. The version files in this tree are `0.4.0`.
+recorded under Breaking.
 
 ## Changelog
 
@@ -22,36 +22,32 @@ requests from `dependabot[bot]`.
 
 ## Release
 
-`0.4.0` is already recorded in the version files and in `CHANGELOG.md`.
-Merge the pull request onto `main`, then tag. The release workflow stops
-with an error when the tagged commit is absent from `main`.
-After the towncrier and release-prepare jobs are green on the pull request,
-tag that release and push the tag:
+Prepare the release on `develop`. Set `VERSION` to the full release
+number without the leading `v`. Preview the news before folding it into
+the changelog. The scripts use Python 3.11 or newer and Towncrier 26.9.0.
 
-```console
-git tag -a v0.4.0 -m "v0.4.0"
-git push --follow-tags
+```sh
+python3 scripts/bump_versions.py "$VERSION"
+python3 scripts/changelog_build.py --version "$VERSION" --draft
+python3 scripts/changelog_build.py --version "$VERSION"
+python3 scripts/check_version.py "v$VERSION"
+python3 scripts/release_notes.py "$VERSION"
 ```
 
-The compare link for `0.4.0` is `v0.3.1...v0.4.0`. It resolves once the
-`v0.4.0` tag exists. `python3 scripts/cog_bump.py --auto` on this history
-selects a lower version from `v0.3.1`, and the wrapper refuses a version
-lower than the changelog before cog starts. `python3 scripts/cog_bump.py
---version 0.4.0` is refused because that section is already present. Cog
-does not create a stash for that refusal. The hooks do not rebuild a
-changelog section that already exists.
+Check the compare link, installation examples and citation, then commit the
+release files and the consumed fragments together. Run the package checks.
+Fast-forward `main` to the tested commit and push it. The tag workflow
+requires the tagged commit to be on `main`.
 
-Install towncrier first: `python3 -m pip install "towncrier==26.9.0"`.
+```sh
+git tag -s "v$VERSION" -m "Release v$VERSION" main
+git verify-tag "v$VERSION"
+git push origin "refs/tags/v$VERSION"
+```
 
-Later releases run `python3 scripts/cog_bump.py --auto -A "v{{version}}"`
-on `main`, or `python3 scripts/cog_bump.py --version <version> -A
-"v{{version}}"` when the commit subjects would miss a public API change.
-The pre-bump hooks rewrite the version
-files, build the changelog, and run `scripts/check_version.py`. Cocogitto
-commits that version. The `-A` message makes the tag annotated, and the
-post-bump hook does the same when `-A` is absent. Push with
-`git push --follow-tags`. Pushing that tag runs
-`.github/workflows/release.yml`.
+For a bump managed by Cocogitto on `main`, `scripts/cog_bump.py` runs the
+same hooks. It refuses a version already in the changelog. Use only one
+bump procedure for a release.
 
 The tag workflow runs the fpm, Meson, and packaging checks from
 `.github/workflows/ci.yml`, then publishes the matching changelog section
@@ -61,7 +57,7 @@ A tag whose version contains a hyphen is marked as a prerelease, and the
 release notes use that full version. A prerelease build keeps the news
 fragments, so the final release includes them.
 
-`fpm.toml` and the CMake `project(VERSION)` store `major.minor.patch`,
+`fpm.toml`, `capnpf --version` and CMake `project(VERSION)` use `major.minor.patch`,
 because fpm and CMake reject a prerelease suffix. Meson, the citation, and
 Sphinx keep the suffix. The README install pins and the changelog section
 use the full tag.

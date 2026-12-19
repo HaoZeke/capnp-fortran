@@ -1,8 +1,5 @@
 ## Cocogitto config. Towncrier writes CHANGELOG.md.
-## 0.4.0 is already recorded. After the pull request checks are green:
-##   git tag -a v0.4.0 -m "v0.4.0"
-##   git push --follow-tags
-## Later: python3 scripts/cog_bump.py --auto -A "v{{version}}" (then push with --follow-tags; the tag triggers release.yml).
+## See CONVENTIONS.md for the release procedure and tag checks.
 ## The wrapper refuses a recorded version before cog starts. Hooks then update the version files, build the changelog, and check the tag.
 ## The post-bump hook annotates the tag when the bump command omits -A.
 from_latest_tag = true
