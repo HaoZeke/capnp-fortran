@@ -258,15 +258,15 @@ def cyclic_names(path):
         if v not in idx:
             strong(v)
     names = set()
-    selfs = []
+    self_loops = []
     for comp in comps:
         self_edge = len(comp) == 1 and comp[0] in g.get(comp[0], ())
         if len(comp) > 1 or self_edge:
             for n in comp:
                 names.add(fold_name(nodes.get(n, n)))
             if self_edge:
-                selfs.append(fold_name(nodes.get(comp[0], comp[0])))
-    return names, sorted(set(selfs))
+                self_loops.append(fold_name(nodes.get(comp[0], comp[0])))
+    return names, sorted(set(self_loops))
 
 
 def prologue(obj, su_name):
@@ -346,8 +346,8 @@ for i, tag in enumerate(tags):
     dev_dir = out / f"dev-{tag}"
     tb, trows = load_su(tip_dir / "capnp_message.su")
     db, drows = load_su(dev_dir / "capnp_message.su")
-    cyc, selfs = cyclic_names(tip_dir / "capnp_message.ci")
-    (out / f"self-{tag}.txt").write_text("\n".join(selfs) + "\n")
+    cyc, self_loops = cyclic_names(tip_dir / "capnp_message.ci")
+    (out / f"self-{tag}.txt").write_text("\n".join(self_loops) + "\n")
     for name in sorted(set(tb) | set(db) | cyc):
         if name not in tb and name not in cyc:
             continue
