@@ -78,6 +78,14 @@ jobs:
           OMP_NUM_THREADS: 2
           OMP_STACKSIZE: 128M
         run: pixi run -- fpm test --target walk_threads --flag -fopenmp
+      # Without OpenMP why_threads runs its two readers one after the other.
+      - name: failure sentences stay with each caller across OpenMP threads
+        env:
+          OMP_NUM_THREADS: 2
+        run: pixi run -- fpm test --target why_threads --flag -fopenmp
+      # A sentence stored after a failed allocation shows up only under -fcheck=all.
+      - name: allocation-failure statuses under gfortran -fcheck=all
+        run: pixi run -- fpm test --target alloc_status --flag=-fcheck=all
       - name: codegen output matches checked-in modules
         run: |
           BIN=$(find build -name capnpc-fortran -type f | head -1)
