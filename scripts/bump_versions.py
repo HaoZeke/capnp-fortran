@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rewrite project version files to one release version.
 
-fpm and CMake ``project(VERSION)`` store ``major.minor.patch``. A prerelease
+fpm, capnpf and CMake ``project(VERSION)`` store ``major.minor.patch``. A prerelease
 suffix is kept in Meson, the citation, Sphinx, and the install snippets.
 A version lower than ``CHANGELOG.md``, or equal to it, is refused.
 ``--annotate-tag`` turns a lightweight ``v<version>`` tag into an annotated tag.
@@ -364,6 +364,11 @@ def main() -> int:
             ROOT / "fpm.toml",
             r'^version = "[^"]*"',
             f'version = "{core}"',
+        )
+        replace_one(
+            ROOT / "app/capnpf.f90",
+            r"Cap'n Proto \(capnpf\) version \d+\.\d+\.\d+",
+            f"Cap'n Proto (capnpf) version {core}",
         )
         replace_one(
             ROOT / "meson.build",

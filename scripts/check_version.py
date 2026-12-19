@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that project metadata matches a release tag.
 
-fpm and CMake ``project(VERSION)`` are compared to ``major.minor.patch``.
+fpm, capnpf and CMake ``project(VERSION)`` are compared to ``major.minor.patch``.
 Meson, the citation, and Sphinx keep a prerelease suffix. The README
 install pins, the CMake fetch example, and ``docs/orgmode/install.org``
 use the full tag.
@@ -26,6 +26,8 @@ VERSION_PATTERN = re.compile(
 
 def metadata_versions() -> dict[str, str]:
     fpm = tomllib.loads((ROOT / "fpm.toml").read_text(encoding="utf-8"))
+    cli_text = (ROOT / "app/capnpf.f90").read_text(encoding="utf-8")
+    cli = re.search(r"""Cap'n Proto \(capnpf\) version ([^"]+)""", cli_text)
     meson_text = (ROOT / "meson.build").read_text(encoding="utf-8")
     cmake_text = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
     citation_text = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
@@ -47,6 +49,7 @@ def metadata_versions() -> dict[str, str]:
     install_cmake = re.search(r"^\s+GIT_TAG\s+(v\S+)", install_text, re.MULTILINE)
     found = {
         "fpm": fpm.get("version"),
+        "capnpf": None if cli is None else cli.group(1),
         "meson": None if meson is None else meson.group(1),
         "cmake": None if cmake is None else cmake.group(1),
         "citation": None if citation is None else citation.group(1),
@@ -68,6 +71,7 @@ def expected_versions(version: str) -> dict[str, str]:
     tag = f"v{version}"
     return {
         "fpm": core,
+        "capnpf": core,
         "meson": version,
         "cmake": core,
         "citation": version,
