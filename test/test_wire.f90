@@ -11,7 +11,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(61))
+      allocate (testsuite(62))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -134,6 +134,8 @@ contains
       testsuite(60)%test => test_total_size_zero_lists
       testsuite(61)%name = "total-size-alias"
       testsuite(61)%test => test_total_size_alias
+      testsuite(62)%name = "packed-empty-tail"
+      testsuite(62)%test => test_packed_empty_tail
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -1605,6 +1607,60 @@ contains
          call capnp_message_free(msg)
       end do
    end subroutine test_packed_header_boundary
+
+   subroutine test_packed_empty_tail(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      integer(int8), parameter :: expected(0:6) = [17_int8, 1_int8, 1_int8, 0_int8, 0_int8, 0_int8, 0_int8]
+      integer(int8) :: flat(0:23)
+      integer(int8), allocatable :: packed(:), recovered(:)
+      integer :: err, unit, ios, reader
+
+      ! Two segments of one and zero words. The last table word and the
+      ! null root are both zero, but each belongs to a separate packed run.
+      flat = 0_int8
+      flat(0) = 1_int8
+      flat(4) = 1_int8
+      call capnp_deserialize_bytes(flat, msg, err)
+      call check(error, err == CAPNP_OK, 'empty tail: read the flat message')
+      if (allocated(error)) return
+      call capnp_serialize_packed_bytes(msg, packed, err)
+      call capnp_message_free(msg)
+      call check(error, err == CAPNP_OK .and. allocated(packed), 'empty tail: write packed bytes')
+      if (allocated(error)) return
+      call check(error, size(packed) == size(expected), 'empty tail: packed length')
+      if (allocated(error)) return
+      call check(error, all(packed == expected), 'empty tail: distinct table and root runs')
+      if (allocated(error)) return
+
+      do reader = 1, 2
+         if (reader == 1) then
+            call capnp_deserialize_packed_bytes(packed, msg, err)
+            call check(error, err == CAPNP_OK, 'empty tail: packed byte reader')
+         else
+            open (newunit=unit, status='scratch', access='stream', form='unformatted', &
+                  action='readwrite', iostat=ios)
+            call check(error, ios == 0, 'empty tail: open scratch stream')
+            if (allocated(error)) return
+            write (unit) packed
+            rewind (unit)
+            call capnp_read_message_packed_unit(unit, msg, err)
+            close (unit)
+            call check(error, err == CAPNP_OK, 'empty tail: packed stream reader')
+         end if
+         if (allocated(error)) return
+         call check(error, msg%nsegs == 2, 'empty tail: retain both segments')
+         if (allocated(error)) return
+         call capnp_serialize_bytes(msg, recovered, err)
+         call capnp_message_free(msg)
+         call check(error, err == CAPNP_OK .and. allocated(recovered), 'empty tail: recover flat bytes')
+         if (allocated(error)) return
+         call check(error, size(recovered) == size(flat), 'empty tail: flat length')
+         if (allocated(error)) return
+         call check(error, all(recovered == flat), 'empty tail: recover table and root exactly')
+         if (allocated(error)) return
+      end do
+   end subroutine test_packed_empty_tail
 
    subroutine test_packed_segment_boundary(error)
       type(error_type), allocatable, intent(out) :: error
