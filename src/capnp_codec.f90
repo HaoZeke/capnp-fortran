@@ -911,8 +911,10 @@ contains
          end select
          return
       end if
-      if (p%esize == CAPNP_SZ_BIT .or. expect == CAPNP_SZ_BIT) then
-         ok = p%esize == CAPNP_SZ_BIT .and. expect == CAPNP_SZ_BIT
+      ! capnp_list_get_bool reads packed bits from any data list. The
+      ! reverse conversion would require more bits than each element owns.
+      if (p%esize == CAPNP_SZ_BIT) then
+         ok = expect == CAPNP_SZ_BIT
          return
       end if
       if (p%esize == CAPNP_SZ_PTR) then
