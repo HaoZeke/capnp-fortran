@@ -388,9 +388,9 @@ contains
             msg%segs(i)%cap = 0_int64
             msg%segs(i)%owned = .false.
          end do
-         ! The old table is released first, so the move has an
-         ! unallocated destination and does not allocate a new table.
-         if (allocated(msg%segs)) deallocate (msg%segs)
+         ! The old table stays allocated here. move_alloc releases an
+         ! allocated destination itself and then transfers tmp. Freeing
+         ! it first left a descriptor that the transfer could not take.
          call move_alloc(tmp, msg%segs)
       end if
       msg%nsegs = msg%nsegs + 1
