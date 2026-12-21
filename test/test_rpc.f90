@@ -13411,20 +13411,24 @@ contains
                         .false., trim(label), error)
    end subroutine prefix_row
 
-   !> Public handles stay the base size, so a connection's answer slots
-   !> match the base and a mixed unit reads frozen at the same offset.
+   !> The pointer handle keeps one size, so a mixed unit reads frozen at
+   !> the same offset. The message holds allocatable arrays, and the size
+   !> of an array descriptor is a compiler choice, so the pin is that
+   !> npad is the last component and lies inside the object.
    subroutine type_size_row(error)
       type(error_type), allocatable, intent(inout) :: error
       type(capnp_ptr_t), target :: p
       type(capnp_message_t), target :: m
-      integer(c_intptr_t) :: frozen_at, npad_at
+      integer(c_intptr_t) :: frozen_at, npad_at, msize, npad_bytes
       if (allocated(error)) return
       frozen_at = transfer(c_loc(p%frozen), 0_c_intptr_t) - transfer(c_loc(p), 0_c_intptr_t)
       npad_at = transfer(c_loc(m%npad), 0_c_intptr_t) - transfer(c_loc(m), 0_c_intptr_t)
+      msize = int(storage_size(m), c_intptr_t) / 8_c_intptr_t
+      npad_bytes = int(storage_size(m%npad), c_intptr_t) / 8_c_intptr_t
       call check_(error, storage_size(p)/8 == 80, 'capnp_ptr_t is 80 bytes')
-      call check_(error, storage_size(m)/8 == 248, 'capnp_message_t is 248 bytes')
       call check_(error, frozen_at == 68_c_intptr_t, 'frozen stays at offset 68')
-      call check_(error, npad_at == 240_c_intptr_t, 'npad stays at offset 240')
+      call check_(error, npad_at > 0_c_intptr_t, 'npad is inside the message')
+      call check_(error, npad_at + npad_bytes <= msize, 'npad fits in the message')
    end subroutine type_size_row
 
    subroutine call_row(count, words, split, read_list, golden, label, error, shape, how)

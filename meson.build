@@ -67,7 +67,7 @@ meson.override_dependency('capnp-fortran', capnp_fortran_dep)
 # installed package rather than only from a build tree.
 capnpc_fortran = executable(
   'capnpc-fortran',
-  ['app/capnpc_emit.f90', 'app/main.f90'],
+  ['app/cmdline.c', 'app/capnpc_emit.f90', 'app/main.f90'],
   link_with: capnp_flib,
   link_language: 'fortran',
   install: true,
@@ -75,7 +75,7 @@ capnpc_fortran = executable(
 
 capnpf = executable(
   'capnpf',
-  ['app/os_errno.c', 'app/os_errno.f90', 'app/capnpf.f90'],
+  ['app/cmdline.c', 'app/os_errno.c', 'app/os_errno.f90', 'app/capnpf.f90'],
   link_with: capnp_flib,
   link_language: 'fortran',
   install: true,

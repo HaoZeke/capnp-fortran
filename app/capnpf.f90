@@ -687,12 +687,46 @@ contains
    subroutine take_arg(i, s)
       integer, intent(in) :: i
       character(len=:), allocatable, intent(out) :: s
-      integer :: n
-      call get_command_argument(i, length=n)
-      if (n < 0) n = 0
-      allocate (character(len=n) :: s)
-      if (n > 0) call get_command_argument(i, s)
+      call full_arg(i, s)
    end subroutine take_arg
+
+   subroutine full_arg(i, s)
+      use, intrinsic :: iso_c_binding, only: c_int, c_char, c_size_t
+      integer, intent(in) :: i
+      character(len=:), allocatable, intent(out) :: s
+      integer(c_size_t) :: n
+      integer(c_int) :: st
+      integer :: alen
+      interface
+         function capnp_cmdline_len(want, nbytes) bind(c, name="capnp_cmdline_len") result(st)
+            import :: c_int, c_size_t
+            integer(c_int), value :: want
+            integer(c_size_t) :: nbytes
+            integer(c_int) :: st
+         end function capnp_cmdline_len
+         function capnp_cmdline_copy(want, buf, cap) bind(c, name="capnp_cmdline_copy") result(st)
+            import :: c_int, c_char, c_size_t
+            integer(c_int), value :: want
+            character(kind=c_char) :: buf(*)
+            integer(c_size_t), value :: cap
+            integer(c_int) :: st
+         end function capnp_cmdline_copy
+      end interface
+
+      st = capnp_cmdline_len(int(i, c_int), n)
+      if (st == 0) then
+         allocate (character(len=int(n)) :: s)
+         if (n > 0_c_size_t) then
+            st = capnp_cmdline_copy(int(i, c_int), s, n)
+         end if
+         if (st == 0) return
+         deallocate (s)
+      end if
+      call get_command_argument(i, length=alen)
+      if (alen < 0) alen = 0
+      allocate (character(len=alen) :: s)
+      if (alen > 0) call get_command_argument(i, s)
+   end subroutine full_arg
 
    pure function known_command(s) result(y)
       character(len=*), intent(in) :: s
