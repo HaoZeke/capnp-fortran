@@ -583,7 +583,7 @@ contains
    !> Growing a view copies it into owned storage first. A failed allocate
    !> leaves the previous storage in place and returns CAPNP_ERR_ALLOC.
    subroutine seg_reserve(seg, cap_bytes, err, msg)
-      type(capnp_segment_t), intent(inout) :: seg
+      type(capnp_segment_t), intent(inout), target :: seg
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
       type(capnp_message_t), intent(inout), optional :: msg
@@ -595,7 +595,7 @@ contains
    end subroutine seg_reserve
 
    subroutine capnp_seg_reserve(seg, cap_bytes, err, msg)
-      type(capnp_segment_t), intent(inout) :: seg
+      type(capnp_segment_t), intent(inout), target :: seg
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
       type(capnp_message_t), intent(inout), optional :: msg
@@ -971,6 +971,7 @@ contains
       if (seg%owned .and. seg%pool_at >= 0_int64 .and. seg%cap >= cap_bytes) return
       if (seg%owned .and. seg%pool_at < 0_int64 .and. c_associated(seg%raw) .and. &
           seg%cap >= cap_bytes) return
+      if (.not. seg%owned .and. c_associated(seg%raw) .and. seg%cap >= cap_bytes) return
 
       view = c_associated(seg%raw) .and. .not. seg%owned
       view_len = seg%len
@@ -987,7 +988,7 @@ contains
             end do
          end if
          if (last .and. nbytes >= seg%pool_at + need) then
-            seg%cap = need
+            if (seg%cap < cap_bytes) seg%cap = cap_bytes
             msg%arena_end = seg%pool_at + need
             return
          end if
@@ -1038,13 +1039,11 @@ contains
             copy_n = cap_i
             if (c_associated(old_base) .and. copy_n > 0_int64) then
                extent_old(1) = nbytes
-               extent_new(1) = 8_int64*nw
-               extent_old(1) = nbytes
                extent_new(1) = 8_int64*int(nw, int64)
                call c_f_pointer(old_base, srcb, extent_old)
                call c_f_pointer(base, dstb, extent_new)
-               dstb(int(pos + 1):int(pos + copy_n)) = &
-                  srcb(int(msg%segs(i)%pool_at + 1):int(msg%segs(i)%pool_at + copy_n))
+               dstb(pos + 1_int64:pos + copy_n) = &
+                  srcb(msg%segs(i)%pool_at + 1_int64:msg%segs(i)%pool_at + copy_n)
             end if
             msg%segs(i)%pool_at = pos
             call raw_from(base, pos, msg%segs(i)%raw)
@@ -1072,11 +1071,11 @@ contains
          if (seg%owned .and. old_off >= 0_int64 .and. c_associated(old_base)) then
             extent_old(1) = nbytes
             call c_f_pointer(old_base, srcb, extent_old)
-            dstb(int(pos + 1):int(pos + copy_n)) = srcb(int(old_off + 1):int(old_off + copy_n))
+            dstb(pos + 1_int64:pos + copy_n) = srcb(old_off + 1_int64:old_off + copy_n)
          else if (c_associated(seg%raw)) then
             extent_old(1) = max(seg%cap, 1_int64)
             call c_f_pointer(seg%raw, srcb, extent_old)
-            dstb(int(pos + 1):int(pos + copy_n)) = srcb(1:int(copy_n))
+            dstb(pos + 1_int64:pos + copy_n) = srcb(1_int64:copy_n)
          end if
       end if
       if (seg%owned .and. old_off < 0_int64 .and. c_associated(seg%raw)) then
@@ -1087,7 +1086,7 @@ contains
       seg%pool_at = pos
       call raw_from(base, pos, dest_raw)
       seg%raw = dest_raw
-      seg%cap = need
+      if (seg%cap < cap_bytes) seg%cap = cap_bytes
       seg%owned = .true.
       pos = pos + need
       msg%arena_end = pos

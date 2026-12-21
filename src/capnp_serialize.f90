@@ -156,6 +156,11 @@ contains
       end if
       msg%table_slot = 1
       msg%segs => msg%slot_a
+      if (.not. associated(msg%segs)) then
+         err = CAPNP_ERR_ALLOC
+         call release_partial(msg, 0)
+         return
+      end if
       do i = 1, nsegs
          nwords = wire_u32(cp_get_i32(bytes, int(i, int64)*4_int64))
          n = nwords*CAPNP_WORD_BYTES
@@ -240,6 +245,11 @@ contains
       end if
       msg%table_slot = 1
       msg%segs => msg%slot_a
+      if (.not. associated(msg%segs)) then
+         err = CAPNP_ERR_ALLOC
+         call release_partial(msg, 0)
+         return
+      end if
       do i = 1, nsegs
          nwords = wire_u32(cp_get_i32(bytes, int(i, int64)*4_int64))
          n = nwords*CAPNP_WORD_BYTES
