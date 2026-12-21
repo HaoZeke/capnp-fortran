@@ -4268,7 +4268,6 @@ contains
    !> is excluded. The view aliases message storage: valid only while the
    !> message lives and its segment is not grown by further allocation.
    subroutine capnp_get_data_view(p, i, view, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       integer(int8), pointer, intent(out) :: view(:)
@@ -4291,7 +4290,6 @@ contains
    !> Zero-copy view of a Text field's characters, trailing NUL excluded.
    !> Same aliasing contract as capnp_get_data_view.
    subroutine capnp_get_text_view(p, i, view, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       integer(int8), pointer, intent(out) :: view(:)
@@ -7429,7 +7427,6 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves arr unchanged.
    module recursive subroutine capnp_list_get_slice_i8 (p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       integer(int8), intent(inout), target :: arr(0:)
@@ -7509,7 +7506,6 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves the message bytes unchanged.
    module recursive subroutine capnp_list_set_slice_i8 (p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       integer(int8), intent(in), target :: arr(0:)
@@ -7646,7 +7642,6 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves arr unchanged.
    module recursive subroutine capnp_list_get_slice_i16 (p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       integer(int16), intent(inout), target :: arr(0:)
@@ -7726,7 +7721,6 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves the message bytes unchanged.
    module recursive subroutine capnp_list_set_slice_i16 (p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       integer(int16), intent(in), target :: arr(0:)
@@ -7863,7 +7857,6 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves arr unchanged.
    module recursive subroutine capnp_list_get_slice_i32 (p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       integer(int32), intent(inout), target :: arr(0:)
@@ -7943,7 +7936,6 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves the message bytes unchanged.
    module recursive subroutine capnp_list_set_slice_i32 (p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       integer(int32), intent(in), target :: arr(0:)
@@ -8080,7 +8072,6 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves arr unchanged.
    module recursive subroutine capnp_list_get_slice_i64 (p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       integer(int64), intent(inout), target :: arr(0:)
@@ -8160,7 +8151,6 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves the message bytes unchanged.
    module recursive subroutine capnp_list_set_slice_i64 (p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       integer(int64), intent(in), target :: arr(0:)
@@ -8297,7 +8287,6 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves arr unchanged.
    module recursive subroutine capnp_list_get_slice_f32 (p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       real(real32), intent(inout), target :: arr(0:)
@@ -8377,7 +8366,6 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves the message bytes unchanged.
    module recursive subroutine capnp_list_set_slice_f32 (p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       real(real32), intent(in), target :: arr(0:)
@@ -8514,7 +8502,6 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves arr unchanged.
    module recursive subroutine capnp_list_get_slice_f64 (p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       real(real64), intent(inout), target :: arr(0:)
@@ -8594,7 +8581,6 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves the message bytes unchanged.
    module recursive subroutine capnp_list_set_slice_f64 (p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       real(real64), intent(in), target :: arr(0:)
@@ -8732,7 +8718,6 @@ contains
    !> A failed check leaves arr unchanged.
    !> Bit addresses match capnp_list_get_bool.
    module recursive subroutine capnp_list_get_slice_bool(p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       logical, intent(inout) :: arr(0:)
@@ -8780,7 +8765,6 @@ contains
    !> Only a bit list is accepted, matching capnp_list_set_bool.
    !> A failed check leaves the message bytes unchanged.
    module recursive subroutine capnp_list_set_slice_bool(p, offset, count, arr, err)
-      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       logical, intent(in) :: arr(0:)
