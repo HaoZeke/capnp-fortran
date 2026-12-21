@@ -324,7 +324,7 @@ contains
       integer :: stat, n
       n = len(text)
       allocate (character(len=n) :: dest, stat=stat)
-      if (stat /= 0) then
+      if (stat /= 0 .or. .not. allocated(dest)) then
          err = CAPNP_ERR_ALLOC
          return
       end if
@@ -332,11 +332,11 @@ contains
    end subroutine place
 
    !> Append pieces into dest. A failed allocation leaves the allocation error.
-   subroutine place_cat(dest, err, p1, p2, p3, p4, p5, p6)
+   subroutine place_cat(dest, err, p1, p2, p3, p4, p5, p6, p7)
       character(len=:), allocatable, intent(out) :: dest
       integer, intent(inout) :: err
       character(len=*), intent(in) :: p1
-      character(len=*), intent(in), optional :: p2, p3, p4, p5, p6
+      character(len=*), intent(in), optional :: p2, p3, p4, p5, p6, p7
       integer :: stat, n, pos
       n = len(p1)
       if (present(p2)) n = n + len(p2)
@@ -344,8 +344,9 @@ contains
       if (present(p4)) n = n + len(p4)
       if (present(p5)) n = n + len(p5)
       if (present(p6)) n = n + len(p6)
+      if (present(p7)) n = n + len(p7)
       allocate (character(len=n) :: dest, stat=stat)
-      if (stat /= 0) then
+      if (stat /= 0 .or. .not. allocated(dest)) then
          err = CAPNP_ERR_ALLOC
          return
       end if
@@ -356,6 +357,7 @@ contains
       if (present(p4)) call place_at(dest, pos, p4)
       if (present(p5)) call place_at(dest, pos, p5)
       if (present(p6)) call place_at(dest, pos, p6)
+      if (present(p7)) call place_at(dest, pos, p7)
    end subroutine place_cat
 
    subroutine place_at(dest, pos, piece)
@@ -378,14 +380,33 @@ contains
       integer :: stat, n
       n = 0
       if (allocated(caps)) n = size(caps)
+      ! move_alloc of an integer array can fault when its own allocation fails.
+      if (n == 0) then
+         if (allocated(caps)) deallocate (caps)
+         allocate (caps(1), stat=stat)
+         if (stat /= 0 .or. .not. allocated(caps)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         caps(1) = idx
+         return
+      end if
       allocate (grown(n + 1), stat=stat)
-      if (stat /= 0) then
+      if (stat /= 0 .or. .not. allocated(grown)) then
          err = CAPNP_ERR_ALLOC
          return
       end if
-      if (n > 0) grown(1:n) = caps
+      grown(1:n) = caps
       grown(n + 1) = idx
-      call move_alloc(grown, caps)
+      deallocate (caps)
+      allocate (caps(n + 1), stat=stat)
+      if (stat /= 0 .or. .not. allocated(caps)) then
+         allocate (caps(n), stat=stat)
+         if (stat == 0 .and. allocated(caps)) caps(1:n) = grown(1:n)
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      caps(1:n + 1) = grown(1:n + 1)
    end subroutine append_cap
 
    !> Decimal text of a non-negative integer, for a comparison bracket.
@@ -432,6 +453,7 @@ contains
       character(len=:), allocatable, intent(out) :: text
       character(len=:), allocatable :: expr, sent, bracket, numa, numb, joined
       logical :: detail, bare
+      integer :: stat, j
       call place(expr, "", err)
       call place(sent, "", err)
       call place(bracket, "", err)
@@ -640,17 +662,32 @@ contains
          end if
       end select
       if (.not. allocated(expr) .or. .not. allocated(sent) .or. .not. allocated(bracket)) return
+      if (detail) then
+         if (bare) then
+            call place_cat(joined, err, sent, bounds_paragraph)
+         else if (len(bracket) > 0) then
+            call place_cat(joined, err, "expected ", expr, " [", bracket, "]; ", sent, bounds_paragraph)
+         else
+            call place_cat(joined, err, "expected ", expr, "; ", sent, bounds_paragraph)
+         end if
+         if (.not. allocated(joined)) return
+         if (allocated(text)) deallocate (text)
+         allocate (character(len=len(joined)) :: text, stat=stat)
+         if (stat /= 0 .or. .not. allocated(text)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         do j = 1, len(joined)
+            text(j:j) = joined(j:j)
+         end do
+         return
+      end if
       if (bare) then
          call place(text, sent, err)
       else if (len(bracket) > 0) then
          call place_cat(text, err, "expected ", expr, " [", bracket, "]; ", sent)
       else
          call place_cat(text, err, "expected ", expr, "; ", sent)
-      end if
-      if (.not. allocated(text)) return
-      if (detail) then
-         call place_cat(joined, err, text, bounds_paragraph)
-         call move_alloc(joined, text)
       end if
    end subroutine check_row
 
@@ -692,7 +729,7 @@ contains
       n = len(text)
       if (allocated(dest)) deallocate (dest)
       allocate (character(len=n) :: dest, stat=stat)
-      if (stat /= 0) then
+      if (stat /= 0 .or. .not. allocated(dest)) then
          err = CAPNP_ERR_ALLOC
          return
       end if
@@ -734,12 +771,24 @@ contains
       case (CAPNP_ERR_TRAVERSAL)
          prior = err
          call check_row(bop_read, ck_trav, 0_int64, 0_int64, err, sentence)
-         if (err == prior) call store_text(err, dest, sentence)
+         if (err == prior) then
+            if (allocated(sentence)) then
+               call store_text(err, dest, sentence)
+            else
+               err = CAPNP_ERR_ALLOC
+            end if
+         end if
       case default
          if (note%site /= 0) then
             prior = err
             call check_row(note%op, note%site, note%a, note%b, err, sentence)
-            if (err == prior) call store_text(err, dest, sentence)
+            if (err == prior) then
+               if (allocated(sentence)) then
+                  call store_text(err, dest, sentence)
+               else
+                  err = CAPNP_ERR_ALLOC
+               end if
+            end if
          end if
       end select
    end subroutine write_why
@@ -1270,7 +1319,7 @@ contains
       logical :: ok
       err = CAPNP_OK
       ok = .false.
-      if (msg%nsegs < 1 .or. .not. allocated(msg%segs)) then
+      if (msg%nsegs < 1 .or. .not. associated(msg%segs)) then
          err = CAPNP_ERR_BOUNDS
          call set_mark(note, bop_read, ck_no_root, 0_int64, 0_int64)
          return
@@ -1730,7 +1779,7 @@ contains
       if (host%esize == CAPNP_SZ_COMPOSITE) then
          stride = int(host%dwords, int64) + int(host%pwords, int64)
          if (stride > 0_int64) then
-            if (.not. allocated(host%msg%segs) .or. host%seg < 1 .or. &
+            if (.not. associated(host%msg%segs) .or. host%seg < 1 .or. &
                 host%seg > host%msg%nsegs) then
                err = CAPNP_ERR_BOUNDS
                return
@@ -1752,7 +1801,7 @@ contains
             return
          end if
          if (sb > 0) then
-            if (.not. allocated(host%msg%segs) .or. host%seg < 1 .or. &
+            if (.not. associated(host%msg%segs) .or. host%seg < 1 .or. &
                 host%seg > host%msg%nsegs) then
                err = CAPNP_ERR_BOUNDS
                return
@@ -2450,7 +2499,7 @@ contains
       logical :: ok
       ok = associated(p%msg)
       if (.not. ok) return
-      ok = allocated(p%msg%segs) .and. p%seg >= 1 .and. p%seg <= p%msg%nsegs
+      ok = associated(p%msg%segs) .and. p%seg >= 1 .and. p%seg <= p%msg%nsegs
       if (.not. ok) return
       call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
       ok = associated(capnp__sb1)
@@ -2971,9 +3020,8 @@ contains
       type(capnp_ptr_t) :: q
       integer(int64) :: n, j
       integer :: stat
-      character(len=:), allocatable :: grown
       allocate (character(len=0) :: str, stat=stat)
-      if (stat /= 0) then
+      if (stat /= 0 .or. .not. allocated(str)) then
          err = CAPNP_ERR_ALLOC
          return
       end if
@@ -2992,16 +3040,17 @@ contains
       n = q%nelem - 1_int64 ! trailing NUL
       if (n <= 0_int64) return
       ! The copy is the only further allocate. Failure leaves the empty string.
-      allocate (character(len=n) :: grown, stat=stat)
-      if (stat /= 0) then
+      deallocate (str)
+      allocate (character(len=n) :: str, stat=stat)
+      if (stat /= 0 .or. .not. allocated(str)) then
+         allocate (character(len=0) :: str, stat=stat)
          err = CAPNP_ERR_ALLOC
          return
       end if
       do j = 0_int64, n - 1_int64
          call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
-         grown(j + 1:j + 1) = char(cp_u8(capnp__sb1(q%off + j)))
+         str(j + 1:j + 1) = char(cp_u8(capnp__sb1(q%off + j)))
       end do
-      call move_alloc(grown, str)
    end subroutine capnp_get_text
 
    subroutine capnp_set_text(p, i, str, err)
@@ -4535,7 +4584,7 @@ contains
       if (present(caps)) then
          if (.not. allocated(caps)) then
             allocate (caps(0), stat=stat)
-            if (stat /= 0) then
+            if (stat /= 0 .or. .not. allocated(caps)) then
                err = CAPNP_ERR_ALLOC
                return
             end if
