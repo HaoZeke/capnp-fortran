@@ -1842,9 +1842,10 @@ contains
          call test_failed(error, 'guard: bounds-checked json encode')
       end if
    end subroutine run_json_unloaded
-   !> The second 200-byte malloc is the canonical byte buffer. The parent
-   !> allocates it without a status check and aborts. The fix returns
-   !> an allocation error and a later canonicalization still works.
+   !> The second 200-byte allocation is the canonical byte buffer. Segment
+   !> storage uses realloc, so the hook counts malloc and realloc. A malloc
+   !> made inside realloc is not counted again. The fix returns an allocation
+   !> error and a later canonicalization still works.
    subroutine check_canon_alloc(error)
       type(error_type), allocatable, intent(inout) :: error
       if (allocated(error)) return
@@ -1859,16 +1860,32 @@ contains
          '#include <stdlib.h>'//achar(10)// &
          '#include <stddef.h>'//achar(10)// &
          'static int seen;'//achar(10)// &
+         'static int in_realloc;'//achar(10)// &
          'void *malloc(size_t s) {'//achar(10)// &
          '  static void *(*real)(size_t);'//achar(10)// &
          '  char *es, *ei; int want, index;'//achar(10)// &
          '  if (!real) real = dlsym(RTLD_NEXT, "malloc");'//achar(10)// &
+         '  if (in_realloc) return real(s);'//achar(10)// &
          '  es = getenv("FAIL_SIZE"); ei = getenv("FAIL_INDEX");'//achar(10)// &
          '  want = es ? atoi(es) : 0; index = ei ? atoi(ei) : 1;'//achar(10)// &
          '  if (want > 0 && (int)s == want) {'//achar(10)// &
          '    seen++; if (seen == index) return 0;'//achar(10)// &
          '  }'//achar(10)// &
          '  return real(s);'//achar(10)// &
+         '}'//achar(10)// &
+         'void *realloc(void *p, size_t n) {'//achar(10)// &
+         '  static void *(*real)(void *, size_t);'//achar(10)// &
+         '  char *es, *ei; int want, index; void *r;'//achar(10)// &
+         '  if (!real) real = dlsym(RTLD_NEXT, "realloc");'//achar(10)// &
+         '  es = getenv("FAIL_SIZE"); ei = getenv("FAIL_INDEX");'//achar(10)// &
+         '  want = es ? atoi(es) : 0; index = ei ? atoi(ei) : 1;'//achar(10)// &
+         '  if (want > 0 && (int)n == want) {'//achar(10)// &
+         '    seen++; if (seen == index) return 0;'//achar(10)// &
+         '  }'//achar(10)// &
+         '  in_realloc = 1;'//achar(10)// &
+         '  r = real(p, n);'//achar(10)// &
+         '  in_realloc = 0;'//achar(10)// &
+         '  return r;'//achar(10)// &
          '}'//achar(10)// &
          'EOF'//achar(10)// &
          'gcc -shared -fPIC -o '//tmp//'/faili.so '//tmp//'/faili.c -ldl' &

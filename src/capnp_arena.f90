@@ -620,7 +620,6 @@ contains
       bytes => null()
       if (.not. c_associated(seg%raw)) return
       if (seg%cap < 1_int64) return
-      if (seg%cap > int(huge(0), int64)) return
       call c_f_pointer(seg%raw, one, [int(seg%cap)])
       bytes(0:int(seg%cap) - 1) => one
    end subroutine capnp_seg_view
@@ -639,7 +638,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
-      if (cap_bytes > int(huge(0), int64)) then
+      if (cap_bytes > huge(0_int64)) then
          err = CAPNP_ERR_ALLOC
          return
       end if
