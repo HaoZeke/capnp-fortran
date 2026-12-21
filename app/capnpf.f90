@@ -549,7 +549,7 @@ contains
       integer(int64) :: at
       if (p%kind /= CAPNP_PK_STRUCT .or. k >= p%pwords) return
       at = p%off + int(p%dwords + k, int64)*8_int64
-      capnp__sb1 => capnp_seg_bytes(p%msg%segs(p%seg))
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
       capnp__sb1(at:at + 7_int64) = 0_int8
    end subroutine clear_slot
 
@@ -2019,7 +2019,7 @@ contains
                q = capnp_getp(p, int(i), err)
                if (err /= CAPNP_OK) cycle
                if (q%kind == CAPNP_PK_CAP) then
-                  capnp__sb1 => capnp_seg_bytes(p%msg%segs(p%seg))
+                  call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
                   capnp__sb1(p%off + i*8_int64:p%off + i*8_int64 + 7_int64) = 0_int8
                   found = .true.
                else
@@ -2074,7 +2074,7 @@ contains
       end if
       n = single%segs(1)%len
       allocate (flatb(0:n - 1))
-      capnp__sb1 => capnp_seg_bytes(single%segs(1))
+      call capnp_seg_view(single%segs(1), capnp__sb1)
       flatb = capnp__sb1(0:n - 1)
       call capnp_message_free(single)
    end subroutine to_flat_bytes

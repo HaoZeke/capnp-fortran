@@ -125,11 +125,13 @@ contains
    end subroutine expect_framed
 
    function ptr_word(p, slot) result(w)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: slot
       integer(int64) :: w, off
       off = p%off + int(p%dwords, int64)*8_int64 + int(slot, int64)*8_int64
-      w = cp_get_i64(capnp_seg_bytes(p%msg%segs(p%seg)), off)
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      w = cp_get_i64(capnp__sb1, off)
    end function ptr_word
 
    function byte_at(p, i) result(v)
@@ -137,7 +139,7 @@ contains
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer :: v
-      capnp__sb1 => capnp_seg_bytes(p%msg%segs(p%seg))
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
       v = iand(int(capnp__sb1(p%off + i), int32), 255)
    end function byte_at
 
@@ -649,18 +651,18 @@ contains
          call capnp_message_free(msg)
          return
       end if
-      capnp__sb1 => capnp_seg_bytes(msg%segs(pseg))
+      call capnp_seg_view(msg%segs(pseg), capnp__sb1)
       capnp__sb1(poff:poff + 7_int64) = mark
       was_owned = msg%segs(pseg)%owned
       msg%segs(pseg)%owned = owned_pad
       call capnp_upgrade(host%p, 0, child, 2, 0, err)
       if (owned_pad) then
-         capnp__sb1 => capnp_seg_bytes(msg%segs(pseg))
+         call capnp_seg_view(msg%segs(pseg), capnp__sb1)
          call check_(error, err == CAPNP_OK .and. &
                      all(capnp__sb1(poff:poff + 7_int64) == 0_int8), &
                      name//': pad cleared')
       else
-         capnp__sb1 => capnp_seg_bytes(msg%segs(pseg))
+         call capnp_seg_view(msg%segs(pseg), capnp__sb1)
          call check_(error, err == CAPNP_OK .and. &
                      all(capnp__sb1(poff:poff + 7_int64) == mark), &
                      name//': pad kept')

@@ -1585,6 +1585,7 @@ contains
    !> present when its pointer word is non-zero. An inactive union arm
    !> is absent.
    subroutine capnp_dyn_has(schema, idx, p, fname, has, err, mode)
+      integer(int8), pointer :: capnp__sb1(:)
       use capnp_union, only: capnp_which
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
@@ -1639,7 +1640,8 @@ contains
          if (err /= CAPNP_OK) return
          if (p%kind /= CAPNP_PK_STRUCT) return
          if (int(off) < 0 .or. int(off) >= p%pwords) return
-         has = cp_get_i64(capnp_seg_bytes(p%msg%segs(p%seg)), &
+         call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+         has = cp_get_i64(capnp__sb1, &
                           p%off + (int(p%dwords, int64) + off)*8_int64) /= 0_int64
       case default
          has = .false.

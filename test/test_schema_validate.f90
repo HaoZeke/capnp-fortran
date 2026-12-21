@@ -95,7 +95,7 @@ contains
          return
       end if
       do i = 1, len(newname)
-         capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
+         call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
          capnp__sb1(q%off + i - 1) = int(iachar(newname(i:i)), int8)
       end do
    end subroutine rename_field

@@ -35,6 +35,7 @@ module capnp_arena
    public :: capnp_arena_take_pad
    public :: capnp_segment_view
    public :: capnp_seg_bytes
+   public :: capnp_seg_view
    public :: capnp_seg_reserve
    public :: capnp_builder_options_t
    public :: capnp_grown_segment_bytes
@@ -162,7 +163,7 @@ contains
          return
       end if
       msg%segs(1)%len = CAPNP_WORD_BYTES
-      capnp__sb1 => capnp_seg_bytes(msg%segs(1))
+      call capnp_seg_view(msg%segs(1), capnp__sb1)
       capnp__sb1(0:CAPNP_WORD_BYTES - 1) = 0_int8
    end subroutine capnp_message_init_builder
 
@@ -268,9 +269,10 @@ contains
       end if
       if (.not. force_new) then
          associate (last => msg%segs(msg%nsegs))
-            if (last%len + need <= size(capnp_seg_bytes(last), kind=int64)) then
+            call capnp_seg_view(last, capnp__sb1)
+            if (last%len + need <= size(capnp__sb1, kind=int64)) then
                byte_off = last%len
-               capnp__sb1 => capnp_seg_bytes(last)
+               call capnp_seg_view(last, capnp__sb1)
                if (need > 0_int64) capnp__sb1(last%len:last%len + need - 1) = 0_int8
                last%len = last%len + need
                seg_idx = msg%nsegs
@@ -291,16 +293,17 @@ contains
          call bump_next_words(msg, cap/CAPNP_WORD_BYTES)
       end if
       seg_idx = msg%nsegs
+      call capnp_seg_view(msg%segs(seg_idx), capnp__sb2)
       if (nwords < MAX_SEGMENT_WORDS .and. &
-          size(capnp_seg_bytes(msg%segs(seg_idx)), kind=int64) >= need + CAPNP_WORD_BYTES) then
+          size(capnp__sb2, kind=int64) >= need + CAPNP_WORD_BYTES) then
          byte_off = CAPNP_WORD_BYTES
-         capnp__sb2 => capnp_seg_bytes(msg%segs(seg_idx))
+         call capnp_seg_view(msg%segs(seg_idx), capnp__sb2)
          capnp__sb2(0:need + CAPNP_WORD_BYTES - 1) = 0_int8
          msg%segs(seg_idx)%len = need + CAPNP_WORD_BYTES
          msg%segs(seg_idx)%far_pad = .true.
       else
          byte_off = 0_int64
-         capnp__sb2 => capnp_seg_bytes(msg%segs(seg_idx))
+         call capnp_seg_view(msg%segs(seg_idx), capnp__sb2)
          capnp__sb2(0:need - 1) = 0_int8
          msg%segs(seg_idx)%len = need
       end if
@@ -340,22 +343,25 @@ contains
             return
          end if
          need = nwords*CAPNP_WORD_BYTES
-         if (seg%len + need > size(capnp_seg_bytes(seg), kind=int64)) then
+         call capnp_seg_view(seg, capnp__sb1)
+         if (seg%len + need > size(capnp__sb1, kind=int64)) then
             if (msg%alloc_strategy == CAPNP_ALLOC_FIXED_SIZE) then
                call seg_reserve(seg, seg%len + need, err)
             else
+               call capnp_seg_view(seg, capnp__sb1)
                call seg_reserve(seg, capnp_grown_segment_bytes( &
-                  size(capnp_seg_bytes(seg), kind=int64), seg%len + need), err)
+                  size(capnp__sb1, kind=int64), seg%len + need), err)
             end if
             if (err /= CAPNP_OK) return
          end if
-         if (need > 0_int64 .and. seg%len + need > size(capnp_seg_bytes(seg), kind=int64)) then
+         call capnp_seg_view(seg, capnp__sb1)
+         if (need > 0_int64 .and. seg%len + need > size(capnp__sb1, kind=int64)) then
             err = CAPNP_ERR_ALLOC
             return
          end if
          byte_off = seg%len
          if (need > 0_int64) then
-            capnp__sb1 => capnp_seg_bytes(seg)
+            call capnp_seg_view(seg, capnp__sb1)
             capnp__sb1(seg%len:seg%len + need - 1) = 0_int8
             seg%len = seg%len + need
          end if
@@ -500,13 +506,15 @@ contains
       integer(int64) :: need, cap
       ok = .false.
       byte_off = 0_int64
-      if (.not. associated(capnp_seg_bytes(seg)) .or. nwords < 0_int64) return
+      call capnp_seg_view(seg, capnp__sb1)
+      if (.not. associated(capnp__sb1) .or. nwords < 0_int64) return
       need = nwords*CAPNP_WORD_BYTES
-      cap = size(capnp_seg_bytes(seg), kind=int64)
+      call capnp_seg_view(seg, capnp__sb1)
+      cap = size(capnp__sb1, kind=int64)
       if (seg%len < 0_int64 .or. seg%len > cap) return
       if (need > cap - seg%len) return
       byte_off = seg%len
-      capnp__sb1 => capnp_seg_bytes(seg)
+      call capnp_seg_view(seg, capnp__sb1)
       if (need > 0_int64) capnp__sb1(seg%len:seg%len + need - 1) = 0_int8
       seg%len = seg%len + need
       ok = .true.
@@ -600,6 +608,14 @@ contains
    function capnp_seg_bytes(seg) result(bytes)
       type(capnp_segment_t), intent(in) :: seg
       integer(int8), pointer :: bytes(:)
+      call capnp_seg_view(seg, bytes)
+   end function capnp_seg_bytes
+
+   !> Associate bytes with the segment's 0-based storage. bytes is
+   !> disassociated when the segment has no storage.
+   subroutine capnp_seg_view(seg, bytes)
+      type(capnp_segment_t), intent(in) :: seg
+      integer(int8), pointer, intent(out) :: bytes(:)
       integer(int8), pointer :: one(:)
       bytes => null()
       if (.not. c_associated(seg%raw)) return
@@ -607,7 +623,7 @@ contains
       if (seg%cap > int(huge(0), int64)) return
       call c_f_pointer(seg%raw, one, [int(seg%cap)])
       bytes(0:int(seg%cap) - 1) => one
-   end function capnp_seg_bytes
+   end subroutine capnp_seg_view
 
    !> Give a segment at least cap_bytes. Owned storage grows with realloc.
    !> A view is copied into a new owned C block. Failure leaves the previous

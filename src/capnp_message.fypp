@@ -16,7 +16,7 @@ module capnp_message
    use capnp_pointer
    use capnp_arena, only: capnp_message_t, capnp_segment_t, &
                           capnp_arena_alloc, capnp_arena_alloc_in, capnp_arena_take_pad, &
-                          capnp_seg_bytes
+                          capnp_seg_bytes, capnp_seg_view
    use, intrinsic :: iso_c_binding, only: c_ptr, c_size_t, c_loc, c_f_pointer
    implicit none
    private
@@ -759,6 +759,7 @@ contains
    subroutine resolve_at(msg, seg, byte_off, depth, p, err, charged, note, budget, &
                          far_first, size_text, follow_first, want_kind, &
                          blob)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: seg
       integer(int64), intent(in) :: byte_off
@@ -817,7 +818,8 @@ contains
          return
       end if
 
-      w = cp_get_i64(capnp_seg_bytes(msg%segs(seg)), byte_off)
+      call capnp_seg_view(msg%segs(seg), capnp__sb1)
+      w = cp_get_i64(capnp__sb1, byte_off)
       ! A null pointer returns before the nesting check (layout.c++:2174).
       if (w == 0_int64) return
 
@@ -864,12 +866,15 @@ contains
          end if
          if (.not. wp_far_two(w)) then
             ! Single far: landing pad replaces the pointer without re-checking null.
-            w = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), pad_off)
+            call capnp_seg_view(msg%segs(tseg), capnp__sb2)
+            w = cp_get_i64(capnp__sb2, pad_off)
             base = clamp_target(msg, tseg, pad_off + 8_int64 + int(wp_offset(w), int64)*8_int64)
          else
             ! Double far: pad word 0 locates the object, word 1 describes it.
-            w0 = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), pad_off)
-            w = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), pad_off + 8_int64)
+            call capnp_seg_view(msg%segs(tseg), capnp__sb2)
+            w0 = cp_get_i64(capnp__sb2, pad_off)
+            call capnp_seg_view(msg%segs(tseg), capnp__sb2)
+            w = cp_get_i64(capnp__sb2, pad_off + 8_int64)
             tseg64 = wp_far_seg(w0)
             if (tseg64 < 0_int64 .or. tseg64 >= int(msg%nsegs, int64)) then
                err = CAPNP_ERR_SEGMENT
@@ -979,6 +984,7 @@ contains
 
    !> Fill a list handle from base. charged=.false. skips void amplification. budget=.false. skips the charge.
    subroutine fill_list(msg, seg, base, w, p, err, charged, note, budget, bop)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: seg
       integer(int64), intent(in) :: base
@@ -1021,7 +1027,8 @@ contains
                return
             end if
          end if
-         tag = cp_get_i64(capnp_seg_bytes(msg%segs(seg)), at)
+         call capnp_seg_view(msg%segs(seg), capnp__sb1)
+         tag = cp_get_i64(capnp__sb1, at)
          if (wp_kind(tag) /= CAPNP_WK_STRUCT) then
             err = CAPNP_ERR_KIND
             call set_mark(note, op, ck_nonstr, int(wp_kind(tag), int64), 0_int64)
@@ -1463,6 +1470,7 @@ contains
 
    !> True when pointer field i is a non-zero word. The word is not resolved.
    recursive function capnp_hasp(p, i) result(v)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       logical :: v
@@ -1478,7 +1486,8 @@ contains
       if (p%seg < 1 .or. p%seg > p%msg%nsegs) return
       slot = p%off + int(p%dwords, int64)*8_int64 + int(i, int64)*8_int64
       if (slot < 0_int64 .or. slot + 8_int64 > p%msg%segs(p%seg)%len) return
-      v = cp_get_i64(capnp_seg_bytes(p%msg%segs(p%seg)), slot) /= 0_int64
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      v = cp_get_i64(capnp__sb1, slot) /= 0_int64
    end function capnp_hasp
 
    recursive function getp_impl(p, i, err, charged, note, budget, &
@@ -1821,6 +1830,7 @@ contains
 
    !> New list of structs (always encoded composite, tag word included).
    function capnp_new_composite_list(msg, count, dwords, pwords, err, from_seg) result(p)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer(int64), intent(in) :: count
       integer, intent(in) :: dwords, pwords
@@ -1838,7 +1848,8 @@ contains
       nwords = 1_int64 + count*int(dwords + pwords, int64)
       call capnp_arena_alloc(msg, nwords, seg, off, err, from_seg)
       if (err /= CAPNP_OK) return
-      call cp_put_i64(capnp_seg_bytes(msg%segs(seg)), off, &
+      call capnp_seg_view(msg%segs(seg), capnp__sb1)
+      call cp_put_i64(capnp__sb1, off, &
                       wp_make_struct(int(count, int32), int(dwords, int32), int(pwords, int32)))
       p%msg => msg
       p%kind = CAPNP_PK_LIST
@@ -1958,7 +1969,7 @@ contains
       integer(int64), intent(in) :: base, nbytes
       if (nbytes <= 0_int64) return
       if (.not. span_ok(msg, seg, base, nbytes)) return
-      capnp__sb1 => capnp_seg_bytes(msg%segs(seg))
+      call capnp_seg_view(msg%segs(seg), capnp__sb1)
       capnp__sb1(base:base + nbytes - 1) = 0_int8
    end subroutine zero_bytes
 
@@ -1992,6 +2003,7 @@ contains
    !> 1.4.0 has no nesting counter here. This library stops after
    !> CAPNP_DEFAULT_DEPTH_LIMIT levels.
    recursive subroutine zero_at(msg, seg, base, tag, depth, q)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: seg, depth
       integer(int64), intent(in) :: base, tag
@@ -2008,11 +2020,13 @@ contains
          do j = 0, pwords - 1
             child = base + int(dwords, int64)*8_int64 + int(j, int64)*8_int64
             if (present(q)) then
+               call capnp_seg_view(msg%segs(seg), capnp__sb1)
                call zero_pointer_word(msg, seg, child, &
-                                      cp_get_i64(capnp_seg_bytes(msg%segs(seg)), child), depth + 1, q)
+                                      cp_get_i64(capnp__sb1, child), depth + 1, q)
             else
+               call capnp_seg_view(msg%segs(seg), capnp__sb1)
                call zero_pointer_word(msg, seg, child, &
-                                      cp_get_i64(capnp_seg_bytes(msg%segs(seg)), child), depth + 1)
+                                      cp_get_i64(capnp__sb1, child), depth + 1)
             end if
          end do
          call zero_bytes(msg, seg, base, nbytes)
@@ -2026,18 +2040,21 @@ contains
             do i64 = 0_int64, cnt - 1_int64
                child = base + i64*8_int64
                if (present(q)) then
+                  call capnp_seg_view(msg%segs(seg), capnp__sb1)
                   call zero_pointer_word(msg, seg, child, &
-                                         cp_get_i64(capnp_seg_bytes(msg%segs(seg)), child), depth + 1, q)
+                                         cp_get_i64(capnp__sb1, child), depth + 1, q)
                else
+                  call capnp_seg_view(msg%segs(seg), capnp__sb1)
                   call zero_pointer_word(msg, seg, child, &
-                                         cp_get_i64(capnp_seg_bytes(msg%segs(seg)), child), depth + 1)
+                                         cp_get_i64(capnp__sb1, child), depth + 1)
                end if
             end do
             call zero_bytes(msg, seg, base, nbytes)
          else if (es == CAPNP_SZ_COMPOSITE) then
             nbytes = (cnt + 1_int64)*8_int64
             if (.not. span_ok(msg, seg, base, nbytes)) return
-            ctag = cp_get_i64(capnp_seg_bytes(msg%segs(seg)), base)
+            call capnp_seg_view(msg%segs(seg), capnp__sb1)
+            ctag = cp_get_i64(capnp__sb1, base)
             if (wp_kind(ctag) == CAPNP_WK_STRUCT) then
                dwords = wp_struct_dwords(ctag)
                pwords = wp_struct_pwords(ctag)
@@ -2050,11 +2067,13 @@ contains
                      do j = 0, pwords - 1
                         child = pos + int(j, int64)*8_int64
                         if (present(q)) then
+                           call capnp_seg_view(msg%segs(seg), capnp__sb1)
                            call zero_pointer_word(msg, seg, child, &
-                              cp_get_i64(capnp_seg_bytes(msg%segs(seg)), child), depth + 1, q)
+                              cp_get_i64(capnp__sb1, child), depth + 1, q)
                         else
+                           call capnp_seg_view(msg%segs(seg), capnp__sb1)
                            call zero_pointer_word(msg, seg, child, &
-                              cp_get_i64(capnp_seg_bytes(msg%segs(seg)), child), depth + 1)
+                              cp_get_i64(capnp__sb1, child), depth + 1)
                         end if
                      end do
                   end do
@@ -2073,6 +2092,7 @@ contains
    !> 1.4.0 has no nesting counter here. This library stops after
    !> CAPNP_DEFAULT_DEPTH_LIMIT levels.
    recursive subroutine zero_pointer_word(msg, seg, slot, w, depth, q)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: seg, depth
       integer(int64), intent(in) :: slot, w
@@ -2111,8 +2131,10 @@ contains
             padoff = wp_far_off(cw)*8_int64
             if (wp_far_two(cw)) then
                if (.not. span_ok(msg, tseg, padoff, 16_int64)) return
-               w0 = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), padoff)
-               tag = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), padoff + 8_int64)
+               call capnp_seg_view(msg%segs(tseg), capnp__sb1)
+               w0 = cp_get_i64(capnp__sb1, padoff)
+               call capnp_seg_view(msg%segs(tseg), capnp__sb1)
+               tag = cp_get_i64(capnp__sb1, padoff + 8_int64)
                if (wp_kind(w0) == CAPNP_WK_FAR) then
                   oseg64 = wp_far_seg(w0)
                   if (oseg64 >= 0_int64 .and. oseg64 < int(msg%nsegs, int64)) then
@@ -2128,7 +2150,8 @@ contains
                return
             end if
             if (.not. span_ok(msg, tseg, padoff, 8_int64)) return
-            pad = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), padoff)
+            call capnp_seg_view(msg%segs(tseg), capnp__sb1)
+            pad = cp_get_i64(capnp__sb1, padoff)
             if (wp_kind(pad) == CAPNP_WK_FAR) then
                call zero_bytes(msg, tseg, padoff, 8_int64)
                cw = pad
@@ -2151,6 +2174,7 @@ contains
 
    !> Byte range of the object a pointer word addresses (far pads excluded).
    subroutine locate_body(msg, seg, slot, w, oseg, obase, onbytes, ok)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(in) :: msg
       integer, intent(in) :: seg
       integer(int64), intent(in) :: slot, w
@@ -2182,7 +2206,8 @@ contains
          padoff = wp_far_off(w)*8_int64
          if (.not. wp_far_two(w)) then
             if (.not. span_ok(msg, tseg, padoff, 8_int64)) return
-            tag = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), padoff)
+            call capnp_seg_view(msg%segs(tseg), capnp__sb1)
+            tag = cp_get_i64(capnp__sb1, padoff)
             if (tag == 0_int64 .or. wp_kind(tag) == CAPNP_WK_FAR) return
             oseg = tseg
             obase = padoff + 8_int64 + int(wp_offset(tag), int64)*8_int64
@@ -2196,8 +2221,10 @@ contains
             ok = onbytes >= 0_int64
          else
             if (.not. span_ok(msg, tseg, padoff, 16_int64)) return
-            w0 = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), padoff)
-            tag = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), padoff + 8_int64)
+            call capnp_seg_view(msg%segs(tseg), capnp__sb1)
+            w0 = cp_get_i64(capnp__sb1, padoff)
+            call capnp_seg_view(msg%segs(tseg), capnp__sb1)
+            tag = cp_get_i64(capnp__sb1, padoff + 8_int64)
             if (wp_kind(w0) /= CAPNP_WK_FAR) return
             oseg64 = wp_far_seg(w0)
             if (oseg64 < 0_int64 .or. oseg64 >= int(msg%nsegs, int64)) return
@@ -2250,18 +2277,21 @@ contains
    !> Zero the object currently addressed by a slot, unless `q` is that
    !> object (or lives inside it). layout.c++ allocate() line 485.
    subroutine zero_slot_target(msg, seg, slot, q)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: seg
       integer(int64), intent(in) :: slot
       type(capnp_ptr_t), intent(in) :: q
       integer(int64) :: w
       if (.not. span_ok(msg, seg, slot, 8_int64)) return
-      w = cp_get_i64(capnp_seg_bytes(msg%segs(seg)), slot)
+      call capnp_seg_view(msg%segs(seg), capnp__sb1)
+      w = cp_get_i64(capnp__sb1, slot)
       if (w == 0_int64) return
       call zero_pointer_word(msg, seg, slot, w, 0, q)
    end subroutine zero_slot_target
 
    recursive subroutine write_ptr_slot(msg, sseg, slot, q, err, adopt)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: sseg
       integer(int64), intent(in) :: slot
@@ -2283,13 +2313,15 @@ contains
       if (present(adopt)) clear = .not. adopt
       if (clear) call zero_slot_target(msg, sseg, slot, q)
       if (q%kind == CAPNP_PK_NULL .or. .not. associated(q%msg)) then
-         call cp_put_i64(capnp_seg_bytes(msg%segs(sseg)), slot, 0_int64)
+         call capnp_seg_view(msg%segs(sseg), capnp__sb1)
+         call cp_put_i64(capnp__sb1, slot, 0_int64)
          return
       end if
       if (.not. associated(q%msg, msg)) then
          ! Cross-message reference: deep-copy the object into this message
          ! (capnp C++ set() semantics), then link locally.
-         call cp_put_i64(capnp_seg_bytes(msg%segs(sseg)), slot, 0_int64)
+         call capnp_seg_view(msg%segs(sseg), capnp__sb1)
+         call cp_put_i64(capnp__sb1, slot, 0_int64)
          block
             type(capnp_ptr_t) :: c
             c = copy_depth(msg, q, q%depth, sseg, err)
@@ -2300,11 +2332,13 @@ contains
          return
       end if
       if (q%kind == CAPNP_PK_CAP) then
-         call cp_put_i64(capnp_seg_bytes(msg%segs(sseg)), slot, wp_make_cap(q%capidx))
+         call capnp_seg_view(msg%segs(sseg), capnp__sb1)
+         call cp_put_i64(capnp__sb1, slot, wp_make_cap(q%capidx))
          return
       end if
       if (q%seg == sseg) then
-         call cp_put_i64(capnp_seg_bytes(msg%segs(sseg)), slot, local_ptr_word(q, slot/8_int64))
+         call capnp_seg_view(msg%segs(sseg), capnp__sb1)
+         call cp_put_i64(capnp__sb1, slot, local_ptr_word(q, slot/8_int64))
       else
          ! A pad reserved in front of the object is used first. Otherwise
          ! word 0 of a segment opened for this object is that pad. Any
@@ -2319,8 +2353,10 @@ contains
             call capnp_arena_alloc_in(msg, q%seg, 1_int64, pad_off, err)
             if (err /= CAPNP_OK) return
          end if
-         call cp_put_i64(capnp_seg_bytes(msg%segs(q%seg)), pad_off, local_ptr_word(q, pad_off/8_int64))
-         call cp_put_i64(capnp_seg_bytes(msg%segs(sseg)), slot, &
+         call capnp_seg_view(msg%segs(q%seg), capnp__sb2)
+         call cp_put_i64(capnp__sb2, pad_off, local_ptr_word(q, pad_off/8_int64))
+         call capnp_seg_view(msg%segs(sseg), capnp__sb1)
+         call cp_put_i64(capnp__sb1, slot, &
                          wp_make_far(.false., pad_off/8_int64, int(q%seg - 1, int64)))
       end if
    end subroutine write_ptr_slot
@@ -2409,13 +2445,15 @@ contains
 
    !> True when the list body can be addressed in its segment.
    function list_seg_ok(p) result(ok)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       logical :: ok
       ok = associated(p%msg)
       if (.not. ok) return
       ok = allocated(p%msg%segs) .and. p%seg >= 1 .and. p%seg <= p%msg%nsegs
       if (.not. ok) return
-      ok = associated(capnp_seg_bytes(p%msg%segs(p%seg)))
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      ok = associated(capnp__sb1)
    end function list_seg_ok
 
    !> True when bool element reads accept this list.
@@ -2455,6 +2493,7 @@ contains
 #:for W, N in INTS
 #:set NB = W // 8
    recursive function capnp_get_${N}$ (p, off, default) result(v)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int${W}$), intent(in), optional :: default
@@ -2468,10 +2507,12 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + ${NB}$_int64)*8_int64 > data_bits(p)) return
-      v = ieor(cp_get_i${W}$ (capnp_seg_bytes(p%msg%segs(p%seg)), p%off + off), d)
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      v = ieor(cp_get_i${W}$ (capnp__sb1, p%off + off), d)
    end function capnp_get_${N}$
 
    recursive subroutine capnp_set_${N}$ (p, off, v, err, default)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int${W}$), intent(in) :: v
@@ -2497,10 +2538,12 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call cp_put_i${W}$ (capnp_seg_bytes(p%msg%segs(p%seg)), p%off + off, ieor(v, d))
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      call cp_put_i${W}$ (capnp__sb1, p%off + off, ieor(v, d))
    end subroutine capnp_set_${N}$
 
    recursive function capnp_list_get_${N}$ (p, i, err) result(v)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
@@ -2514,10 +2557,12 @@ contains
       v = 0_int${W}$
       base = list_elem_base(p, i, ${W}$, err)
       if (err /= CAPNP_OK) return
-      v = cp_get_i${W}$ (capnp_seg_bytes(p%msg%segs(p%seg)), base)
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      v = cp_get_i${W}$ (capnp__sb1, base)
    end function capnp_list_get_${N}$
 
    recursive subroutine capnp_list_set_${N}$ (p, i, v, err)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer(int${W}$), intent(in) :: v
@@ -2534,7 +2579,8 @@ contains
       end if
       base = list_elem_base(p, i, ${W}$, err)
       if (err /= CAPNP_OK) return
-      call cp_put_i${W}$ (capnp_seg_bytes(p%msg%segs(p%seg)), base, v)
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      call cp_put_i${W}$ (capnp__sb1, base, v)
    end subroutine capnp_list_set_${N}$
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
@@ -2632,6 +2678,7 @@ contains
 #:set NB = W // 8
 #:set MASK = 2**W - 1
    recursive function capnp_get_${N}$ (p, off, default) result(v)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int${WW}$), intent(in), optional :: default
@@ -2645,11 +2692,13 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + ${NB}$_int64)*8_int64 > data_bits(p)) return
-      v = ieor(iand(int(cp_get_i${W}$ (capnp_seg_bytes(p%msg%segs(p%seg)), p%off + off), int${WW}$), &
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      v = ieor(iand(int(cp_get_i${W}$ (capnp__sb1, p%off + off), int${WW}$), &
                     ${MASK}$_int${WW}$), d)
    end function capnp_get_${N}$
 
    recursive subroutine capnp_set_${N}$ (p, off, v, err, default)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int${WW}$), intent(in) :: v
@@ -2679,7 +2728,8 @@ contains
       x = iand(ieor(v, d), ${MASK}$_int${WW}$)
       u = int(x, int64)
       if (u > ${2**(W - 1) - 1}$_int64) u = u - ${2**W}$_int64
-      call cp_put_i${W}$ (capnp_seg_bytes(p%msg%segs(p%seg)), p%off + off, int(u, int${W}$))
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      call cp_put_i${W}$ (capnp__sb1, p%off + off, int(u, int${W}$))
    end subroutine capnp_set_${N}$
 
 #:endfor
@@ -2687,6 +2737,7 @@ contains
 #:for W, N, R, IN in FLOATS
 #:set NB = W // 8
    recursive function capnp_get_${N}$ (p, off, default) result(x)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       real(${R}$), intent(in), optional :: default
@@ -2701,10 +2752,12 @@ contains
       x = cp_bits_f${W}$ (d)
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + ${NB}$_int64)*8_int64 > data_bits(p)) return
-      x = cp_bits_f${W}$ (ieor(cp_get_i${W}$ (capnp_seg_bytes(p%msg%segs(p%seg)), p%off + off), d))
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      x = cp_bits_f${W}$ (ieor(cp_get_i${W}$ (capnp__sb1, p%off + off), d))
    end function capnp_get_${N}$
 
    recursive subroutine capnp_set_${N}$ (p, off, x, err, default)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       real(${R}$), intent(in) :: x
@@ -2730,7 +2783,8 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call cp_put_i${W}$ (capnp_seg_bytes(p%msg%segs(p%seg)), p%off + off, ieor(cp_f${W}$_bits(x), d))
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      call cp_put_i${W}$ (capnp__sb1, p%off + off, ieor(cp_f${W}$_bits(x), d))
    end subroutine capnp_set_${N}$
 
    function capnp_list_get_${N}$ (p, i, err) result(x)
@@ -2774,7 +2828,7 @@ contains
       if (bit_off < 0_int64 .or. bit_off >= data_bits(p)) return
       byte = p%off + bit_off/8_int64
       bit = int(mod(bit_off, 8_int64))
-      capnp__sb1 => capnp_seg_bytes(p%msg%segs(p%seg))
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
       v = btest(capnp__sb1(byte), bit) .neqv. d
    end function capnp_get_bool
 
@@ -2811,10 +2865,10 @@ contains
       bit = int(mod(bit_off, 8_int64))
       w = v .neqv. d
       if (w) then
-         capnp__sb1 => capnp_seg_bytes(p%msg%segs(p%seg))
+         call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
          capnp__sb1(byte) = ibset(capnp__sb1(byte), bit)
       else
-         capnp__sb1 => capnp_seg_bytes(p%msg%segs(p%seg))
+         call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
          capnp__sb1(byte) = ibclr(capnp__sb1(byte), bit)
       end if
    end subroutine capnp_set_bool
@@ -2847,7 +2901,7 @@ contains
          return
       end if
       byte = p%off + i/8_int64
-      capnp__sb1 => capnp_seg_bytes(p%msg%segs(p%seg))
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
       v = btest(capnp__sb1(byte), int(mod(i, 8_int64)))
    end function capnp_list_get_bool
 
@@ -2878,10 +2932,10 @@ contains
       end if
       byte = p%off + i/8_int64
       if (v) then
-         capnp__sb1 => capnp_seg_bytes(p%msg%segs(p%seg))
+         call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
          capnp__sb1(byte) = ibset(capnp__sb1(byte), int(mod(i, 8_int64)))
       else
-         capnp__sb1 => capnp_seg_bytes(p%msg%segs(p%seg))
+         call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
          capnp__sb1(byte) = ibclr(capnp__sb1(byte), int(mod(i, 8_int64)))
       end if
    end subroutine capnp_list_set_bool
@@ -2901,7 +2955,7 @@ contains
       if (.not. associated(q%msg)) return
       if (q%nelem < 1_int64) return
       last = q%off + q%nelem - 1_int64
-      capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
+      call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
       ok = cp_u8(capnp__sb1(last)) == 0
    end function text_has_nul
 
@@ -2944,7 +2998,7 @@ contains
          return
       end if
       do j = 0_int64, n - 1_int64
-         capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
+         call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
          grown(j + 1:j + 1) = char(cp_u8(capnp__sb1(q%off + j)))
       end do
       call move_alloc(grown, str)
@@ -2966,7 +3020,7 @@ contains
       q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, n + 1_int64, err)
       if (err /= CAPNP_OK) return
       if (n > 0_int64) then
-         capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
+         call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
          call capnp_memcpy(c_loc(capnp__sb1(q%off)), c_loc(str), &
                            int(n, c_size_t))
       end if
@@ -3002,7 +3056,7 @@ contains
             err = CAPNP_ERR_ALLOC
             return
          end if
-         capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
+         call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
          bytes = capnp__sb1(q%off:q%off + q%nelem - 1)
       end if
    end subroutine capnp_get_data
@@ -3021,7 +3075,7 @@ contains
       q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, size(bytes, kind=int64), err)
       if (err /= CAPNP_OK) return
       if (size(bytes) > 0) then
-         capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
+         call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
          capnp__sb1(q%off:q%off + size(bytes, kind=int64) - 1) = bytes
       end if
       call capnp_setp(p, i, q, err)
@@ -3203,6 +3257,7 @@ contains
    !> is excluded. The view aliases message storage: valid only while the
    !> message lives and its segment is not grown by further allocation.
    subroutine capnp_get_data_view(p, i, view, err)
+      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       integer(int8), pointer, intent(out) :: view(:)
@@ -3218,13 +3273,14 @@ contains
          return
       end if
       n = q%nelem
-      bytes => capnp_seg_bytes(q%msg%segs(q%seg))
+      call capnp_seg_view(q%msg%segs(q%seg), bytes)
       if (n > 0_int64) view(0:n - 1) => bytes(q%off:q%off + n - 1)
    end subroutine capnp_get_data_view
 
    !> Zero-copy view of a Text field's characters, trailing NUL excluded.
    !> Same aliasing contract as capnp_get_data_view.
    subroutine capnp_get_text_view(p, i, view, err)
+      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       integer(int8), pointer, intent(out) :: view(:)
@@ -3244,7 +3300,7 @@ contains
          return
       end if
       n = max(0_int64, q%nelem - 1_int64)
-      bytes => capnp_seg_bytes(q%msg%segs(q%seg))
+      call capnp_seg_view(q%msg%segs(q%seg), bytes)
       if (n > 0_int64) view(0:n - 1) => bytes(q%off:q%off + n - 1)
    end subroutine capnp_get_text_view
 
@@ -3273,6 +3329,7 @@ contains
    !> disown): the slot is zeroed, the object's storage stays put and can be
    !> re-linked with capnp_setp within the same message.
    recursive function capnp_disown(p, i, err) result(q)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       integer, intent(out) :: err
@@ -3303,7 +3360,8 @@ contains
          err = CAPNP_ERR_KIND
          return
       end select
-      call cp_put_i64(capnp_seg_bytes(p%msg%segs(p%seg)), slot, 0_int64)
+      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      call cp_put_i64(capnp__sb1, slot, 0_int64)
    end function capnp_disown
 
    !> Inquiry getters: the handle's components are conventionally read
@@ -3625,6 +3683,7 @@ contains
    !> pointers. Any other word goes through size_one.
    recursive subroutine size_struct_rec(msg, seg, off, dw, pw, depth, words, &
                                         err, note, budget, add_body)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: seg, dw, pw, depth
       integer(int64), intent(in) :: off
@@ -3654,7 +3713,8 @@ contains
          if (seg < 1 .or. seg > msg%nsegs) cycle
          slot = off + int(dw, int64)*8_int64 + int(j, int64)*8_int64
          if (slot < 0_int64 .or. slot + 8_int64 > msg%segs(seg)%len) cycle
-         w = cp_get_i64(capnp_seg_bytes(msg%segs(seg)), slot)
+         call capnp_seg_view(msg%segs(seg), capnp__sb1)
+         w = cp_get_i64(capnp__sb1, slot)
          if (w == 0_int64) cycle
          k = wp_kind(w)
          near = .false.
@@ -3745,6 +3805,7 @@ contains
    !> false so getp can follow it. Other failures return false after nesting
    !> has been checked, and getp reports the bounds or segment text.
    recursive function far_leaf_size(msg, w, depth, words, err, note, budget) result(took)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer(int64), intent(in) :: w
       integer, intent(in) :: depth
@@ -3777,7 +3838,8 @@ contains
          end if
          return
       end if
-      land = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), pad)
+      call capnp_seg_view(msg%segs(tseg), capnp__sb1)
+      land = cp_get_i64(capnp__sb1, pad)
       if (wp_kind(land) == CAPNP_WK_CAP .and. ibits(land, 2, 30) == 0_int64) return
       if (depth_exhausted(depth + 1, msg, err)) then
 
@@ -3839,6 +3901,7 @@ contains
    !> Count a double-far data struct or scalar list. The object address is the
    !> first pad word. A capability tag returns false so getp can follow it.
    recursive function dfar_leaf_size(msg, w, depth, words, err, note, budget) result(took)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer(int64), intent(in) :: w
       integer, intent(in) :: depth
@@ -3871,8 +3934,10 @@ contains
          end if
          return
       end if
-      w0 = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), pad)
-      tag = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), pad + 8_int64)
+      call capnp_seg_view(msg%segs(tseg), capnp__sb1)
+      w0 = cp_get_i64(capnp__sb1, pad)
+      call capnp_seg_view(msg%segs(tseg), capnp__sb1)
+      tag = cp_get_i64(capnp__sb1, pad + 8_int64)
       if (wp_kind(tag) == CAPNP_WK_CAP .and. ibits(tag, 2, 30) == 0_int64) return
       if (depth_exhausted(depth + 1, msg, err)) then
 
@@ -3940,6 +4005,7 @@ contains
    !> A near data struct or a near scalar list is counted here. Far pointers
    !> and pointer-bearing objects go through getp.
    recursive subroutine size_one(host, slot_i, depth, words, err, note, budget)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: host
       integer, intent(in) :: slot_i, depth
       integer(int64), intent(inout) :: words
@@ -3955,7 +4021,8 @@ contains
       if (host%seg < 1 .or. host%seg > host%msg%nsegs) return
       slot = host%off + int(host%dwords, int64)*8_int64 + int(slot_i, int64)*8_int64
       if (slot < 0_int64 .or. slot + 8_int64 > host%msg%segs(host%seg)%len) return
-      w = cp_get_i64(capnp_seg_bytes(host%msg%segs(host%seg)), slot)
+      call capnp_seg_view(host%msg%segs(host%seg), capnp__sb1)
+      w = cp_get_i64(capnp__sb1, slot)
       if (w == 0_int64) return
       k = wp_kind(w)
       ! A near capability adds no words. totalSize still nests first.
@@ -4115,7 +4182,7 @@ contains
                      if (slotw < 0_int64 .or. slotw + 8_int64 > cur%msg%segs(cur%seg)%len) then
                         nlive = 2; exit
                      end if
-                     capnp__sb1 => capnp_seg_bytes(cur%msg%segs(cur%seg))
+                     call capnp_seg_view(cur%msg%segs(cur%seg), capnp__sb1)
                      if (cp_get_i64(capnp__sb1(slotw:slotw + 7), 0_int64) /= 0_int64) then
                         nlive = nlive + 1; live = jj
                         if (nlive > 1) exit
@@ -4527,14 +4594,14 @@ contains
          stride = int(src%dwords + src%pwords, int64)*8_int64
          if (nb <= 0_int64 .or. src%nelem <= 0_int64 .or. .not. associated(src%msg)) return
          if (src%pwords == 0 .and. nb == stride) then
-            capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
-            capnp__sb2 => capnp_seg_bytes(src%msg%segs(src%seg))
+            call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
+            call capnp_seg_view(src%msg%segs(src%seg), capnp__sb2)
             call capnp_memcpy(c_loc(capnp__sb1(q%off)), &
                c_loc(capnp__sb2(src%off)), int(nb*src%nelem, c_size_t))
          else
             do i = 0_int64, src%nelem - 1_int64
-               capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
-               capnp__sb2 => capnp_seg_bytes(src%msg%segs(src%seg))
+               call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
+               call capnp_seg_view(src%msg%segs(src%seg), capnp__sb2)
                call capnp_memcpy(c_loc(capnp__sb1(q%off + i*stride)), &
                   c_loc(capnp__sb2(src%off + i*stride)), int(nb, c_size_t))
             end do
@@ -4550,8 +4617,8 @@ contains
       if (err /= CAPNP_OK) return
       nb = (int(sb, int64)*src%nelem + 7_int64)/8_int64
       if (nb > 0_int64 .and. associated(src%msg)) then
-         capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
-         capnp__sb2 => capnp_seg_bytes(src%msg%segs(src%seg))
+         call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
+         call capnp_seg_view(src%msg%segs(src%seg), capnp__sb2)
          call capnp_memcpy(c_loc(capnp__sb1(q%off)), &
             c_loc(capnp__sb2(src%off)), int(nb, c_size_t))
       end if
@@ -4559,7 +4626,7 @@ contains
       ! bytes of a data list, then the leftover bits of a partial byte under
       ! (1 << leftoverBits) - 1. Only a bit list has leftover bits.
       if (src%esize == CAPNP_SZ_BIT .and. mod(src%nelem, 8_int64) /= 0_int64) then
-         capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
+         call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
          capnp__sb1(q%off + nb - 1_int64) = int(iand( &
             int(capnp__sb1(q%off + nb - 1_int64), int32), &
             ishft(1_int32, int(mod(src%nelem, 8_int64))) - 1_int32), int8)
@@ -4624,8 +4691,8 @@ contains
          if (err /= CAPNP_OK) return
          nbytes = min(int(q%dwords, int64)*8_int64, (data_bits(cur) + 7_int64)/8_int64)
          if (nbytes > 0_int64 .and. associated(cur%msg)) then
-            capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
-            capnp__sb2 => capnp_seg_bytes(cur%msg%segs(cur%seg))
+            call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
+            call capnp_seg_view(cur%msg%segs(cur%seg), capnp__sb2)
             capnp__sb1(q%off:q%off + nbytes - 1) = &
                capnp__sb2(cur%off:cur%off + nbytes - 1)
          end if
@@ -4702,8 +4769,8 @@ contains
          if (err /= CAPNP_OK) return
          nbytes = min(int(q%dwords, int64)*8_int64, (data_bits(src) + 7_int64)/8_int64)
          if (nbytes > 0_int64 .and. associated(src%msg)) then
-            capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
-            capnp__sb2 => capnp_seg_bytes(src%msg%segs(src%seg))
+            call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
+            call capnp_seg_view(src%msg%segs(src%seg), capnp__sb2)
             call capnp_memcpy(c_loc(capnp__sb1(q%off)), &
                c_loc(capnp__sb2(src%off)), int(nbytes, c_size_t))
          end if
@@ -4733,8 +4800,8 @@ contains
             nbytes = min(int(src%dwords, int64)*8_int64, (data_bits(src) + 7_int64)/8_int64)
             if (nbytes > 0_int64 .and. src%nelem > 0_int64 .and. associated(src%msg)) then
                do i = 0_int64, src%nelem - 1_int64
-                  capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
-                  capnp__sb2 => capnp_seg_bytes(src%msg%segs(src%seg))
+                  call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
+                  call capnp_seg_view(src%msg%segs(src%seg), capnp__sb2)
                   call capnp_memcpy( &
                      c_loc(capnp__sb1(q%off + i*int(src%dwords + src%pwords, int64)*8_int64)), &
                      c_loc(capnp__sb2(src%off + i*int(src%dwords + src%pwords, int64)*8_int64)), &
@@ -4786,7 +4853,8 @@ contains
          if (sseg < 1 .or. sseg > srcmsg%nsegs) cycle
          slot = soff + int(sdw, int64)*8_int64 + int(j, int64)*8_int64
          if (slot < 0_int64 .or. slot + 8_int64 > srcmsg%segs(sseg)%len) cycle
-         w = cp_get_i64(capnp_seg_bytes(srcmsg%segs(sseg)), slot)
+         call capnp_seg_view(srcmsg%segs(sseg), capnp__sb1)
+         w = cp_get_i64(capnp__sb1, slot)
          if (w == 0_int64) cycle
          k = wp_kind(w)
          cdw = 0
@@ -4809,8 +4877,8 @@ contains
                made = capnp_new_struct(msg, cdw, cpw, err, dseg)
                if (err /= CAPNP_OK) return
                if (cdw > 0) then
-                  capnp__sb1 => capnp_seg_bytes(msg%segs(made%seg))
-                  capnp__sb2 => capnp_seg_bytes(srcmsg%segs(sseg))
+                  call capnp_seg_view(msg%segs(made%seg), capnp__sb1)
+                  call capnp_seg_view(srcmsg%segs(sseg), capnp__sb2)
                   call capnp_memcpy(c_loc(capnp__sb1(made%off)), &
                      c_loc(capnp__sb2(at)), &
                      int(int(cdw, int64)*8_int64, c_size_t))
@@ -4863,8 +4931,8 @@ contains
                      made = capnp_new_list(msg, cdw, need, err, dseg)
                      if (err /= CAPNP_OK) return
                      if (slot > 0_int64) then
-                        capnp__sb1 => capnp_seg_bytes(msg%segs(made%seg))
-                        capnp__sb2 => capnp_seg_bytes(srcmsg%segs(sseg))
+                        call capnp_seg_view(msg%segs(made%seg), capnp__sb1)
+                        call capnp_seg_view(srcmsg%segs(sseg), capnp__sb2)
                         call capnp_memcpy( &
                            c_loc(capnp__sb1(made%off)), &
                            c_loc(capnp__sb2(at)), &
@@ -4909,7 +4977,8 @@ contains
       pad = wp_far_off(w)*8_int64
       if (src%msg%segs(tseg)%len == 0_int64 .or. pad < 0_int64 .or. &
           pad + 8_int64 > src%msg%segs(tseg)%len) return
-      land = cp_get_i64(capnp_seg_bytes(src%msg%segs(tseg)), pad)
+      call capnp_seg_view(src%msg%segs(tseg), capnp__sb1)
+      land = cp_get_i64(capnp__sb1, pad)
       if (wp_kind(land) /= CAPNP_WK_LIST) return
       es = wp_list_esize(land)
       ! Bit lists stay on the general copy so the tail mask still runs.
@@ -4937,8 +5006,8 @@ contains
          return
       end if
       if (need > 0_int64) then
-         capnp__sb1 => capnp_seg_bytes(made%msg%segs(made%seg))
-         capnp__sb2 => capnp_seg_bytes(src%msg%segs(tseg))
+         call capnp_seg_view(made%msg%segs(made%seg), capnp__sb1)
+         call capnp_seg_view(src%msg%segs(tseg), capnp__sb2)
          capnp__sb1(made%off:made%off + need - 1_int64) = &
             capnp__sb2(at:at + need - 1_int64)
       end if
@@ -4971,7 +5040,8 @@ contains
       pad = wp_far_off(w)*8_int64
       if (src%msg%segs(tseg)%len == 0_int64 .or. pad < 0_int64 .or. &
           pad + 8_int64 > src%msg%segs(tseg)%len) return
-      land = cp_get_i64(capnp_seg_bytes(src%msg%segs(tseg)), pad)
+      call capnp_seg_view(src%msg%segs(tseg), capnp__sb1)
+      land = cp_get_i64(capnp__sb1, pad)
       if (wp_kind(land) /= CAPNP_WK_STRUCT) return
       dw = wp_struct_dwords(land)
       pw = wp_struct_pwords(land)
@@ -4994,8 +5064,8 @@ contains
          return
       end if
       if (need > 0_int64) then
-         capnp__sb1 => capnp_seg_bytes(msg%segs(made%seg))
-         capnp__sb2 => capnp_seg_bytes(src%msg%segs(tseg))
+         call capnp_seg_view(msg%segs(made%seg), capnp__sb1)
+         call capnp_seg_view(src%msg%segs(tseg), capnp__sb2)
          call capnp_memcpy(c_loc(capnp__sb1(made%off)), &
             c_loc(capnp__sb2(at)), int(need, c_size_t))
       end if
@@ -5028,8 +5098,10 @@ contains
       pad = wp_far_off(w)*8_int64
       if (src%msg%segs(tseg)%len == 0_int64 .or. pad < 0_int64 .or. &
           pad + 16_int64 > src%msg%segs(tseg)%len) return
-      w0 = cp_get_i64(capnp_seg_bytes(src%msg%segs(tseg)), pad)
-      tag = cp_get_i64(capnp_seg_bytes(src%msg%segs(tseg)), pad + 8_int64)
+      call capnp_seg_view(src%msg%segs(tseg), capnp__sb1)
+      w0 = cp_get_i64(capnp__sb1, pad)
+      call capnp_seg_view(src%msg%segs(tseg), capnp__sb1)
+      tag = cp_get_i64(capnp__sb1, pad + 8_int64)
       if (wp_kind(tag) /= CAPNP_WK_STRUCT) return
       if (wp_struct_pwords(tag) /= 0) return
       if (wp_kind(w0) /= CAPNP_WK_FAR) return
@@ -5055,8 +5127,8 @@ contains
          return
       end if
       if (need > 0_int64) then
-         capnp__sb1 => capnp_seg_bytes(msg%segs(made%seg))
-         capnp__sb2 => capnp_seg_bytes(src%msg%segs(oseg))
+         call capnp_seg_view(msg%segs(made%seg), capnp__sb1)
+         call capnp_seg_view(src%msg%segs(oseg), capnp__sb2)
          call capnp_memcpy(c_loc(capnp__sb1(made%off)), &
             c_loc(capnp__sb2(at)), int(need, c_size_t))
       end if
@@ -5066,6 +5138,7 @@ contains
 
    !> Copy pointer slot j the way copyPointer copies one child.
    recursive subroutine copy_one(msg, src, dst, slot_i, depth, err, caps, src_ncaps, note)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       type(capnp_ptr_t), intent(in) :: src, dst
       integer, intent(in) :: slot_i, depth
@@ -5081,7 +5154,8 @@ contains
       if (src%seg < 1 .or. src%seg > src%msg%nsegs) return
       slot = src%off + int(src%dwords, int64)*8_int64 + int(slot_i, int64)*8_int64
       if (slot < 0_int64 .or. slot + 8_int64 > src%msg%segs(src%seg)%len) return
-      w = cp_get_i64(capnp_seg_bytes(src%msg%segs(src%seg)), slot)
+      call capnp_seg_view(src%msg%segs(src%seg), capnp__sb1)
+      w = cp_get_i64(capnp__sb1, slot)
       if (w == 0_int64) return
       ! A near word never enters the far copy. A double far whose tag is
       ! a struct with pointers stays on the general resolver.
@@ -5225,7 +5299,7 @@ contains
                      if (slotw < 0_int64 .or. slotw + 8_int64 > cur%msg%segs(cur%seg)%len) then
                         nlive = 2; exit
                      end if
-                     capnp__sb1 => capnp_seg_bytes(cur%msg%segs(cur%seg))
+                     call capnp_seg_view(cur%msg%segs(cur%seg), capnp__sb1)
                      if (cp_get_i64(capnp__sb1(slotw:slotw + 7), 0_int64) /= 0_int64) then
                         nlive = nlive + 1; live = jj
                         if (nlive > 1) exit
@@ -5303,15 +5377,15 @@ contains
                if (finished .or. err /= CAPNP_OK) exit copy_scan
                nb = (int(sb, int64)*cur%nelem + 7_int64)/8_int64
                if (nb > 0_int64 .and. associated(cur%msg)) then
-                  capnp__sb2 => capnp_seg_bytes(newp%msg%segs(newp%seg))
-                  capnp__sb1 => capnp_seg_bytes(cur%msg%segs(cur%seg))
+                  call capnp_seg_view(newp%msg%segs(newp%seg), capnp__sb2)
+                  call capnp_seg_view(cur%msg%segs(cur%seg), capnp__sb1)
                   capnp__sb2(newp%off:newp%off + nb - 1) = &
                      capnp__sb1(cur%off:cur%off + nb - 1)
                end if
                ! layout.c++ setListPointer (1.4.0 lines 1868-1874) masks the
                ! leftover bits of a bit list after the byte copy.
                if (cur%esize == CAPNP_SZ_BIT .and. mod(cur%nelem, 8_int64) /= 0_int64) then
-                  capnp__sb2 => capnp_seg_bytes(newp%msg%segs(newp%seg))
+                  call capnp_seg_view(newp%msg%segs(newp%seg), capnp__sb2)
                   capnp__sb2(newp%off + nb - 1_int64) = int(iand( &
                      int(capnp__sb2(newp%off + nb - 1_int64), int32), &
                      ishft(1_int32, int(mod(cur%nelem, 8_int64))) - 1_int32), int8)
@@ -5417,8 +5491,8 @@ contains
          integer(int64) :: nbytes
          nbytes = min(int(dst%dwords, int64)*8_int64, (data_bits(from) + 7_int64)/8_int64)
          if (nbytes > 0_int64 .and. associated(from%msg)) then
-            capnp__sb3 => capnp_seg_bytes(dst%msg%segs(dst%seg))
-            capnp__sb4 => capnp_seg_bytes(from%msg%segs(from%seg))
+            call capnp_seg_view(dst%msg%segs(dst%seg), capnp__sb3)
+            call capnp_seg_view(from%msg%segs(from%seg), capnp__sb4)
             capnp__sb3(dst%off:dst%off + nbytes - 1) = &
                capnp__sb4(from%off:from%off + nbytes - 1)
          end if
@@ -5431,8 +5505,8 @@ contains
          stride = int(from%dwords + from%pwords, int64)*8_int64
          if (nbytes <= 0_int64 .or. from%nelem <= 0_int64 .or. .not. associated(from%msg)) return
          do i = 0_int64, from%nelem - 1_int64
-            capnp__sb3 => capnp_seg_bytes(dst%msg%segs(dst%seg))
-            capnp__sb4 => capnp_seg_bytes(from%msg%segs(from%seg))
+            call capnp_seg_view(dst%msg%segs(dst%seg), capnp__sb3)
+            call capnp_seg_view(from%msg%segs(from%seg), capnp__sb4)
             capnp__sb3(dst%off + i*stride:dst%off + i*stride + nbytes - 1) = &
                capnp__sb4(from%off + i*stride:from%off + i*stride + nbytes - 1)
          end do
@@ -5759,6 +5833,7 @@ contains
 
    !> Where a far pointer's landing pad sits. `has` is false for a near word.
    subroutine upgrade_pad_at(msg, seg, slot, pseg, poff, nbytes, has)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(in) :: msg
       integer, intent(in) :: seg
       integer(int64), intent(in) :: slot
@@ -5771,7 +5846,8 @@ contains
       poff = 0_int64
       nbytes = 0_int64
       if (.not. span_ok(msg, seg, slot, 8_int64)) return
-      w = cp_get_i64(capnp_seg_bytes(msg%segs(seg)), slot)
+      call capnp_seg_view(msg%segs(seg), capnp__sb1)
+      w = cp_get_i64(capnp__sb1, slot)
       if (wp_kind(w) /= CAPNP_WK_FAR) return
       tseg64 = wp_far_seg(w)
       if (tseg64 < 0_int64 .or. tseg64 >= int(msg%nsegs, int64)) return
@@ -5784,16 +5860,19 @@ contains
 
    !> True when `nwords` fit after the used prefix. The segment is not grown.
    logical function upgrade_room(msg, seg, nwords)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(in) :: msg
       integer, intent(in) :: seg
       integer(int64), intent(in) :: nwords
       integer(int64) :: need, cap
       upgrade_room = .false.
       if (seg < 1 .or. seg > msg%nsegs) return
-      if (.not. associated(capnp_seg_bytes(msg%segs(seg)))) return
+      call capnp_seg_view(msg%segs(seg), capnp__sb1)
+      if (.not. associated(capnp__sb1)) return
       if (msg%segs(seg)%len < 0_int64) return
       need = nwords*8_int64
-      cap = size(capnp_seg_bytes(msg%segs(seg)), kind=int64)
+      call capnp_seg_view(msg%segs(seg), capnp__sb1)
+      cap = size(capnp__sb1, kind=int64)
       if (msg%segs(seg)%len > cap) return
       upgrade_room = need <= cap - msg%segs(seg)%len
    end function upgrade_room
@@ -5843,7 +5922,7 @@ contains
    !> layout.c++ transferPointer. The source word is left for the caller to
    !> clear with the rest of the old body.
    subroutine upgrade_transfer(msg, dst_seg, dst_off, src_seg, src_off, err)
-      integer(int8), pointer :: capnp__sb1(:)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:), capnp__sb3(:)
       type(capnp_message_t), intent(inout) :: msg
       integer, intent(in) :: dst_seg, src_seg
       integer(int64), intent(in) :: dst_off, src_off
@@ -5857,19 +5936,23 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      w = cp_get_i64(capnp_seg_bytes(msg%segs(src_seg)), src_off)
+      call capnp_seg_view(msg%segs(src_seg), capnp__sb1)
+      w = cp_get_i64(capnp__sb1, src_off)
       k = wp_kind(w)
       if (w == 0_int64 .or. (k /= CAPNP_WK_STRUCT .and. k /= CAPNP_WK_LIST)) then
-         call cp_put_i64(capnp_seg_bytes(msg%segs(dst_seg)), dst_off, w)
+         call capnp_seg_view(msg%segs(dst_seg), capnp__sb2)
+         call cp_put_i64(capnp__sb2, dst_off, w)
          return
       end if
       if (dst_seg == src_seg) then
          if (k == CAPNP_WK_STRUCT .and. wp_struct_dwords(w) == 0 .and. &
              wp_struct_pwords(w) == 0) then
-            call cp_put_i64(capnp_seg_bytes(msg%segs(dst_seg)), dst_off, &
+            call capnp_seg_view(msg%segs(dst_seg), capnp__sb2)
+            call cp_put_i64(capnp__sb2, dst_off, &
                             wp_make_struct(-1_int32, 0_int32, 0_int32))
          else
-            call cp_put_i64(capnp_seg_bytes(msg%segs(dst_seg)), dst_off, &
+            call capnp_seg_view(msg%segs(dst_seg), capnp__sb2)
+            call cp_put_i64(capnp__sb2, dst_off, &
                             upgrade_retarget(w, src_off, dst_off))
          end if
          return
@@ -5878,23 +5961,28 @@ contains
       ! A full segment cannot grow: the pad is then two words elsewhere.
       if (upgrade_room(msg, src_seg, 1_int64)) then
          pad = msg%segs(src_seg)%len
-         capnp__sb1 => capnp_seg_bytes(msg%segs(src_seg))
+         call capnp_seg_view(msg%segs(src_seg), capnp__sb1)
          capnp__sb1(pad:pad + 7) = 0_int8
          msg%segs(src_seg)%len = pad + 8_int64
-         call cp_put_i64(capnp_seg_bytes(msg%segs(src_seg)), pad, &
+         call capnp_seg_view(msg%segs(src_seg), capnp__sb1)
+         call cp_put_i64(capnp__sb1, pad, &
                          upgrade_retarget(w, src_off, pad))
-         call cp_put_i64(capnp_seg_bytes(msg%segs(dst_seg)), dst_off, &
+         call capnp_seg_view(msg%segs(dst_seg), capnp__sb2)
+         call cp_put_i64(capnp__sb2, dst_off, &
                          wp_make_far(.false., pad/8_int64, int(src_seg - 1, int64)))
          return
       end if
       call upgrade_alloc_exact(msg, 2_int64, pseg, poff, err)
       if (err /= CAPNP_OK) return
       target = src_off + 8_int64 + int(wp_offset(w), int64)*8_int64
-      call cp_put_i64(capnp_seg_bytes(msg%segs(pseg)), poff, &
+      call capnp_seg_view(msg%segs(pseg), capnp__sb3)
+      call cp_put_i64(capnp__sb3, poff, &
                       wp_make_far(.false., target/8_int64, int(src_seg - 1, int64)))
       tag = ior(int(k, int64), iand(w, not(4294967295_int64)))
-      call cp_put_i64(capnp_seg_bytes(msg%segs(pseg)), poff + 8_int64, tag)
-      call cp_put_i64(capnp_seg_bytes(msg%segs(dst_seg)), dst_off, &
+      call capnp_seg_view(msg%segs(pseg), capnp__sb3)
+      call cp_put_i64(capnp__sb3, poff + 8_int64, tag)
+      call capnp_seg_view(msg%segs(dst_seg), capnp__sb2)
+      call cp_put_i64(capnp__sb2, dst_off, &
                       wp_make_far(.true., poff/8_int64, int(pseg - 1, int64)))
    end subroutine upgrade_transfer
 
@@ -5911,8 +5999,8 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      capnp__sb1 => capnp_seg_bytes(msg%segs(dseg))
-      capnp__sb2 => capnp_seg_bytes(msg%segs(sseg))
+      call capnp_seg_view(msg%segs(dseg), capnp__sb1)
+      call capnp_seg_view(msg%segs(sseg), capnp__sb2)
       capnp__sb1(doff:doff + nbytes - 1) = &
          capnp__sb2(soff:soff + nbytes - 1)
    end subroutine upgrade_copy
@@ -6015,6 +6103,7 @@ contains
    end subroutine upgrade_struct
 
    subroutine upgrade_list(host, slot, obj, dwords, pwords, err)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: host
       integer, intent(in) :: slot
       type(capnp_ptr_t), intent(inout) :: obj
@@ -6042,7 +6131,8 @@ contains
             err = CAPNP_ERR_BOUNDS
             return
          end if
-         tag = cp_get_i64(capnp_seg_bytes(msg%segs(obj%seg)), obj%off - 8_int64)
+         call capnp_seg_view(msg%segs(obj%seg), capnp__sb1)
+         tag = cp_get_i64(capnp__sb1, obj%off - 8_int64)
          if (wp_kind(tag) /= CAPNP_WK_STRUCT) then
             err = CAPNP_ERR_KIND
             return
@@ -6163,6 +6253,7 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves arr unchanged.
    module recursive subroutine capnp_list_get_slice_${N}$ (p, offset, count, arr, err)
+      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       integer(int${W}$), intent(inout), target :: arr(0:)
@@ -6200,7 +6291,7 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      bytes => capnp_seg_bytes(p%msg%segs(p%seg))
+      call capnp_seg_view(p%msg%segs(p%seg), bytes)
       base = p%off + offset*step
       le = host_little()
       if (le .and. step == ${NB}$_int64 .and. is_contiguous(arr)) then
@@ -6242,6 +6333,7 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves the message bytes unchanged.
    module recursive subroutine capnp_list_set_slice_${N}$ (p, offset, count, arr, err)
+      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       integer(int${W}$), intent(in), target :: arr(0:)
@@ -6283,7 +6375,7 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      bytes => capnp_seg_bytes(p%msg%segs(p%seg))
+      call capnp_seg_view(p%msg%segs(p%seg), bytes)
       base = p%off + offset*step
       le = host_little()
       if (le .and. step == ${NB}$_int64 .and. is_contiguous(arr)) then
@@ -6381,6 +6473,7 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves arr unchanged.
    module recursive subroutine capnp_list_get_slice_${N}$ (p, offset, count, arr, err)
+      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       real(${R}$), intent(inout), target :: arr(0:)
@@ -6418,7 +6511,7 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      bytes => capnp_seg_bytes(p%msg%segs(p%seg))
+      call capnp_seg_view(p%msg%segs(p%seg), bytes)
       base = p%off + offset*step
       le = host_little()
       if (le .and. step == ${NB}$_int64 .and. is_contiguous(arr)) then
@@ -6460,6 +6553,7 @@ contains
    !> Kind, stride, and the slice bounds are checked once.
    !> A failed check leaves the message bytes unchanged.
    module recursive subroutine capnp_list_set_slice_${N}$ (p, offset, count, arr, err)
+      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       real(${R}$), intent(in), target :: arr(0:)
@@ -6501,7 +6595,7 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      bytes => capnp_seg_bytes(p%msg%segs(p%seg))
+      call capnp_seg_view(p%msg%segs(p%seg), bytes)
       base = p%off + offset*step
       le = host_little()
       if (le .and. step == ${NB}$_int64 .and. is_contiguous(arr)) then
@@ -6598,6 +6692,7 @@ contains
    !> A failed check leaves arr unchanged.
    !> Bit addresses match capnp_list_get_bool.
    module recursive subroutine capnp_list_get_slice_bool(p, offset, count, arr, err)
+      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       logical, intent(inout) :: arr(0:)
@@ -6633,7 +6728,7 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      bytes => capnp_seg_bytes(p%msg%segs(p%seg))
+      call capnp_seg_view(p%msg%segs(p%seg), bytes)
       do i = 0_int64, count - 1_int64
          idx = offset + i
          byte = p%off + idx/8_int64
@@ -6645,6 +6740,7 @@ contains
    !> Only a bit list is accepted, matching capnp_list_set_bool.
    !> A failed check leaves the message bytes unchanged.
    module recursive subroutine capnp_list_set_slice_bool(p, offset, count, arr, err)
+      integer(int8), pointer :: bytes(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: offset, count
       logical, intent(in) :: arr(0:)
@@ -6686,7 +6782,7 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      bytes => capnp_seg_bytes(p%msg%segs(p%seg))
+      call capnp_seg_view(p%msg%segs(p%seg), bytes)
       do i = 0_int64, count - 1_int64
          idx = offset + i
          byte = p%off + idx/8_int64
@@ -6810,6 +6906,7 @@ contains
    !> leaves the error unset, so the general reader still reports it.
    module function size_far_plain(msg, w, depth, words, err, note, budget, &
                            oseg, oat, odw, opw) result(took)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer(int64), intent(in) :: w
       integer, intent(in) :: depth
@@ -6835,7 +6932,8 @@ contains
       tseg = int(tseg64) + 1
       if (msg%segs(tseg)%len == 0_int64 .or. pad < 0_int64 .or. &
           pad + 8_int64 > msg%segs(tseg)%len) return
-      land = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), pad)
+      call capnp_seg_view(msg%segs(tseg), capnp__sb1)
+      land = cp_get_i64(capnp__sb1, pad)
       if (wp_kind(land) == CAPNP_WK_CAP .and. ibits(land, 2, 30) == 0_int64) return
       k = wp_kind(land)
       at = clamp_target(msg, tseg, pad + 8_int64 + int(wp_offset(land), int64)*8_int64)
@@ -6904,6 +7002,7 @@ contains
    !> only when opw is 0. Any other word returns false.
    module function size_dfar_plain(msg, w, depth, words, err, note, budget, &
                            oseg, oat, odw, opw) result(took)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer(int64), intent(in) :: w
       integer, intent(in) :: depth
@@ -6929,8 +7028,10 @@ contains
       tseg = int(tseg64) + 1
       if (msg%segs(tseg)%len == 0_int64 .or. pad < 0_int64 .or. &
           pad + 16_int64 > msg%segs(tseg)%len) return
-      w0 = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), pad)
-      tag = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), pad + 8_int64)
+      call capnp_seg_view(msg%segs(tseg), capnp__sb1)
+      w0 = cp_get_i64(capnp__sb1, pad)
+      call capnp_seg_view(msg%segs(tseg), capnp__sb1)
+      tag = cp_get_i64(capnp__sb1, pad + 8_int64)
       if (wp_kind(tag) == CAPNP_WK_CAP .and. ibits(tag, 2, 30) == 0_int64) return
       if (wp_kind(w0) /= CAPNP_WK_FAR) return
       oseg64 = wp_far_seg(w0)
@@ -7062,7 +7163,8 @@ contains
       pad = wp_far_off(w)*8_int64
       if (srcmsg%segs(tseg)%len == 0_int64 .or. pad < 0_int64 .or. &
           pad + 8_int64 > srcmsg%segs(tseg)%len) return
-      land = cp_get_i64(capnp_seg_bytes(srcmsg%segs(tseg)), pad)
+      call capnp_seg_view(srcmsg%segs(tseg), capnp__sb1)
+      land = cp_get_i64(capnp__sb1, pad)
       if (wp_kind(land) == CAPNP_WK_STRUCT) then
          dw = wp_struct_dwords(land)
          pw = wp_struct_pwords(land)
@@ -7084,8 +7186,8 @@ contains
             return
          end if
          if (dw > 0) then
-            capnp__sb1 => capnp_seg_bytes(msg%segs(made%seg))
-            capnp__sb2 => capnp_seg_bytes(srcmsg%segs(tseg))
+            call capnp_seg_view(msg%segs(made%seg), capnp__sb1)
+            call capnp_seg_view(srcmsg%segs(tseg), capnp__sb2)
             call capnp_memcpy(c_loc(capnp__sb1(made%off)), &
                c_loc(capnp__sb2(at)), &
                int(int(dw, int64)*8_int64, c_size_t))
@@ -7127,8 +7229,8 @@ contains
          return
       end if
       if (need > 0_int64) then
-         capnp__sb3 => capnp_seg_bytes(made%msg%segs(made%seg))
-         capnp__sb2 => capnp_seg_bytes(srcmsg%segs(tseg))
+         call capnp_seg_view(made%msg%segs(made%seg), capnp__sb3)
+         call capnp_seg_view(srcmsg%segs(tseg), capnp__sb2)
          capnp__sb3(made%off:made%off + need - 1_int64) = &
             capnp__sb2(at:at + need - 1_int64)
       end if

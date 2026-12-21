@@ -9,7 +9,7 @@ module capnp_serialize
    use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated
    use capnp_kinds
    use capnp_endian, only: cp_get_i32, cp_put_i32
-   use capnp_arena, only: capnp_message_t, capnp_segment_t, capnp_message_free, capnp_seg_bytes, capnp_seg_reserve
+   use capnp_arena, only: capnp_message_t, capnp_segment_t, capnp_message_free, capnp_seg_bytes, capnp_seg_view, capnp_seg_reserve
    implicit none
    private
 
@@ -53,9 +53,10 @@ contains
             return
          end if
          if (n > 0_int64) then
-            if (.not. associated(capnp_seg_bytes(msg%segs(i))) .or. &
-                lbound(capnp_seg_bytes(msg%segs(i)), 1, kind=int64) > 0_int64 .or. &
-                ubound(capnp_seg_bytes(msg%segs(i)), 1, kind=int64) < n - 1_int64) then
+            call capnp_seg_view(msg%segs(i), capnp__sb1)
+            if (.not. associated(capnp__sb1) .or. &
+                lbound(capnp__sb1, 1, kind=int64) > 0_int64 .or. &
+                ubound(capnp__sb1, 1, kind=int64) < n - 1_int64) then
                err = CAPNP_ERR_ARG
                return
             end if
@@ -83,7 +84,7 @@ contains
       pos = header_bytes
       do i = 1, msg%nsegs
          n = msg%segs(i)%len
-         capnp__sb1 => capnp_seg_bytes(msg%segs(i))
+         call capnp_seg_view(msg%segs(i), capnp__sb1)
          if (n > 0_int64) bytes(pos:pos + n - 1) = capnp__sb1(0:n - 1)
          pos = pos + n
       end do
@@ -151,8 +152,9 @@ contains
             call release_partial(msg, i - 1)
             return
          end if
-         capnp_seg_bytes(msg%segs(i)) = 0_int8
-         capnp__sb1 => capnp_seg_bytes(msg%segs(i))
+         call capnp_seg_view(msg%segs(i), capnp__sb1)
+         capnp__sb1 = 0_int8
+         call capnp_seg_view(msg%segs(i), capnp__sb1)
          if (n > 0_int64) capnp__sb1(0:n - 1) = bytes(pos:pos + n - 1)
          msg%segs(i)%len = n
          pos = pos + n

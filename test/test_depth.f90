@@ -1811,6 +1811,7 @@ contains
    !> The copy of a double-far capability is a one-pointer struct whose
    !> pointer word is capability 0. That is the 1.4.0 wire image.
    subroutine check_copied_cap(error, dst, copied, tag)
+      integer(int8), pointer :: capnp__sb1(:)
       type(error_type), allocatable, intent(inout) :: error
       type(capnp_message_t), intent(in) :: dst
       type(capnp_ptr_t), intent(in) :: copied
@@ -1821,7 +1822,8 @@ contains
       call check_(error, copied%kind == CAPNP_PK_STRUCT .and. copied%dwords == 0 .and. &
                   copied%pwords == 1, tag // ': copied struct')
       if (allocated(error)) return
-      word = cp_get_i64(capnp_seg_bytes(dst%segs(copied%seg)), copied%off)
+      call capnp_seg_view(dst%segs(copied%seg), capnp__sb1)
+      word = cp_get_i64(capnp__sb1, copied%off)
       call check_(error, word == wp_make_cap(0_int64), tag // ': cap word')
       if (allocated(error)) return
       child = capnp_getp(copied, 0, err)
@@ -2907,7 +2909,7 @@ contains
       end do
       lst = capnp_new_list(src, CAPNP_SZ_BIT, 3_int64, err)
       if (err == CAPNP_OK) then
-         capnp__sb1 => capnp_seg_bytes(src%segs(lst%seg))
+         call capnp_seg_view(src%segs(lst%seg), capnp__sb1)
          capnp__sb1(lst%off:lst%off + 7_int64) = -1_int8
          call capnp_setp(cur, 0, lst, err)
       end if
@@ -2939,7 +2941,7 @@ contains
          end do
       end if
       if (.not. allocated(error)) then
-         capnp__sb2 => capnp_seg_bytes(dst%segs(p%seg))
+         call capnp_seg_view(dst%segs(p%seg), capnp__sb2)
          tail = cp_u8(capnp__sb2(p%off))
          bits = 0
          do i = 3, 7
@@ -2979,7 +2981,7 @@ contains
       end do
       lst = capnp_new_list(src, CAPNP_SZ_BIT, 3_int64, err)
       if (err == CAPNP_OK) then
-         capnp__sb1 => capnp_seg_bytes(src%segs(lst%seg))
+         call capnp_seg_view(src%segs(lst%seg), capnp__sb1)
          capnp__sb1(lst%off:lst%off + 7_int64) = -1_int8
          call capnp_setp(cur, 0, lst, err)
       end if
@@ -3011,7 +3013,7 @@ contains
          end do
       end if
       if (.not. allocated(error)) then
-         capnp__sb2 => capnp_seg_bytes(dst%segs(p%seg))
+         call capnp_seg_view(dst%segs(p%seg), capnp__sb2)
          tail = cp_u8(capnp__sb2(p%off))
          bits = 0
          do i = 3, 7
@@ -3506,6 +3508,7 @@ contains
    !> A builder root struct with two pointers. Root slot `slot` points back
    !> at the root and the other slot points at a one-word data struct.
    subroutine builder_cycle(msg, slot, root, err)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: slot
       type(capnp_ptr_t), intent(out) :: root
@@ -3518,7 +3521,8 @@ contains
       if (err == CAPNP_OK) child = capnp_new_struct(msg, 1, 0, err)
       if (err == CAPNP_OK) call capnp_setp(root, 1 - slot, child, err)
       if (err /= CAPNP_OK) return
-      call cp_put_i64(capnp_seg_bytes(msg%segs(root%seg)), root%off + int(slot, int64)*8_int64, &
+      call capnp_seg_view(msg%segs(root%seg), capnp__sb1)
+      call cp_put_i64(capnp__sb1, root%off + int(slot, int64)*8_int64, &
                       wp_make_struct(-1_int32 - int(slot, int32), 0_int32, 2_int32))
    end subroutine builder_cycle
 
