@@ -1585,8 +1585,8 @@ contains
    !> present when its pointer word is non-zero. An inactive union arm
    !> is absent.
    subroutine capnp_dyn_has(schema, idx, p, fname, has, err, mode)
-      integer(int8), pointer :: capnp__sb1(:)
       use capnp_union, only: capnp_which
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p

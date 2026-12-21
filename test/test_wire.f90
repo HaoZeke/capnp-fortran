@@ -932,8 +932,8 @@ contains
    end subroutine test_far_segment_overflow_zero
 
    subroutine test_far_landing_pad_zero(error)
-      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:), capnp__sb3(:)
       use capnp_arena, only: capnp_arena_alloc_in
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:), capnp__sb3(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root, cur, nxt
@@ -1254,9 +1254,9 @@ contains
    !> tag) on seg B, object on seg C. Serialize, deserialize, resolve through
    !> resolve_double_far and read the object's data word.
    subroutine test_double_far_e2e(error)
-      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       use capnp_endian, only: cp_put_i64
       use capnp_arena, only: capnp_arena_alloc_in
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg, rmsg
       type(capnp_ptr_t) :: root, obj, junk, r, rk
