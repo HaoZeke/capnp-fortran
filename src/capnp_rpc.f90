@@ -1351,13 +1351,16 @@ contains
       if (w%inner_owned .and. associated(w%inner)) then
          inner => w%inner
          w%inner => null()
-         select type (inner)
+         ! The associate name is a separate pointer of the guarded type.
+         ! Reusing the selector's name makes deallocate of that associate
+         ! invalid under LFortran, and the recursive call needs the type.
+         select type (typed => inner)
          type is (rpc_membrane_server_t)
-            if (inner%owned) then
-               inner%refs = inner%refs - 1
-               if (inner%refs <= 0) call free_owned_membrane(inner)
+            if (typed%owned) then
+               typed%refs = typed%refs - 1
+               if (typed%refs <= 0) call free_owned_membrane(typed)
             else
-               deallocate (inner)
+               deallocate (typed)
             end if
          class default
             deallocate (inner)
@@ -10828,12 +10831,15 @@ contains
       if (conn%exports(eid)%refcount > 0 .or. conn%exports(eid)%pins > 0) return
       held => conn%exports(eid)%srv
       call drop_proxy(conn, held)
-      select type (held)
-      type is (rpc_membrane_server_t)
-      class default
-         if (conn%exports(eid)%owned .and. associated(held)) &
-            call free_owned_export(conn%exports(eid), held)
-      end select
+      ! A disassociated selector is not allowed in select type.
+      if (associated(held)) then
+         select type (held)
+         type is (rpc_membrane_server_t)
+         class default
+            if (conn%exports(eid)%owned) &
+               call free_owned_export(conn%exports(eid), held)
+         end select
+      end if
       conn%exports(eid)%used = .false.
       conn%exports(eid)%owned = .false.
       conn%exports(eid)%shared = .false.
@@ -10862,12 +10868,15 @@ contains
          call drop_proxy(conn, held)
          ! Membranes use their own refcount. Any other owned export is
          ! freed here so close drops a server the peer never Releases.
-         select type (held)
-         type is (rpc_membrane_server_t)
-         class default
-            if (conn%exports(eid)%owned .and. associated(held)) &
-               call free_owned_export(conn%exports(eid), held)
-         end select
+         ! A disassociated selector is not allowed in select type.
+         if (associated(held)) then
+            select type (held)
+            type is (rpc_membrane_server_t)
+            class default
+               if (conn%exports(eid)%owned) &
+                  call free_owned_export(conn%exports(eid), held)
+            end select
+         end if
          conn%exports(eid)%used = .false.
          conn%exports(eid)%owned = .false.
          conn%exports(eid)%shared = .false.

@@ -2669,7 +2669,10 @@ contains
                   capnp_get_i32(choice, 0_int64) == 7_int32, &
                   'init-blob: text of 3 bytes plus NUL selects label')
       call capnp_dyn_get_text(schema, cidx, choice, 'label', s, err)
-      call check_(error, err == CAPNP_OK .and. s == repeat(achar(0), 3), &
+      ! repeat() of a NUL truncates under LFortran, so compare the
+      ! three zero bytes by concatenation instead.
+      call check_(error, err == CAPNP_OK .and. len(s) == 3 .and. &
+                  s == achar(0)//achar(0)//achar(0), &
                   'init-blob: text bytes are zero')
 
       root = capnp_dyn_new_root(schema, idx, msg, err)

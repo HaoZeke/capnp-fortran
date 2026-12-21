@@ -229,6 +229,9 @@ contains
                   write (unit, "(a)") "  Message: "//error%message
                end if
             end if
+            ! The finalizer escalates a nonzero stat. The failure is
+            ! already recorded, so clear it before the object dies.
+            error%stat = 0
             deallocate (error)
          else
             write (unit, "(a)") "       ... "//tests(it)%name//" [PASSED]"

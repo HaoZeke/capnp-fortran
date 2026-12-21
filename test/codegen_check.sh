@@ -30,6 +30,18 @@ if [ ! -d "$moddir" ]; then
   echo "module directory is missing: $moddir" >&2
   exit 2
 fi
+# A .mod file is readable only by the compiler that wrote it. fpm names
+# the profile directory after that compiler.
+fc=gfortran
+fstd="-std=f2018 -ffree-line-length-none"
+fsyntax="-fsyntax-only"
+case "$moddir" in
+  */lfortran_*)
+    fc=lfortran
+    fstd="--separate-compilation --cpp --realloc-lhs-arrays"
+    fsyntax="-c"
+    ;;
+esac
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 cd "$out"
@@ -119,7 +131,7 @@ program drv
    call capnp_message_free(msg)
 end program drv
 EOF
-  gfortran $san $cov -std=f2018 -ffree-line-length-none \
+  "$fc" $san $cov $fstd \
     -J"$out/rt-$stem" -I"$out/rt-$stem" -I"$moddir" \
     "$gen" "$out/rt-$stem/drv.f90" "$lib" -o "$out/rt-$stem/roundtrip"
   "$out/rt-$stem/roundtrip"
@@ -152,7 +164,7 @@ run_codegen_drv() {
   mod=$(sed -n 's/^module //p' "$gen" | head -1)
   test -n "$mod"
   mkdir -p "$out/rt-$stem"
-  gfortran $san $cov -std=f2018 -ffree-line-length-none \
+  "$fc" $san $cov $fstd \
     -J"$out/rt-$stem" -I"$out/rt-$stem" -I"$moddir" \
     "$gen" "$out/rt-$stem/drv.f90" "$lib" -o "$out/rt-$stem/roundtrip"
   "$out/rt-$stem/roundtrip"
@@ -184,7 +196,7 @@ if len(set(held)) < 2:
     sys.stderr.write("instantiations collided: %s\n" % held)
     sys.exit(1)
 PY
-  gfortran -std=f2018 -ffree-line-length-none -fsyntax-only -I"$moddir" \
+  "$fc" $fstd $fsyntax -I"$moddir" \
     "$out/schema/longinst_capnp.f90"
   ;;
 annot)
@@ -217,7 +229,11 @@ wide = [n for n, l in enumerate(text.splitlines(), 1) if len(l) > 132]
 if wide:
     sys.exit("lines over 132 columns: %s" % wide[:10])
 PY
-  (cd "$out" && gfortran -c -I"$moddir" "$f")
+  if [ "$fc" = lfortran ]; then
+    (cd "$out" && "$fc" $fstd -c -I"$moddir" "$f")
+  else
+    (cd "$out" && gfortran -c -I"$moddir" "$f")
+  fi
   ;;
 fresh)
   "$bin" "$root/test/fixtures/dynamic.cgr.bin"
@@ -240,7 +256,7 @@ program drv
    if (x /= 0) stop 1
 end program
 EOF
-  gfortran -std=f2018 -fsyntax-only -I"$moddir" -J"$out" \
+  "$fc" $fstd $fsyntax -I"$moddir" -J"$out" \
     "$out/schema/voidconst_capnp.f90" "$out/drv.f90"
   ;;
 implicit-golden)
@@ -359,7 +375,7 @@ implicit-roundtrip)
   load_runtime
   mkdir -p "$out/rt"
   cp "$root/test/fixtures/implicit_driver.f90.in" "$out/rt/implicit_driver.f90"
-  gfortran $san $cov -std=f2018 -ffree-line-length-none -J"$out/rt" -I"$out/rt" -I"$moddir" \
+  "$fc" $san $cov $fstd -J"$out/rt" -I"$out/rt" -I"$moddir" \
     "$gen" "$out/rt/implicit_driver.f90" "$lib" -o "$out/rt/roundtrip"
   "$out/rt/roundtrip"
   ;;

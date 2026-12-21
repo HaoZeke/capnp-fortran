@@ -1779,10 +1779,12 @@ contains
          //' && lib=$(find build -name libcapnp.a | xargs ls -t | head -1)' &
          //' && test -n "$mod" && test -n "$lib"' &
          //' && dir=$(dirname "$mod")' &
+         //' && fc=gfortran; fcheck="-fcheck=all";' &
+         //' case "$dir" in */lfortran_*) fc=lfortran; fcheck="--separate-compilation --cpp --realloc-lhs-arrays";; esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
          //' then san="-fsanitize=address,undefined"; fi' &
          //' && cov=; if nm -A "$lib" 2>/dev/null | grep -q " __gcov_init"; then cov=--coverage; fi' &
-         //' && gfortran $san $cov -fcheck=all -J '//tmp//'/mods -I "$dir" -c src/capnp_text.f90 -o ' &
+         //' && "$fc" $san $cov $fcheck -J '//tmp//'/mods -I "$dir" -c src/capnp_text.f90 -o ' &
          //tmp//'/text_check.o' &
          //' && cat > '//tmp//'/ubounds.f90 <<''EOF'' &&'//achar(10)// &
          'program u'//achar(10)// &
@@ -1799,7 +1801,7 @@ contains
          '   if (err /= capnp_err_arg) stop 1'//achar(10)// &
          'end program'//achar(10)// &
          'EOF'//achar(10)// &
-         'gfortran $san $cov -fcheck=all -I '//tmp//'/mods -I "$dir" '//tmp//'/ubounds.f90 ' &
+         '"$fc" $san $cov $fcheck -I '//tmp//'/mods -I "$dir" '//tmp//'/ubounds.f90 ' &
          //tmp//'/text_check.o "$lib" -o '//tmp//'/ubounds' &
          //' && ASAN_OPTIONS=detect_leaks=0 '//tmp//'/ubounds')) then
          call test_failed(error, 'guard: bounds-checked text encode')
@@ -1812,10 +1814,12 @@ contains
          //' && lib=$(find build -name libcapnp.a | xargs ls -t | head -1)' &
          //' && test -n "$mod" && test -n "$lib"' &
          //' && dir=$(dirname "$mod")' &
+         //' && fc=gfortran; fcheck="-fcheck=all";' &
+         //' case "$dir" in */lfortran_*) fc=lfortran; fcheck="--separate-compilation --cpp --realloc-lhs-arrays";; esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
          //' then san="-fsanitize=address,undefined"; fi' &
          //' && cov=; if nm -A "$lib" 2>/dev/null | grep -q " __gcov_init"; then cov=--coverage; fi' &
-         //' && gfortran $san $cov -fcheck=all -J '//tmp//'/mods -I "$dir" -c src/capnp_json.f90 -o ' &
+         //' && "$fc" $san $cov $fcheck -J '//tmp//'/mods -I "$dir" -c src/capnp_json.f90 -o ' &
          //tmp//'/json_check.o' &
          //' && cat > '//tmp//'/jbounds.f90 <<''EOF'' &&'//achar(10)// &
          'program u'//achar(10)// &
@@ -1832,7 +1836,7 @@ contains
          '   if (err /= capnp_err_arg) stop 1'//achar(10)// &
          'end program'//achar(10)// &
          'EOF'//achar(10)// &
-         'gfortran $san $cov -fcheck=all -I '//tmp//'/mods -I "$dir" '//tmp//'/jbounds.f90 ' &
+         '"$fc" $san $cov $fcheck -I '//tmp//'/mods -I "$dir" '//tmp//'/jbounds.f90 ' &
          //tmp//'/json_check.o "$lib" -o '//tmp//'/jbounds' &
          //' && ASAN_OPTIONS=detect_leaks=0 '//tmp//'/jbounds')) then
          call test_failed(error, 'guard: bounds-checked json encode')
@@ -1900,10 +1904,13 @@ contains
          'mod=$(find build -name capnp_canonical.mod | xargs ls -t | head -1)' &
          //' && lib=$(find build -name libcapnp.a | xargs ls -t | head -1)' &
          //' && dir=$(dirname "$mod")' &
+         //' && fc=gfortran; fcheck="-fcheck=all";' &
+         //' case "$dir" in */lfortran_*) fc=lfortran; fcheck="--separate-compilation --cpp --realloc-lhs-arrays";; esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
          //' then san="-fsanitize=address,undefined"; fi' &
          //' && cov=; if nm -A "$lib" 2>/dev/null | grep -q " __gcov_init"; then cov=--coverage; fi' &
-         //' && gfortran $san $cov -I "$dir" '//tmp//'/once.f90 "$lib" -o '//tmp//'/once' &
+         //' && extra=; if [ "$fc" = lfortran ]; then extra="$fcheck"; fi' &
+         //' && "$fc" $extra $san $cov -I "$dir" '//tmp//'/once.f90 "$lib" -o '//tmp//'/once' &
          //' && FAIL_SIZE=200 FAIL_INDEX=2 LD_PRELOAD='//tmp//'/faili.so ' &
          //tmp//'/once')) then
          call test_failed(error, 'canon: failed byte allocation is reported')

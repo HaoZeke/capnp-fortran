@@ -270,11 +270,14 @@ contains
    subroutine release_wrapped(p)
       class(*), pointer, intent(inout) :: p
       if (.not. associated(p)) return
-      select type (p)
+      ! Distinct associate name: deallocate of a select-type associate
+      ! that reuses the selector is rejected by LFortran.
+      select type (typed => p)
       type is (rpc_membrane_server_t)
-         if (p%owned) then
-            p%inner_owned = .false.
-            deallocate (p)
+         if (typed%owned) then
+            typed%inner_owned = .false.
+            deallocate (typed)
+            p => null()
          end if
       end select
    end subroutine release_wrapped
