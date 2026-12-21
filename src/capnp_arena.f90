@@ -378,7 +378,7 @@ contains
       if (msg%nsegs == size(msg%segs)) then
          nseg = size(msg%segs)
          allocate (tmp(2*nseg), stat=stat)
-         if (stat /= 0) then
+         if (stat /= 0 .or. .not. allocated(tmp)) then
             err = CAPNP_ERR_ALLOC
             return
          end if
@@ -388,7 +388,27 @@ contains
             msg%segs(i)%cap = 0_int64
             msg%segs(i)%owned = .false.
          end do
-         call move_alloc(tmp, msg%segs)
+         ! move_alloc of an array can fault when its own allocation fails.
+         ! The new table is allocated, then the copied segments are stored.
+         if (allocated(msg%segs)) deallocate (msg%segs)
+         allocate (msg%segs(2*nseg), stat=stat)
+         if (stat /= 0 .or. .not. allocated(msg%segs)) then
+            allocate (msg%segs(nseg), stat=stat)
+            if (stat == 0 .and. allocated(msg%segs)) then
+               do i = 1, msg%nsegs
+                  msg%segs(i) = tmp(i)
+                  tmp(i)%raw = c_null_ptr
+                  tmp(i)%owned = .false.
+               end do
+            end if
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         do i = 1, 2*nseg
+            msg%segs(i) = tmp(i)
+            tmp(i)%raw = c_null_ptr
+            tmp(i)%owned = .false.
+         end do
       end if
       msg%nsegs = msg%nsegs + 1
       call seg_reserve(msg%segs(msg%nsegs), cap_bytes, err)

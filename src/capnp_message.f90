@@ -486,14 +486,33 @@ contains
       integer :: stat, n
       n = 0
       if (allocated(caps)) n = size(caps)
+      ! move_alloc of an integer array can fault when its own allocation fails.
+      if (n == 0) then
+         if (allocated(caps)) deallocate (caps)
+         allocate (caps(1), stat=stat)
+         if (stat /= 0 .or. .not. allocated(caps)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         caps(1) = idx
+         return
+      end if
       allocate (grown(n + 1), stat=stat)
-      if (stat /= 0) then
+      if (stat /= 0 .or. .not. allocated(grown)) then
          err = CAPNP_ERR_ALLOC
          return
       end if
-      if (n > 0) grown(1:n) = caps
+      grown(1:n) = caps
       grown(n + 1) = idx
-      call move_alloc(grown, caps)
+      deallocate (caps)
+      allocate (caps(n + 1), stat=stat)
+      if (stat /= 0 .or. .not. allocated(caps)) then
+         allocate (caps(n), stat=stat)
+         if (stat == 0 .and. allocated(caps)) caps(1:n) = grown(1:n)
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      caps(1:n + 1) = grown(1:n + 1)
    end subroutine append_cap
 
    !> Decimal text of a non-negative integer, for a comparison bracket.
