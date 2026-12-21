@@ -13,6 +13,7 @@
 !> One row covers growth of that table by one index.
 program alloc_status
    use, intrinsic :: iso_fortran_env, only: int8, int32, int64
+   use, intrinsic :: iso_c_binding, only: c_int, c_char, c_size_t, c_long
    use capnp
    implicit none
    character(len=:), allocatable :: exe, dir
@@ -192,8 +193,53 @@ contains
          call capnp_message_free(dst)
          call capnp_message_free(src)
       end select
-      write (*, '(a,i0)') 'child err=', err
+      call say_err(err)
    end subroutine child
+
+   !> The child status line is one unbuffered write, not a formatted write.
+   subroutine say_err(err)
+      integer, intent(in) :: err
+      interface
+         function c_write(fd, buf, count) bind(c, name="write") result(got)
+            import :: c_int, c_char, c_size_t, c_long
+            integer(c_int), value :: fd
+            character(kind=c_char), intent(in) :: buf(*)
+            integer(c_size_t), value :: count
+            integer(c_long) :: got
+         end function c_write
+      end interface
+      character(kind=c_char) :: buf(32)
+      character :: digits(10)
+      integer(c_long) :: got
+      integer :: n, v, m, i
+      character(len=*), parameter :: pre = 'child err='
+      n = 0
+      do i = 1, len(pre)
+         n = n + 1
+         buf(n) = pre(i:i)
+      end do
+      v = err
+      if (v < 0) then
+         n = n + 1
+         buf(n) = '-'
+         v = -v
+      end if
+      m = 0
+      do
+         m = m + 1
+         digits(m) = char(ichar('0') + mod(v, 10))
+         v = v / 10
+         if (v == 0) exit
+      end do
+      do i = m, 1, -1
+         n = n + 1
+         buf(n) = digits(i)
+      end do
+      n = n + 1
+      buf(n) = char(10)
+      got = c_write(1_c_int, buf, int(n, c_size_t))
+      if (got < 0) continue
+   end subroutine say_err
 
    subroutine cap_ends(src, dst, cap, err)
       type(capnp_message_t), intent(inout), target :: src, dst
