@@ -559,8 +559,9 @@ contains
       integer(int64), intent(in) :: a, b
       integer, intent(inout) :: err
       character(len=:), allocatable, intent(out) :: text
-      character(len=:), allocatable :: expr, sent, bracket, numa, numb
+      character(len=:), allocatable :: expr, sent, bracket, numa, numb, joined
       logical :: detail, bare
+      integer :: stat, j
       call place(expr, "", err)
       call place(sent, "", err)
       call place(bracket, "", err)
@@ -769,16 +770,24 @@ contains
          end if
       end select
       if (.not. allocated(expr) .or. .not. allocated(sent) .or. .not. allocated(bracket)) return
-      ! A bounds paragraph is part of the sentence that is allocated.
-      ! Building it here avoids a second allocation of the output.
       if (detail) then
          if (bare) then
-            call place_cat(text, err, sent, bounds_paragraph)
+            call place_cat(joined, err, sent, bounds_paragraph)
          else if (len(bracket) > 0) then
-            call place_cat(text, err, "expected ", expr, " [", bracket, "]; ", sent, bounds_paragraph)
+            call place_cat(joined, err, "expected ", expr, " [", bracket, "]; ", sent, bounds_paragraph)
          else
-            call place_cat(text, err, "expected ", expr, "; ", sent, bounds_paragraph)
+            call place_cat(joined, err, "expected ", expr, "; ", sent, bounds_paragraph)
          end if
+         if (.not. allocated(joined)) return
+         if (allocated(text)) deallocate (text)
+         allocate (character(len=len(joined)) :: text, stat=stat)
+         if (stat /= 0 .or. .not. allocated(text)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         do j = 1, len(joined)
+            text(j:j) = joined(j:j)
+         end do
          return
       end if
       if (bare) then
