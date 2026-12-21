@@ -3964,7 +3964,6 @@ contains
       type(capnp_ptr_t) :: q
       integer(int64) :: n, j
       integer :: stat
-      character(len=:), allocatable :: grown
       allocate (character(len=0) :: str, stat=stat)
       if (stat /= 0 .or. .not. allocated(str)) then
          err = CAPNP_ERR_ALLOC
@@ -3985,17 +3984,6 @@ contains
       n = q%nelem - 1_int64 ! trailing NUL
       if (n <= 0_int64) return
       ! The copy is the only further allocate. Failure leaves the empty string.
-      allocate (character(len=n) :: grown, stat=stat)
-      if (stat /= 0 .or. .not. allocated(grown)) then
-         err = CAPNP_ERR_ALLOC
-         return
-      end if
-      do j = 0_int64, n - 1_int64
-         call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
-         grown(j + 1:j + 1) = char(cp_u8(capnp__sb1(q%off + j)))
-      end do
-      ! move_alloc on a character allocatable can fault in the
-      ! runtime string move when that move's allocation fails.
       deallocate (str)
       allocate (character(len=n) :: str, stat=stat)
       if (stat /= 0 .or. .not. allocated(str)) then
@@ -4004,7 +3992,8 @@ contains
          return
       end if
       do j = 0_int64, n - 1_int64
-         str(j + 1:j + 1) = grown(j + 1:j + 1)
+         call capnp_seg_view(q%msg%segs(q%seg), capnp__sb1)
+         str(j + 1:j + 1) = char(cp_u8(capnp__sb1(q%off + j)))
       end do
    end subroutine capnp_get_text
 
