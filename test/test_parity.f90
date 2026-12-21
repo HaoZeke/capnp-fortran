@@ -560,6 +560,7 @@ contains
    end subroutine t_bit_list_copy_mask
 
    subroutine check_bit_copy(error, n)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(error_type), allocatable, intent(inout) :: error
       integer(int64), intent(in) :: n
       type(capnp_message_t), target :: src, dst
@@ -581,7 +582,8 @@ contains
       nwords = (n + 63_int64)/64_int64
       nb = (n + 7_int64)/8_int64
       if (nwords > 0_int64) then
-         capnp_seg_bytes(src%segs(lst%seg))(lst%off:lst%off + nwords*8_int64 - 1_int64) = -1_int8
+         capnp__sb1 => capnp_seg_bytes(src%segs(lst%seg))
+         capnp__sb1(lst%off:lst%off + nwords*8_int64 - 1_int64) = -1_int8
       end if
       call capnp_set_root(src, lst, err)
       call capnp_serialize_bytes(src, src_bytes, err)
@@ -597,7 +599,8 @@ contains
       ! Trailing bits of the source, past the element count, are ones.
       rem = mod(n, 8_int64)
       if (rem /= 0_int64) then
-         tail = cp_u8(capnp_seg_bytes(src%segs(lst%seg))(lst%off + nb - 1_int64))
+         capnp__sb1 => capnp_seg_bytes(src%segs(lst%seg))
+         tail = cp_u8(capnp__sb1(lst%off + nb - 1_int64))
          do bit = int(rem), 7
             call check_(error, btest(tail, bit), &
                         'bit-list '//trim(tag)//' source tail bit')
@@ -605,7 +608,8 @@ contains
       end if
       if (nwords > 0_int64) then
          do j = nb, nwords*8_int64 - 1_int64
-            call check_(error, cp_u8(capnp_seg_bytes(src%segs(lst%seg))(lst%off + j)) == 255, &
+            capnp__sb1 => capnp_seg_bytes(src%segs(lst%seg))
+            call check_(error, cp_u8(capnp__sb1(lst%off + j)) == 255, &
                         'bit-list '//trim(tag)//' source pad is ones')
          end do
       end if
@@ -631,7 +635,8 @@ contains
          if (allocated(error)) exit
       end do
       if (rem /= 0_int64) then
-         tail = cp_u8(capnp_seg_bytes(dst%segs(copied%seg))(copied%off + nb - 1_int64))
+         capnp__sb2 => capnp_seg_bytes(dst%segs(copied%seg))
+         tail = cp_u8(capnp__sb2(copied%off + nb - 1_int64))
          do bit = int(rem), 7
             call check_(error, .not. btest(tail, bit), &
                         'bit-list '//trim(tag)//' copy tail bit')
@@ -643,7 +648,8 @@ contains
       end if
       if (nwords > 0_int64) then
          do j = nb, nwords*8_int64 - 1_int64
-            call check_(error, cp_u8(capnp_seg_bytes(dst%segs(copied%seg))(copied%off + j)) == 0, &
+            capnp__sb2 => capnp_seg_bytes(dst%segs(copied%seg))
+            call check_(error, cp_u8(capnp__sb2(copied%off + j)) == 0, &
                         'bit-list '//trim(tag)//' copy pad is zero')
          end do
       end if
@@ -660,6 +666,7 @@ contains
    !> A non-bit list whose element count is not a multiple of eight keeps
    !> every byte. The bit-list mask does not apply to it.
    subroutine check_other_lists_unmasked(error)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(error_type), allocatable, intent(inout) :: error
       type(capnp_message_t), target :: src, dst
       type(capnp_ptr_t) :: lst, copied
@@ -667,14 +674,16 @@ contains
 
       call capnp_message_init_builder(src, err)
       lst = capnp_new_list(src, CAPNP_SZ_BYTE, 3_int64, err)
-      capnp_seg_bytes(src%segs(lst%seg))(lst%off:lst%off + 2_int64) = -1_int8
+      capnp__sb1 => capnp_seg_bytes(src%segs(lst%seg))
+      capnp__sb1(lst%off:lst%off + 2_int64) = -1_int8
       call capnp_message_init_builder(dst, err)
       copied = capnp_copy(dst, lst, err)
       call check_(error, err == CAPNP_OK, 'byte-list copy')
       if (.not. allocated(error)) then
          do i = 0, 2
+            capnp__sb2 => capnp_seg_bytes(dst%segs(copied%seg))
             call check_(error, &
-                        cp_u8(capnp_seg_bytes(dst%segs(copied%seg))(copied%off + int(i, int64))) == 255, &
+                        cp_u8(capnp__sb2(copied%off + int(i, int64))) == 255, &
                         'byte-list copy keeps 255')
          end do
       end if
@@ -793,6 +802,7 @@ contains
    end subroutine t_bulk_list_copy
 
    subroutine save_wire(msg, snap)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(in) :: msg
       integer(int8), allocatable, intent(out) :: snap(:)
       integer(int64) :: n, at
@@ -811,8 +821,9 @@ contains
       at = 0_int64
       do k = 1, msg%nsegs
          if (msg%segs(k)%len <= 0_int64) cycle
+         capnp__sb1 => capnp_seg_bytes(msg%segs(k))
          snap(at:at + msg%segs(k)%len - 1) = &
-            capnp_seg_bytes(msg%segs(k))(0:msg%segs(k)%len - 1)
+            capnp__sb1(0:msg%segs(k)%len - 1)
          at = at + msg%segs(k)%len
       end do
    end subroutine save_wire
@@ -842,6 +853,7 @@ contains
    end subroutine unread_at
 
    subroutine bulk_round_ints(error)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(error_type), allocatable, intent(inout) :: error
       type(capnp_message_t), target :: msg, elem
       type(capnp_ptr_t) :: lst, other, st
@@ -865,8 +877,10 @@ contains
       lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 4_int64, err)
       call capnp_list_set_items_i64(lst, s64, err)
       call check_(error, err == CAPNP_OK, 'i64: set items')
-      body_a = capnp_seg_bytes(elem%segs(other%seg))(other%off:other%off + 31)
-      body_b = capnp_seg_bytes(msg%segs(lst%seg))(lst%off:lst%off + 31)
+      capnp__sb1 => capnp_seg_bytes(elem%segs(other%seg))
+      body_a = capnp__sb1(other%off:other%off + 31)
+      capnp__sb2 => capnp_seg_bytes(msg%segs(lst%seg))
+      body_b = capnp__sb2(lst%off:lst%off + 31)
       call check_(error, all(body_a == body_b), 'i64: bytes match element sets')
       call capnp_list_get_items_i64(lst, g64, err)
       call check_(error, err == CAPNP_OK .and. all(g64 == s64), 'i64: get items')
@@ -923,6 +937,7 @@ contains
    end subroutine bulk_round_ints
 
    subroutine bulk_round_floats(error)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(error_type), allocatable, intent(inout) :: error
       type(capnp_message_t), target :: msg, elem
       type(capnp_ptr_t) :: lst, other
@@ -941,8 +956,10 @@ contains
       lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 4_int64, err)
       call capnp_list_set_items_f64(lst, s64, err)
       call check_(error, err == CAPNP_OK, 'f64: set items')
-      body_a = capnp_seg_bytes(elem%segs(other%seg))(other%off:other%off + 31)
-      body_b = capnp_seg_bytes(msg%segs(lst%seg))(lst%off:lst%off + 31)
+      capnp__sb1 => capnp_seg_bytes(elem%segs(other%seg))
+      body_a = capnp__sb1(other%off:other%off + 31)
+      capnp__sb2 => capnp_seg_bytes(msg%segs(lst%seg))
+      body_b = capnp__sb2(lst%off:lst%off + 31)
       call check_(error, all(body_a == body_b), 'f64: bytes match element sets')
       call capnp_list_get_items_f64(lst, g64, err)
       call check_(error, err == CAPNP_OK .and. all(g64 == s64), 'f64: get items')
@@ -1319,6 +1336,7 @@ contains
    !> Expected wire bytes are a right shift of the host bit pattern.
    !> The formula does not depend on which accessor stored the value.
    subroutine t_exact_width_bytes(error)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:), capnp__sb3(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root, lst, q
@@ -1340,7 +1358,8 @@ contains
          call capnp_list_set_f64(lst, int(i, int64), xs(i), err)
          call check_(error, err == CAPNP_OK, 'f64 set')
          bits = transfer(xs(i), 0_int64)
-         wire = capnp_seg_bytes(msg%segs(lst%seg))(lst%off + int(i, int64)*8_int64: &
+         capnp__sb1 => capnp_seg_bytes(msg%segs(lst%seg))
+         wire = capnp__sb1(lst%off + int(i, int64)*8_int64: &
                                          lst%off + int(i, int64)*8_int64 + 7_int64)
          do k = 0, 7
             expect = int(iand(shiftr(bits, 8*k), 255_int64), int32)
@@ -1357,14 +1376,16 @@ contains
       call capnp_list_set_f64(lst, 4_int64, 1.0_real64, err)
       call check_(error, err == CAPNP_ERR_BOUNDS, 'index past the end')
       bits = transfer(xs(0), 0_int64)
-      wire = capnp_seg_bytes(msg%segs(lst%seg))(lst%off:lst%off + 7_int64)
+      capnp__sb1 => capnp_seg_bytes(msg%segs(lst%seg))
+      wire = capnp__sb1(lst%off:lst%off + 7_int64)
       call check_(error, iand(int(wire(0), int32), 255_int32) == &
                   int(iand(bits, 255_int64), int32), 'first element stays')
       root = capnp_new_struct(msg, 1, 1, err)
       call check_(error, err == CAPNP_OK, 'struct')
       call capnp_set_i32(root, 0_int64, 7_int32, err, default=3_int32)
       call check_(error, err == CAPNP_OK, 'i32 set')
-      b4 = capnp_seg_bytes(msg%segs(root%seg))(root%off:root%off + 3_int64)
+      capnp__sb2 => capnp_seg_bytes(msg%segs(root%seg))
+      b4 = capnp__sb2(root%off:root%off + 3_int64)
       call check_(error, iand(int(b4(0), int32), 255_int32) == 4, 'xor low byte')
       call check_(error, iand(int(b4(1), int32), 255_int32) == 0, 'xor byte 1')
       call check_(error, iand(int(b4(2), int32), 255_int32) == 0, 'xor byte 2')
@@ -1380,13 +1401,17 @@ contains
       call check_(error, err == CAPNP_OK .and. text == sample, 'text round trip')
       q = capnp_getp(root, 0, err)
       call check_(error, err == CAPNP_OK, 'text pointer')
-      call check_(error, iand(int(capnp_seg_bytes(msg%segs(q%seg))(q%off), int32), 255_int32) == 0, &
+      capnp__sb3 => capnp_seg_bytes(msg%segs(q%seg))
+      call check_(error, iand(int(capnp__sb3(q%off), int32), 255_int32) == 0, &
                   'text byte 0')
-      call check_(error, iand(int(capnp_seg_bytes(msg%segs(q%seg))(q%off + 1), int32), 255_int32) == 200, &
+      capnp__sb3 => capnp_seg_bytes(msg%segs(q%seg))
+      call check_(error, iand(int(capnp__sb3(q%off + 1), int32), 255_int32) == 200, &
                   'text byte 1')
-      call check_(error, iand(int(capnp_seg_bytes(msg%segs(q%seg))(q%off + 2), int32), 255_int32) == 65, &
+      capnp__sb3 => capnp_seg_bytes(msg%segs(q%seg))
+      call check_(error, iand(int(capnp__sb3(q%off + 2), int32), 255_int32) == 65, &
                   'text byte 2')
-      call check_(error, iand(int(capnp_seg_bytes(msg%segs(q%seg))(q%off + 3), int32), 255_int32) == 0, &
+      capnp__sb3 => capnp_seg_bytes(msg%segs(q%seg))
+      call check_(error, iand(int(capnp__sb3(q%off + 3), int32), 255_int32) == 0, &
                   'text trailing nul')
       call capnp_message_free(msg)
    end subroutine t_exact_width_bytes

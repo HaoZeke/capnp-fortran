@@ -543,12 +543,14 @@ contains
    end subroutine drop_annotations
 
    subroutine clear_slot(p, k)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: k
       integer(int64) :: at
       if (p%kind /= CAPNP_PK_STRUCT .or. k >= p%pwords) return
       at = p%off + int(p%dwords + k, int64)*8_int64
-      capnp_seg_bytes(p%msg%segs(p%seg))(at:at + 7_int64) = 0_int8
+      capnp__sb1 => capnp_seg_bytes(p%msg%segs(p%seg))
+      capnp__sb1(at:at + 7_int64) = 0_int8
    end subroutine clear_slot
 
    !> A type expression with each leading name moved into the scope of
@@ -1993,6 +1995,7 @@ contains
    !> Write each capability under p as a null pointer. capnp 1.4.0 has no
    !> capability table, so its copy reports the pointer and writes null.
    recursive subroutine null_caps(p, found)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       logical, intent(inout) :: found
       type(capnp_ptr_t) :: q
@@ -2016,7 +2019,8 @@ contains
                q = capnp_getp(p, int(i), err)
                if (err /= CAPNP_OK) cycle
                if (q%kind == CAPNP_PK_CAP) then
-                  capnp_seg_bytes(p%msg%segs(p%seg))(p%off + i*8_int64:p%off + i*8_int64 + 7_int64) = 0_int8
+                  capnp__sb1 => capnp_seg_bytes(p%msg%segs(p%seg))
+                  capnp__sb1(p%off + i*8_int64:p%off + i*8_int64 + 7_int64) = 0_int8
                   found = .true.
                else
                   call null_caps(q, found)
@@ -2032,6 +2036,7 @@ contains
    end subroutine null_caps
 
    subroutine to_flat_bytes(msg, flatb, err, found)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer(int8), allocatable, intent(out) :: flatb(:)
       integer, intent(out) :: err
@@ -2069,7 +2074,8 @@ contains
       end if
       n = single%segs(1)%len
       allocate (flatb(0:n - 1))
-      flatb = capnp_seg_bytes(single%segs(1))(0:n - 1)
+      capnp__sb1 => capnp_seg_bytes(single%segs(1))
+      flatb = capnp__sb1(0:n - 1)
       call capnp_message_free(single)
    end subroutine to_flat_bytes
 

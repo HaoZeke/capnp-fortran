@@ -9656,6 +9656,7 @@ contains
    !> so a walk that ends on a cap pointer past the end of the cap table
    !> aborts the way layout.c++ 2243 does.
    subroutine t_resolve_receiver_answer_bad_cap_index(error)
+      integer(int8), pointer :: capnp__sb1(:)
       type(error_type), allocatable, intent(inout) :: error
       type(rpc_conn_t), target :: cconn, sconn
       type(echo_srv_t), target :: local_echo
@@ -9676,7 +9677,8 @@ contains
       if (e == CAPNP_OK) content = payload_content_get(pl, e)
       if (e == CAPNP_OK) then
          slot = content%off + int(content%dwords, int64)*8_int64
-         capnp_seg_bytes(cconn%answers(int(qadder))%retmsg%segs(content%seg))(slot:slot + 7) = &
+         capnp__sb1 => capnp_seg_bytes(cconn%answers(int(qadder))%retmsg%segs(content%seg))
+         capnp__sb1(slot:slot + 7) = &
             transfer(3_int64 + shiftl(5_int64, 32), [0_int8])
          cap = capnp_getp(content, 0, e)
       end if

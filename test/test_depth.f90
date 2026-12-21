@@ -2883,6 +2883,7 @@ contains
    !> The in-hand list copy is a different path. The source tail bits are
    !> ones; the copy clears them.
    subroutine test_deep_bit_mask(error)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: src, dst
       type(capnp_ptr_t) :: root, cur, nxt, lst, copied, p
@@ -2906,7 +2907,8 @@ contains
       end do
       lst = capnp_new_list(src, CAPNP_SZ_BIT, 3_int64, err)
       if (err == CAPNP_OK) then
-         capnp_seg_bytes(src%segs(lst%seg))(lst%off:lst%off + 7_int64) = -1_int8
+         capnp__sb1 => capnp_seg_bytes(src%segs(lst%seg))
+         capnp__sb1(lst%off:lst%off + 7_int64) = -1_int8
          call capnp_setp(cur, 0, lst, err)
       end if
       call check_(error, err == CAPNP_OK, 'deep-bit: build')
@@ -2937,7 +2939,8 @@ contains
          end do
       end if
       if (.not. allocated(error)) then
-         tail = cp_u8(capnp_seg_bytes(dst%segs(p%seg))(p%off))
+         capnp__sb2 => capnp_seg_bytes(dst%segs(p%seg))
+         tail = cp_u8(capnp__sb2(p%off))
          bits = 0
          do i = 3, 7
             if (btest(tail, i)) bits = bits + 1
@@ -2952,6 +2955,7 @@ contains
    !> The source tail bits are ones. The copy clears them. A wrong mask
    !> in that walk leaves one of bits 3 through 7 set.
    subroutine test_walk_bit_mask(error)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: src, dst
       type(capnp_ptr_t) :: root, cur, nxt, lst, copied, p
@@ -2975,7 +2979,8 @@ contains
       end do
       lst = capnp_new_list(src, CAPNP_SZ_BIT, 3_int64, err)
       if (err == CAPNP_OK) then
-         capnp_seg_bytes(src%segs(lst%seg))(lst%off:lst%off + 7_int64) = -1_int8
+         capnp__sb1 => capnp_seg_bytes(src%segs(lst%seg))
+         capnp__sb1(lst%off:lst%off + 7_int64) = -1_int8
          call capnp_setp(cur, 0, lst, err)
       end if
       call check_(error, err == CAPNP_OK, 'walk-bit: build')
@@ -3006,7 +3011,8 @@ contains
          end do
       end if
       if (.not. allocated(error)) then
-         tail = cp_u8(capnp_seg_bytes(dst%segs(p%seg))(p%off))
+         capnp__sb2 => capnp_seg_bytes(dst%segs(p%seg))
+         tail = cp_u8(capnp__sb2(p%off))
          bits = 0
          do i = 3, 7
             if (btest(tail, i)) bits = bits + 1

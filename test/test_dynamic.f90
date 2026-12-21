@@ -552,6 +552,7 @@ contains
 
    !> Text whose last byte is not NUL is malformed, not a truncated string.
    subroutine run_malformed_text(error)
+      integer(int8), pointer :: capnp__sb1(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema
       type(capnp_message_t), target :: msg
@@ -563,14 +564,17 @@ contains
       call capnp_message_init_builder(msg, err)
       person = capnp_new_struct(msg, 0, 1, err)
       raw = capnp_new_list(msg, CAPNP_SZ_BYTE, 2_int64, err)
-      capnp_seg_bytes(raw%msg%segs(raw%seg))(raw%off) = int(iachar('a'), int8)
-      capnp_seg_bytes(raw%msg%segs(raw%seg))(raw%off + 1_int64) = int(iachar('b'), int8)
+      capnp__sb1 => capnp_seg_bytes(raw%msg%segs(raw%seg))
+      capnp__sb1(raw%off) = int(iachar('a'), int8)
+      capnp__sb1 => capnp_seg_bytes(raw%msg%segs(raw%seg))
+      capnp__sb1(raw%off + 1_int64) = int(iachar('b'), int8)
       call capnp_setp(person, 0, raw, err)
       call capnp_get_text(person, 0, s, err)
       call check_(error, err == CAPNP_ERR_KIND, 'text: missing NUL is rejected')
 
       raw = capnp_new_list(msg, CAPNP_SZ_BYTE, 1_int64, err)
-      capnp_seg_bytes(raw%msg%segs(raw%seg))(raw%off) = int(iachar('Z'), int8)
+      capnp__sb1 => capnp_seg_bytes(raw%msg%segs(raw%seg))
+      capnp__sb1(raw%off) = int(iachar('Z'), int8)
       call capnp_setp(person, 0, raw, err)
       call capnp_get_text(person, 0, s, err)
       call check_(error, err == CAPNP_ERR_KIND, 'text: lone non-NUL byte is rejected')
@@ -585,8 +589,10 @@ contains
       person_idx = capnp_dyn_find(schema, 'Person', err)
       person = capnp_new_struct(msg, 1, 4, err)
       raw = capnp_new_list(msg, CAPNP_SZ_BYTE, 2_int64, err)
-      capnp_seg_bytes(raw%msg%segs(raw%seg))(raw%off) = int(iachar('a'), int8)
-      capnp_seg_bytes(raw%msg%segs(raw%seg))(raw%off + 1_int64) = int(iachar('b'), int8)
+      capnp__sb1 => capnp_seg_bytes(raw%msg%segs(raw%seg))
+      capnp__sb1(raw%off) = int(iachar('a'), int8)
+      capnp__sb1 => capnp_seg_bytes(raw%msg%segs(raw%seg))
+      capnp__sb1(raw%off + 1_int64) = int(iachar('b'), int8)
       call capnp_dyn_setp(schema, person_idx, person, 'name', raw, err)
       call check_(error, err == CAPNP_ERR_KIND, 'text: dynamic store rejects missing NUL')
       call capnp_setp(person, 0, raw, err)

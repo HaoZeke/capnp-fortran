@@ -28,6 +28,7 @@ contains
 
    !> Frame a message into a flat byte buffer.
    subroutine capnp_serialize_bytes(msg, bytes, err)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(in) :: msg
       integer(int8), allocatable, intent(out) :: bytes(:)
       integer, intent(out) :: err
@@ -82,7 +83,8 @@ contains
       pos = header_bytes
       do i = 1, msg%nsegs
          n = msg%segs(i)%len
-         if (n > 0_int64) bytes(pos:pos + n - 1) = capnp_seg_bytes(msg%segs(i))(0:n - 1)
+         capnp__sb1 => capnp_seg_bytes(msg%segs(i))
+         if (n > 0_int64) bytes(pos:pos + n - 1) = capnp__sb1(0:n - 1)
          pos = pos + n
       end do
    end subroutine capnp_serialize_bytes
@@ -91,6 +93,7 @@ contains
    !> options sets the traversal budget and nesting limit. Explicit
    !> traversal_words and depth_limit override the matching field.
    subroutine capnp_deserialize_bytes(bytes, msg, err, traversal_words, depth_limit, options)
+      integer(int8), pointer :: capnp__sb1(:)
       integer(int8), intent(in) :: bytes(0:)
       type(capnp_message_t), intent(inout) :: msg
       integer, intent(out) :: err
@@ -149,7 +152,8 @@ contains
             return
          end if
          capnp_seg_bytes(msg%segs(i)) = 0_int8
-         if (n > 0_int64) capnp_seg_bytes(msg%segs(i))(0:n - 1) = bytes(pos:pos + n - 1)
+         capnp__sb1 => capnp_seg_bytes(msg%segs(i))
+         if (n > 0_int64) capnp__sb1(0:n - 1) = bytes(pos:pos + n - 1)
          msg%segs(i)%len = n
          pos = pos + n
       end do

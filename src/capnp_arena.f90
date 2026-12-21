@@ -96,6 +96,7 @@ contains
    !> An explicit first_words overrides the size in options. The default is
    !> still 1024 words and heuristic doubling of later segments.
    subroutine capnp_message_init_builder(msg, err, first_words, options)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout) :: msg
       integer, intent(out) :: err
       integer(int64), intent(in), optional :: first_words
@@ -161,7 +162,8 @@ contains
          return
       end if
       msg%segs(1)%len = CAPNP_WORD_BYTES
-      capnp_seg_bytes(msg%segs(1))(0:CAPNP_WORD_BYTES - 1) = 0_int8
+      capnp__sb1 => capnp_seg_bytes(msg%segs(1))
+      capnp__sb1(0:CAPNP_WORD_BYTES - 1) = 0_int8
    end subroutine capnp_message_init_builder
 
    !> Alias a caller buffer slice as a read-only segment (zero-copy). The
@@ -221,6 +223,7 @@ contains
    !> of the object, then a new segment whose first word is that pad.
    !> Returns the segment index and byte offset of the object.
    subroutine capnp_arena_alloc(msg, nwords, seg_idx, byte_off, err, from_seg)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(capnp_message_t), intent(inout) :: msg
       integer(int64), intent(in) :: nwords
       integer, intent(out) :: seg_idx
@@ -267,7 +270,8 @@ contains
          associate (last => msg%segs(msg%nsegs))
             if (last%len + need <= size(capnp_seg_bytes(last), kind=int64)) then
                byte_off = last%len
-               if (need > 0_int64) capnp_seg_bytes(last)(last%len:last%len + need - 1) = 0_int8
+               capnp__sb1 => capnp_seg_bytes(last)
+               if (need > 0_int64) capnp__sb1(last%len:last%len + need - 1) = 0_int8
                last%len = last%len + need
                seg_idx = msg%nsegs
                return
@@ -290,12 +294,14 @@ contains
       if (nwords < MAX_SEGMENT_WORDS .and. &
           size(capnp_seg_bytes(msg%segs(seg_idx)), kind=int64) >= need + CAPNP_WORD_BYTES) then
          byte_off = CAPNP_WORD_BYTES
-         capnp_seg_bytes(msg%segs(seg_idx))(0:need + CAPNP_WORD_BYTES - 1) = 0_int8
+         capnp__sb2 => capnp_seg_bytes(msg%segs(seg_idx))
+         capnp__sb2(0:need + CAPNP_WORD_BYTES - 1) = 0_int8
          msg%segs(seg_idx)%len = need + CAPNP_WORD_BYTES
          msg%segs(seg_idx)%far_pad = .true.
       else
          byte_off = 0_int64
-         capnp_seg_bytes(msg%segs(seg_idx))(0:need - 1) = 0_int8
+         capnp__sb2 => capnp_seg_bytes(msg%segs(seg_idx))
+         capnp__sb2(0:need - 1) = 0_int8
          msg%segs(seg_idx)%len = need
       end if
    end subroutine capnp_arena_alloc
@@ -304,6 +310,7 @@ contains
    !> needed. Used for far-pointer landing pads, which must live in the
    !> segment of the object they describe.
    subroutine capnp_arena_alloc_in(msg, seg_idx, nwords, byte_off, err)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout) :: msg
       integer, intent(in) :: seg_idx
       integer(int64), intent(in) :: nwords
@@ -348,7 +355,8 @@ contains
          end if
          byte_off = seg%len
          if (need > 0_int64) then
-            capnp_seg_bytes(seg)(seg%len:seg%len + need - 1) = 0_int8
+            capnp__sb1 => capnp_seg_bytes(seg)
+            capnp__sb1(seg%len:seg%len + need - 1) = 0_int8
             seg%len = seg%len + need
          end if
       end associate
@@ -484,6 +492,7 @@ contains
    !> Take nwords from the unused tail of seg. A zero-word request
    !> succeeds without moving the tail, including when the segment is full.
    function seg_try(seg, nwords, byte_off) result(ok)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_segment_t), intent(inout) :: seg
       integer(int64), intent(in) :: nwords
       integer(int64), intent(out) :: byte_off
@@ -497,7 +506,8 @@ contains
       if (seg%len < 0_int64 .or. seg%len > cap) return
       if (need > cap - seg%len) return
       byte_off = seg%len
-      if (need > 0_int64) capnp_seg_bytes(seg)(seg%len:seg%len + need - 1) = 0_int8
+      capnp__sb1 => capnp_seg_bytes(seg)
+      if (need > 0_int64) capnp__sb1(seg%len:seg%len + need - 1) = 0_int8
       seg%len = seg%len + need
       ok = .true.
    end function seg_try
@@ -587,7 +597,7 @@ contains
 
    !> 0-based view of a segment's bytes. The result is disassociated when the
    !> segment has no storage. The lower bound is 0.
-   pure function capnp_seg_bytes(seg) result(bytes)
+   function capnp_seg_bytes(seg) result(bytes)
       type(capnp_segment_t), intent(in) :: seg
       integer(int8), pointer :: bytes(:)
       integer(int8), pointer :: one(:)

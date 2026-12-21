@@ -56,6 +56,7 @@ contains
    end subroutine capnp_canonicalize
 
    subroutine canonicalize_root(wk, msg, bytes, err)
+      integer(int8), pointer :: capnp__sb1(:)
       type(canon_walk_t), intent(inout) :: wk
       type(capnp_message_t), intent(inout), target :: msg
       integer(int8), allocatable, intent(out) :: bytes(:)
@@ -130,7 +131,8 @@ contains
          err = CAPNP_ERR_ALLOC
          return
       end if
-      bytes = capnp_seg_bytes(canon%segs(1))(0:n - 1)
+      capnp__sb1 => capnp_seg_bytes(canon%segs(1))
+      bytes = capnp__sb1(0:n - 1)
       call capnp_message_free(canon)
       msg%traversal_words = after
    end subroutine canonicalize_root
@@ -409,6 +411,7 @@ contains
    end function segment_present
 
    recursive logical function walk_list_ptr(msg, nwords, slot, w, heads, ih, level, err) result(ok)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer(int64), intent(in) :: nwords, slot, w
       integer(int64), intent(inout) :: heads(:)
@@ -493,11 +496,13 @@ contains
          pos = tgt*CAPNP_WORD_BYTES + bitsize/8_int64
          sub = int(mod(bitsize, 8_int64))
          if (sub > 0) then
-            if (iand(int(capnp_seg_bytes(msg%segs(1))(pos), int32), not(ishft(1_int32, sub) - 1_int32)) /= 0_int32) return
+            capnp__sb1 => capnp_seg_bytes(msg%segs(1))
+            if (iand(int(capnp__sb1(pos), int32), not(ishft(1_int32, sub) - 1_int32)) /= 0_int32) return
             pos = pos + 1_int64
          end if
          do while (pos /= (tgt + end_word)*CAPNP_WORD_BYTES)
-            if (capnp_seg_bytes(msg%segs(1))(pos) /= 0_int8) return
+            capnp__sb1 => capnp_seg_bytes(msg%segs(1))
+            if (capnp__sb1(pos) /= 0_int8) return
             pos = pos + 1_int64
          end do
          heads(ih) = tgt + end_word
@@ -661,6 +666,7 @@ contains
    !> preorder because children are allocated in slot order right after
    !> their parent.
    recursive function canon_copy(wk, canon, p, depth, err) result(q)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:), capnp__sb3(:), capnp__sb4(:)
       type(canon_walk_t), intent(inout) :: wk
       type(capnp_message_t), intent(inout), target :: canon
       type(capnp_ptr_t), intent(in) :: p
@@ -708,8 +714,10 @@ contains
          q = capnp_new_struct(canon, nd, np, err)
          if (err /= CAPNP_OK) exit copyc
          nb = min(int(nd, int64)*8_int64, (data_bits_of(p) + 7_int64)/8_int64)
-         if (nb > 0_int64) capnp_seg_bytes(q%msg%segs(q%seg))(q%off:q%off + nb - 1) = &
-            capnp_seg_bytes(p%msg%segs(p%seg))(p%off:p%off + nb - 1)
+         capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
+         capnp__sb2 => capnp_seg_bytes(p%msg%segs(p%seg))
+         if (nb > 0_int64) capnp__sb1(q%off:q%off + nb - 1) = &
+            capnp__sb2(p%off:p%off + nb - 1)
          do k = 0, np - 1
             r = capnp_getp(p, k, err)
             if (err /= CAPNP_OK) exit copyc
@@ -738,8 +746,10 @@ contains
                del = capnp_list_get_struct(q, int(i), err)
                if (err /= CAPNP_OK) exit copyc
                nb = min(int(nd, int64)*8_int64, int(sel%dwords, int64)*8_int64)
-               if (nb > 0_int64) capnp_seg_bytes(del%msg%segs(del%seg))(del%off:del%off + nb - 1) = &
-                  capnp_seg_bytes(sel%msg%segs(sel%seg))(sel%off:sel%off + nb - 1)
+               capnp__sb3 => capnp_seg_bytes(del%msg%segs(del%seg))
+               capnp__sb4 => capnp_seg_bytes(sel%msg%segs(sel%seg))
+               if (nb > 0_int64) capnp__sb3(del%off:del%off + nb - 1) = &
+                  capnp__sb4(sel%off:sel%off + nb - 1)
                do k = 0, min(np, sel%pwords) - 1
                   r = capnp_getp(sel, k, err)
                   if (err /= CAPNP_OK) exit copyc
@@ -766,12 +776,15 @@ contains
             q = capnp_new_list(canon, p%esize, p%nelem, err)
             if (err /= CAPNP_OK) exit copyc
             nb = (int(capnp_list_step_bits(p%esize), int64)*p%nelem + 7_int64)/8_int64
-            if (nb > 0_int64) capnp_seg_bytes(q%msg%segs(q%seg))(q%off:q%off + nb - 1) = &
-               capnp_seg_bytes(p%msg%segs(p%seg))(p%off:p%off + nb - 1)
+            capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
+            capnp__sb2 => capnp_seg_bytes(p%msg%segs(p%seg))
+            if (nb > 0_int64) capnp__sb1(q%off:q%off + nb - 1) = &
+               capnp__sb2(p%off:p%off + nb - 1)
             if (p%esize == CAPNP_SZ_BIT .and. p%nelem > 0_int64 .and. &
                 mod(p%nelem, 8_int64) /= 0_int64) then
-               capnp_seg_bytes(q%msg%segs(q%seg))(q%off + nb - 1_int64) = int(iand( &
-                  int(capnp_seg_bytes(q%msg%segs(q%seg))(q%off + nb - 1_int64), int32), &
+               capnp__sb1 => capnp_seg_bytes(q%msg%segs(q%seg))
+               capnp__sb1(q%off + nb - 1_int64) = int(iand( &
+                  int(capnp__sb1(q%off + nb - 1_int64), int32), &
                   ishft(1_int32, int(mod(p%nelem, 8_int64))) - 1_int32), int8)
             end if
          end select

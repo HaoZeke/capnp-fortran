@@ -133,10 +133,12 @@ contains
    end function ptr_word
 
    function byte_at(p, i) result(v)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer :: v
-      v = iand(int(capnp_seg_bytes(p%msg%segs(p%seg))(p%off + i), int32), 255)
+      capnp__sb1 => capnp_seg_bytes(p%msg%segs(p%seg))
+      v = iand(int(capnp__sb1(p%off + i), int32), 255)
    end function byte_at
 
    subroutine t_struct(error)
@@ -606,6 +608,7 @@ contains
    !> A far landing pad is cleared only when its segment is owned.
    !> Cap'n Proto 1.4.0 zeroPointerAndFars skips a pad that is not writable.
    subroutine pad_case(error, owned_pad, name)
+      integer(int8), pointer :: capnp__sb1(:)
       type(error_type), allocatable, intent(inout) :: error
       logical, intent(in) :: owned_pad
       character(len=*), intent(in) :: name
@@ -646,17 +649,20 @@ contains
          call capnp_message_free(msg)
          return
       end if
-      capnp_seg_bytes(msg%segs(pseg))(poff:poff + 7_int64) = mark
+      capnp__sb1 => capnp_seg_bytes(msg%segs(pseg))
+      capnp__sb1(poff:poff + 7_int64) = mark
       was_owned = msg%segs(pseg)%owned
       msg%segs(pseg)%owned = owned_pad
       call capnp_upgrade(host%p, 0, child, 2, 0, err)
       if (owned_pad) then
+         capnp__sb1 => capnp_seg_bytes(msg%segs(pseg))
          call check_(error, err == CAPNP_OK .and. &
-                     all(capnp_seg_bytes(msg%segs(pseg))(poff:poff + 7_int64) == 0_int8), &
+                     all(capnp__sb1(poff:poff + 7_int64) == 0_int8), &
                      name//': pad cleared')
       else
+         capnp__sb1 => capnp_seg_bytes(msg%segs(pseg))
          call check_(error, err == CAPNP_OK .and. &
-                     all(capnp_seg_bytes(msg%segs(pseg))(poff:poff + 7_int64) == mark), &
+                     all(capnp__sb1(poff:poff + 7_int64) == mark), &
                      name//': pad kept')
       end if
       msg%segs(pseg)%owned = was_owned

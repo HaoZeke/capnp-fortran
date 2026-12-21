@@ -2737,7 +2737,7 @@ contains
                  'builder: a small segment still doubles')
    end subroutine test_builder_options
 
-   pure function seg_words(msg, idx) result(n)
+   function seg_words(msg, idx) result(n)
       type(capnp_message_t), intent(in) :: msg
       integer, intent(in) :: idx
       integer(int64) :: n
