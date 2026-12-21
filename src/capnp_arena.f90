@@ -65,7 +65,10 @@ module capnp_arena
    end type capnp_segment_t
 
    type :: capnp_message_t
-      type(capnp_segment_t), allocatable :: segs(:)
+      ! A pointer table lets growth allocate the larger table once and
+      ! adopt it by association. move_alloc can stop inside LFortran
+      ! when its own allocation fails.
+      type(capnp_segment_t), pointer :: segs(:) => null()
       integer :: nsegs = 0
       logical :: is_builder = .false.
       !> Reader guards; builders leave them untouched.
@@ -195,7 +198,7 @@ contains
    subroutine capnp_message_free(msg)
       type(capnp_message_t), intent(inout) :: msg
       integer :: i
-      if (allocated(msg%segs)) then
+      if (associated(msg%segs)) then
          do i = 1, size(msg%segs)
             if (msg%segs(i)%owned .and. c_associated(msg%segs(i)%raw)) &
                call capnp_bytes_free(msg%segs(i)%raw)
@@ -203,6 +206,7 @@ contains
             msg%segs(i)%cap = 0_int64
          end do
          deallocate (msg%segs)
+         nullify (msg%segs)
       end if
       msg%nsegs = 0
       msg%is_builder = .false.
@@ -372,13 +376,15 @@ contains
       type(capnp_message_t), intent(inout) :: msg
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
-      type(capnp_segment_t), allocatable :: tmp(:)
+      type(capnp_segment_t), pointer :: tmp(:)
       integer :: i, nseg, stat
       err = CAPNP_OK
       if (msg%nsegs == size(msg%segs)) then
          nseg = size(msg%segs)
+         nullify (tmp)
          allocate (tmp(2*nseg), stat=stat)
-         if (stat /= 0 .or. .not. allocated(tmp)) then
+         if (stat /= 0 .or. .not. associated(tmp)) then
+            nullify (tmp)
             err = CAPNP_ERR_ALLOC
             return
          end if
@@ -388,10 +394,12 @@ contains
             msg%segs(i)%cap = 0_int64
             msg%segs(i)%owned = .false.
          end do
-         ! The old table stays allocated here. move_alloc releases an
-         ! allocated destination itself and then transfers tmp. Freeing
-         ! it first left a descriptor that the transfer could not take.
-         call move_alloc(tmp, msg%segs)
+         ! The larger table is already allocated. Drop the old table,
+         ! then point the message at the new one. This avoids the array
+         ! move, which can stop when its own allocation fails.
+         if (associated(msg%segs)) deallocate (msg%segs)
+         msg%segs => tmp
+         nullify (tmp)
       end if
       msg%nsegs = msg%nsegs + 1
       call seg_reserve(msg%segs(msg%nsegs), cap_bytes, err)
@@ -586,7 +594,7 @@ contains
       integer(int64) :: n
       integer :: i
       n = 0_int64
-      if (.not. allocated(msg%segs)) return
+      if (.not. associated(msg%segs)) return
       do i = 1, msg%nsegs
          if (msg%segs(i)%len <= 0_int64) cycle
          if (n > huge(n) - msg%segs(i)%len) then

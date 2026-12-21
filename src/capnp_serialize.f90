@@ -124,7 +124,7 @@ contains
          allocate (msg%segs(nempty), stat=stat)
          ! A failed zero-length allocate can leave the table
          ! unallocated and still report stat 0.
-         if (stat /= 0 .or. .not. allocated(msg%segs)) then
+         if (stat /= 0 .or. .not. associated(msg%segs)) then
             err = CAPNP_ERR_ALLOC
             return
          end if
@@ -200,7 +200,7 @@ contains
          allocate (msg%segs(nempty), stat=stat)
          ! A failed zero-length allocate can leave the table
          ! unallocated and still report stat 0.
-         if (stat /= 0 .or. .not. allocated(msg%segs)) then
+         if (stat /= 0 .or. .not. associated(msg%segs)) then
             err = CAPNP_ERR_ALLOC
             return
          end if
@@ -328,7 +328,7 @@ contains
       type(capnp_message_t), intent(inout) :: msg
       integer, intent(in) :: nfilled
       integer :: k
-      if (allocated(msg%segs)) then
+      if (associated(msg%segs)) then
          do k = 1, nfilled
             if (msg%segs(k)%owned .and. c_associated(msg%segs(k)%raw)) then
                call capnp_bytes_free(msg%segs(k)%raw)
@@ -339,6 +339,7 @@ contains
             msg%segs(k)%len = 0_int64
          end do
          deallocate (msg%segs)
+         nullify (msg%segs)
       end if
       msg%nsegs = 0
    end subroutine release_partial
