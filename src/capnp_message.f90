@@ -432,7 +432,7 @@ contains
       integer :: stat, n
       n = len(text)
       allocate (character(len=n) :: dest, stat=stat)
-      if (stat /= 0) then
+      if (stat /= 0 .or. .not. allocated(dest)) then
          err = CAPNP_ERR_ALLOC
          return
       end if
@@ -453,7 +453,7 @@ contains
       if (present(p5)) n = n + len(p5)
       if (present(p6)) n = n + len(p6)
       allocate (character(len=n) :: dest, stat=stat)
-      if (stat /= 0) then
+      if (stat /= 0 .or. .not. allocated(dest)) then
          err = CAPNP_ERR_ALLOC
          return
       end if
@@ -540,6 +540,7 @@ contains
       character(len=:), allocatable, intent(out) :: text
       character(len=:), allocatable :: expr, sent, bracket, numa, numb, joined
       logical :: detail, bare
+      integer :: stat, j
       call place(expr, "", err)
       call place(sent, "", err)
       call place(bracket, "", err)
@@ -758,7 +759,20 @@ contains
       if (.not. allocated(text)) return
       if (detail) then
          call place_cat(joined, err, text, bounds_paragraph)
-         call move_alloc(joined, text)
+         if (allocated(joined)) then
+            ! move_alloc on a character allocatable can fault in the
+            ! runtime string move when that move's allocation fails.
+            if (allocated(text)) deallocate (text)
+            allocate (character(len=len(joined)) :: text, stat=stat)
+            if (stat /= 0 .or. .not. allocated(text)) then
+               allocate (character(len=0) :: text, stat=stat)
+               err = CAPNP_ERR_ALLOC
+               return
+            end if
+            do j = 1, len(joined)
+               text(j:j) = joined(j:j)
+            end do
+         end if
       end if
    end subroutine check_row
 
@@ -800,7 +814,7 @@ contains
       n = len(text)
       if (allocated(dest)) deallocate (dest)
       allocate (character(len=n) :: dest, stat=stat)
-      if (stat /= 0) then
+      if (stat /= 0 .or. .not. allocated(dest)) then
          err = CAPNP_ERR_ALLOC
          return
       end if
@@ -842,12 +856,24 @@ contains
       case (CAPNP_ERR_TRAVERSAL)
          prior = err
          call check_row(bop_read, ck_trav, 0_int64, 0_int64, err, sentence)
-         if (err == prior) call store_text(err, dest, sentence)
+         if (err == prior) then
+            if (allocated(sentence)) then
+               call store_text(err, dest, sentence)
+            else
+               err = CAPNP_ERR_ALLOC
+            end if
+         end if
       case default
          if (note%site /= 0) then
             prior = err
             call check_row(note%op, note%site, note%a, note%b, err, sentence)
-            if (err == prior) call store_text(err, dest, sentence)
+            if (err == prior) then
+               if (allocated(sentence)) then
+                  call store_text(err, dest, sentence)
+               else
+                  err = CAPNP_ERR_ALLOC
+               end if
+            end if
          end if
       end select
    end subroutine write_why
