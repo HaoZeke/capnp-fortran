@@ -13,7 +13,7 @@
 !> One row covers growth of that table by one index.
 program alloc_status
    use, intrinsic :: iso_fortran_env, only: int8, int32, int64
-   use, intrinsic :: iso_c_binding, only: c_int, c_char, c_size_t, c_long
+   use, intrinsic :: iso_c_binding, only: c_int, c_char, c_ptr, c_loc, c_size_t, c_long
    use capnp
    implicit none
    character(len=:), allocatable :: exe, dir
@@ -201,33 +201,38 @@ contains
       integer, intent(in) :: err
       interface
          function c_write(fd, buf, count) bind(c, name="write") result(got)
-            import :: c_int, c_char, c_size_t, c_long
+            import :: c_int, c_ptr, c_size_t, c_long
             integer(c_int), value :: fd
-            character(kind=c_char), intent(in) :: buf(*)
+            type(c_ptr), value :: buf
             integer(c_size_t), value :: count
             integer(c_long) :: got
          end function c_write
       end interface
-      character(kind=c_char) :: buf(32)
-      character :: digits(10)
+      integer(int8), target :: buf(32)
+      integer(int8) :: digits(10)
       integer(c_long) :: got
       integer :: n, v, m, i
-      character(len=*), parameter :: pre = 'child err='
-      n = 0
-      do i = 1, len(pre)
-         n = n + 1
-         buf(n) = pre(i:i)
-      end do
+      buf(1) = int(iachar('c'), int8)
+      buf(2) = int(iachar('h'), int8)
+      buf(3) = int(iachar('i'), int8)
+      buf(4) = int(iachar('l'), int8)
+      buf(5) = int(iachar('d'), int8)
+      buf(6) = int(iachar(' '), int8)
+      buf(7) = int(iachar('e'), int8)
+      buf(8) = int(iachar('r'), int8)
+      buf(9) = int(iachar('r'), int8)
+      buf(10) = int(iachar('='), int8)
+      n = 10
       v = err
       if (v < 0) then
          n = n + 1
-         buf(n) = '-'
+         buf(n) = int(iachar('-'), int8)
          v = -v
       end if
       m = 0
       do
          m = m + 1
-         digits(m) = char(ichar('0') + mod(v, 10))
+         digits(m) = int(iachar('0') + mod(v, 10), int8)
          v = v / 10
          if (v == 0) exit
       end do
@@ -236,8 +241,8 @@ contains
          buf(n) = digits(i)
       end do
       n = n + 1
-      buf(n) = char(10)
-      got = c_write(1_c_int, buf, int(n, c_size_t))
+      buf(n) = 10_int8
+      got = c_write(1_c_int, c_loc(buf), int(n, c_size_t))
       if (got < 0) continue
    end subroutine say_err
 
