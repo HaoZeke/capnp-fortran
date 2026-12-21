@@ -121,10 +121,16 @@ contains
          msg%is_builder = .false.
          msg%nsegs = 0
          nempty = capnp_empty_count()
-         allocate (msg%segs(nempty), stat=stat)
+         allocate (msg%slot_a(nempty), stat=stat)
          ! A failed zero-length allocate can leave the table
          ! unallocated and still report stat 0.
-         if (stat /= 0 .or. .not. associated(msg%segs)) then
+         if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         msg%table_slot = 1
+         msg%segs => msg%slot_a
+         if (.not. associated(msg%segs)) then
             err = CAPNP_ERR_ALLOC
             return
          end if
@@ -142,12 +148,14 @@ contains
       if (present(depth_limit)) msg%depth_limit = depth_limit
       msg%is_builder = .false.
       msg%nsegs = nsegs
-      allocate (msg%segs(nsegs), stat=stat)
-      if (stat /= 0) then
+      allocate (msg%slot_a(nsegs), stat=stat)
+      if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
          err = CAPNP_ERR_ALLOC
          msg%nsegs = 0
          return
       end if
+      msg%table_slot = 1
+      msg%segs => msg%slot_a
       do i = 1, nsegs
          nwords = wire_u32(cp_get_i32(bytes, int(i, int64)*4_int64))
          n = nwords*CAPNP_WORD_BYTES
@@ -156,7 +164,7 @@ contains
             call release_partial(msg, i - 1)
             return
          end if
-         call capnp_seg_reserve(msg%segs(i), max(n, 8_int64), err)
+         call capnp_seg_reserve(msg%segs(i), max(n, 8_int64), err, msg)
          if (err /= CAPNP_OK) then
             call release_partial(msg, i - 1)
             return
@@ -197,10 +205,16 @@ contains
          msg%is_builder = .false.
          msg%nsegs = 0
          nempty = capnp_empty_count()
-         allocate (msg%segs(nempty), stat=stat)
+         allocate (msg%slot_a(nempty), stat=stat)
          ! A failed zero-length allocate can leave the table
          ! unallocated and still report stat 0.
-         if (stat /= 0 .or. .not. associated(msg%segs)) then
+         if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         msg%table_slot = 1
+         msg%segs => msg%slot_a
+         if (.not. associated(msg%segs)) then
             err = CAPNP_ERR_ALLOC
             return
          end if
@@ -218,12 +232,14 @@ contains
       if (present(depth_limit)) msg%depth_limit = depth_limit
       msg%is_builder = .false.
       msg%nsegs = nsegs
-      allocate (msg%segs(nsegs), stat=stat)
-      if (stat /= 0) then
+      allocate (msg%slot_a(nsegs), stat=stat)
+      if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
          err = CAPNP_ERR_ALLOC
          msg%nsegs = 0
          return
       end if
+      msg%table_slot = 1
+      msg%segs => msg%slot_a
       do i = 1, nsegs
          nwords = wire_u32(cp_get_i32(bytes, int(i, int64)*4_int64))
          n = nwords*CAPNP_WORD_BYTES
@@ -330,17 +346,26 @@ contains
       integer :: k
       if (associated(msg%segs)) then
          do k = 1, nfilled
-            if (msg%segs(k)%owned .and. c_associated(msg%segs(k)%raw)) then
+            if (msg%segs(k)%owned .and. msg%segs(k)%pool_at < 0_int64 .and. &
+                c_associated(msg%segs(k)%raw)) then
                call capnp_bytes_free(msg%segs(k)%raw)
             end if
             msg%segs(k)%raw = c_null_ptr
             msg%segs(k)%cap = 0_int64
             msg%segs(k)%owned = .false.
             msg%segs(k)%len = 0_int64
+            msg%segs(k)%pool_at = -1_int64
          end do
-         deallocate (msg%segs)
          nullify (msg%segs)
       end if
+      if (allocated(msg%slot_a)) deallocate (msg%slot_a)
+      if (allocated(msg%slot_b)) deallocate (msg%slot_b)
+      msg%table_slot = 0
+      if (allocated(msg%arena_a)) deallocate (msg%arena_a)
+      if (allocated(msg%arena_b)) deallocate (msg%arena_b)
+      msg%arena_slot = 0
+      msg%arena_end = 0_int64
+      nullify (msg%segs)
       msg%nsegs = 0
    end subroutine release_partial
 

@@ -5,7 +5,8 @@
 !> memory; `owned` records who deallocates.
 module capnp_arena
    use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_associated, &
-                                         c_f_pointer, c_loc, c_int64_t
+                                         c_f_pointer, c_loc, c_int64_t, &
+                                         c_intptr_t, c_int8_t
    use capnp_kinds, only: int8, int64, CAPNP_OK, CAPNP_ERR_ALLOC, CAPNP_ERR_ARG, &
                           CAPNP_ERR_SEGMENT, &
                           CAPNP_WORD_BYTES, CAPNP_DEFAULT_TRAVERSAL_WORDS, &
@@ -62,13 +63,27 @@ module capnp_arena
       !> previous one. The far pointer's landing pad is that word, and the
       !> object starts at word 1, matching capnp 1.4.0.
       logical :: far_pad = .false.
+      !> Byte offset of this segment in the message byte arena, or -1
+      !> when the bytes are a view or a C block that is not pooled.
+      integer(int64) :: pool_at = -1_int64
    end type capnp_segment_t
 
    type :: capnp_message_t
       ! A pointer table lets growth allocate the larger table once and
       ! adopt it by association. move_alloc can stop inside LFortran
       ! when its own allocation fails.
+      ! The descriptor table is an allocatable slot so leaving scope
+      ! releases it. Growth allocates the other slot once, copies, and
+      ! points segs at that slot. move_alloc can stop inside LFortran
+      ! when its own allocation fails.
+      type(capnp_segment_t), allocatable, target :: slot_a(:), slot_b(:)
+      integer :: table_slot = 0
       type(capnp_segment_t), pointer :: segs(:) => null()
+      ! Owned segment bytes live in an allocatable arena, also released
+      ! at scope exit. The arena has two slots for the same reason.
+      integer(c_int64_t), allocatable, target :: arena_a(:), arena_b(:)
+      integer :: arena_slot = 0
+      integer(int64) :: arena_end = 0_int64
       integer :: nsegs = 0
       logical :: is_builder = .false.
       !> Reader guards; builders leave them untouched.
@@ -162,14 +177,14 @@ contains
       msg%alloc_strategy = strategy
       msg%segment_words = preferred
       msg%next_words = cap
-      allocate (msg%segs(4), stat=stat)
+      call table_alloc(msg, 4, stat)
       if (stat /= 0) then
          err = CAPNP_ERR_ALLOC
          call capnp_message_free(msg)
          return
       end if
       msg%nsegs = 1
-      call seg_reserve(msg%segs(1), cap*CAPNP_WORD_BYTES, err)
+      call seg_reserve(msg%segs(1), cap*CAPNP_WORD_BYTES, err, msg)
       if (err /= CAPNP_OK) then
          call capnp_message_free(msg)
          return
@@ -187,8 +202,10 @@ contains
       integer(int8), intent(in), pointer :: buf(:)
       integer(int64), intent(in) :: nbytes
       integer(int64) :: n
-      if (seg%owned .and. c_associated(seg%raw)) call capnp_bytes_free(seg%raw)
+      if (seg%owned .and. seg%pool_at < 0_int64 .and. c_associated(seg%raw)) &
+         call capnp_bytes_free(seg%raw)
       seg%owned = .false.
+      seg%pool_at = -1_int64
       seg%far_pad = .false.
       seg%raw = c_null_ptr
       seg%cap = 0_int64
@@ -207,10 +224,10 @@ contains
    subroutine capnp_message_assign(dst, src)
       type(capnp_message_t), intent(inout) :: dst
       type(capnp_message_t), intent(in) :: src
-      type(capnp_segment_t), pointer :: tmp(:)
       integer :: stat, i
       type(c_ptr) :: grown
       integer(int8), pointer :: srcb(:), dstb(:)
+      integer(int64) :: nseg
 
       ! Self-assignment must not free the table both sides share.
       if (associated(dst%segs) .and. associated(src%segs)) then
@@ -229,19 +246,37 @@ contains
       if (allocated(src%pad_seg)) dst%pad_seg = src%pad_seg
       if (allocated(src%pad_word)) dst%pad_word = src%pad_word
       if (.not. associated(src%segs)) return
-      nullify (tmp)
-      allocate (tmp(size(src%segs)), stat=stat)
-      if (stat /= 0 .or. .not. associated(tmp)) then
-         nullify (tmp)
+      nseg = size(src%segs, kind=int64)
+      call table_alloc(dst, int(nseg), stat)
+      if (stat /= 0 .or. .not. associated(dst%segs)) then
+         call capnp_message_free(dst)
          return
       end if
-      tmp = src%segs
-      dst%segs => tmp
-      nullify (tmp)
-      ! The descriptor copy shares the C block. An owned block has to be
-      ! duplicated, or freeing one copy frees the bytes the other still uses.
+      if (nseg > 0_int64) dst%segs = src%segs
+      if (src%arena_slot == 1 .and. allocated(src%arena_a)) then
+         allocate (dst%arena_a(size(src%arena_a)), stat=stat)
+         if (stat /= 0 .or. .not. allocated(dst%arena_a)) then
+            call capnp_message_free(dst)
+            return
+         end if
+         if (size(src%arena_a) > 0) dst%arena_a = src%arena_a
+         dst%arena_slot = 1
+      else if (src%arena_slot == 2 .and. allocated(src%arena_b)) then
+         allocate (dst%arena_b(size(src%arena_b)), stat=stat)
+         if (stat /= 0 .or. .not. allocated(dst%arena_b)) then
+            call capnp_message_free(dst)
+            return
+         end if
+         if (size(src%arena_b) > 0) dst%arena_b = src%arena_b
+         dst%arena_slot = 2
+      end if
+      dst%arena_end = src%arena_end
+      call arena_rebind(dst)
+      ! A C block that is not pooled is still shared by the descriptor
+      ! copy. Duplicate it so freeing one copy does not free the other.
       do i = 1, size(dst%segs)
          if (.not. dst%segs(i)%owned) cycle
+         if (dst%segs(i)%pool_at >= 0_int64) cycle
          if (.not. c_associated(dst%segs(i)%raw)) cycle
          if (dst%segs(i)%cap < 1_int64) then
             dst%segs(i)%raw = c_null_ptr
@@ -265,14 +300,17 @@ contains
       integer :: i
       if (associated(msg%segs)) then
          do i = 1, size(msg%segs)
-            if (msg%segs(i)%owned .and. c_associated(msg%segs(i)%raw)) &
+            if (msg%segs(i)%owned .and. msg%segs(i)%pool_at < 0_int64 .and. &
+                c_associated(msg%segs(i)%raw)) then
                call capnp_bytes_free(msg%segs(i)%raw)
+            end if
             msg%segs(i)%raw = c_null_ptr
             msg%segs(i)%cap = 0_int64
+            msg%segs(i)%pool_at = -1_int64
          end do
-         deallocate (msg%segs)
-         nullify (msg%segs)
       end if
+      call table_drop(msg)
+      call arena_drop(msg)
       msg%nsegs = 0
       msg%is_builder = .false.
       msg%traversal_words = CAPNP_DEFAULT_TRAVERSAL_WORDS
@@ -415,11 +453,11 @@ contains
          call capnp_seg_view(seg, capnp__sb1)
          if (seg%len + need > size(capnp__sb1, kind=int64)) then
             if (msg%alloc_strategy == CAPNP_ALLOC_FIXED_SIZE) then
-               call seg_reserve(seg, seg%len + need, err)
+               call seg_reserve(seg, seg%len + need, err, msg)
             else
                call capnp_seg_view(seg, capnp__sb1)
                call seg_reserve(seg, capnp_grown_segment_bytes( &
-                  size(capnp__sb1, kind=int64), seg%len + need), err)
+                  size(capnp__sb1, kind=int64), seg%len + need), err, msg)
             end if
             if (err /= CAPNP_OK) return
          end if
@@ -441,33 +479,20 @@ contains
       type(capnp_message_t), intent(inout) :: msg
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
-      type(capnp_segment_t), pointer :: tmp(:)
-      integer :: i, nseg, stat
+      integer :: stat
       err = CAPNP_OK
       if (msg%nsegs == size(msg%segs)) then
-         nseg = size(msg%segs)
-         nullify (tmp)
-         allocate (tmp(2*nseg), stat=stat)
-         if (stat /= 0 .or. .not. associated(tmp)) then
-            nullify (tmp)
+         ! The larger table is an allocatable slot. Allocating the other
+         ! slot once, then pointing segs at it, avoids the array move,
+         ! which can stop when its own allocation fails.
+         call table_grow(msg, stat)
+         if (stat /= 0) then
             err = CAPNP_ERR_ALLOC
             return
          end if
-         do i = 1, msg%nsegs
-            tmp(i) = msg%segs(i)
-            msg%segs(i)%raw = c_null_ptr
-            msg%segs(i)%cap = 0_int64
-            msg%segs(i)%owned = .false.
-         end do
-         ! The larger table is already allocated. Drop the old table,
-         ! then point the message at the new one. This avoids the array
-         ! move, which can stop when its own allocation fails.
-         if (associated(msg%segs)) deallocate (msg%segs)
-         msg%segs => tmp
-         nullify (tmp)
       end if
       msg%nsegs = msg%nsegs + 1
-      call seg_reserve(msg%segs(msg%nsegs), cap_bytes, err)
+      call seg_reserve(msg%segs(msg%nsegs), cap_bytes, err, msg)
       if (err /= CAPNP_OK) msg%nsegs = msg%nsegs - 1
    end subroutine msg_append_segment
 
@@ -557,18 +582,28 @@ contains
    !> contents. Indices stay valid: offsets are array indices, not addresses.
    !> Growing a view copies it into owned storage first. A failed allocate
    !> leaves the previous storage in place and returns CAPNP_ERR_ALLOC.
-   subroutine seg_reserve(seg, cap_bytes, err)
+   subroutine seg_reserve(seg, cap_bytes, err, msg)
       type(capnp_segment_t), intent(inout) :: seg
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
-      call seg_set_storage(seg, cap_bytes, err)
+      type(capnp_message_t), intent(inout), optional :: msg
+      if (present(msg)) then
+         call arena_reserve(msg, seg, cap_bytes, err)
+      else
+         call seg_set_storage(seg, cap_bytes, err)
+      end if
    end subroutine seg_reserve
 
-   subroutine capnp_seg_reserve(seg, cap_bytes, err)
+   subroutine capnp_seg_reserve(seg, cap_bytes, err, msg)
       type(capnp_segment_t), intent(inout) :: seg
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
-      call seg_set_storage(seg, cap_bytes, err)
+      type(capnp_message_t), intent(inout), optional :: msg
+      if (present(msg)) then
+         call seg_reserve(seg, cap_bytes, err, msg)
+      else
+         call seg_set_storage(seg, cap_bytes, err)
+      end if
    end subroutine capnp_seg_reserve
 
    !> Take nwords from the unused tail of seg. A zero-word request
@@ -767,5 +802,303 @@ contains
       seg%cap = cap_bytes
       seg%owned = .true.
    end subroutine seg_set_storage
+
+
+   pure function round_words(nbytes) result(n)
+      integer(int64), intent(in) :: nbytes
+      integer(int64) :: n
+      if (nbytes <= 0_int64) then
+         n = 0_int64
+      else
+         n = (nbytes + 7_int64)/8_int64
+      end if
+   end function round_words
+
+   subroutine table_bind(msg)
+      type(capnp_message_t), intent(inout) :: msg
+      nullify (msg%segs)
+      if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+         msg%segs => msg%slot_a
+      else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+         msg%segs => msg%slot_b
+      end if
+   end subroutine table_bind
+
+   subroutine table_drop(msg)
+      type(capnp_message_t), intent(inout) :: msg
+      nullify (msg%segs)
+      if (allocated(msg%slot_a)) deallocate (msg%slot_a)
+      if (allocated(msg%slot_b)) deallocate (msg%slot_b)
+      msg%table_slot = 0
+   end subroutine table_drop
+
+   subroutine table_alloc(msg, n, stat)
+      type(capnp_message_t), intent(inout) :: msg
+      integer, intent(in) :: n
+      integer, intent(out) :: stat
+      call table_drop(msg)
+      allocate (msg%slot_a(n), stat=stat)
+      if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
+         if (allocated(msg%slot_a)) deallocate (msg%slot_a)
+         if (stat == 0) stat = 1
+         msg%table_slot = 0
+         nullify (msg%segs)
+         return
+      end if
+      msg%table_slot = 1
+      call table_bind(msg)
+   end subroutine table_alloc
+
+   subroutine table_grow(msg, stat)
+      type(capnp_message_t), intent(inout) :: msg
+      integer, intent(out) :: stat
+      integer :: i, nseg, nnew
+      stat = 0
+      if (.not. associated(msg%segs)) then
+         stat = 1
+         return
+      end if
+      nseg = size(msg%segs)
+      nnew = 2*nseg
+      if (msg%table_slot == 1) then
+         if (allocated(msg%slot_b)) deallocate (msg%slot_b)
+         allocate (msg%slot_b(nnew), stat=stat)
+         if (stat /= 0 .or. .not. allocated(msg%slot_b)) then
+            if (allocated(msg%slot_b)) deallocate (msg%slot_b)
+            if (stat == 0) stat = 1
+            return
+         end if
+         do i = 1, msg%nsegs
+            msg%slot_b(i) = msg%segs(i)
+         end do
+         msg%segs => msg%slot_b
+         msg%table_slot = 2
+         if (allocated(msg%slot_a)) deallocate (msg%slot_a)
+      else
+         if (allocated(msg%slot_a)) deallocate (msg%slot_a)
+         allocate (msg%slot_a(nnew), stat=stat)
+         if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
+            if (allocated(msg%slot_a)) deallocate (msg%slot_a)
+            if (stat == 0) stat = 1
+            return
+         end if
+         do i = 1, msg%nsegs
+            msg%slot_a(i) = msg%segs(i)
+         end do
+         msg%segs => msg%slot_a
+         msg%table_slot = 1
+         if (allocated(msg%slot_b)) deallocate (msg%slot_b)
+      end if
+   end subroutine table_grow
+
+   subroutine arena_drop(msg)
+      type(capnp_message_t), intent(inout) :: msg
+      if (allocated(msg%arena_a)) deallocate (msg%arena_a)
+      if (allocated(msg%arena_b)) deallocate (msg%arena_b)
+      msg%arena_slot = 0
+      msg%arena_end = 0_int64
+   end subroutine arena_drop
+
+   subroutine arena_bytes(msg, base, nbytes)
+      type(capnp_message_t), intent(in) :: msg
+      type(c_ptr), intent(out) :: base
+      integer(int64), intent(out) :: nbytes
+      base = c_null_ptr
+      nbytes = 0_int64
+      if (msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
+         nbytes = 8_int64*size(msg%arena_a, kind=int64)
+         if (size(msg%arena_a) > 0) base = c_loc(msg%arena_a(1))
+      else if (msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
+         nbytes = 8_int64*size(msg%arena_b, kind=int64)
+         if (size(msg%arena_b) > 0) base = c_loc(msg%arena_b(1))
+      end if
+   end subroutine arena_bytes
+
+   subroutine raw_from(base, off, raw)
+      type(c_ptr), intent(in) :: base
+      integer(int64), intent(in) :: off
+      type(c_ptr), intent(out) :: raw
+      integer(c_intptr_t) :: addr
+      addr = transfer(base, addr)
+      addr = addr + int(off, c_intptr_t)
+      raw = transfer(addr, raw)
+   end subroutine raw_from
+
+   subroutine arena_rebind(msg)
+      type(capnp_message_t), intent(inout) :: msg
+      type(c_ptr) :: base
+      integer(int64) :: nbytes
+      integer :: i
+      if (.not. associated(msg%segs)) return
+      call arena_bytes(msg, base, nbytes)
+      if (.not. c_associated(base)) return
+      do i = 1, size(msg%segs)
+         if (msg%segs(i)%owned .and. msg%segs(i)%pool_at >= 0_int64) then
+            call raw_from(base, msg%segs(i)%pool_at, msg%segs(i)%raw)
+         end if
+      end do
+   end subroutine arena_rebind
+
+   !> Put an owned segment into the message byte arena. The arena is
+   !> allocatable, so it is released when the message leaves scope.
+   !> Growth allocates the other arena slot once and copies the live
+   !> segments into it. A view is copied into that owned storage.
+   subroutine arena_reserve(msg, seg, cap_bytes, err)
+      type(capnp_message_t), intent(inout) :: msg
+      type(capnp_segment_t), intent(inout), target :: seg
+      integer(int64), intent(in) :: cap_bytes
+      integer, intent(out) :: err
+      integer :: i, stat, nw
+      integer(int64) :: need, live, pos, old_off, copy_n, cap_i, view_len
+      integer(int64) :: nbytes
+      type(c_ptr) :: base, old_base, dest_raw
+      logical :: found, last, view
+      integer(int8), pointer :: srcb(:), dstb(:)
+      integer(int64) :: extent_old(1), extent_new(1)
+      type(c_ptr) :: grown
+
+      err = CAPNP_OK
+      if (cap_bytes < 1_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (cap_bytes > huge(0_int64)) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      need = 8_int64*round_words(cap_bytes)
+
+      if (seg%owned .and. seg%pool_at >= 0_int64 .and. seg%cap >= cap_bytes) return
+      if (seg%owned .and. seg%pool_at < 0_int64 .and. c_associated(seg%raw) .and. &
+          seg%cap >= cap_bytes) return
+
+      view = c_associated(seg%raw) .and. .not. seg%owned
+      view_len = seg%len
+      if (view_len > seg%cap) view_len = seg%cap
+
+      call arena_bytes(msg, old_base, nbytes)
+
+      if (seg%owned .and. seg%pool_at >= 0_int64 .and. c_associated(old_base)) then
+         last = .true.
+         if (associated(msg%segs)) then
+            do i = 1, size(msg%segs)
+               if (c_loc(msg%segs(i)) == c_loc(seg)) cycle
+               if (msg%segs(i)%owned .and. msg%segs(i)%pool_at > seg%pool_at) last = .false.
+            end do
+         end if
+         if (last .and. nbytes >= seg%pool_at + need) then
+            seg%cap = need
+            msg%arena_end = seg%pool_at + need
+            return
+         end if
+      end if
+
+      live = 0_int64
+      found = .false.
+      if (associated(msg%segs)) then
+         do i = 1, size(msg%segs)
+            if (c_loc(msg%segs(i)) == c_loc(seg)) then
+               found = .true.
+               live = live + need
+            else if (msg%segs(i)%owned .and. msg%segs(i)%pool_at >= 0_int64) then
+               live = live + 8_int64*round_words(msg%segs(i)%cap)
+            end if
+         end do
+      end if
+      if (.not. found) live = live + need
+      nw = int(round_words(live))
+      if (nw < 1) nw = 1
+
+      if (msg%arena_slot == 1) then
+         if (allocated(msg%arena_b)) deallocate (msg%arena_b)
+         allocate (msg%arena_b(nw), stat=stat)
+         if (stat /= 0 .or. .not. allocated(msg%arena_b)) then
+            if (allocated(msg%arena_b)) deallocate (msg%arena_b)
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         if (nw > 0) base = c_loc(msg%arena_b(1))
+      else
+         if (allocated(msg%arena_a)) deallocate (msg%arena_a)
+         allocate (msg%arena_a(nw), stat=stat)
+         if (stat /= 0 .or. .not. allocated(msg%arena_a)) then
+            if (allocated(msg%arena_a)) deallocate (msg%arena_a)
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         if (nw > 0) base = c_loc(msg%arena_a(1))
+      end if
+
+      pos = 0_int64
+      if (associated(msg%segs)) then
+         do i = 1, size(msg%segs)
+            if (c_loc(msg%segs(i)) == c_loc(seg)) cycle
+            if (.not. (msg%segs(i)%owned .and. msg%segs(i)%pool_at >= 0_int64)) cycle
+            cap_i = 8_int64*round_words(msg%segs(i)%cap)
+            copy_n = cap_i
+            if (c_associated(old_base) .and. copy_n > 0_int64) then
+               extent_old(1) = nbytes
+               extent_new(1) = 8_int64*nw
+               extent_old(1) = nbytes
+               extent_new(1) = 8_int64*int(nw, int64)
+               call c_f_pointer(old_base, srcb, extent_old)
+               call c_f_pointer(base, dstb, extent_new)
+               dstb(int(pos + 1):int(pos + copy_n)) = &
+                  srcb(int(msg%segs(i)%pool_at + 1):int(msg%segs(i)%pool_at + copy_n))
+            end if
+            msg%segs(i)%pool_at = pos
+            call raw_from(base, pos, msg%segs(i)%raw)
+            pos = pos + cap_i
+         end do
+      end if
+
+      ! The segment being reserved is written last so its old bytes are
+      ! still at the old offset while the other segments are copied.
+      old_off = seg%pool_at
+      copy_n = 0_int64
+      if (seg%owned .and. old_off >= 0_int64) then
+         copy_n = seg%cap
+         if (copy_n > need) copy_n = need
+      else if (view) then
+         copy_n = view_len
+         if (copy_n > need) copy_n = need
+      else if (seg%owned .and. old_off < 0_int64 .and. c_associated(seg%raw)) then
+         copy_n = seg%cap
+         if (copy_n > need) copy_n = need
+      end if
+      if (copy_n > 0_int64) then
+         extent_new(1) = 8_int64*int(nw, int64)
+         call c_f_pointer(base, dstb, extent_new)
+         if (seg%owned .and. old_off >= 0_int64 .and. c_associated(old_base)) then
+            extent_old(1) = nbytes
+            call c_f_pointer(old_base, srcb, extent_old)
+            dstb(int(pos + 1):int(pos + copy_n)) = srcb(int(old_off + 1):int(old_off + copy_n))
+         else if (c_associated(seg%raw)) then
+            extent_old(1) = max(seg%cap, 1_int64)
+            call c_f_pointer(seg%raw, srcb, extent_old)
+            dstb(int(pos + 1):int(pos + copy_n)) = srcb(1:int(copy_n))
+         end if
+      end if
+      if (seg%owned .and. old_off < 0_int64 .and. c_associated(seg%raw)) then
+         grown = seg%raw
+      else
+         grown = c_null_ptr
+      end if
+      seg%pool_at = pos
+      call raw_from(base, pos, dest_raw)
+      seg%raw = dest_raw
+      seg%cap = need
+      seg%owned = .true.
+      pos = pos + need
+      msg%arena_end = pos
+      if (msg%arena_slot == 1) then
+         msg%arena_slot = 2
+         if (allocated(msg%arena_a)) deallocate (msg%arena_a)
+      else
+         msg%arena_slot = 1
+         if (allocated(msg%arena_b)) deallocate (msg%arena_b)
+      end if
+      if (c_associated(grown)) call capnp_bytes_free(grown)
+   end subroutine arena_reserve
 
 end module capnp_arena
