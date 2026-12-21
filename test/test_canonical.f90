@@ -294,7 +294,7 @@ contains
       call capnp_list_set_bool(bits, 0_int64, .true., err)
       call capnp_list_set_bool(bits, 1_int64, .true., err)
       call capnp_list_set_bool(bits, 2_int64, .true., err)
-      msg%segs(bits%seg)%bytes(bits%off) = -1_int8
+      capnp_seg_bytes(msg%segs(bits%seg))(bits%off) = -1_int8
       call capnp_setp(root, 0, bits, err)
       call capnp_set_root(msg, root, err)
       call capnp_serialize_bytes(msg, bytes, err)
@@ -312,7 +312,7 @@ contains
       call capnp_deserialize_bytes(framed, canon_msg, err)
       read_root = capnp_root(canon_msg, err)
       read_bits = capnp_getp(read_root, 0, err)
-      call check_(error, err == CAPNP_OK .and. canon_msg%segs(read_bits%seg)%bytes(read_bits%off) == 7_int8, &
+      call check_(error, err == CAPNP_OK .and. capnp_seg_bytes(canon_msg%segs(read_bits%seg))(read_bits%off) == 7_int8, &
                   'canon-bool: trailing bits masked')
       if (allocated(error)) return
       canonical = capnp_is_canonical(canon_msg, err)

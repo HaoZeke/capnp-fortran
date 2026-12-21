@@ -130,7 +130,7 @@ contains
          err = CAPNP_ERR_ALLOC
          return
       end if
-      bytes = canon%segs(1)%bytes(0:n - 1)
+      bytes = capnp_seg_bytes(canon%segs(1))(0:n - 1)
       call capnp_message_free(canon)
       msg%traversal_words = after
    end subroutine canonicalize_root
@@ -153,10 +153,10 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      if (.not. associated(msg%segs(1)%bytes)) return
+      if (.not. associated(capnp_seg_bytes(msg%segs(1)))) return
       if (msg%segs(1)%len < CAPNP_WORD_BYTES) return
       if (mod(msg%segs(1)%len, CAPNP_WORD_BYTES) /= 0_int64) return
-      if (msg%segs(1)%len > size(msg%segs(1)%bytes, kind=int64)) then
+      if (msg%segs(1)%len > size(capnp_seg_bytes(msg%segs(1)), kind=int64)) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
@@ -253,15 +253,15 @@ contains
       integer(int64) :: w
       ok = .false.
       err = CAPNP_OK
-      if (slot < 0_int64 .or. .not. associated(msg%segs(1)%bytes)) then
+      if (slot < 0_int64 .or. .not. associated(capnp_seg_bytes(msg%segs(1)))) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      if (slot >= size(msg%segs(1)%bytes, kind=int64)/CAPNP_WORD_BYTES) then
+      if (slot >= size(capnp_seg_bytes(msg%segs(1)), kind=int64)/CAPNP_WORD_BYTES) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      w = cp_get_i64(msg%segs(1)%bytes, slot*CAPNP_WORD_BYTES)
+      w = cp_get_i64(capnp_seg_bytes(msg%segs(1)), slot*CAPNP_WORD_BYTES)
       if (w == 0_int64) then
          ok = .true.
          return
@@ -323,7 +323,7 @@ contains
       if (dw == 0) then
          data_trunc = .true.
       else
-         data_trunc = cp_get_i64(msg%segs(1)%bytes, (loc + dw - 1)*CAPNP_WORD_BYTES) /= 0_int64
+         data_trunc = cp_get_i64(capnp_seg_bytes(msg%segs(1)), (loc + dw - 1)*CAPNP_WORD_BYTES) /= 0_int64
       end if
       if (pw == 0) then
          ptr_trunc = .true.
@@ -351,7 +351,7 @@ contains
       integer :: tseg, oseg
       logical :: two
       err = CAPNP_OK
-      w = cp_get_i64(msg%segs(1)%bytes, slot*CAPNP_WORD_BYTES)
+      w = cp_get_i64(capnp_seg_bytes(msg%segs(1)), slot*CAPNP_WORD_BYTES)
       is_set = w /= 0_int64
       if (.not. is_set) return
       select case (wp_kind(w))
@@ -371,7 +371,7 @@ contains
             return
          end if
          if (.not. bill(msg, 1_int64 + merge(1_int64, 0_int64, two), err)) return
-         tag = cp_get_i64(msg%segs(tseg)%bytes, pad*CAPNP_WORD_BYTES)
+         tag = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), pad*CAPNP_WORD_BYTES)
          if (two) then
             if (.not. segment_present(msg, wp_far_seg(tag), oseg)) then
                err = CAPNP_ERR_SEGMENT
@@ -381,7 +381,7 @@ contains
                err = CAPNP_ERR_KIND
                return
             end if
-            tag = cp_get_i64(msg%segs(tseg)%bytes, (pad + 1_int64)*CAPNP_WORD_BYTES)
+            tag = cp_get_i64(capnp_seg_bytes(msg%segs(tseg)), (pad + 1_int64)*CAPNP_WORD_BYTES)
          end if
          if (wp_kind(tag) == CAPNP_WK_FAR) then
             err = CAPNP_ERR_KIND
@@ -402,9 +402,9 @@ contains
       segment_present = .false.
       if (id < 0_int64 .or. id >= int(msg%nsegs, int64)) return
       idx = int(id) + 1
-      if (.not. associated(msg%segs(idx)%bytes)) return
+      if (.not. associated(capnp_seg_bytes(msg%segs(idx)))) return
       if (msg%segs(idx)%len < 0_int64) return
-      if (msg%segs(idx)%len > size(msg%segs(idx)%bytes, kind=int64)) return
+      if (msg%segs(idx)%len > size(capnp_seg_bytes(msg%segs(idx)), kind=int64)) return
       segment_present = msg%segs(idx)%len > 0_int64
    end function segment_present
 
@@ -431,7 +431,7 @@ contains
       case (CAPNP_SZ_COMPOSITE)
          total = wp_list_count(w)
          if (.not. claim(msg, nwords, tgt, total + 1_int64, err)) return
-         tag = cp_get_i64(msg%segs(1)%bytes, tgt*CAPNP_WORD_BYTES)
+         tag = cp_get_i64(capnp_seg_bytes(msg%segs(1)), tgt*CAPNP_WORD_BYTES)
          if (wp_kind(tag) /= CAPNP_WK_STRUCT) then
             err = CAPNP_ERR_KIND
             return
@@ -493,11 +493,11 @@ contains
          pos = tgt*CAPNP_WORD_BYTES + bitsize/8_int64
          sub = int(mod(bitsize, 8_int64))
          if (sub > 0) then
-            if (iand(int(msg%segs(1)%bytes(pos), int32), not(ishft(1_int32, sub) - 1_int32)) /= 0_int32) return
+            if (iand(int(capnp_seg_bytes(msg%segs(1))(pos), int32), not(ishft(1_int32, sub) - 1_int32)) /= 0_int32) return
             pos = pos + 1_int64
          end if
          do while (pos /= (tgt + end_word)*CAPNP_WORD_BYTES)
-            if (msg%segs(1)%bytes(pos) /= 0_int8) return
+            if (capnp_seg_bytes(msg%segs(1))(pos) /= 0_int8) return
             pos = pos + 1_int64
          end do
          heads(ih) = tgt + end_word
@@ -514,7 +514,7 @@ contains
       integer(int64) :: w
       nd = p%dwords
       do while (nd > 0)
-         w = cp_get_i64(p%msg%segs(p%seg)%bytes, p%off + int(nd - 1, int64)*8_int64)
+         w = cp_get_i64(capnp_seg_bytes(p%msg%segs(p%seg)), p%off + int(nd - 1, int64)*8_int64)
          if (w /= 0_int64) return
          nd = nd - 1
       end do
@@ -528,7 +528,7 @@ contains
       err = CAPNP_OK
       np = p%pwords
       do while (np > 0)
-         if (cp_get_i64(p%msg%segs(p%seg)%bytes, p%off + &
+         if (cp_get_i64(capnp_seg_bytes(p%msg%segs(p%seg)), p%off + &
                         int(p%dwords + np - 1, int64)*8_int64) /= 0_int64) return
          np = np - 1
       end do
@@ -708,8 +708,8 @@ contains
          q = capnp_new_struct(canon, nd, np, err)
          if (err /= CAPNP_OK) exit copyc
          nb = min(int(nd, int64)*8_int64, (data_bits_of(p) + 7_int64)/8_int64)
-         if (nb > 0_int64) q%msg%segs(q%seg)%bytes(q%off:q%off + nb - 1) = &
-            p%msg%segs(p%seg)%bytes(p%off:p%off + nb - 1)
+         if (nb > 0_int64) capnp_seg_bytes(q%msg%segs(q%seg))(q%off:q%off + nb - 1) = &
+            capnp_seg_bytes(p%msg%segs(p%seg))(p%off:p%off + nb - 1)
          do k = 0, np - 1
             r = capnp_getp(p, k, err)
             if (err /= CAPNP_OK) exit copyc
@@ -738,8 +738,8 @@ contains
                del = capnp_list_get_struct(q, int(i), err)
                if (err /= CAPNP_OK) exit copyc
                nb = min(int(nd, int64)*8_int64, int(sel%dwords, int64)*8_int64)
-               if (nb > 0_int64) del%msg%segs(del%seg)%bytes(del%off:del%off + nb - 1) = &
-                  sel%msg%segs(sel%seg)%bytes(sel%off:sel%off + nb - 1)
+               if (nb > 0_int64) capnp_seg_bytes(del%msg%segs(del%seg))(del%off:del%off + nb - 1) = &
+                  capnp_seg_bytes(sel%msg%segs(sel%seg))(sel%off:sel%off + nb - 1)
                do k = 0, min(np, sel%pwords) - 1
                   r = capnp_getp(sel, k, err)
                   if (err /= CAPNP_OK) exit copyc
@@ -766,12 +766,12 @@ contains
             q = capnp_new_list(canon, p%esize, p%nelem, err)
             if (err /= CAPNP_OK) exit copyc
             nb = (int(capnp_list_step_bits(p%esize), int64)*p%nelem + 7_int64)/8_int64
-            if (nb > 0_int64) q%msg%segs(q%seg)%bytes(q%off:q%off + nb - 1) = &
-               p%msg%segs(p%seg)%bytes(p%off:p%off + nb - 1)
+            if (nb > 0_int64) capnp_seg_bytes(q%msg%segs(q%seg))(q%off:q%off + nb - 1) = &
+               capnp_seg_bytes(p%msg%segs(p%seg))(p%off:p%off + nb - 1)
             if (p%esize == CAPNP_SZ_BIT .and. p%nelem > 0_int64 .and. &
                 mod(p%nelem, 8_int64) /= 0_int64) then
-               q%msg%segs(q%seg)%bytes(q%off + nb - 1_int64) = int(iand( &
-                  int(q%msg%segs(q%seg)%bytes(q%off + nb - 1_int64), int32), &
+               capnp_seg_bytes(q%msg%segs(q%seg))(q%off + nb - 1_int64) = int(iand( &
+                  int(capnp_seg_bytes(q%msg%segs(q%seg))(q%off + nb - 1_int64), int32), &
                   ishft(1_int32, int(mod(p%nelem, 8_int64))) - 1_int32), int8)
             end if
          end select

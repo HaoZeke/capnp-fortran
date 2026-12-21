@@ -9676,7 +9676,7 @@ contains
       if (e == CAPNP_OK) content = payload_content_get(pl, e)
       if (e == CAPNP_OK) then
          slot = content%off + int(content%dwords, int64)*8_int64
-         cconn%answers(int(qadder))%retmsg%segs(content%seg)%bytes(slot:slot + 7) = &
+         capnp_seg_bytes(cconn%answers(int(qadder))%retmsg%segs(content%seg))(slot:slot + 7) = &
             transfer(3_int64 + shiftl(5_int64, 32), [0_int8])
          cap = capnp_getp(content, 0, e)
       end if

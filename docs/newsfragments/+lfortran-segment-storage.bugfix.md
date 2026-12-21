@@ -1,0 +1,1 @@
+Segment bytes are stored in a C block or a caller view, not a rank-1 pointer component, so allocating the segment table no longer makes LFortran 0.71.0 call an unchecked descriptor allocation. Read the bytes with `capnp_seg_bytes`.

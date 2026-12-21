@@ -4,6 +4,8 @@
 !> parity). Segment storage is a pointer array so a view can alias caller
 !> memory; `owned` records who deallocates.
 module capnp_arena
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_associated, &
+                                         c_f_pointer, c_loc, c_int64_t
    use capnp_kinds, only: int8, int64, CAPNP_OK, CAPNP_ERR_ALLOC, CAPNP_ERR_ARG, &
                           CAPNP_ERR_SEGMENT, &
                           CAPNP_WORD_BYTES, CAPNP_DEFAULT_TRAVERSAL_WORDS, &
@@ -14,11 +16,26 @@ module capnp_arena
    implicit none
    private
 
+   interface
+      function capnp_bytes_realloc(p, n) bind(c, name="capnp_bytes_realloc") result(q)
+         import :: c_ptr, c_int64_t
+         type(c_ptr), value :: p
+         integer(c_int64_t), value :: n
+         type(c_ptr) :: q
+      end function capnp_bytes_realloc
+      subroutine capnp_bytes_free(p) bind(c, name="capnp_bytes_free")
+         import :: c_ptr
+         type(c_ptr), value :: p
+      end subroutine capnp_bytes_free
+   end interface
+
    public :: capnp_segment_t, capnp_message_t
    public :: capnp_message_init_builder, capnp_message_free
    public :: capnp_arena_alloc, capnp_arena_alloc_in
    public :: capnp_arena_take_pad
    public :: capnp_segment_view
+   public :: capnp_seg_bytes
+   public :: capnp_seg_reserve
    public :: capnp_builder_options_t
    public :: capnp_grown_segment_bytes
    public :: capnp_message_nbytes, capnp_host_count_ok
@@ -29,10 +46,15 @@ module capnp_arena
    integer(int64), parameter :: LAST_LEGAL_SEGMENT_WORDS = MAX_SEGMENT_WORDS - 1_int64
 
    type :: capnp_segment_t
-      !> Storage, 0-based. Capacity is size(bytes); len is the used prefix.
+      !> Storage, 0-based. `cap` is the byte capacity; len is the used prefix.
       !> owned segments are deallocated by capnp_message_free; views alias
       !> caller memory, which must outlive the message.
-      integer(int8), pointer :: bytes(:) => null()
+      !> The bytes live in a C block, or in caller memory for a view. A rank-1
+      !> pointer component would make ALLOCATE of an array of segments allocate
+      !> one heap descriptor per element, and LFortran 0.71.0 does not check
+      !> that allocation. `capnp_seg_bytes` rebuilds the 0-based pointer view.
+      type(c_ptr) :: raw = c_null_ptr
+      integer(int64) :: cap = 0_int64
       integer(int64) :: len = 0_int64
       logical :: owned = .false.
       !> Word 0 of a segment opened for an object that did not fit in the
@@ -139,7 +161,7 @@ contains
          return
       end if
       msg%segs(1)%len = CAPNP_WORD_BYTES
-      msg%segs(1)%bytes(0:CAPNP_WORD_BYTES - 1) = 0_int8
+      capnp_seg_bytes(msg%segs(1))(0:CAPNP_WORD_BYTES - 1) = 0_int8
    end subroutine capnp_message_init_builder
 
    !> Alias a caller buffer slice as a read-only segment (zero-copy). The
@@ -150,18 +172,20 @@ contains
       integer(int8), intent(in), pointer :: buf(:)
       integer(int64), intent(in) :: nbytes
       integer(int64) :: n
-      if (associated(seg%bytes) .and. seg%owned) deallocate (seg%bytes)
+      if (seg%owned .and. c_associated(seg%raw)) call capnp_bytes_free(seg%raw)
       seg%owned = .false.
       seg%far_pad = .false.
+      seg%raw = c_null_ptr
+      seg%cap = 0_int64
       if (.not. associated(buf)) then
-         seg%bytes => null()
          seg%len = 0_int64
          return
       end if
       n = nbytes
       if (n < 0_int64) n = 0_int64
       if (n > size(buf, kind=int64)) n = size(buf, kind=int64)
-      seg%bytes(0:) => buf
+      if (size(buf) > 0) seg%raw = c_loc(buf(lbound(buf, 1)))
+      seg%cap = size(buf, kind=int64)
       seg%len = n
    end subroutine capnp_segment_view
 
@@ -170,9 +194,10 @@ contains
       integer :: i
       if (allocated(msg%segs)) then
          do i = 1, size(msg%segs)
-            if (msg%segs(i)%owned .and. associated(msg%segs(i)%bytes)) &
-               deallocate (msg%segs(i)%bytes)
-            msg%segs(i)%bytes => null()
+            if (msg%segs(i)%owned .and. c_associated(msg%segs(i)%raw)) &
+               call capnp_bytes_free(msg%segs(i)%raw)
+            msg%segs(i)%raw = c_null_ptr
+            msg%segs(i)%cap = 0_int64
          end do
          deallocate (msg%segs)
       end if
@@ -240,9 +265,9 @@ contains
       end if
       if (.not. force_new) then
          associate (last => msg%segs(msg%nsegs))
-            if (last%len + need <= size(last%bytes, kind=int64)) then
+            if (last%len + need <= size(capnp_seg_bytes(last), kind=int64)) then
                byte_off = last%len
-               if (need > 0_int64) last%bytes(last%len:last%len + need - 1) = 0_int8
+               if (need > 0_int64) capnp_seg_bytes(last)(last%len:last%len + need - 1) = 0_int8
                last%len = last%len + need
                seg_idx = msg%nsegs
                return
@@ -263,14 +288,14 @@ contains
       end if
       seg_idx = msg%nsegs
       if (nwords < MAX_SEGMENT_WORDS .and. &
-          size(msg%segs(seg_idx)%bytes, kind=int64) >= need + CAPNP_WORD_BYTES) then
+          size(capnp_seg_bytes(msg%segs(seg_idx)), kind=int64) >= need + CAPNP_WORD_BYTES) then
          byte_off = CAPNP_WORD_BYTES
-         msg%segs(seg_idx)%bytes(0:need + CAPNP_WORD_BYTES - 1) = 0_int8
+         capnp_seg_bytes(msg%segs(seg_idx))(0:need + CAPNP_WORD_BYTES - 1) = 0_int8
          msg%segs(seg_idx)%len = need + CAPNP_WORD_BYTES
          msg%segs(seg_idx)%far_pad = .true.
       else
          byte_off = 0_int64
-         msg%segs(seg_idx)%bytes(0:need - 1) = 0_int8
+         capnp_seg_bytes(msg%segs(seg_idx))(0:need - 1) = 0_int8
          msg%segs(seg_idx)%len = need
       end if
    end subroutine capnp_arena_alloc
@@ -308,22 +333,22 @@ contains
             return
          end if
          need = nwords*CAPNP_WORD_BYTES
-         if (seg%len + need > size(seg%bytes, kind=int64)) then
+         if (seg%len + need > size(capnp_seg_bytes(seg), kind=int64)) then
             if (msg%alloc_strategy == CAPNP_ALLOC_FIXED_SIZE) then
                call seg_reserve(seg, seg%len + need, err)
             else
                call seg_reserve(seg, capnp_grown_segment_bytes( &
-                  size(seg%bytes, kind=int64), seg%len + need), err)
+                  size(capnp_seg_bytes(seg), kind=int64), seg%len + need), err)
             end if
             if (err /= CAPNP_OK) return
          end if
-         if (need > 0_int64 .and. seg%len + need > size(seg%bytes, kind=int64)) then
+         if (need > 0_int64 .and. seg%len + need > size(capnp_seg_bytes(seg), kind=int64)) then
             err = CAPNP_ERR_ALLOC
             return
          end if
          byte_off = seg%len
          if (need > 0_int64) then
-            seg%bytes(seg%len:seg%len + need - 1) = 0_int8
+            capnp_seg_bytes(seg)(seg%len:seg%len + need - 1) = 0_int8
             seg%len = seg%len + need
          end if
       end associate
@@ -344,11 +369,10 @@ contains
             return
          end if
          do i = 1, msg%nsegs
-            tmp(i)%bytes => msg%segs(i)%bytes
-            tmp(i)%len = msg%segs(i)%len
-            tmp(i)%owned = msg%segs(i)%owned
-            tmp(i)%far_pad = msg%segs(i)%far_pad
-            msg%segs(i)%bytes => null()
+            tmp(i) = msg%segs(i)
+            msg%segs(i)%raw = c_null_ptr
+            msg%segs(i)%cap = 0_int64
+            msg%segs(i)%owned = .false.
          end do
          call move_alloc(tmp, msg%segs)
       end if
@@ -447,40 +471,15 @@ contains
       type(capnp_segment_t), intent(inout) :: seg
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
-      integer(int8), pointer :: tmp(:)
-      integer :: stat
-      err = CAPNP_OK
-      if (cap_bytes < 1_int64) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (.not. associated(seg%bytes)) then
-         allocate (seg%bytes(0:cap_bytes - 1), stat=stat)
-         if (stat /= 0) then
-            err = CAPNP_ERR_ALLOC
-            return
-         end if
-         seg%owned = .true.
-         return
-      end if
-      if (size(seg%bytes, kind=int64) >= cap_bytes) return
-      allocate (tmp(0:cap_bytes - 1), stat=stat)
-      if (stat /= 0) then
-         err = CAPNP_ERR_ALLOC
-         return
-      end if
-      if (seg%len > 0_int64) then
-         if (seg%len > size(seg%bytes, kind=int64) .or. seg%len > cap_bytes) then
-            deallocate (tmp)
-            err = CAPNP_ERR_ALLOC
-            return
-         end if
-         tmp(0:seg%len - 1) = seg%bytes(0:seg%len - 1)
-      end if
-      if (seg%owned) deallocate (seg%bytes)
-      seg%bytes => tmp
-      seg%owned = .true.
+      call seg_set_storage(seg, cap_bytes, err)
    end subroutine seg_reserve
+
+   subroutine capnp_seg_reserve(seg, cap_bytes, err)
+      type(capnp_segment_t), intent(inout) :: seg
+      integer(int64), intent(in) :: cap_bytes
+      integer, intent(out) :: err
+      call seg_set_storage(seg, cap_bytes, err)
+   end subroutine capnp_seg_reserve
 
    !> Take nwords from the unused tail of seg. A zero-word request
    !> succeeds without moving the tail, including when the segment is full.
@@ -492,13 +491,13 @@ contains
       integer(int64) :: need, cap
       ok = .false.
       byte_off = 0_int64
-      if (.not. associated(seg%bytes) .or. nwords < 0_int64) return
+      if (.not. associated(capnp_seg_bytes(seg)) .or. nwords < 0_int64) return
       need = nwords*CAPNP_WORD_BYTES
-      cap = size(seg%bytes, kind=int64)
+      cap = size(capnp_seg_bytes(seg), kind=int64)
       if (seg%len < 0_int64 .or. seg%len > cap) return
       if (need > cap - seg%len) return
       byte_off = seg%len
-      if (need > 0_int64) seg%bytes(seg%len:seg%len + need - 1) = 0_int8
+      if (need > 0_int64) capnp_seg_bytes(seg)(seg%len:seg%len + need - 1) = 0_int8
       seg%len = seg%len + need
       ok = .true.
    end function seg_try
@@ -584,5 +583,80 @@ contains
       logical :: ok
       ok = n >= 0_int64 .and. nbytes >= 0_int64 .and. n <= nbytes
    end function capnp_host_count_ok
+
+
+   !> 0-based view of a segment's bytes. The result is disassociated when the
+   !> segment has no storage. The lower bound is 0.
+   pure function capnp_seg_bytes(seg) result(bytes)
+      type(capnp_segment_t), intent(in) :: seg
+      integer(int8), pointer :: bytes(:)
+      integer(int8), pointer :: one(:)
+      bytes => null()
+      if (.not. c_associated(seg%raw)) return
+      if (seg%cap < 1_int64) return
+      if (seg%cap > int(huge(0), int64)) return
+      call c_f_pointer(seg%raw, one, [int(seg%cap)])
+      bytes(0:int(seg%cap) - 1) => one
+   end function capnp_seg_bytes
+
+   !> Give a segment at least cap_bytes. Owned storage grows with realloc.
+   !> A view is copied into a new owned C block. Failure leaves the previous
+   !> storage in place. The new bytes are not cleared.
+   subroutine seg_set_storage(seg, cap_bytes, err)
+      type(capnp_segment_t), intent(inout) :: seg
+      integer(int64), intent(in) :: cap_bytes
+      integer, intent(out) :: err
+      type(c_ptr) :: grown
+      integer(int8), pointer :: old(:), new(:)
+      err = CAPNP_OK
+      if (cap_bytes < 1_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (cap_bytes > int(huge(0), int64)) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      if (.not. c_associated(seg%raw)) then
+         grown = capnp_bytes_realloc(c_null_ptr, cap_bytes)
+         if (.not. c_associated(grown)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         seg%raw = grown
+         seg%cap = cap_bytes
+         seg%owned = .true.
+         return
+      end if
+      if (seg%cap >= cap_bytes) return
+      if (seg%owned) then
+         grown = capnp_bytes_realloc(seg%raw, cap_bytes)
+         if (.not. c_associated(grown)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         seg%raw = grown
+         seg%cap = cap_bytes
+         return
+      end if
+      grown = capnp_bytes_realloc(c_null_ptr, cap_bytes)
+      if (.not. c_associated(grown)) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      if (seg%len > 0_int64) then
+         if (seg%len > seg%cap .or. seg%len > cap_bytes) then
+            call capnp_bytes_free(grown)
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         call c_f_pointer(seg%raw, old, [int(seg%cap)])
+         call c_f_pointer(grown, new, [int(cap_bytes)])
+         new(1:int(seg%len)) = old(1:int(seg%len))
+      end if
+      seg%raw = grown
+      seg%cap = cap_bytes
+      seg%owned = .true.
+   end subroutine seg_set_storage
 
 end module capnp_arena

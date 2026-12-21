@@ -1821,7 +1821,7 @@ contains
       call check_(error, copied%kind == CAPNP_PK_STRUCT .and. copied%dwords == 0 .and. &
                   copied%pwords == 1, tag // ': copied struct')
       if (allocated(error)) return
-      word = cp_get_i64(dst%segs(copied%seg)%bytes, copied%off)
+      word = cp_get_i64(capnp_seg_bytes(dst%segs(copied%seg)), copied%off)
       call check_(error, word == wp_make_cap(0_int64), tag // ': cap word')
       if (allocated(error)) return
       child = capnp_getp(copied, 0, err)
@@ -2906,7 +2906,7 @@ contains
       end do
       lst = capnp_new_list(src, CAPNP_SZ_BIT, 3_int64, err)
       if (err == CAPNP_OK) then
-         src%segs(lst%seg)%bytes(lst%off:lst%off + 7_int64) = -1_int8
+         capnp_seg_bytes(src%segs(lst%seg))(lst%off:lst%off + 7_int64) = -1_int8
          call capnp_setp(cur, 0, lst, err)
       end if
       call check_(error, err == CAPNP_OK, 'deep-bit: build')
@@ -2937,7 +2937,7 @@ contains
          end do
       end if
       if (.not. allocated(error)) then
-         tail = cp_u8(dst%segs(p%seg)%bytes(p%off))
+         tail = cp_u8(capnp_seg_bytes(dst%segs(p%seg))(p%off))
          bits = 0
          do i = 3, 7
             if (btest(tail, i)) bits = bits + 1
@@ -2975,7 +2975,7 @@ contains
       end do
       lst = capnp_new_list(src, CAPNP_SZ_BIT, 3_int64, err)
       if (err == CAPNP_OK) then
-         src%segs(lst%seg)%bytes(lst%off:lst%off + 7_int64) = -1_int8
+         capnp_seg_bytes(src%segs(lst%seg))(lst%off:lst%off + 7_int64) = -1_int8
          call capnp_setp(cur, 0, lst, err)
       end if
       call check_(error, err == CAPNP_OK, 'walk-bit: build')
@@ -3006,7 +3006,7 @@ contains
          end do
       end if
       if (.not. allocated(error)) then
-         tail = cp_u8(dst%segs(p%seg)%bytes(p%off))
+         tail = cp_u8(capnp_seg_bytes(dst%segs(p%seg))(p%off))
          bits = 0
          do i = 3, 7
             if (btest(tail, i)) bits = bits + 1
@@ -3512,7 +3512,7 @@ contains
       if (err == CAPNP_OK) child = capnp_new_struct(msg, 1, 0, err)
       if (err == CAPNP_OK) call capnp_setp(root, 1 - slot, child, err)
       if (err /= CAPNP_OK) return
-      call cp_put_i64(msg%segs(root%seg)%bytes, root%off + int(slot, int64)*8_int64, &
+      call cp_put_i64(capnp_seg_bytes(msg%segs(root%seg)), root%off + int(slot, int64)*8_int64, &
                       wp_make_struct(-1_int32 - int(slot, int32), 0_int32, 2_int32))
    end subroutine builder_cycle
 

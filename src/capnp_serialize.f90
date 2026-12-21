@@ -6,11 +6,19 @@
 !>   (u32 pad to an 8-byte boundary when count is even)
 !>   segments, concatenated
 module capnp_serialize
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated
    use capnp_kinds
    use capnp_endian, only: cp_get_i32, cp_put_i32
-   use capnp_arena, only: capnp_message_t, capnp_segment_t, capnp_message_free
+   use capnp_arena, only: capnp_message_t, capnp_segment_t, capnp_message_free, capnp_seg_bytes, capnp_seg_reserve
    implicit none
    private
+
+   interface
+      subroutine capnp_bytes_free(p) bind(c, name="capnp_bytes_free")
+         import :: c_ptr
+         type(c_ptr), value :: p
+      end subroutine capnp_bytes_free
+   end interface
 
    public :: capnp_serialize_bytes, capnp_deserialize_bytes
    public :: capnp_deserialize_view
@@ -44,9 +52,9 @@ contains
             return
          end if
          if (n > 0_int64) then
-            if (.not. associated(msg%segs(i)%bytes) .or. &
-                lbound(msg%segs(i)%bytes, 1, kind=int64) > 0_int64 .or. &
-                ubound(msg%segs(i)%bytes, 1, kind=int64) < n - 1_int64) then
+            if (.not. associated(capnp_seg_bytes(msg%segs(i))) .or. &
+                lbound(capnp_seg_bytes(msg%segs(i)), 1, kind=int64) > 0_int64 .or. &
+                ubound(capnp_seg_bytes(msg%segs(i)), 1, kind=int64) < n - 1_int64) then
                err = CAPNP_ERR_ARG
                return
             end if
@@ -74,7 +82,7 @@ contains
       pos = header_bytes
       do i = 1, msg%nsegs
          n = msg%segs(i)%len
-         if (n > 0_int64) bytes(pos:pos + n - 1) = msg%segs(i)%bytes(0:n - 1)
+         if (n > 0_int64) bytes(pos:pos + n - 1) = capnp_seg_bytes(msg%segs(i))(0:n - 1)
          pos = pos + n
       end do
    end subroutine capnp_serialize_bytes
@@ -135,15 +143,13 @@ contains
             call release_partial(msg, i - 1)
             return
          end if
-         allocate (msg%segs(i)%bytes(0:max(n, 8_int64) - 1), stat=stat)
-         if (stat /= 0) then
-            err = CAPNP_ERR_ALLOC
+         call capnp_seg_reserve(msg%segs(i), max(n, 8_int64), err)
+         if (err /= CAPNP_OK) then
             call release_partial(msg, i - 1)
             return
          end if
-         msg%segs(i)%owned = .true.
-         msg%segs(i)%bytes = 0_int8
-         if (n > 0_int64) msg%segs(i)%bytes(0:n - 1) = bytes(pos:pos + n - 1)
+         capnp_seg_bytes(msg%segs(i)) = 0_int8
+         if (n > 0_int64) capnp_seg_bytes(msg%segs(i))(0:n - 1) = bytes(pos:pos + n - 1)
          msg%segs(i)%len = n
          pos = pos + n
       end do
@@ -208,9 +214,11 @@ contains
             return
          end if
          if (n > 0_int64) then
-            msg%segs(i)%bytes(0:n - 1) => bytes(pos:pos + n - 1)
+            msg%segs(i)%raw = c_loc(bytes(pos))
+            msg%segs(i)%cap = n
          else
-            msg%segs(i)%bytes => null()
+            msg%segs(i)%raw = c_null_ptr
+            msg%segs(i)%cap = 0_int64
          end if
          msg%segs(i)%owned = .false.
          msg%segs(i)%len = n
@@ -303,11 +311,11 @@ contains
       integer :: k
       if (allocated(msg%segs)) then
          do k = 1, nfilled
-            if (msg%segs(k)%owned .and. associated(msg%segs(k)%bytes)) then
-               deallocate (msg%segs(k)%bytes)
-            else
-               nullify (msg%segs(k)%bytes)
+            if (msg%segs(k)%owned .and. c_associated(msg%segs(k)%raw)) then
+               call capnp_bytes_free(msg%segs(k)%raw)
             end if
+            msg%segs(k)%raw = c_null_ptr
+            msg%segs(k)%cap = 0_int64
             msg%segs(k)%owned = .false.
             msg%segs(k)%len = 0_int64
          end do

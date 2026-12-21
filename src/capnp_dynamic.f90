@@ -1639,7 +1639,7 @@ contains
          if (err /= CAPNP_OK) return
          if (p%kind /= CAPNP_PK_STRUCT) return
          if (int(off) < 0 .or. int(off) >= p%pwords) return
-         has = cp_get_i64(p%msg%segs(p%seg)%bytes, &
+         has = cp_get_i64(capnp_seg_bytes(p%msg%segs(p%seg)), &
                           p%off + (int(p%dwords, int64) + off)*8_int64) /= 0_int64
       case default
          has = .false.

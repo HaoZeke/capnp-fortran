@@ -94,7 +94,7 @@ contains
          return
       end if
       do i = 1, len(newname)
-         q%msg%segs(q%seg)%bytes(q%off + i - 1) = int(iachar(newname(i:i)), int8)
+         capnp_seg_bytes(q%msg%segs(q%seg))(q%off + i - 1) = int(iachar(newname(i:i)), int8)
       end do
    end subroutine rename_field
 

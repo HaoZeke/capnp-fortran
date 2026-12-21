@@ -415,7 +415,7 @@ contains
          if (err /= CAPNP_OK) return
       end do
       slot = p%off + int(p%dwords, int64)*8_int64
-      call cp_put_i64(p%msg%segs(p%seg)%bytes, slot, &
+      call cp_put_i64(capnp_seg_bytes(p%msg%segs(p%seg)), slot, &
                       wp_make_struct(1000000_int32, 1_int32, 0_int32))
    end subroutine corrupt_tail
 
