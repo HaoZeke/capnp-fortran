@@ -91,6 +91,15 @@ module capnp_arena
       integer :: npad = 0
    end type capnp_message_t
 
+   ! Intrinsic assignment would alias the pointer table. A defined
+   ! assignment gives the destination its own table, as the allocatable
+   ! component did, and copies owned segment bytes so both copies can be freed.
+   interface assignment(=)
+      module procedure capnp_message_assign
+   end interface assignment(=)
+
+   public :: assignment(=)
+
 contains
 
    !> Start a builder message. Word 0 of segment 1 is reserved and zeroed for
@@ -194,6 +203,62 @@ contains
       seg%cap = size(buf, kind=int64)
       seg%len = n
    end subroutine capnp_segment_view
+
+   subroutine capnp_message_assign(dst, src)
+      type(capnp_message_t), intent(inout) :: dst
+      type(capnp_message_t), intent(in) :: src
+      type(capnp_segment_t), pointer :: tmp(:)
+      integer :: stat, i
+      type(c_ptr) :: grown
+      integer(int8), pointer :: srcb(:), dstb(:)
+
+      ! Self-assignment must not free the table both sides share.
+      if (associated(dst%segs) .and. associated(src%segs)) then
+         if (associated(dst%segs, src%segs)) return
+      end if
+      call capnp_message_free(dst)
+      dst%nsegs = src%nsegs
+      dst%is_builder = src%is_builder
+      dst%traversal_words = src%traversal_words
+      dst%traversal_limit = src%traversal_limit
+      dst%depth_limit = src%depth_limit
+      dst%alloc_strategy = src%alloc_strategy
+      dst%segment_words = src%segment_words
+      dst%next_words = src%next_words
+      dst%npad = src%npad
+      if (allocated(src%pad_seg)) dst%pad_seg = src%pad_seg
+      if (allocated(src%pad_word)) dst%pad_word = src%pad_word
+      if (.not. associated(src%segs)) return
+      nullify (tmp)
+      allocate (tmp(size(src%segs)), stat=stat)
+      if (stat /= 0 .or. .not. associated(tmp)) then
+         nullify (tmp)
+         return
+      end if
+      tmp = src%segs
+      dst%segs => tmp
+      nullify (tmp)
+      ! The descriptor copy shares the C block. An owned block has to be
+      ! duplicated, or freeing one copy frees the bytes the other still uses.
+      do i = 1, size(dst%segs)
+         if (.not. dst%segs(i)%owned) cycle
+         if (.not. c_associated(dst%segs(i)%raw)) cycle
+         if (dst%segs(i)%cap < 1_int64) then
+            dst%segs(i)%raw = c_null_ptr
+            cycle
+         end if
+         grown = capnp_bytes_realloc(c_null_ptr, dst%segs(i)%cap)
+         if (.not. c_associated(grown)) then
+            dst%segs(i)%raw = c_null_ptr
+            call capnp_message_free(dst)
+            return
+         end if
+         call c_f_pointer(src%segs(i)%raw, srcb, [dst%segs(i)%cap])
+         call c_f_pointer(grown, dstb, [dst%segs(i)%cap])
+         dstb = srcb
+         dst%segs(i)%raw = grown
+      end do
+   end subroutine capnp_message_assign
 
    subroutine capnp_message_free(msg)
       type(capnp_message_t), intent(inout) :: msg
