@@ -122,7 +122,9 @@ contains
          msg%nsegs = 0
          nempty = capnp_empty_count()
          allocate (msg%segs(nempty), stat=stat)
-         if (stat /= 0) then
+         ! A failed zero-length allocate can leave the table
+         ! unallocated and still report stat 0.
+         if (stat /= 0 .or. .not. allocated(msg%segs)) then
             err = CAPNP_ERR_ALLOC
             return
          end if
@@ -196,7 +198,9 @@ contains
          msg%nsegs = 0
          nempty = capnp_empty_count()
          allocate (msg%segs(nempty), stat=stat)
-         if (stat /= 0) then
+         ! A failed zero-length allocate can leave the table
+         ! unallocated and still report stat 0.
+         if (stat /= 0 .or. .not. allocated(msg%segs)) then
             err = CAPNP_ERR_ALLOC
             return
          end if
