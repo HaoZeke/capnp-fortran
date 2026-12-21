@@ -140,9 +140,15 @@ contains
          caught%stat = 0
          if (allocated(caught%message)) deallocate (caught%message)
          deallocate (caught)
-         caught_it = index(reported, trim(expect)) > 0
       end if
       call c_free(block)
+      after = live_now()
+      ! trim() on the expected message can allocate and, on LFortran, leave
+      ! those bytes on the live-byte counter. Read the counter before that
+      ! comparison, and compare a slice so the length is not rebuilt.
+      if (len_trim(reported) > 0) then
+         caught_it = index(reported, expect(1:len_trim(expect))) > 0
+      end if
       if (.not. caught_it) then
          if (len_trim(reported) == 0) then
             write (detail, '(a,i0,a)') 'walk-heap: plant ', nbytes, &
@@ -153,7 +159,6 @@ contains
          call note(error, trim(detail))
          return
       end if
-      after = live_now()
       if (after /= before) then
          write (detail, '(a,i0,a,i0)') 'walk-heap: plant ', nbytes, &
             ' left the live counter at delta ', after - before

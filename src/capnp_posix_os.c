@@ -5,6 +5,9 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <sys/resource.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -51,4 +54,36 @@ int *capnp_posix_errno_loc(void)
 #else
     return __errno_location();
 #endif
+}
+
+/* Byte buffer allocation that reports failure to the caller. A Fortran
+   ALLOCATE can end the process when the request does not fit, even when
+   STAT= is present, so the packed unpacker grows through this instead. */
+void *capnp_bytes_realloc(void *p, int64_t n)
+{
+    if (n < 0)
+        return NULL;
+    if (n == 0)
+        n = 1;
+    if ((uint64_t)n > (uint64_t)SIZE_MAX)
+        return NULL;
+    return realloc(p, (size_t)n);
+}
+
+void capnp_bytes_free(void *p)
+{
+    free(p);
+}
+
+/* Raise the soft stack limit to the hard limit. A recursive encode that
+   fits in 8192 KiB on gfortran can run out of stack on LFortran. */
+int capnp_raise_stack_limit(void)
+{
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_STACK, &rl) != 0)
+        return 1;
+    rl.rlim_cur = rl.rlim_max;
+    if (setrlimit(RLIMIT_STACK, &rl) != 0)
+        return 1;
+    return 0;
 }

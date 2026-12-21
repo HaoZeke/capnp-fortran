@@ -38,10 +38,23 @@ program tester
    use test_depth, only: collect_depth
    use cli_path, only: publish_cli_paths
    implicit none
-   integer :: stat, is
+   integer :: stat, is, stack_rc
    character(len=:), allocatable :: suite_name, test_name
    type(testsuite_type), allocatable :: testsuites(:)
    character(len=*), parameter :: fmt = '("#", *(1x, a))'
+
+   interface
+      function capnp_raise_stack_limit() bind(c, name="capnp_raise_stack_limit") result(rc)
+         import :: c_int
+         integer(c_int) :: rc
+      end function capnp_raise_stack_limit
+   end interface
+
+   ! LFortran's recursive JSON encode overflows the default 8192 KiB stack
+   ! at depth 1600. Raising the soft limit to the hard limit lets that
+   ! encode finish. A failure to raise it is not itself a test failure.
+   stack_rc = capnp_raise_stack_limit()
+   if (stack_rc < 0) stack_rc = 0
 
    call publish_cli_paths()
    stat = 0
