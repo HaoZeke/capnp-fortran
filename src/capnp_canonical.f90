@@ -151,7 +151,7 @@ contains
       logical :: root_ok, has_extra_data
       is_canonical = .false.
       err = CAPNP_OK
-      if (msg%nsegs < 1 .or. .not. associated(msg%segs)) return
+      if (msg%nsegs < 1 .or. .not. allocated(msg%segs)) return
       if (msg%nsegs > size(msg%segs)) then
          err = CAPNP_ERR_BOUNDS
          return

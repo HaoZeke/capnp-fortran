@@ -788,7 +788,7 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (.not. associated(p%msg%segs) .or. p%seg < 1 .or. p%seg > p%msg%nsegs) then
+      if (.not. allocated(p%msg%segs) .or. p%seg < 1 .or. p%seg > p%msg%nsegs) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
@@ -820,7 +820,7 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (.not. associated(p%msg%segs) .or. p%seg < 1 .or. p%seg > p%msg%nsegs) then
+      if (.not. allocated(p%msg%segs) .or. p%seg < 1 .or. p%seg > p%msg%nsegs) then
          err = CAPNP_ERR_BOUNDS
          return
       end if

@@ -1319,7 +1319,7 @@ contains
       logical :: ok
       err = CAPNP_OK
       ok = .false.
-      if (msg%nsegs < 1 .or. .not. associated(msg%segs)) then
+      if (msg%nsegs < 1 .or. .not. allocated(msg%segs)) then
          err = CAPNP_ERR_BOUNDS
          call set_mark(note, bop_read, ck_no_root, 0_int64, 0_int64)
          return
@@ -1779,7 +1779,7 @@ contains
       if (host%esize == CAPNP_SZ_COMPOSITE) then
          stride = int(host%dwords, int64) + int(host%pwords, int64)
          if (stride > 0_int64) then
-            if (.not. associated(host%msg%segs) .or. host%seg < 1 .or. &
+            if (.not. allocated(host%msg%segs) .or. host%seg < 1 .or. &
                 host%seg > host%msg%nsegs) then
                err = CAPNP_ERR_BOUNDS
                return
@@ -1801,7 +1801,7 @@ contains
             return
          end if
          if (sb > 0) then
-            if (.not. associated(host%msg%segs) .or. host%seg < 1 .or. &
+            if (.not. allocated(host%msg%segs) .or. host%seg < 1 .or. &
                 host%seg > host%msg%nsegs) then
                err = CAPNP_ERR_BOUNDS
                return
@@ -2499,7 +2499,7 @@ contains
       logical :: ok
       ok = associated(p%msg)
       if (.not. ok) return
-      ok = associated(p%msg%segs) .and. p%seg >= 1 .and. p%seg <= p%msg%nsegs
+      ok = allocated(p%msg%segs) .and. p%seg >= 1 .and. p%seg <= p%msg%nsegs
       if (.not. ok) return
       call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
       ok = associated(capnp__sb1)

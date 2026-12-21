@@ -121,16 +121,10 @@ contains
          msg%is_builder = .false.
          msg%nsegs = 0
          nempty = capnp_empty_count()
-         allocate (msg%slot_a(nempty), stat=stat)
+         allocate (msg%segs(nempty), stat=stat)
          ! A failed zero-length allocate can leave the table
          ! unallocated and still report stat 0.
-         if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
-            err = CAPNP_ERR_ALLOC
-            return
-         end if
-         msg%table_slot = 1
-         msg%segs => msg%slot_a
-         if (.not. associated(msg%segs)) then
+         if (stat /= 0 .or. .not. allocated(msg%segs)) then
             err = CAPNP_ERR_ALLOC
             return
          end if
@@ -148,17 +142,10 @@ contains
       if (present(depth_limit)) msg%depth_limit = depth_limit
       msg%is_builder = .false.
       msg%nsegs = nsegs
-      allocate (msg%slot_a(nsegs), stat=stat)
-      if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
+      allocate (msg%segs(nsegs), stat=stat)
+      if (stat /= 0 .or. .not. allocated(msg%segs)) then
          err = CAPNP_ERR_ALLOC
          msg%nsegs = 0
-         return
-      end if
-      msg%table_slot = 1
-      msg%segs => msg%slot_a
-      if (.not. associated(msg%segs)) then
-         err = CAPNP_ERR_ALLOC
-         call release_partial(msg, 0)
          return
       end if
       do i = 1, nsegs
@@ -210,16 +197,10 @@ contains
          msg%is_builder = .false.
          msg%nsegs = 0
          nempty = capnp_empty_count()
-         allocate (msg%slot_a(nempty), stat=stat)
+         allocate (msg%segs(nempty), stat=stat)
          ! A failed zero-length allocate can leave the table
          ! unallocated and still report stat 0.
-         if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
-            err = CAPNP_ERR_ALLOC
-            return
-         end if
-         msg%table_slot = 1
-         msg%segs => msg%slot_a
-         if (.not. associated(msg%segs)) then
+         if (stat /= 0 .or. .not. allocated(msg%segs)) then
             err = CAPNP_ERR_ALLOC
             return
          end if
@@ -237,17 +218,10 @@ contains
       if (present(depth_limit)) msg%depth_limit = depth_limit
       msg%is_builder = .false.
       msg%nsegs = nsegs
-      allocate (msg%slot_a(nsegs), stat=stat)
-      if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
+      allocate (msg%segs(nsegs), stat=stat)
+      if (stat /= 0 .or. .not. allocated(msg%segs)) then
          err = CAPNP_ERR_ALLOC
          msg%nsegs = 0
-         return
-      end if
-      msg%table_slot = 1
-      msg%segs => msg%slot_a
-      if (.not. associated(msg%segs)) then
-         err = CAPNP_ERR_ALLOC
-         call release_partial(msg, 0)
          return
       end if
       do i = 1, nsegs
@@ -354,7 +328,7 @@ contains
       type(capnp_message_t), intent(inout) :: msg
       integer, intent(in) :: nfilled
       integer :: k
-      if (associated(msg%segs)) then
+      if (allocated(msg%segs)) then
          do k = 1, nfilled
             if (msg%segs(k)%owned .and. msg%segs(k)%pool_at < 0_int64 .and. &
                 c_associated(msg%segs(k)%raw)) then
@@ -366,16 +340,12 @@ contains
             msg%segs(k)%len = 0_int64
             msg%segs(k)%pool_at = -1_int64
          end do
-         nullify (msg%segs)
       end if
-      if (allocated(msg%slot_a)) deallocate (msg%slot_a)
-      if (allocated(msg%slot_b)) deallocate (msg%slot_b)
-      msg%table_slot = 0
+      if (allocated(msg%segs)) deallocate (msg%segs)
       if (allocated(msg%arena_a)) deallocate (msg%arena_a)
       if (allocated(msg%arena_b)) deallocate (msg%arena_b)
       msg%arena_slot = 0
       msg%arena_end = 0_int64
-      nullify (msg%segs)
       msg%nsegs = 0
    end subroutine release_partial
 
