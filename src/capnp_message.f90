@@ -440,11 +440,11 @@ contains
    end subroutine place
 
    !> Append pieces into dest. A failed allocation leaves the allocation error.
-   subroutine place_cat(dest, err, p1, p2, p3, p4, p5, p6)
+   subroutine place_cat(dest, err, p1, p2, p3, p4, p5, p6, p7)
       character(len=:), allocatable, intent(out) :: dest
       integer, intent(inout) :: err
       character(len=*), intent(in) :: p1
-      character(len=*), intent(in), optional :: p2, p3, p4, p5, p6
+      character(len=*), intent(in), optional :: p2, p3, p4, p5, p6, p7
       integer :: stat, n, pos
       n = len(p1)
       if (present(p2)) n = n + len(p2)
@@ -452,6 +452,7 @@ contains
       if (present(p4)) n = n + len(p4)
       if (present(p5)) n = n + len(p5)
       if (present(p6)) n = n + len(p6)
+      if (present(p7)) n = n + len(p7)
       allocate (character(len=n) :: dest, stat=stat)
       if (stat /= 0 .or. .not. allocated(dest)) then
          err = CAPNP_ERR_ALLOC
@@ -464,6 +465,7 @@ contains
       if (present(p4)) call place_at(dest, pos, p4)
       if (present(p5)) call place_at(dest, pos, p5)
       if (present(p6)) call place_at(dest, pos, p6)
+      if (present(p7)) call place_at(dest, pos, p7)
    end subroutine place_cat
 
    subroutine place_at(dest, pos, piece)
@@ -557,9 +559,8 @@ contains
       integer(int64), intent(in) :: a, b
       integer, intent(inout) :: err
       character(len=:), allocatable, intent(out) :: text
-      character(len=:), allocatable :: expr, sent, bracket, numa, numb, joined
+      character(len=:), allocatable :: expr, sent, bracket, numa, numb
       logical :: detail, bare
-      integer :: stat, j
       call place(expr, "", err)
       call place(sent, "", err)
       call place(bracket, "", err)
@@ -768,30 +769,24 @@ contains
          end if
       end select
       if (.not. allocated(expr) .or. .not. allocated(sent) .or. .not. allocated(bracket)) return
+      ! A bounds paragraph is part of the sentence that is allocated.
+      ! Building it here avoids a second allocation of the output.
+      if (detail) then
+         if (bare) then
+            call place_cat(text, err, sent, bounds_paragraph)
+         else if (len(bracket) > 0) then
+            call place_cat(text, err, "expected ", expr, " [", bracket, "]; ", sent, bounds_paragraph)
+         else
+            call place_cat(text, err, "expected ", expr, "; ", sent, bounds_paragraph)
+         end if
+         return
+      end if
       if (bare) then
          call place(text, sent, err)
       else if (len(bracket) > 0) then
          call place_cat(text, err, "expected ", expr, " [", bracket, "]; ", sent)
       else
          call place_cat(text, err, "expected ", expr, "; ", sent)
-      end if
-      if (.not. allocated(text)) return
-      if (detail) then
-         call place_cat(joined, err, text, bounds_paragraph)
-         if (allocated(joined)) then
-            ! move_alloc on a character allocatable can fault in the
-            ! runtime string move when that move's allocation fails.
-            if (allocated(text)) deallocate (text)
-            allocate (character(len=len(joined)) :: text, stat=stat)
-            if (stat /= 0 .or. .not. allocated(text)) then
-               allocate (character(len=0) :: text, stat=stat)
-               err = CAPNP_ERR_ALLOC
-               return
-            end if
-            do j = 1, len(joined)
-               text(j:j) = joined(j:j)
-            end do
-         end if
       end if
    end subroutine check_row
 
