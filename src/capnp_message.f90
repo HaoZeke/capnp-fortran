@@ -5595,7 +5595,7 @@ contains
       if (present(caps)) then
          if (.not. allocated(caps)) then
             allocate (caps(0), stat=stat)
-            if (stat /= 0) then
+            if (stat /= 0 .or. .not. allocated(caps)) then
                err = CAPNP_ERR_ALLOC
                return
             end if
