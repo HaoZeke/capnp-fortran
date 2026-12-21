@@ -6,7 +6,7 @@
 !>   (u32 pad to an 8-byte boundary when count is even)
 !>   segments, concatenated
 module capnp_serialize
-   use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated, c_int
    use capnp_kinds
    use capnp_endian, only: cp_get_i32, cp_put_i32
    use capnp_arena, only: capnp_message_t, capnp_segment_t, capnp_message_free, capnp_seg_bytes, capnp_seg_view, capnp_seg_reserve
@@ -18,6 +18,11 @@ module capnp_serialize
          import :: c_ptr
          type(c_ptr), value :: p
       end subroutine capnp_bytes_free
+
+      function capnp_empty_count() bind(c, name="capnp_empty_count") result(n)
+         import :: c_int
+         integer(c_int) :: n
+      end function capnp_empty_count
    end interface
 
    public :: capnp_serialize_bytes, capnp_deserialize_bytes
@@ -103,6 +108,7 @@ contains
       type(capnp_reader_options_t), intent(in), optional :: options
       integer(int64) :: pos, n, nwords
       integer :: i, nsegs, stat
+      integer(c_int) :: nempty
       call capnp_message_free(msg)
       if (size(bytes, kind=int64) == 0_int64) then
          if (present(options)) then
@@ -114,7 +120,8 @@ contains
          if (present(depth_limit)) msg%depth_limit = depth_limit
          msg%is_builder = .false.
          msg%nsegs = 0
-         allocate (msg%segs(0), stat=stat)
+         nempty = capnp_empty_count()
+         allocate (msg%segs(nempty), stat=stat)
          if (stat /= 0) then
             err = CAPNP_ERR_ALLOC
             return
@@ -175,6 +182,7 @@ contains
       type(capnp_reader_options_t), intent(in), optional :: options
       integer(int64) :: pos, n, nwords
       integer :: i, nsegs, stat
+      integer(c_int) :: nempty
       call capnp_message_free(msg)
       if (size(bytes, kind=int64) == 0_int64) then
          if (present(options)) then
@@ -186,7 +194,8 @@ contains
          if (present(depth_limit)) msg%depth_limit = depth_limit
          msg%is_builder = .false.
          msg%nsegs = 0
-         allocate (msg%segs(0), stat=stat)
+         nempty = capnp_empty_count()
+         allocate (msg%segs(nempty), stat=stat)
          if (stat /= 0) then
             err = CAPNP_ERR_ALLOC
             return

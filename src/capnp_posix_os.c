@@ -87,3 +87,12 @@ int capnp_raise_stack_limit(void)
         return 1;
     return 0;
 }
+
+/* A zero that is not a compile-time constant. An empty allocate of a
+   derived-type component whose length is the literal 0 can lose its
+   STAT test on LFortran. The caller passes this value as the length. */
+int capnp_empty_count(void)
+{
+    volatile int z = 0;
+    return z;
+}
