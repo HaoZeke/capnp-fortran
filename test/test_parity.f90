@@ -808,7 +808,7 @@ contains
       integer(int64) :: n, at
       integer :: k
       n = 0_int64
-      if (allocated(msg%segs)) then
+      if (associated(msg%segs)) then
          do k = 1, msg%nsegs
             n = n + max(0_int64, msg%segs(k)%len)
          end do

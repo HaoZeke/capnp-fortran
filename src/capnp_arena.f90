@@ -69,11 +69,14 @@ module capnp_arena
    end type capnp_segment_t
 
    type :: capnp_message_t
-      ! The descriptor table is allocatable, so leaving scope releases it.
-      ! Growth copies the descriptors into a local temporary, reallocates
-      ! the table, and copies them back. move_alloc is not used: on
-      ! LFortran it can stop when the array move's own allocation fails.
-      type(capnp_segment_t), allocatable :: segs(:)
+      ! The descriptor table lives in one of two allocatable slots, so
+      ! leaving scope releases it. Growth allocates the other slot once
+      ! and points segs at that slot. The slots carry no target attribute.
+      ! table_bind points segs at the live slot. move_alloc is not used:
+      ! on LFortran it can stop when the array move's own allocation fails.
+      type(capnp_segment_t), allocatable :: slot_a(:), slot_b(:)
+      integer :: table_slot = 0
+      type(capnp_segment_t), pointer :: segs(:) => null()
       ! Owned segment bytes live in an allocatable arena, also released
       ! at scope exit. The arena has two slots for the same reason.
       integer(c_int64_t), allocatable :: arena_a(:), arena_b(:)
@@ -238,10 +241,10 @@ contains
       dst%npad = src%npad
       if (allocated(src%pad_seg)) dst%pad_seg = src%pad_seg
       if (allocated(src%pad_word)) dst%pad_word = src%pad_word
-      if (.not. allocated(src%segs)) return
+      if (.not. associated(src%segs)) return
       nseg = size(src%segs, kind=int64)
       call table_alloc(dst, int(nseg), stat)
-      if (stat /= 0 .or. .not. allocated(dst%segs)) then
+      if (stat /= 0 .or. .not. associated(dst%segs)) then
          call capnp_message_free(dst)
          return
       end if
@@ -291,7 +294,7 @@ contains
    subroutine capnp_message_free(msg)
       type(capnp_message_t), intent(inout) :: msg
       integer :: i
-      if (allocated(msg%segs)) then
+      if (associated(msg%segs)) then
          do i = 1, size(msg%segs)
             if (msg%segs(i)%owned .and. msg%segs(i)%pool_at < 0_int64 .and. &
                 c_associated(msg%segs(i)%raw)) then
@@ -686,7 +689,7 @@ contains
       integer(int64) :: n
       integer :: i
       n = 0_int64
-      if (.not. allocated(msg%segs)) return
+      if (.not. associated(msg%segs)) return
       do i = 1, msg%nsegs
          if (msg%segs(i)%len <= 0_int64) cycle
          if (n > huge(n) - msg%segs(i)%len) then
@@ -806,9 +809,23 @@ contains
       end if
    end function round_words
 
+   subroutine table_bind(msg)
+      ! The dummy is a target, so the pointer component can alias a slot.
+      type(capnp_message_t), intent(inout), target :: msg
+      nullify (msg%segs)
+      if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+         msg%segs => msg%slot_a
+      else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+         msg%segs => msg%slot_b
+      end if
+   end subroutine table_bind
+
    subroutine table_drop(msg)
       type(capnp_message_t), intent(inout) :: msg
-      if (allocated(msg%segs)) deallocate (msg%segs)
+      nullify (msg%segs)
+      if (allocated(msg%slot_a)) deallocate (msg%slot_a)
+      if (allocated(msg%slot_b)) deallocate (msg%slot_b)
+      msg%table_slot = 0
    end subroutine table_drop
 
    subroutine table_alloc(msg, n, stat)
@@ -816,53 +833,58 @@ contains
       integer, intent(in) :: n
       integer, intent(out) :: stat
       call table_drop(msg)
-      allocate (msg%segs(n), stat=stat)
-      if (stat /= 0 .or. .not. allocated(msg%segs)) then
-         if (allocated(msg%segs)) deallocate (msg%segs)
+      allocate (msg%slot_a(n), stat=stat)
+      if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
+         if (allocated(msg%slot_a)) deallocate (msg%slot_a)
          if (stat == 0) stat = 1
+         msg%table_slot = 0
+         nullify (msg%segs)
          return
       end if
+      msg%table_slot = 1
+      call table_bind(msg)
    end subroutine table_alloc
 
    subroutine table_grow(msg, stat)
       type(capnp_message_t), intent(inout) :: msg
       integer, intent(out) :: stat
-      type(capnp_segment_t), allocatable :: tmp(:)
       integer :: i, nseg, nnew
       stat = 0
-      if (.not. allocated(msg%segs)) then
+      if (.not. associated(msg%segs)) then
          stat = 1
          return
       end if
       nseg = size(msg%segs)
       nnew = 2*nseg
-      allocate (tmp(nseg), stat=stat)
-      if (stat /= 0 .or. .not. allocated(tmp)) then
-         if (allocated(tmp)) deallocate (tmp)
-         if (stat == 0) stat = 1
-         return
-      end if
-      do i = 1, nseg
-         tmp(i) = msg%segs(i)
-      end do
-      deallocate (msg%segs)
-      allocate (msg%segs(nnew), stat=stat)
-      if (stat /= 0 .or. .not. allocated(msg%segs)) then
-         if (allocated(msg%segs)) deallocate (msg%segs)
-         allocate (msg%segs(nseg), stat=stat)
-         if (stat == 0 .and. allocated(msg%segs)) then
-            do i = 1, nseg
-               msg%segs(i) = tmp(i)
-            end do
+      if (msg%table_slot == 1) then
+         if (allocated(msg%slot_b)) deallocate (msg%slot_b)
+         allocate (msg%slot_b(nnew), stat=stat)
+         if (stat /= 0 .or. .not. allocated(msg%slot_b)) then
+            if (allocated(msg%slot_b)) deallocate (msg%slot_b)
+            if (stat == 0) stat = 1
+            return
          end if
-         if (stat == 0) stat = 1
-         if (allocated(tmp)) deallocate (tmp)
-         return
+         do i = 1, msg%nsegs
+            msg%slot_b(i) = msg%segs(i)
+         end do
+         msg%table_slot = 2
+         call table_bind(msg)
+         if (allocated(msg%slot_a)) deallocate (msg%slot_a)
+      else
+         if (allocated(msg%slot_a)) deallocate (msg%slot_a)
+         allocate (msg%slot_a(nnew), stat=stat)
+         if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
+            if (allocated(msg%slot_a)) deallocate (msg%slot_a)
+            if (stat == 0) stat = 1
+            return
+         end if
+         do i = 1, msg%nsegs
+            msg%slot_a(i) = msg%segs(i)
+         end do
+         msg%table_slot = 1
+         call table_bind(msg)
+         if (allocated(msg%slot_b)) deallocate (msg%slot_b)
       end if
-      do i = 1, nseg
-         msg%segs(i) = tmp(i)
-      end do
-      deallocate (tmp)
    end subroutine table_grow
 
    subroutine arena_drop(msg)
@@ -940,7 +962,7 @@ contains
       type(c_ptr) :: base
       integer(int64) :: nbytes
       integer :: i
-      if (.not. allocated(msg%segs)) return
+      if (.not. associated(msg%segs)) return
       call arena_bytes(msg, base, nbytes)
       if (.not. c_associated(base)) return
       do i = 1, size(msg%segs)
@@ -992,7 +1014,7 @@ contains
 
       if (seg%owned .and. seg%pool_at >= 0_int64 .and. c_associated(old_base)) then
          last = .true.
-         if (allocated(msg%segs)) then
+         if (associated(msg%segs)) then
             do i = 1, size(msg%segs)
                if (same_segment(msg%segs(i), seg)) cycle
                if (msg%segs(i)%owned .and. msg%segs(i)%pool_at > seg%pool_at) last = .false.
@@ -1007,7 +1029,7 @@ contains
 
       live = 0_int64
       found = .false.
-      if (allocated(msg%segs)) then
+      if (associated(msg%segs)) then
          do i = 1, size(msg%segs)
             if (same_segment(msg%segs(i), seg)) then
                found = .true.
@@ -1042,7 +1064,7 @@ contains
       end if
 
       pos = 0_int64
-      if (allocated(msg%segs)) then
+      if (associated(msg%segs)) then
          do i = 1, size(msg%segs)
             if (same_segment(msg%segs(i), seg)) cycle
             if (.not. (msg%segs(i)%owned .and. msg%segs(i)%pool_at >= 0_int64)) cycle

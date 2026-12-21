@@ -163,7 +163,7 @@ contains
       bytes = 0_int8
       bytes(4) = 1_int8
       call capnp_dyn_load(schema, bytes, err)
-      call check_(error, err == CAPNP_ERR_FRAMING .and. .not. allocated(schema%cgr%segs) .and. &
+      call check_(error, err == CAPNP_ERR_FRAMING .and. .not. associated(schema%cgr%segs) .and. &
                   .not. allocated(schema%nodes), 'dynamic load: failed request is released')
       call capnp_dyn_free(schema)
    end subroutine run_load_cleanup
