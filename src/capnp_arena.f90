@@ -617,11 +617,14 @@ contains
       type(capnp_segment_t), intent(in) :: seg
       integer(int8), pointer, intent(out) :: bytes(:)
       integer(int8), pointer :: one(:)
+      integer(int64) :: extent(1)
       bytes => null()
       if (.not. c_associated(seg%raw)) return
       if (seg%cap < 1_int64) return
-      call c_f_pointer(seg%raw, one, [int(seg%cap)])
-      bytes(0:int(seg%cap) - 1) => one
+      ! The byte count can exceed the default integer, so the shape stays int64.
+      extent(1) = seg%cap
+      call c_f_pointer(seg%raw, one, extent)
+      bytes(0_int64:seg%cap - 1_int64) => one
    end subroutine capnp_seg_view
 
    !> Give a segment at least cap_bytes. Owned storage grows with realloc.
@@ -675,9 +678,14 @@ contains
             err = CAPNP_ERR_ALLOC
             return
          end if
-         call c_f_pointer(seg%raw, old, [int(seg%cap)])
-         call c_f_pointer(grown, new, [int(cap_bytes)])
-         new(1:int(seg%len)) = old(1:int(seg%len))
+         block
+            integer(int64) :: old_extent(1), new_extent(1)
+            old_extent(1) = seg%cap
+            new_extent(1) = cap_bytes
+            call c_f_pointer(seg%raw, old, old_extent)
+            call c_f_pointer(grown, new, new_extent)
+            new(1_int64:seg%len) = old(1_int64:seg%len)
+         end block
       end if
       seg%raw = grown
       seg%cap = cap_bytes
