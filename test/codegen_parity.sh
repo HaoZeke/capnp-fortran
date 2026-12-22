@@ -19,6 +19,28 @@ fi
 FC=${FC:-gfortran}
 CXX=${CXX:-g++}
 
+# The suite does not pass its compiler through the environment. fpm puts
+# the compiler name in the profile directory of the test binary, and
+# FPM_FC selects the compiler when the test was started that way.
+lfortran_profile=0
+case "${FPM_FC:-}" in
+  lfortran | */lfortran) lfortran_profile=1 ;;
+esac
+if [[ $lfortran_profile -eq 0 ]]; then
+  # The script is started by a shell, so the test binary is an ancestor.
+  pid=$PPID
+  for _ in 1 2 3 4 5 6 7 8; do
+    [[ -r "/proc/$pid/cmdline" ]] || break
+    ancestor_cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" || true)
+    case "$ancestor_cmd" in
+      */lfortran_*) lfortran_profile=1; break ;;
+    esac
+    ppid=$(awk '/^PPid:/{print $2}' "/proc/$pid/status" 2>/dev/null || true)
+    [[ -n "$ppid" && "$ppid" != 0 && "$ppid" != "$pid" ]] || break
+    pid=$ppid
+  done
+fi
+
 die() {
   echo "codegen parity: $*" >&2
   exit 1
@@ -213,7 +235,13 @@ build_private() {
   log=$(mktemp "${TMPDIR:-/tmp}/codegen-parity-fpm.XXXXXX")
   for attempt in 1 2; do
     # git exports GIT_DIR to rebase exec lines; fpm clones dependencies with git.
-    env -u GIT_DIR -u GIT_WORK_TREE fpm build --no-prune --build-dir "$PRIVATE_BUILD_NAME" \
+    # A nested fpm build inherits FPM_FC but not the command-line flags.
+    # LFortran 0.71.0 needs --separate-compilation --cpp --realloc-lhs-arrays.
+    local -a fpm_args=(build --no-prune --build-dir "$PRIVATE_BUILD_NAME")
+    if [[ $lfortran_profile -eq 1 ]]; then
+      fpm_args+=(--compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays")
+    fi
+    env -u GIT_DIR -u GIT_WORK_TREE fpm "${fpm_args[@]}" \
       > "$log" 2>&1 || {
       cat "$log" >&2
       rm -f "$log"
@@ -277,7 +305,17 @@ work() {
 }
 
 fc() {
-  "$FC" -std=f2018 "${SAN[@]}" "${COV[@]}" "$@"
+  if [[ $lfortran_profile -eq 1 || "$MOD" == */lfortran_* ]]; then
+    local word
+    local -a words=()
+    for word in "$@"; do
+      [[ "$word" == -std=f2018 ]] && continue
+      words+=("$word")
+    done
+    lfortran --separate-compilation --cpp --realloc-lhs-arrays "${words[@]}"
+  else
+    "$FC" -std=f2018 "${SAN[@]}" "${COV[@]}" "$@"
+  fi
 }
 
 run_drv() {
