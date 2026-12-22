@@ -984,6 +984,7 @@ contains
       integer :: i, stat, nw
       integer(int64) :: need, live, pos, old_off, copy_n, cap_i, view_len
       integer(int64) :: nbytes
+      integer(int64) :: k
       type(c_ptr) :: base, old_base, dest_raw
       logical :: found, last, view
       integer(int8), pointer :: srcb(:), dstb(:)
@@ -1075,8 +1076,12 @@ contains
                extent_new(1) = 8_int64*int(nw, int64)
                call c_f_pointer(old_base, srcb, extent_old)
                call c_f_pointer(base, dstb, extent_new)
-               dstb(pos + 1_int64:pos + copy_n) = &
-                  srcb(msg%segs(i)%pool_at + 1_int64:msg%segs(i)%pool_at + copy_n)
+               ! A section assignment can allocate a temporary. When the
+               ! allocation hook fails that allocation, LFortran stops
+               ! instead of returning the failure. Copy one byte at a time.
+               do k = 1_int64, copy_n
+                  dstb(pos + k) = srcb(msg%segs(i)%pool_at + k)
+               end do
             end if
             msg%segs(i)%pool_at = pos
             call raw_from(base, pos, msg%segs(i)%raw)
@@ -1104,11 +1109,15 @@ contains
          if (seg%owned .and. old_off >= 0_int64 .and. c_associated(old_base)) then
             extent_old(1) = nbytes
             call c_f_pointer(old_base, srcb, extent_old)
-            dstb(pos + 1_int64:pos + copy_n) = srcb(old_off + 1_int64:old_off + copy_n)
+            do k = 1_int64, copy_n
+               dstb(pos + k) = srcb(old_off + k)
+            end do
          else if (c_associated(seg%raw)) then
             extent_old(1) = max(seg%cap, 1_int64)
             call c_f_pointer(seg%raw, srcb, extent_old)
-            dstb(pos + 1_int64:pos + copy_n) = srcb(1_int64:copy_n)
+            do k = 1_int64, copy_n
+               dstb(pos + k) = srcb(k)
+            end do
          end if
       end if
       if (seg%owned .and. old_off < 0_int64 .and. c_associated(seg%raw)) then
