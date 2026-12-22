@@ -172,7 +172,9 @@ lib_complete() {
   [[ "$lib" == *.so ]] && flag=-D
   syms=$(nm "$flag" --defined-only "$lib" 2> /dev/null) || return 1
   for m in capnp_rpc capnp_posix; do
-    grep "__${m}_MOD_" <<< "$syms" > /dev/null || return 1
+    # gfortran spells a module symbol __capnp_rpc_MOD_. LFortran spells
+    # it __module_capnp_rpc_. Either name means the object is in the archive.
+    grep -E "__${m}_MOD_|__module_${m}_" <<< "$syms" > /dev/null || return 1
   done
 }
 
