@@ -322,6 +322,33 @@ fc() {
         mod_dirs+=(-I "$dir")
       fi
     done
+    # One LFortran invocation that is given several generated sources can
+    # exit 0 and still leave the modfile and object of a later source
+    # unwritten. g27's compile of da1_capnp.f90 and db1_capnp.f90 left
+    # da1_capnp.mod and no db1_capnp.mod. Compile each generated source
+    # in its own invocation when the command is compile-only.
+    local compiling=0 nsrc=0 word2
+    local -a sources=()
+    for word2 in "${words[@]}"; do
+      [[ "$word2" == -c ]] && compiling=1
+      if [[ "$word2" == *.f90 || "$word2" == *.F90 ]]; then
+        sources+=("$word2")
+        nsrc=$((nsrc + 1))
+      fi
+    done
+    if [[ $compiling -eq 1 && $nsrc -gt 1 ]]; then
+      local -a one=()
+      local src rc=0
+      for word2 in "${words[@]}"; do
+        [[ "$word2" == *.f90 || "$word2" == *.F90 ]] && continue
+        one+=("$word2")
+      done
+      for src in "${sources[@]}"; do
+        lfortran --separate-compilation --cpp --realloc-lhs-arrays "${mod_dirs[@]}" "${one[@]}" "$src" || rc=$?
+        [[ $rc -eq 0 ]] || return "$rc"
+      done
+      return 0
+    fi
     lfortran --separate-compilation --cpp --realloc-lhs-arrays "${mod_dirs[@]}" "${words[@]}"
   else
     "$FC" -std=f2018 "${SAN[@]}" "${COV[@]}" "$@"
