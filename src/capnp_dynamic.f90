@@ -765,6 +765,7 @@ contains
    !> zero past dataSize, and layout.c++ (800) rejects a struct that does
    !> not lie in its segment.
    subroutine dyn_bits_readable(p, bit_off, bit_len, err)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: bit_off, bit_len
       integer, intent(out) :: err
@@ -788,19 +789,21 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (.not. associated(p%msg%segs) .or. p%seg < 1 .or. p%seg > p%msg%nsegs) then
+      call capnp_message_table(p%msg, capnp__s1)
+      if (.not. associated(capnp__s1) .or. p%seg < 1 .or. p%seg > p%msg%nsegs) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
       byte_off = p%off + bit_off/8_int64
       nbytes = (bit_off + bit_len + 7_int64)/8_int64 - bit_off/8_int64
-      if (p%off < 0_int64 .or. byte_off < 0_int64 .or. &
-          byte_off + nbytes > p%msg%segs(p%seg)%len) err = CAPNP_ERR_BOUNDS
+      call capnp_message_table(p%msg, capnp__s1)
+      if (p%off < 0_int64 .or. byte_off < 0_int64 .or. byte_off + nbytes > capnp__s1(p%seg)%len) err = CAPNP_ERR_BOUNDS
    end subroutine dyn_bits_readable
 
    !> A pointer field beyond a struct's pointer section is null. A field
    !> inside that section must name bytes in a message segment.
    subroutine dyn_pointer_readable(p, slot, err)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: slot
       integer, intent(out) :: err
@@ -820,13 +823,14 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (.not. associated(p%msg%segs) .or. p%seg < 1 .or. p%seg > p%msg%nsegs) then
+      call capnp_message_table(p%msg, capnp__s1)
+      if (.not. associated(capnp__s1) .or. p%seg < 1 .or. p%seg > p%msg%nsegs) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
       byte_off = p%off + int(p%dwords + slot, int64)*8_int64
-      if (p%off < 0_int64 .or. byte_off < 0_int64 .or. &
-          byte_off + 8_int64 > p%msg%segs(p%seg)%len) err = CAPNP_ERR_BOUNDS
+      call capnp_message_table(p%msg, capnp__s1)
+      if (p%off < 0_int64 .or. byte_off < 0_int64 .or. byte_off + 8_int64 > capnp__s1(p%seg)%len) err = CAPNP_ERR_BOUNDS
    end subroutine dyn_pointer_readable
 
    !> C++ DynamicStruct::get rejects a union arm that is not selected.
@@ -1586,6 +1590,7 @@ contains
    !> is absent.
    subroutine capnp_dyn_has(schema, idx, p, fname, has, err, mode)
       use capnp_union, only: capnp_which
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
@@ -1640,7 +1645,8 @@ contains
          if (err /= CAPNP_OK) return
          if (p%kind /= CAPNP_PK_STRUCT) return
          if (int(off) < 0 .or. int(off) >= p%pwords) return
-         call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
          has = cp_get_i64(capnp__sb1, &
                           p%off + (int(p%dwords, int64) + off)*8_int64) /= 0_int64
       case default

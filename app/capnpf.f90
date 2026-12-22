@@ -543,13 +543,15 @@ contains
    end subroutine drop_annotations
 
    subroutine clear_slot(p, k)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: k
       integer(int64) :: at
       if (p%kind /= CAPNP_PK_STRUCT .or. k >= p%pwords) return
       at = p%off + int(p%dwords + k, int64)*8_int64
-      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      call capnp_message_table(p%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       capnp__sb1(at:at + 7_int64) = 0_int8
    end subroutine clear_slot
 
@@ -1995,6 +1997,7 @@ contains
    !> Write each capability under p as a null pointer. capnp 1.4.0 has no
    !> capability table, so its copy reports the pointer and writes null.
    recursive subroutine null_caps(p, found)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       logical, intent(inout) :: found
@@ -2019,7 +2022,8 @@ contains
                q = capnp_getp(p, int(i), err)
                if (err /= CAPNP_OK) cycle
                if (q%kind == CAPNP_PK_CAP) then
-                  call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+                  call capnp_message_table(p%msg, capnp__s1)
+                  call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
                   capnp__sb1(p%off + i*8_int64:p%off + i*8_int64 + 7_int64) = 0_int8
                   found = .true.
                else
@@ -2036,6 +2040,7 @@ contains
    end subroutine null_caps
 
    subroutine to_flat_bytes(msg, flatb, err, found)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer(int8), allocatable, intent(out) :: flatb(:)
@@ -2072,9 +2077,11 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      n = single%segs(1)%len
+      call capnp_message_table(single, capnp__s1)
+      n = capnp__s1(1)%len
       allocate (flatb(0:n - 1))
-      call capnp_seg_view(single%segs(1), capnp__sb1)
+      call capnp_message_table(single, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, single)
       flatb = capnp__sb1(0:n - 1)
       call capnp_message_free(single)
    end subroutine to_flat_bytes

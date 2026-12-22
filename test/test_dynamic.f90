@@ -156,6 +156,7 @@ contains
    end subroutine check_
 
    subroutine run_load_cleanup(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t) :: schema
       integer(int8) :: bytes(0:7)
@@ -163,8 +164,9 @@ contains
       bytes = 0_int8
       bytes(4) = 1_int8
       call capnp_dyn_load(schema, bytes, err)
-      call check_(error, err == CAPNP_ERR_FRAMING .and. .not. associated(schema%cgr%segs) .and. &
-                  .not. allocated(schema%nodes), 'dynamic load: failed request is released')
+      call capnp_message_table(schema%cgr, capnp__s1)
+      call check_(error, err == CAPNP_ERR_FRAMING .and. .not. associated(capnp__s1) .and. .not. allocated(schema%nodes), &
+         'dynamic load: failed request is released')
       call capnp_dyn_free(schema)
    end subroutine run_load_cleanup
 
@@ -552,6 +554,7 @@ contains
 
    !> Text whose last byte is not NUL is malformed, not a truncated string.
    subroutine run_malformed_text(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema
@@ -564,16 +567,19 @@ contains
       call capnp_message_init_builder(msg, err)
       person = capnp_new_struct(msg, 0, 1, err)
       raw = capnp_new_list(msg, CAPNP_SZ_BYTE, 2_int64, err)
-      call capnp_seg_view(raw%msg%segs(raw%seg), capnp__sb1)
+      call capnp_message_table(raw%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(raw%seg), capnp__sb1, raw%msg)
       capnp__sb1(raw%off) = int(iachar('a'), int8)
-      call capnp_seg_view(raw%msg%segs(raw%seg), capnp__sb1)
+      call capnp_message_table(raw%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(raw%seg), capnp__sb1, raw%msg)
       capnp__sb1(raw%off + 1_int64) = int(iachar('b'), int8)
       call capnp_setp(person, 0, raw, err)
       call capnp_get_text(person, 0, s, err)
       call check_(error, err == CAPNP_ERR_KIND, 'text: missing NUL is rejected')
 
       raw = capnp_new_list(msg, CAPNP_SZ_BYTE, 1_int64, err)
-      call capnp_seg_view(raw%msg%segs(raw%seg), capnp__sb1)
+      call capnp_message_table(raw%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(raw%seg), capnp__sb1, raw%msg)
       capnp__sb1(raw%off) = int(iachar('Z'), int8)
       call capnp_setp(person, 0, raw, err)
       call capnp_get_text(person, 0, s, err)
@@ -589,9 +595,11 @@ contains
       person_idx = capnp_dyn_find(schema, 'Person', err)
       person = capnp_new_struct(msg, 1, 4, err)
       raw = capnp_new_list(msg, CAPNP_SZ_BYTE, 2_int64, err)
-      call capnp_seg_view(raw%msg%segs(raw%seg), capnp__sb1)
+      call capnp_message_table(raw%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(raw%seg), capnp__sb1, raw%msg)
       capnp__sb1(raw%off) = int(iachar('a'), int8)
-      call capnp_seg_view(raw%msg%segs(raw%seg), capnp__sb1)
+      call capnp_message_table(raw%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(raw%seg), capnp__sb1, raw%msg)
       capnp__sb1(raw%off + 1_int64) = int(iachar('b'), int8)
       call capnp_dyn_setp(schema, person_idx, person, 'name', raw, err)
       call check_(error, err == CAPNP_ERR_KIND, 'text: dynamic store rejects missing NUL')
@@ -1116,6 +1124,7 @@ contains
 
    !> A second read of a defaulted pointer must not grow the reader arena.
    subroutine run_default_arena(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema
       type(capnp_message_t), target :: built, reader
@@ -1143,14 +1152,15 @@ contains
       call check_(error, err == CAPNP_OK .and. schema%ro_ready .and. schema%ro_arena%nsegs >= 1, &
                   'arena: first read copies once')
       n1 = schema%ro_arena%nsegs
-      len1 = schema%ro_arena%segs(1)%len
+      call capnp_message_table(schema%ro_arena, capnp__s1)
+      len1 = capnp__s1(1)%len
       do i = 1, 32
          origin = capnp_dyn_getp(schema, sink_idx, root, 'origin', err)
          if (err /= CAPNP_OK) exit
       end do
-      call check_(error, err == CAPNP_OK .and. schema%ro_arena%nsegs == n1 .and. &
-                  schema%ro_arena%segs(1)%len == len1 .and. len1 > 8_int64, &
-                  'arena: later reads do not allocate')
+      call capnp_message_table(schema%ro_arena, capnp__s1)
+      call check_(error, err == CAPNP_OK .and. schema%ro_arena%nsegs == n1 .and. capnp__s1(1)%len == len1 .and. len1 > 8_int64, &
+         'arena: later reads do not allocate')
       x = capnp_dyn_get_f64(schema, vec_idx, origin, 'x', err)
       call check_(error, err == CAPNP_OK .and. abs(x - 1.5_real64) < 1.0e-15_real64, &
                   'arena: cached default still reads 1.5')

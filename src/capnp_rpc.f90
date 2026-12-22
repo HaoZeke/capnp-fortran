@@ -6188,6 +6188,7 @@ contains
    end function pump_recv_raw
 
    logical function pump_frame_short(msg) result(yes)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_message_t), intent(in) :: msg
       integer(int64) :: words
       integer :: i
@@ -6195,7 +6196,8 @@ contains
       if (msg%nsegs < 1) return
       words = ((1_int64 + int(msg%nsegs, int64))*4_int64 + 7_int64)/8_int64
       do i = 1, msg%nsegs
-         words = words + msg%segs(i)%len/CAPNP_WORD_BYTES
+         call capnp_message_table(msg, capnp__s1)
+         words = words + capnp__s1(i)%len/CAPNP_WORD_BYTES
       end do
       yes = words <= 8192_int64
    end function pump_frame_short

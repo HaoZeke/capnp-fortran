@@ -3414,6 +3414,7 @@ program drv
    type(capnp_message_t), target :: m, r
    type(node_t) :: n(0:70), cur, nxt, bad, one, leaf
    integer(int8), allocatable :: bytes(:)
+   type(capnp_segment_t), pointer :: live(:)
    integer :: i, err, hops
    integer(int64) :: slot, w
    logical :: deep_ok
@@ -3470,7 +3471,8 @@ program drv
    if (err /= 0) error stop 14
    slot = bad%p%off + int(bad%p%dwords, int64)*8_int64
    w = wp_make_struct(100000_int32, 1_int32, 0_int32)
-   call cp_put_i64(capnp_seg_bytes(bad%p%msg%segs(bad%p%seg)), slot, w)
+   call capnp_message_table(bad%p%msg, live)
+   call cp_put_i64(capnp_seg_bytes(live(bad%p%seg), bad%p%msg), slot, w)
    call capnp_serialize_bytes(m, bytes, err)
    if (err /= 0) error stop 15
    call capnp_deserialize_bytes(bytes, r, err)

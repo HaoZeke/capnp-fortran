@@ -403,6 +403,7 @@ contains
    !> Point the last chain slot past the segment so the deep walk errors
    !> after it has spilled.
    subroutine corrupt_tail(root, err)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: root
       integer, intent(out) :: err
@@ -416,7 +417,8 @@ contains
          if (err /= CAPNP_OK) return
       end do
       slot = p%off + int(p%dwords, int64)*8_int64
-      call capnp_seg_view(p%msg%segs(p%seg), capnp__sb1)
+      call capnp_message_table(p%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       call cp_put_i64(capnp__sb1, slot, &
                       wp_make_struct(1000000_int32, 1_int32, 0_int32))
    end subroutine corrupt_tail

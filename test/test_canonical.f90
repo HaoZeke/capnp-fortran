@@ -281,6 +281,7 @@ contains
    end subroutine run_canonical
 
    subroutine test_bool_padding(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg, read_msg, canon_msg, edge_msg
@@ -295,7 +296,8 @@ contains
       call capnp_list_set_bool(bits, 0_int64, .true., err)
       call capnp_list_set_bool(bits, 1_int64, .true., err)
       call capnp_list_set_bool(bits, 2_int64, .true., err)
-      call capnp_seg_view(msg%segs(bits%seg), capnp__sb1)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(bits%seg), capnp__sb1, msg)
       capnp__sb1(bits%off) = -1_int8
       call capnp_setp(root, 0, bits, err)
       call capnp_set_root(msg, root, err)
@@ -314,7 +316,8 @@ contains
       call capnp_deserialize_bytes(framed, canon_msg, err)
       read_root = capnp_root(canon_msg, err)
       read_bits = capnp_getp(read_root, 0, err)
-      call capnp_seg_view(canon_msg%segs(read_bits%seg), capnp__sb2)
+      call capnp_message_table(canon_msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(read_bits%seg), capnp__sb2, canon_msg)
       call check_(error, err == CAPNP_OK .and. capnp__sb2(read_bits%off) == 7_int8, &
                   'canon-bool: trailing bits masked')
       if (allocated(error)) return
