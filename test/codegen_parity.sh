@@ -306,13 +306,23 @@ work() {
 
 fc() {
   if [[ $lfortran_profile -eq 1 || "$MOD" == */lfortran_* ]]; then
-    local word
+    local word dir
     local -a words=()
+    local -a mod_dirs=(-I .)
     for word in "$@"; do
       [[ "$word" == -std=f2018 ]] && continue
       words+=("$word")
+      # g27 compiles a generated file that uses a module from an earlier
+      # generated file in this directory. g28 compiles use_all_capnp.f90,
+      # which uses a module whose source is in dir_b. Search the case
+      # directory and the directory of each generated source.
+      if [[ "$word" == *.f90 || "$word" == *.F90 ]]; then
+        dir=$(dirname "$word")
+        [[ "$dir" == . ]] && continue
+        mod_dirs+=(-I "$dir")
+      fi
     done
-    lfortran --separate-compilation --cpp --realloc-lhs-arrays "${words[@]}"
+    lfortran --separate-compilation --cpp --realloc-lhs-arrays "${mod_dirs[@]}" "${words[@]}"
   else
     "$FC" -std=f2018 "${SAN[@]}" "${COV[@]}" "$@"
   fi
