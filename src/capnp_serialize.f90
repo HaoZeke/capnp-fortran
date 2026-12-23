@@ -382,6 +382,8 @@ contains
       if (associated(capnp__s1)) then
          do k = 1, nfilled
             call capnp_message_table(msg, capnp__s1)
+            if (allocated(capnp__s1(k)%loose)) deallocate (capnp__s1(k)%loose)
+            call capnp_message_table(msg, capnp__s1)
             if (capnp__s1(k)%owned .and. capnp__s1(k)%pool_at < 0_int64 .and. c_associated(capnp__s1(k)%raw)) then
                call capnp_message_table(msg, capnp__s1)
                call capnp_bytes_free(capnp__s1(k)%raw)
