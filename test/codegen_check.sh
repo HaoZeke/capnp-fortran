@@ -41,6 +41,14 @@ case "$moddir" in
     fstd="--separate-compilation --cpp --realloc-lhs-arrays"
     fsyntax="-c"
     ;;
+  */flang-new-18_*)
+    fc=flang-new-18
+    fstd="-std=f2018"
+    ;;
+  */flang-20_*)
+    fc=flang-20
+    fstd="-std=f2018"
+    ;;
 esac
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
@@ -232,7 +240,7 @@ PY
   if [ "$fc" = lfortran ]; then
     (cd "$out" && "$fc" $fstd -c -I"$moddir" "$f")
   else
-    (cd "$out" && gfortran -c -I"$moddir" "$f")
+    (cd "$out" && "$fc" $fstd -c -I"$moddir" "$f")
   fi
   ;;
 fresh)

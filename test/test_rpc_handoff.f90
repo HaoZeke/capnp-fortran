@@ -34,23 +34,21 @@ module test_rpc_handoff
    !> Permits every call. The handoff case needs a membrane so the
    !> capability Bob exports is an owned wrapper, which is the object
    !> drop_export frees.
-   type, extends(rpc_membrane_policy_t) :: allow_policy_t
+   type :: allow_policy_t
+   type(rpc_membrane_policy_t) :: pol
       integer :: seen = 0
-   contains
-      procedure :: inbound_call => allow_inbound
-      procedure :: outbound_call => allow_outbound
-   end type allow_policy_t
+end type allow_policy_t
 
-   type, extends(rpc_server_t) :: owned_inner_srv_t
+   type :: owned_inner_srv_t
+   type(rpc_server_t) :: rpc
+
    contains
-      procedure :: dispatch => owned_inner_dispatch
       final :: owned_inner_final
    end type owned_inner_srv_t
 
-   type, extends(rpc_server_t) :: owned_factory_srv_t
-   contains
-      procedure :: dispatch => owned_factory_dispatch
-   end type owned_factory_srv_t
+   type :: owned_factory_srv_t
+   type(rpc_server_t) :: rpc
+end type owned_factory_srv_t
 
    integer :: owned_inner_deaths = 0
 
@@ -78,7 +76,7 @@ contains
    end subroutine collect_rpc_handoff
 
    subroutine allow_inbound(self, interface_id, method_id, err)
-      class(allow_policy_t), intent(inout) :: self
+      type(allow_policy_t), intent(inout) :: self
       integer(int64), intent(in) :: interface_id
       integer, intent(in) :: method_id
       integer, intent(out) :: err
@@ -88,7 +86,7 @@ contains
    end subroutine allow_inbound
 
    subroutine allow_outbound(self, interface_id, method_id, err)
-      class(allow_policy_t), intent(inout) :: self
+      type(allow_policy_t), intent(inout) :: self
       integer(int64), intent(in) :: interface_id
       integer, intent(in) :: method_id
       integer, intent(out) :: err
@@ -103,7 +101,7 @@ contains
    end subroutine owned_inner_final
 
    subroutine owned_inner_dispatch(self, ctx, err)
-      class(owned_inner_srv_t), intent(inout) :: self
+      type(owned_inner_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       associate (server => self, call => ctx)
@@ -112,18 +110,18 @@ contains
    end subroutine owned_inner_dispatch
 
    subroutine owned_factory_dispatch(self, ctx, err)
-      class(owned_factory_srv_t), intent(inout) :: self
+      type(owned_factory_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       type(owned_inner_srv_t), pointer :: inner
-      class(rpc_server_t), pointer :: server
+      type(rpc_server_t), pointer :: server
       type(capnp_ptr_t) :: result
       integer :: idx, idx2
       associate (factory => self)
       end associate
       allocate (inner)
       call bind_owned_inner_srv_t(inner)
-      server => inner
+      server => inner%rpc
       idx = rpc_ctx_export_cap(ctx, server, err, owned=.true.)
       if (err /= CAPNP_OK) then
          deallocate (inner)
@@ -205,7 +203,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: receiver
       type(rpc_introduction_t) :: learned(9)
-      class(rpc_server_t), pointer :: boot
+      type(rpc_server_t), pointer :: boot
       integer :: sender_fd, receiver_fd, err, n
 
       call px_socketpair(sender_fd, receiver_fd, err)
@@ -234,7 +232,7 @@ contains
       type(rpc_conn_t), target :: receiver, sender
       type(echo_srv_t), target :: hosted
       type(rpc_introduction_t) :: learned(MAXINTRO_HELD)
-      class(rpc_server_t), pointer :: boot
+      type(rpc_server_t), pointer :: boot
       type(rpc_cap_t) :: bootcap
       integer(int64), allocatable :: released(:)
       integer :: sender_fd, receiver_fd, err, n, i, returns
@@ -244,7 +242,7 @@ contains
       call px_socketpair(sender_fd, receiver_fd, err)
       call check_(error, err == CAPNP_OK, 'introduction bound: socket pair')
       if (allocated(error)) return
-      boot => hosted
+      boot => hosted%rpc
       call rpc_conn_init(receiver, receiver_fd, boot)
       boot => null()
       call rpc_conn_init(sender, sender_fd)
@@ -337,7 +335,7 @@ contains
       !> capability Alice hands over must arrive under an id of Carol's
       !> connection, not the one Alice used.
       type(adder_srv_t), target :: sidecar
-      class(rpc_server_t), pointer :: boot
+      type(rpc_server_t), pointer :: boot
       type(rpc_introduction_t) :: learned(4)
       type(rpc_cap_t) :: bootcap, claimed, sidecap, alice_cap
       type(capnp_ptr_t) :: content
@@ -363,9 +361,9 @@ contains
       boot => null()
       call rpc_conn_init(alice_to_bob, ab)
       call rpc_conn_init(alice_to_carol, ac)
-      boot => hosted
+      boot => hosted%rpc
       call rpc_conn_init(bob_to_alice, ba, boot)
-      boot => carols
+      boot => carols%rpc
       call rpc_conn_init(carol_to_alice, ca, boot)
 
       ! Bob is one vat with two connections, so the arrangement Alice
@@ -412,7 +410,7 @@ contains
       call px_tcp_accept(listen_fd, bc, err)
       call check_(error, err == CAPNP_OK, 'handoff: bob accepted Carol')
       sidecar%base = 1000_int64
-      boot => sidecar
+      boot => sidecar%rpc
       call rpc_conn_init(bob_to_carol, bc, boot)
       call rpc_conn_set_vat(bob_to_carol, bob_vat)
       call check_(error, rpc_pending_provisions(bob_to_carol) == 1, &
@@ -513,8 +511,8 @@ contains
       type(echo_srv_t), target :: inner
       type(rpc_membrane_server_t), target :: wrapped
       type(allow_policy_t), target :: policy_store
-      class(rpc_server_t), pointer :: boot, inner_p
-      class(rpc_membrane_policy_t), pointer :: policy
+      type(rpc_server_t), pointer :: boot, inner_p
+      type(rpc_membrane_policy_t), pointer :: policy
       type(rpc_cap_t) :: bootcap, minted, claimed
       type(capnp_message_t), target :: m
       type(payload_t) :: params
@@ -530,13 +528,13 @@ contains
       call check_(error, err == CAPNP_OK, 'membrane handoff: carol pair')
       if (allocated(error)) return
 
-      inner_p => inner
-      policy => policy_store
+      inner_p => inner%rpc
+      policy => policy_store%pol
       call rpc_membrane_server_init(wrapped, inner_p, policy)
       boot => null()
       call rpc_conn_init(alice, ab)
       call rpc_conn_init(carol, cb)
-      boot => wrapped
+      boot => wrapped%rpc_server_t
       call rpc_conn_init(bob_alice, ba, boot)
       call rpc_conn_init(bob_carol, bc, boot)
       bob_vat => bob_vat_store
@@ -611,8 +609,8 @@ contains
       type(owned_factory_srv_t), target :: factory
       type(rpc_membrane_server_t), target :: wrapped
       type(allow_policy_t), target :: policy_store
-      class(rpc_server_t), pointer :: inner, boot
-      class(rpc_membrane_policy_t), pointer :: policy
+      type(rpc_server_t), pointer :: inner, boot
+      type(rpc_membrane_policy_t), pointer :: policy
       type(rpc_cap_t) :: pipe
       type(capnp_message_t), target :: m
       type(payload_t) :: params
@@ -624,10 +622,10 @@ contains
       call px_socketpair(fa, fb, err)
       call check_(error, err == CAPNP_OK, 'membrane inner: socketpair')
       if (allocated(error)) return
-      inner => factory
-      policy => policy_store
+      inner => factory%rpc
+      policy => policy_store%pol
       call rpc_membrane_server_init(wrapped, inner, policy)
-      boot => wrapped
+      boot => wrapped%rpc_server_t
       call rpc_conn_init(srv, fb, boot)
       boot => null()
       call rpc_conn_init(cli, fa)
@@ -660,8 +658,8 @@ contains
       type(owned_factory_srv_t), target :: factory
       type(rpc_membrane_server_t), target :: wrapped
       type(allow_policy_t), target :: policy_store
-      class(rpc_server_t), pointer :: inner, boot
-      class(rpc_membrane_policy_t), pointer :: policy
+      type(rpc_server_t), pointer :: inner, boot
+      type(rpc_membrane_policy_t), pointer :: policy
       type(rpc_cap_t) :: pipe
       type(capnp_message_t), target :: m
       type(payload_t) :: params
@@ -673,10 +671,10 @@ contains
       call px_socketpair(fa, fb, err)
       call check_(error, err == CAPNP_OK, 'membrane flush fail: socketpair')
       if (allocated(error)) return
-      inner => factory
-      policy => policy_store
+      inner => factory%rpc
+      policy => policy_store%pol
       call rpc_membrane_server_init(wrapped, inner, policy)
-      boot => wrapped
+      boot => wrapped%rpc_server_t
       call rpc_conn_init(srv, fb, boot)
       srv%max_exports = size(srv%exports)
       boot => null()
@@ -693,7 +691,7 @@ contains
          do i = 1, size(srv%exports) - 1
             srv%exports(i)%used = .true.
             srv%exports(i)%refcount = 1
-            call held_from_server(srv%exports(i)%srv, factory%rpc_server_t)
+            call held_from_server(srv%exports(i)%srv, factory%rpc)
          end do
          call rpc_call_begin(cli, pipe, 991_int64, 0, m, params, q, err)
          if (err == CAPNP_OK) empty = capnp_new_struct(m, 0, 0, err)
@@ -715,8 +713,8 @@ contains
       type(owned_factory_srv_t), target :: factory
       type(rpc_membrane_server_t), target :: wrapped
       type(allow_policy_t), target :: policy_store
-      class(rpc_server_t), pointer :: inner, boot
-      class(rpc_membrane_policy_t), pointer :: policy
+      type(rpc_server_t), pointer :: inner, boot
+      type(rpc_membrane_policy_t), pointer :: policy
       type(rpc_cap_t) :: pipe
       type(capnp_message_t), target :: m
       type(payload_t) :: params
@@ -728,10 +726,10 @@ contains
       call px_socketpair(fa, fb, err)
       call check_(error, err == CAPNP_OK, 'membrane twice: socketpair')
       if (allocated(error)) return
-      inner => factory
-      policy => policy_store
+      inner => factory%rpc
+      policy => policy_store%pol
       call rpc_membrane_server_init(wrapped, inner, policy)
-      boot => wrapped
+      boot => wrapped%rpc_server_t
       call rpc_conn_init(srv, fb, boot)
       boot => null()
       call rpc_conn_init(cli, fa)
@@ -767,8 +765,8 @@ contains
       type(owned_factory_srv_t), target :: factory
       type(rpc_membrane_server_t), target :: wrapped
       type(allow_policy_t), target :: policy_store
-      class(rpc_server_t), pointer :: inner, boot
-      class(rpc_membrane_policy_t), pointer :: policy
+      type(rpc_server_t), pointer :: inner, boot
+      type(rpc_membrane_policy_t), pointer :: policy
       type(rpc_cap_t) :: bcap, ocap, got
       type(capnp_message_t), target :: m
       type(payload_t) :: params
@@ -781,10 +779,10 @@ contains
       if (err == CAPNP_OK) call px_socketpair(ra, pb, err)
       call check_(error, err == CAPNP_OK, 'membrane owned handoff: socketpairs')
       if (allocated(error)) return
-      inner => factory
-      policy => policy_store
+      inner => factory%rpc
+      policy => policy_store%pol
       call rpc_membrane_server_init(wrapped, inner, policy)
-      boot => wrapped
+      boot => wrapped%rpc_server_t
       call rpc_conn_init(prov_a, pa, boot)
       call rpc_conn_init(prov_b, pb, boot)
       call rpc_conn_set_vat(prov_a, vat)
@@ -853,7 +851,7 @@ contains
       integer, intent(out) :: err
       type(allow_policy_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%inbound_call(interface_id, method_id, err)
+      call allow_inbound(self, interface_id, method_id, err)
    end subroutine allow_policy_t_in_raw
 
    subroutine allow_policy_t_out_raw(raw, interface_id, method_id, err)
@@ -863,12 +861,12 @@ contains
       integer, intent(out) :: err
       type(allow_policy_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%outbound_call(interface_id, method_id, err)
+      call allow_outbound(self, interface_id, method_id, err)
    end subroutine allow_policy_t_out_raw
 
    subroutine bind_allow_policy_t(obj)
       type(allow_policy_t), intent(inout), target :: obj
-      call rpc_policy_bind(obj%rpc_membrane_policy_t, &
+      call rpc_policy_bind(obj%pol, &
          inbound=allow_policy_t_in_raw, &
          outbound=allow_policy_t_out_raw)
    end subroutine bind_allow_policy_t
@@ -880,7 +878,7 @@ contains
       integer, intent(out) :: err
       type(owned_inner_srv_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%dispatch(ctx, err)
+      call owned_inner_dispatch(self, ctx, err)
    end subroutine owned_inner_srv_t_dispatch_raw
 
    subroutine owned_inner_srv_t_free_raw(raw)
@@ -892,7 +890,7 @@ contains
 
    subroutine bind_owned_inner_srv_t(obj)
       type(owned_inner_srv_t), intent(inout), target :: obj
-      call rpc_server_bind(obj%rpc_server_t, owned_inner_srv_t_dispatch_raw, owned_inner_srv_t_free_raw)
+      call rpc_server_bind(obj%rpc, owned_inner_srv_t_dispatch_raw, owned_inner_srv_t_free_raw)
    end subroutine bind_owned_inner_srv_t
 
 
@@ -902,7 +900,7 @@ contains
       integer, intent(out) :: err
       type(owned_factory_srv_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%dispatch(ctx, err)
+      call owned_factory_dispatch(self, ctx, err)
    end subroutine owned_factory_srv_t_dispatch_raw
 
    subroutine owned_factory_srv_t_free_raw(raw)
@@ -914,7 +912,7 @@ contains
 
    subroutine bind_owned_factory_srv_t(obj)
       type(owned_factory_srv_t), intent(inout), target :: obj
-      call rpc_server_bind(obj%rpc_server_t, owned_factory_srv_t_dispatch_raw, owned_factory_srv_t_free_raw)
+      call rpc_server_bind(obj%rpc, owned_factory_srv_t_dispatch_raw, owned_factory_srv_t_free_raw)
    end subroutine bind_owned_factory_srv_t
 
 end module test_rpc_handoff

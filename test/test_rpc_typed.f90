@@ -37,7 +37,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: cli, srv
       type(my_adder_t), target :: impl
-      class(rpc_server_t), pointer :: boot
+      type(rpc_server_t), pointer :: boot
       type(adder_client_t) :: client
       type(capnp_message_t), target :: m
       type(adder_add_params_t) :: params
@@ -48,7 +48,7 @@ contains
       call bind_my_adder_t(impl)
       call px_socketpair(fda, fdb, err)
       call check_(error, err == CAPNP_OK, 'typed: socketpair')
-      boot => impl
+      boot => impl%rpc
       call rpc_conn_init(srv, fdb, boot)
       boot => null()
       call rpc_conn_init(cli, fda)
@@ -95,7 +95,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: srv
       type(my_adder_t), target :: impl
-      class(rpc_server_t), pointer :: boot
+      type(rpc_server_t), pointer :: boot
       type(capnp_message_t), target :: m, reply
       type(message_t) :: msg
       type(bootstrap_t) :: b
@@ -109,7 +109,7 @@ contains
       call bind_my_adder_t(impl)
       call px_socketpair(fda, fdb, err)
       call check_(error, err == CAPNP_OK, 'unimpl: socketpair')
-      boot => impl
+      boot => impl%rpc
       call rpc_conn_init(srv, fdb, boot)
 
       call capnp_message_init_builder(m, err)

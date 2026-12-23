@@ -136,6 +136,14 @@ module capnp_message
       type(capnp_message_t), pointer :: msg => null()
    end type capnp_ptr_t
 
+   !> Copy the handle fields and the message pointer. Intrinsic assignment
+   !> on flang 20 follows that pointer and assigns the message, which walks
+   !> the same handle again.
+   interface assignment(=)
+      module procedure assign_capnp_ptr
+   end interface assignment(=)
+   public :: assignment(=)
+
 
    !> Integer context for one failure sentence. The public entry owns the
    !> record. A recursive walk holds a pointer to that record and sets
@@ -312,6 +320,25 @@ module capnp_message
    end interface
 
 contains
+
+   !> Handle assignment copies the message pointer and does not walk it.
+   subroutine assign_capnp_ptr(dst, src)
+      type(capnp_ptr_t), intent(out) :: dst
+      type(capnp_ptr_t), intent(in) :: src
+      dst%kind = src%kind
+      dst%seg = src%seg
+      dst%off = src%off
+      dst%dwords = src%dwords
+      dst%pwords = src%pwords
+      dst%esize = src%esize
+      dst%nelem = src%nelem
+      dst%capidx = src%capidx
+      dst%schema_id = src%schema_id
+      dst%dbits = src%dbits
+      dst%depth = src%depth
+      dst%frozen = src%frozen
+      dst%msg => src%msg
+   end subroutine assign_capnp_ptr
 
    ! ------------------------------------------------------------------
    ! Pointer resolution

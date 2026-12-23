@@ -22,30 +22,30 @@ module rpc_servers
 
    !> method 0: results = { i64 = params.i64 * 2, text = 'echo: '//params.text }
    !> method 1: results = { cap ptr0 = new adder with base = params.i64 }
-   type, extends(rpc_server_t) :: echo_srv_t
-   contains
-      procedure :: dispatch => echo_dispatch
-   end type echo_srv_t
+   type :: echo_srv_t
+   type(rpc_server_t) :: rpc
+end type echo_srv_t
 
    !> method 0: results.i64 = base + params.i64
-   type, extends(rpc_server_t) :: adder_srv_t
+   type :: adder_srv_t
+   type(rpc_server_t) :: rpc
       integer(int64) :: base = 0_int64
       integer :: token = 0
+
    contains
-      procedure :: dispatch => adder_dispatch
       final :: adder_final
    end type adder_srv_t
 
 contains
 
    subroutine echo_dispatch(self, ctx, err)
-      class(echo_srv_t), intent(inout) :: self
+      type(echo_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       type(capnp_ptr_t) :: s
       type(capnp_ptr_t) :: owner
       type(adder_srv_t), pointer :: ad
-      class(rpc_server_t), pointer :: sp
+      type(rpc_server_t), pointer :: sp
       character(len=:), allocatable :: txt, owner_name
       integer :: idx
       err = CAPNP_OK
@@ -91,7 +91,7 @@ contains
          ad%token = next_adder_token
          call remember_adder(ad)
          ad%base = capnp_get_i64(ctx%params, 0_int64)
-         sp => ad
+         sp => ad%rpc
          ! The export table owns this object and frees it with the last
          ! reference. A failed return never reaches that table.
          idx = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
@@ -160,7 +160,7 @@ contains
    end subroutine adder_final
 
    subroutine adder_dispatch(self, ctx, err)
-      class(adder_srv_t), intent(inout) :: self
+      type(adder_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       type(capnp_ptr_t) :: s
@@ -182,7 +182,7 @@ contains
       integer, intent(out) :: err
       type(echo_srv_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%dispatch(ctx, err)
+      call echo_dispatch(self, ctx, err)
    end subroutine echo_srv_t_dispatch_raw
 
    subroutine echo_srv_t_free_raw(raw)
@@ -194,7 +194,7 @@ contains
 
    subroutine bind_echo_srv_t(obj)
       type(echo_srv_t), intent(inout), target :: obj
-      call rpc_server_bind(obj%rpc_server_t, echo_srv_t_dispatch_raw, echo_srv_t_free_raw)
+      call rpc_server_bind(obj%rpc, echo_srv_t_dispatch_raw, echo_srv_t_free_raw)
    end subroutine bind_echo_srv_t
 
 
@@ -204,7 +204,7 @@ contains
       integer, intent(out) :: err
       type(adder_srv_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%dispatch(ctx, err)
+      call adder_dispatch(self, ctx, err)
    end subroutine adder_srv_t_dispatch_raw
 
    subroutine adder_srv_t_free_raw(raw)
@@ -216,7 +216,7 @@ contains
 
    subroutine bind_adder_srv_t(obj)
       type(adder_srv_t), intent(inout), target :: obj
-      call rpc_server_bind(obj%rpc_server_t, adder_srv_t_dispatch_raw, adder_srv_t_free_raw)
+      call rpc_server_bind(obj%rpc, adder_srv_t_dispatch_raw, adder_srv_t_free_raw)
    end subroutine bind_adder_srv_t
 
 end module rpc_servers

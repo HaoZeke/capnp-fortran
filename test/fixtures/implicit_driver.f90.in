@@ -10,24 +10,16 @@ module implicit_server
    public :: my_factory_t, my_holder_t, arm_factory, arm_holder
 
    type, extends(factory_server_t) :: my_factory_t
-      class(rpc_server_t), pointer :: me => null()
-   contains
-      procedure :: make => my_make
-      procedure :: pair => my_pair
-      procedure :: boxy => my_boxy
-      procedure :: talk => my_talk
-      procedure :: pick => my_pick
+      type(rpc_server_t), pointer :: me => null()
    end type my_factory_t
 
    type, extends(holder_server_t) :: my_holder_t
-   contains
-      procedure :: put => my_put
    end type my_holder_t
 
 contains
 
    subroutine my_make(self, ctx, params, results, err)
-      class(my_factory_t), intent(inout) :: self
+      type(my_factory_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(factory_make_params_t), intent(in) :: params
       type(factory_make_results_t), intent(in) :: results
@@ -53,7 +45,7 @@ contains
    end subroutine my_make
 
    subroutine my_pair(self, ctx, params, results, err)
-      class(my_factory_t), intent(inout) :: self
+      type(my_factory_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(factory_pair_params_t), intent(in) :: params
       type(factory_pair_results_t), intent(in) :: results
@@ -114,7 +106,7 @@ contains
    end subroutine my_pair
 
    subroutine my_boxy(self, ctx, params, results, err)
-      class(my_factory_t), intent(inout) :: self
+      type(my_factory_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(factory_boxy_params_t), intent(in) :: params
       type(factory_boxy_results_t), intent(in) :: results
@@ -149,7 +141,7 @@ contains
    end subroutine my_boxy
 
    subroutine my_talk(self, ctx, params, results, err)
-      class(my_factory_t), intent(inout) :: self
+      type(my_factory_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(factory_talk_params_t), intent(in) :: params
       type(factory_talk_results_t), intent(in) :: results
@@ -166,7 +158,7 @@ contains
    end subroutine my_talk
 
    subroutine my_pick(self, ctx, params, results, err)
-      class(my_factory_t), intent(inout) :: self
+      type(my_factory_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(factory_pick_params_t), intent(in) :: params
       type(factory_pick_results_t), intent(in) :: results
@@ -177,7 +169,7 @@ contains
    end subroutine my_pick
 
    subroutine my_put(self, ctx, params, results, err)
-      class(my_holder_t), intent(inout) :: self
+      type(my_holder_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(holder_put_params_t), intent(in) :: params
       type(holder_put_results_t), intent(in) :: results
@@ -199,9 +191,80 @@ contains
       call holder_put_results_out_set_data(results, raw, err)
    end subroutine my_put
 
+   subroutine make_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(factory_make_params_t), intent(in) :: params
+      type(factory_make_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(my_factory_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call my_make(self, ctx, params, results, err)
+   end subroutine make_raw
+
+   subroutine pair_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(factory_pair_params_t), intent(in) :: params
+      type(factory_pair_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(my_factory_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call my_pair(self, ctx, params, results, err)
+   end subroutine pair_raw
+
+   subroutine boxy_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(factory_boxy_params_t), intent(in) :: params
+      type(factory_boxy_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(my_factory_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call my_boxy(self, ctx, params, results, err)
+   end subroutine boxy_raw
+
+   subroutine talk_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(factory_talk_params_t), intent(in) :: params
+      type(factory_talk_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(my_factory_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call my_talk(self, ctx, params, results, err)
+   end subroutine talk_raw
+
+   subroutine pick_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(factory_pick_params_t), intent(in) :: params
+      type(factory_pick_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(my_factory_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call my_pick(self, ctx, params, results, err)
+   end subroutine pick_raw
+
+   subroutine put_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(holder_put_params_t), intent(in) :: params
+      type(holder_put_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(my_holder_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call my_put(self, ctx, params, results, err)
+   end subroutine put_raw
+
    subroutine arm_factory(obj)
       type(my_factory_t), intent(inout), target :: obj
-      obj%dispatch_fp = c_funloc(factory_raw)
+      obj%make = c_funloc(make_raw)
+      obj%pair = c_funloc(pair_raw)
+      obj%boxy = c_funloc(boxy_raw)
+      obj%talk = c_funloc(talk_raw)
+      obj%pick = c_funloc(pick_raw)
+      obj%rpc%dispatch_fp = c_funloc(factory_raw)
    end subroutine arm_factory
 
    subroutine factory_raw(raw, ctx, err)
@@ -210,12 +273,13 @@ contains
       integer, intent(out) :: err
       type(my_factory_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%dispatch(ctx, err)
+      call factory_dispatch(self%factory_server_t, ctx, err)
    end subroutine factory_raw
 
    subroutine arm_holder(obj)
       type(my_holder_t), intent(inout), target :: obj
-      obj%dispatch_fp = c_funloc(holder_raw)
+      obj%put = c_funloc(put_raw)
+      obj%rpc%dispatch_fp = c_funloc(holder_raw)
    end subroutine arm_holder
 
    subroutine holder_raw(raw, ctx, err)
@@ -224,7 +288,7 @@ contains
       integer, intent(out) :: err
       type(my_holder_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%dispatch(ctx, err)
+      call holder_dispatch(self%holder_server_t, ctx, err)
    end subroutine holder_raw
 
 end module implicit_server
@@ -241,7 +305,7 @@ program implicit_roundtrip
    type(rpc_conn_t), target :: cli, srv
    type(my_factory_t), target :: impl
    type(my_holder_t), target :: himpl
-   class(rpc_server_t), pointer :: boot
+   type(rpc_server_t), pointer :: boot
    type(factory_client_t) :: client
    type(holder_client_t) :: hclient
    type(capnp_message_t), target :: m
@@ -272,8 +336,8 @@ program implicit_roundtrip
    call px_socketpair(fda, fdb, err)
    if (err /= CAPNP_OK) error stop 'socketpair'
    call arm_factory(impl)
-   impl%me => impl
-   boot => impl
+   impl%me => impl%rpc
+   boot => impl%rpc
    call rpc_conn_init(srv, fdb, boot)
    boot => null()
    call rpc_conn_init(cli, fda, boot)
@@ -422,7 +486,7 @@ program implicit_roundtrip
    call px_socketpair(fda, fdb, err)
    if (err /= CAPNP_OK) error stop 'holder socket'
    call arm_holder(himpl)
-   boot => himpl
+   boot => himpl%rpc
    call rpc_conn_init(srv, fdb, boot)
    boot => null()
    call rpc_conn_init(cli, fda, boot)

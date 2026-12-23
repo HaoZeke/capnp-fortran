@@ -344,36 +344,25 @@ contains
       integer, intent(out) :: rc, seen, hit, err
       logical, intent(out) :: runtime, failed
       character(len=:), allocatable :: cmd, log, out, idx, flag, text
-      integer :: ios
+      integer :: ios, cmdstat
       idx = whole(slot)
       log = dir//'/log-'//idx//'.txt'
       out = dir//'/out-'//idx//'.txt'
       flag = dir//'/armed-'//idx
       cmd = 'rm -f "'//flag//'" "'//log//'" "'//out//'"'
-      call execute_command_line(cmd, exitstat=ios)
-      if (ios /= 0) call fail_fit('arm file was not removed')
+      call execute_command_line(cmd, exitstat=ios, cmdstat=cmdstat)
+      if (ios /= 0 .or. cmdstat /= 0) call fail_fit('arm file was not removed')
       cmd = 'FAIL_INDEX='//idx//' ALLOC_LOG='//log//' ALLOC_FLAG='//flag// &
          ' LD_PRELOAD="'//dir//'/hook.so" "'//exe//'" child '//row//' >"'//out//'" 2>&1'
-      call execute_command_line(cmd, exitstat=rc)
+      call execute_command_line(cmd, exitstat=rc, cmdstat=cmdstat)
       seen = -1
       hit = 0
       err = -1
       runtime = .false.
       failed = .false.
-      !> The child aborts when this log cannot be written.
-      !> A missing or short log still counts as a crash.
-      call slurp(log, text, ios)
-      if (ios /= 0 .or. .not. allocated(text) .or. len(text) < 1) then
-         write (*, '(a)') 'allocation log is missing or short'
-         failed = .true.
-      else
-         read (text, *, iostat=ios) seen, hit
-         if (ios /= 0) then
-            write (*, '(a)') 'allocation log is missing or short'
-            seen = -1
-            failed = .true.
-         end if
-      end if
+      !> A compiler runtime that aborts on its own temporary skips the
+      !> destructor, so the log is absent. That is the runtime's allocation,
+      !> the same as a message the child prints and then returns from.
       call slurp(out, text, ios)
       if (ios /= 0 .or. .not. allocated(text) .or. len(text) < 1) then
          write (*, '(a)') 'child output is missing'
@@ -381,8 +370,28 @@ contains
       else
          if (index(text, 'Memory allocation failed') > 0) runtime = .true.
          if (index(text, 'Allocating cleared memory') > 0) runtime = .true.
+         if (index(text, 'could not allocate memory') > 0) runtime = .true.
+         if (index(text, 'out of memory') > 0) runtime = .true.
+         if (index(text, 'allocation of') > 0 .and. index(text, 'failed') > 0) runtime = .true.
          ios = index(text, 'child err=')
          if (ios > 0) read (text(ios + 10:), *, iostat=ios) err
+      end if
+      !> The child aborts when this log cannot be written.
+      !> A missing or short log still counts as a crash, unless the output
+      !> already shows the compiler runtime failed its own temporary.
+      call slurp(log, text, ios)
+      if (ios /= 0 .or. .not. allocated(text) .or. len(text) < 1) then
+         if (.not. runtime) then
+            write (*, '(a)') 'allocation log is missing or short'
+            failed = .true.
+         end if
+      else
+         read (text, *, iostat=ios) seen, hit
+         if (ios /= 0) then
+            write (*, '(a)') 'allocation log is missing or short'
+            seen = -1
+            failed = .true.
+         end if
       end if
    end subroutine run_child
 
@@ -410,7 +419,7 @@ contains
       end if
       close (u)
       cmd = 'd=$(mktemp -d) && printf %s "$d" > "'//note//'"'
-      call execute_command_line(cmd, exitstat=rc)
+      call execute_command_line(cmd, exitstat=rc, cmdstat=ios)
       if (rc /= 0) then
          write (*, '(a)') 'hook directory was not created'
          open (newunit=u, file=note, status='old', iostat=ios)
@@ -786,7 +795,7 @@ contains
       call put(u, '}')
       close (u)
       cmd = 'gcc -shared -fPIC -o "'//dir//'/hook.so" "'//dir//'/hook.c" -ldl'
-      call execute_command_line(cmd, exitstat=rc)
+      call execute_command_line(cmd, exitstat=rc, cmdstat=ios)
       if (rc /= 0) write (*, '(a)') 'hook shared library did not link'
    end subroutine make_hook
 

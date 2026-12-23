@@ -13,38 +13,29 @@ module test_membrane_redirect
    public :: bind_plus_srv_t, bind_redir_policy_t, bind_reason_policy_t
    public :: collect_membrane_redirect
 
-   type, extends(rpc_server_t) :: plus_srv_t
+   type :: plus_srv_t
+   type(rpc_server_t) :: rpc
       integer :: add0 = 1
       integer :: add1 = 100
       integer :: add2 = 1000
       integer :: hits(0:3) = 0
       type(plus_srv_t), pointer :: child => null()
-   contains
-      procedure :: dispatch => plus_dispatch
-   end type plus_srv_t
+end type plus_srv_t
 
-   type, extends(rpc_membrane_policy_t) :: redir_policy_t
-      class(rpc_server_t), pointer :: alt => null()
+   type :: redir_policy_t
+   type(rpc_membrane_policy_t) :: pol
+      type(rpc_server_t), pointer :: alt => null()
       type(rpc_cap_t) :: alt_cap
       logical :: use_cap = .false.
-   contains
-      procedure :: inbound_call => redir_check
-      procedure :: outbound_call => redir_check
-      procedure :: inbound_redirect => redir_go
-      procedure :: outbound_redirect => redir_go
-   end type redir_policy_t
+end type redir_policy_t
 
-   type, extends(rpc_membrane_reason_policy_t) :: reason_policy_t
-      class(rpc_server_t), pointer :: alt => null()
+   type :: reason_policy_t
+   type(rpc_membrane_policy_t) :: pol
+      type(rpc_server_t), pointer :: alt => null()
       type(rpc_cap_t) :: alt_cap
       logical :: use_cap = .false.
       logical :: deny1 = .false.
-   contains
-      procedure :: inbound_call => reason_check
-      procedure :: outbound_call => reason_check
-      procedure :: inbound_redirect => reason_go
-      procedure :: outbound_redirect => reason_go
-   end type reason_policy_t
+end type reason_policy_t
 
 contains
 
@@ -116,12 +107,12 @@ contains
    end subroutine wait_bounded
 
    subroutine plus_dispatch(self, ctx, err)
-      class(plus_srv_t), intent(inout) :: self
+      type(plus_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       type(capnp_ptr_t) :: s
       integer(int64) :: n, add
-      class(rpc_server_t), pointer :: sp
+      type(rpc_server_t), pointer :: sp
       integer :: idx
       err = CAPNP_OK
       if (ctx%method_id >= 0 .and. ctx%method_id <= 3) &
@@ -134,7 +125,7 @@ contains
          s = capnp_new_struct(ctx%rmsg, 1, 1, err)
          if (err /= CAPNP_OK) return
          call capnp_set_i64(s, 0_int64, 0_int64, err)
-         sp => self%child
+         sp => self%child%rpc
          idx = rpc_ctx_export_cap(ctx, sp, err)
          if (err == CAPNP_OK) call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), err)
          if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
@@ -153,7 +144,7 @@ contains
          s = capnp_new_struct(ctx%rmsg, 1, 1, err)
          if (err /= CAPNP_OK) return
          call capnp_set_i64(s, 0_int64, n + add, err)
-         sp => self%child
+         sp => self%child%rpc
          idx = rpc_ctx_export_cap(ctx, sp, err)
          if (err == CAPNP_OK) call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), err)
          if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
@@ -166,7 +157,7 @@ contains
    end subroutine plus_dispatch
 
    subroutine redir_check(self, interface_id, method_id, err)
-      class(redir_policy_t), intent(inout) :: self
+      type(redir_policy_t), intent(inout) :: self
       integer(int64), intent(in) :: interface_id
       integer, intent(in) :: method_id
       integer, intent(out) :: err
@@ -182,10 +173,10 @@ contains
    end subroutine redir_check
 
    subroutine redir_go(self, interface_id, method_id, server, cap)
-      class(redir_policy_t), intent(inout) :: self
+      type(redir_policy_t), intent(inout) :: self
       integer(int64), intent(in) :: interface_id
       integer, intent(in) :: method_id
-      class(rpc_server_t), pointer, intent(inout) :: server
+      type(rpc_server_t), pointer, intent(inout) :: server
       type(rpc_cap_t), intent(inout) :: cap
       server => null()
       cap = rpc_cap_t()
@@ -199,14 +190,14 @@ contains
    end subroutine redir_go
 
    subroutine reason_check(self, interface_id, method_id, err)
-      class(reason_policy_t), intent(inout) :: self
+      type(reason_policy_t), intent(inout) :: self
       integer(int64), intent(in) :: interface_id
       integer, intent(in) :: method_id
       integer, intent(out) :: err
       associate (unused_interface_id => interface_id)
       end associate
       if (method_id == 2 .or. (self%deny1 .and. method_id == 1)) then
-         self%reject_reason = 'nope denied'
+         self%pol%reject_reason = 'nope denied'
          err = RPC_ERR_EXCEPTION
       else
          err = CAPNP_OK
@@ -214,10 +205,10 @@ contains
    end subroutine reason_check
 
    subroutine reason_go(self, interface_id, method_id, server, cap)
-      class(reason_policy_t), intent(inout) :: self
+      type(reason_policy_t), intent(inout) :: self
       integer(int64), intent(in) :: interface_id
       integer, intent(in) :: method_id
-      class(rpc_server_t), pointer, intent(inout) :: server
+      type(rpc_server_t), pointer, intent(inout) :: server
       type(rpc_cap_t), intent(inout) :: cap
       server => null()
       cap = rpc_cap_t()
@@ -230,20 +221,14 @@ contains
       end if
    end subroutine reason_go
 
-   subroutine run_call(srv, method, n, value, err, staged)
-      class(rpc_server_t), intent(inout) :: srv
+   subroutine fill_call(ctx, pmsg, rmsg, method, n, err)
+      type(rpc_call_ctx_t), intent(out) :: ctx
+      type(capnp_message_t), intent(inout), target :: pmsg, rmsg
       integer, intent(in) :: method
       integer(int64), intent(in) :: n
-      integer(int64), intent(out) :: value
       integer, intent(out) :: err
-      class(*), pointer, intent(out), optional :: staged
-      type(capnp_message_t), target :: rmsg, pmsg
       type(message_t) :: root
       type(return_t) :: ret
-      type(rpc_call_ctx_t) :: ctx
-      type(capnp_ptr_t) :: q
-      value = -1_int64
-      if (present(staged)) staged => null()
       call capnp_message_init_builder(pmsg, err)
       if (err /= CAPNP_OK) return
       ctx%params = capnp_new_struct(pmsg, 1, 0, err)
@@ -255,54 +240,72 @@ contains
       ctx%rmsg => rmsg
       ctx%interface_id = 1_int64
       ctx%method_id = method
-      if (err == CAPNP_OK) then
-         select type (srv)
-         type is (plus_srv_t)
-            call plus_dispatch(srv, ctx, err)
-         type is (rpc_membrane_server_t)
-            call membrane_dispatch(srv, ctx, err)
-         class default
-            err = CAPNP_ERR_KIND
-         end select
-      end if
-      if (present(staged)) then
-         if (allocated(ctx%staged)) then
-            if (ctx%nexp > 0 .and. held_live(ctx%staged(0)%s)) then
-               block
-                  type(rpc_membrane_server_t), pointer :: mem
-                  type(plus_srv_t), pointer :: plus
-                  if (ctx%staged(0)%s%kind == RPC_KIND_MEMBRANE) then
-                     call c_f_pointer(ctx%staged(0)%s%raw, mem)
-                     staged => mem
-                  else
-                     call c_f_pointer(ctx%staged(0)%s%raw, plus)
-                     staged => plus
-                  end if
-               end block
-            end if
+   end subroutine fill_call
+
+   subroutine take_staged(ctx, staged)
+      type(rpc_call_ctx_t), intent(in) :: ctx
+      type(rpc_held_t), intent(out) :: staged
+      if (allocated(ctx%staged)) then
+         if (ctx%nexp > 0 .and. held_live(ctx%staged(0)%s)) then
+            staged = ctx%staged(0)%s
+            return
          end if
       end if
+      call held_clear(staged)
+   end subroutine take_staged
+
+   subroutine run_call_mem(srv, method, n, value, err, staged)
+      type(rpc_membrane_server_t), intent(inout) :: srv
+      integer, intent(in) :: method
+      integer(int64), intent(in) :: n
+      integer(int64), intent(out) :: value
+      integer, intent(out) :: err
+      type(rpc_held_t), intent(out), optional :: staged
+      type(capnp_message_t), target :: rmsg, pmsg
+      type(rpc_call_ctx_t) :: ctx
+      type(capnp_ptr_t) :: q
+      value = -1_int64
+      call fill_call(ctx, pmsg, rmsg, method, n, err)
+      if (err == CAPNP_OK) call membrane_dispatch(srv, ctx, err)
+      if (present(staged)) call take_staged(ctx, staged)
       if (err == CAPNP_OK) then
          q = payload_content_get(ctx%results, err)
          if (err == CAPNP_OK) value = capnp_get_i64(q, 0_int64)
       end if
       call capnp_message_free(rmsg)
       call capnp_message_free(pmsg)
-   end subroutine run_call
+   end subroutine run_call_mem
 
-   subroutine release_wrapped(p)
-      class(*), pointer, intent(inout) :: p
-      if (.not. associated(p)) return
-      ! Distinct associate name: deallocate of a select-type associate
-      ! that reuses the selector is rejected by LFortran.
-      select type (typed => p)
-      type is (rpc_membrane_server_t)
-         if (typed%owned) then
-            typed%inner_owned = .false.
-            deallocate (typed)
-            p => null()
-         end if
-      end select
+   subroutine run_call_plus(srv, method, n, value, err)
+      type(plus_srv_t), intent(inout) :: srv
+      integer, intent(in) :: method
+      integer(int64), intent(in) :: n
+      integer(int64), intent(out) :: value
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: rmsg, pmsg
+      type(rpc_call_ctx_t) :: ctx
+      type(capnp_ptr_t) :: q
+      value = -1_int64
+      call fill_call(ctx, pmsg, rmsg, method, n, err)
+      if (err == CAPNP_OK) call plus_dispatch(srv, ctx, err)
+      if (err == CAPNP_OK) then
+         q = payload_content_get(ctx%results, err)
+         if (err == CAPNP_OK) value = capnp_get_i64(q, 0_int64)
+      end if
+      call capnp_message_free(rmsg)
+      call capnp_message_free(pmsg)
+   end subroutine run_call_plus
+
+   subroutine release_wrapped(h)
+      type(rpc_held_t), intent(inout) :: h
+      type(rpc_membrane_server_t), pointer :: typed
+      if (.not. held_live(h) .or. h%kind /= RPC_KIND_MEMBRANE) return
+      call c_f_pointer(h%raw, typed)
+      if (typed%owned) then
+         typed%inner_owned = .false.
+         deallocate (typed)
+         call held_clear(h)
+      end if
    end subroutine release_wrapped
 
    subroutine exercise_direct(reverse, do_revoke, error)
@@ -311,12 +314,12 @@ contains
       type(plus_srv_t), target :: inner, alt, pass_child, redir_child
       type(rpc_membrane_server_t), target :: wrap
       type(redir_policy_t), target :: policy_store
-      class(rpc_server_t), pointer :: ip, ap, called
-      class(rpc_membrane_policy_t), pointer :: pp
-      class(*), pointer :: raw
+      type(rpc_server_t), pointer :: ip, ap
+      type(rpc_membrane_policy_t), pointer :: pp
+      type(rpc_held_t) :: raw
       integer(int64) :: value, value2
       integer :: err, err2, live0
-      logical :: is_wrap
+      logical :: is_wrap, is_child
       call bind_plus_srv_t(inner)
       call bind_plus_srv_t(alt)
       call bind_plus_srv_t(pass_child)
@@ -326,67 +329,67 @@ contains
       alt%add1 = 7
       alt%child => redir_child
       inner%child => pass_child
-      ip => inner
-      ap => alt
-      pp => policy_store
+      ip => inner%rpc
+      ap => alt%rpc
+      pp => policy_store%pol
       policy_store%alt => ap
       call rpc_membrane_server_init(wrap, ip, pp, reverse=reverse)
-      call run_call(wrap, 0, 5_int64, value, err)
+      call run_call_mem(wrap, 0, 5_int64, value, err)
       call check_(error, err == CAPNP_OK .and. value == 6_int64 .and. inner%hits(0) == 1, &
                   'redirect: method 0 adds 1')
-      call run_call(wrap, 1, 5_int64, value, err)
+      call run_call_mem(wrap, 1, 5_int64, value, err)
       call check_(error, err == CAPNP_OK .and. value == 12_int64 .and. inner%hits(1) == 0, &
                   'redirect: method 1 adds 7')
-      call run_call(wrap, 2, 5_int64, value, err)
+      call run_call_mem(wrap, 2, 5_int64, value, err)
       call check_(error, err == RPC_ERR_EXCEPTION .and. inner%hits(2) == 0, &
                   'redirect: method 2 rejected')
 
-      raw => null()
-      call run_call(wrap, 3, 5_int64, value, err, raw)
+      call held_clear(raw)
+      call run_call_mem(wrap, 3, 5_int64, value, err, raw)
       is_wrap = .false.
-      called => null()
-      select type (raw)
-      type is (rpc_membrane_server_t)
-         is_wrap = associated(raw%policy, pp) .and. (raw%reverse .eqv. reverse)
-         called => raw
-      end select
       value2 = -1_int64
       err2 = CAPNP_OK
-      if (associated(called)) call run_call(called, 2, 5_int64, value2, err2)
+      if (raw%kind == RPC_KIND_MEMBRANE) then
+         block
+            type(rpc_membrane_server_t), pointer :: mem
+            call c_f_pointer(raw%raw, mem)
+            is_wrap = associated(mem%policy, pp) .and. (mem%reverse .eqv. reverse)
+            call run_call_mem(mem, 2, 5_int64, value2, err2)
+         end block
+      end if
       call release_wrapped(raw)
       call check_(error, err == CAPNP_OK .and. is_wrap .and. err2 == RPC_ERR_EXCEPTION &
                   .and. pass_child%hits(2) == 0, &
                   'redirect: pass-through result capability stays wrapped')
 
-      raw => null()
-      call run_call(wrap, 1, 5_int64, value, err, raw)
-      is_wrap = .false.
-      select type (raw)
-      type is (rpc_membrane_server_t)
-         is_wrap = .true.
-      end select
-      called => null()
-      select type (raw)
-      class is (rpc_server_t)
-         called => raw
-      end select
+      call held_clear(raw)
+      call run_call_mem(wrap, 1, 5_int64, value, err, raw)
+      is_wrap = raw%kind == RPC_KIND_MEMBRANE
+      is_child = .false.
       value2 = -1_int64
       err2 = CAPNP_ERR_ARG
-      if (associated(called)) call run_call(called, 2, 5_int64, value2, err2)
+      if (raw%kind == RPC_KIND_SERVER) then
+         block
+            type(plus_srv_t), pointer :: plus
+            call c_f_pointer(raw%raw, plus)
+            is_child = associated(plus, redir_child)
+            if (is_child) call run_call_plus(plus, 2, 5_int64, value2, err2)
+         end block
+      end if
       call check_(error, err == CAPNP_OK .and. value == 12_int64 .and. .not. is_wrap &
-                  .and. associated(raw, redir_child) .and. err2 == CAPNP_OK &
+                  .and. is_child .and. err2 == CAPNP_OK &
                   .and. value2 == 1005_int64, &
                   'redirect: result capability stays outside the membrane')
 
       if (do_revoke) then
-         call rpc_membrane_revoke(policy_store%rpc_membrane_policy_t, 'membrane revoked')
-         call run_call(wrap, 0, 5_int64, value, err)
+         call rpc_membrane_revoke(policy_store%pol, 'membrane revoked')
+         call run_call_mem(wrap, 0, 5_int64, value, err)
          call check_(error, err == RPC_ERR_EXCEPTION .and. inner%hits(0) == 1, &
                      'redirect: revoked pass-through rejected')
-         call run_call(wrap, 1, 5_int64, value, err)
+         call run_call_mem(wrap, 1, 5_int64, value, err)
          call check_(error, err == CAPNP_OK .and. value == 12_int64 .and. alt%hits(1) == 3, &
                      'redirect: revoked redirect runs')
-         call run_call(wrap, 2, 5_int64, value, err)
+         call run_call_mem(wrap, 2, 5_int64, value, err)
          call check_(error, err == RPC_ERR_EXCEPTION .and. inner%hits(2) == 0 &
                      .and. alt%hits(2) == 0, &
                      'redirect: revoked deny rejected')
@@ -472,8 +475,8 @@ contains
       type(rpc_conn_t), target :: cli, srv
       type(plus_srv_t), target :: remote, remote_child, alt, local_child
       type(redir_policy_t), target :: policy_store
-      class(rpc_server_t), pointer :: boot, sp
-      class(rpc_membrane_policy_t), pointer :: pp
+      type(rpc_server_t), pointer :: boot, sp
+      type(rpc_membrane_policy_t), pointer :: pp
       type(rpc_cap_t) :: root, wrapped, returned, local_cap
       type(capnp_message_t), target :: m
       type(payload_t) :: params
@@ -490,7 +493,7 @@ contains
       call px_socketpair(fa, fb, err)
       call check_(error, err == CAPNP_OK, 'redirect client: socketpair')
       if (allocated(error)) return
-      boot => remote
+      boot => remote%rpc
       call rpc_conn_init(srv, fb, boot)
       boot => null()
       call rpc_conn_init(cli, fa)
@@ -506,7 +509,7 @@ contains
          call rpc_conn_close(srv)
          return
       end if
-      sp => alt
+      sp => alt%rpc
       cli%exports(0)%used = .true.
       cli%exports(0)%refcount = 1
       cli%exports(0)%owned = .false.
@@ -526,7 +529,7 @@ contains
       call check_(error, err == CAPNP_OK .and. root%kind == RPC_CAP_IMPORT, &
                   'redirect client: import settled')
 
-      pp => policy_store
+      pp => policy_store%pol
       policy_store%alt => sp
       wrapped = rpc_membrane_cap(root, pp, reverse=.true.)
       call vat_call(cli, srv, wrapped, 0, 5_int64, .true., value, err)
@@ -618,8 +621,8 @@ contains
       type(plus_srv_t), target :: inner, alt
       type(rpc_membrane_server_t), target :: wrap
       type(redir_policy_t), target :: policy_store
-      class(rpc_server_t), pointer :: boot, ip, ap
-      class(rpc_membrane_policy_t), pointer :: pp
+      type(rpc_server_t), pointer :: boot, ip, ap
+      type(rpc_membrane_policy_t), pointer :: pp
       type(rpc_cap_t) :: root
       character(len=:), allocatable :: reason
       integer(int64) :: value
@@ -628,22 +631,22 @@ contains
       call bind_plus_srv_t(alt)
       call bind_redir_policy_t(policy_store)
       alt%add1 = 7
-      ip => inner
-      ap => alt
-      pp => policy_store
+      ip => inner%rpc
+      ap => alt%rpc
+      pp => policy_store%pol
       policy_store%alt => ap
       call rpc_membrane_server_init(wrap, ip, pp)
       call px_socketpair(fa, fb, err)
       call check_(error, err == CAPNP_OK, 'revoke server: socketpair')
       if (allocated(error)) return
-      boot => wrap
+      boot => wrap%rpc_server_t
       call rpc_conn_init(srv, fb, boot)
       boot => null()
       call rpc_conn_init(cli, fa)
       call settle_root(cli, srv, root, err)
       call check_(error, err == CAPNP_OK .and. root%kind == RPC_CAP_IMPORT, &
                   'revoke server: import settled')
-      call rpc_membrane_revoke(policy_store%rpc_membrane_policy_t, 'membrane revoked')
+      call rpc_membrane_revoke(policy_store%pol, 'membrane revoked')
       call vat_probe(cli, srv, root, 1, 5_int64, .true., value, reason, etype, err)
       call check_(error, err == CAPNP_OK .and. value == 12_int64 .and. alt%hits(1) == 1 &
                   .and. inner%hits(1) == 0, &
@@ -667,8 +670,8 @@ contains
       type(plus_srv_t), target :: remote, alt
       type(reason_policy_t), target :: policy_store
       type(redir_policy_t), target :: plain_store
-      class(rpc_server_t), pointer :: boot, ap
-      class(rpc_membrane_policy_t), pointer :: pp
+      type(rpc_server_t), pointer :: boot, ap
+      type(rpc_membrane_policy_t), pointer :: pp
       type(rpc_cap_t) :: root, wrapped, plain_wrapped
       character(len=:), allocatable :: reason
       integer(int64) :: value
@@ -678,29 +681,29 @@ contains
       call bind_reason_policy_t(policy_store)
       call bind_redir_policy_t(plain_store)
       alt%add1 = 7
-      ap => alt
+      ap => alt%rpc
       call px_socketpair(fa, fb, err)
       call check_(error, err == CAPNP_OK, 'revoke client: socketpair')
       if (allocated(error)) return
-      boot => remote
+      boot => remote%rpc
       call rpc_conn_init(srv, fb, boot)
       boot => null()
       call rpc_conn_init(cli, fa)
       call settle_root(cli, srv, root, err)
       call check_(error, err == CAPNP_OK .and. root%kind == RPC_CAP_IMPORT, &
                   'revoke client: import settled')
-      pp => plain_store
+      pp => plain_store%pol
       plain_store%alt => ap
       plain_wrapped = rpc_membrane_cap(root, pp, reverse=.true.)
-      call rpc_membrane_revoke(plain_store%rpc_membrane_policy_t, 'membrane revoked')
+      call rpc_membrane_revoke(plain_store%pol, 'membrane revoked')
       call vat_probe(cli, srv, plain_wrapped, 2, 5_int64, .false., value, reason, etype, err)
       call check_(error, err == RPC_ERR_EXCEPTION .and. reason == '' &
                   .and. remote%hits(2) == 0, &
                   'revoke client: plain policy deny reason')
-      pp => policy_store
+      pp => policy_store%pol
       policy_store%alt => ap
       wrapped = rpc_membrane_cap(root, pp, reverse=.true.)
-      call rpc_membrane_revoke(policy_store%rpc_membrane_policy_t, 'membrane revoked')
+      call rpc_membrane_revoke(policy_store%pol, 'membrane revoked')
       call vat_probe(cli, srv, wrapped, 2, 5_int64, .false., value, reason, etype, err)
       call check_(error, err == RPC_ERR_EXCEPTION .and. reason == 'nope denied' &
                   .and. remote%hits(2) == 0, &
@@ -733,8 +736,8 @@ contains
       type(rpc_conn_t), target :: cli, srv
       type(plus_srv_t), target :: remote, alt
       type(redir_policy_t), target :: hop(0:8)
-      class(rpc_server_t), pointer :: boot, ap
-      class(rpc_membrane_policy_t), pointer :: pp
+      type(rpc_server_t), pointer :: boot, ap
+      type(rpc_membrane_policy_t), pointer :: pp
       type(rpc_cap_t) :: root, wrapped, link
       integer(int64) :: value
       integer :: fa, fb, err, i
@@ -744,12 +747,12 @@ contains
          call bind_redir_policy_t(hop(i))
       end do
       alt%add1 = 7
-      ap => alt
+      ap => alt%rpc
       hop(8)%alt => ap
       call px_socketpair(fa, fb, err)
       call check_(error, err == CAPNP_OK, 'chain: socketpair')
       if (allocated(error)) return
-      boot => remote
+      boot => remote%rpc
       call rpc_conn_init(srv, fb, boot)
       boot => null()
       call rpc_conn_init(cli, fa)
@@ -762,15 +765,15 @@ contains
          return
       end if
       do i = 8, 1, -1
-         pp => hop(i)
+         pp => hop(i)%pol
          link = rpc_membrane_cap(root, pp, reverse=.true.)
          hop(i - 1)%use_cap = .true.
          hop(i - 1)%alt_cap = link
       end do
-      pp => hop(0)
+      pp => hop(0)%pol
       wrapped = rpc_membrane_cap(root, pp, reverse=.true.)
       do i = 0, 8
-         call rpc_membrane_revoke(hop(i)%rpc_membrane_policy_t, 'membrane revoked')
+         call rpc_membrane_revoke(hop(i)%pol, 'membrane revoked')
       end do
       call vat_call(cli, srv, wrapped, 1, 5_int64, .false., value, err)
       call check_(error, err == CAPNP_OK .and. value == 12_int64 .and. alt%hits(1) == 1 &
@@ -804,8 +807,8 @@ contains
       type(plus_srv_t), target :: remote, alt
       type(redir_policy_t), target :: hop(0:8), tail
       type(reason_policy_t), target :: deny
-      class(rpc_server_t), pointer :: boot, ap
-      class(rpc_membrane_policy_t), pointer :: pp
+      type(rpc_server_t), pointer :: boot, ap
+      type(rpc_membrane_policy_t), pointer :: pp
       type(rpc_cap_t) :: root, wrapped, link
       character(len=:), allocatable :: reason
       integer(int64) :: value
@@ -818,13 +821,13 @@ contains
       call bind_redir_policy_t(tail)
       call bind_reason_policy_t(deny)
       alt%add1 = 7
-      ap => alt
+      ap => alt%rpc
       if (kind == 1) deny%deny1 = .true.
       if (kind == 3) tail%alt => ap
       call px_socketpair(fa, fb, err)
       call check_(error, err == CAPNP_OK, 'chain cap: socketpair')
       if (allocated(error)) return
-      boot => remote
+      boot => remote%rpc
       call rpc_conn_init(srv, fb, boot)
       boot => null()
       call rpc_conn_init(cli, fa)
@@ -837,26 +840,26 @@ contains
          return
       end if
       do i = 8, 1, -1
-         pp => hop(i)
+         pp => hop(i)%pol
          link = rpc_membrane_cap(root, pp, reverse=.true.)
          hop(i - 1)%use_cap = .true.
          hop(i - 1)%alt_cap = link
       end do
       if (kind == 1) then
-         pp => deny
+         pp => deny%pol
       else
-         pp => tail
+         pp => tail%pol
       end if
       link = rpc_membrane_cap(root, pp, reverse=.true.)
       hop(8)%use_cap = .true.
       hop(8)%alt_cap = link
-      pp => hop(0)
+      pp => hop(0)%pol
       wrapped = rpc_membrane_cap(root, pp, reverse=.true.)
       do i = 0, 8
-         call rpc_membrane_revoke(hop(i)%rpc_membrane_policy_t, 'membrane revoked')
+         call rpc_membrane_revoke(hop(i)%pol, 'membrane revoked')
       end do
-      if (kind == 2) call rpc_membrane_revoke(tail%rpc_membrane_policy_t, 'tail revoked')
-      if (kind == 3) call rpc_membrane_revoke(tail%rpc_membrane_policy_t, 'membrane revoked')
+      if (kind == 2) call rpc_membrane_revoke(tail%pol, 'tail revoked')
+      if (kind == 3) call rpc_membrane_revoke(tail%pol, 'membrane revoked')
       if (kind == 3) then
          call vat_call(cli, srv, wrapped, 1, 5_int64, .false., value, err)
          call check_(error, err == CAPNP_OK .and. value == 12_int64 &
@@ -885,7 +888,7 @@ contains
       integer, intent(out) :: err
       type(plus_srv_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%dispatch(ctx, err)
+      call plus_dispatch(self, ctx, err)
    end subroutine plus_srv_t_dispatch_raw
 
    subroutine plus_srv_t_free_raw(raw)
@@ -897,7 +900,7 @@ contains
 
    subroutine bind_plus_srv_t(obj)
       type(plus_srv_t), intent(inout), target :: obj
-      call rpc_server_bind(obj%rpc_server_t, plus_srv_t_dispatch_raw, plus_srv_t_free_raw)
+      call rpc_server_bind(obj%rpc, plus_srv_t_dispatch_raw, plus_srv_t_free_raw)
    end subroutine bind_plus_srv_t
 
 
@@ -908,7 +911,7 @@ contains
       integer, intent(out) :: err
       type(redir_policy_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%inbound_call(interface_id, method_id, err)
+      call redir_check(self, interface_id, method_id, err)
    end subroutine redir_policy_t_in_raw
 
    subroutine redir_policy_t_out_raw(raw, interface_id, method_id, err)
@@ -918,7 +921,7 @@ contains
       integer, intent(out) :: err
       type(redir_policy_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%outbound_call(interface_id, method_id, err)
+      call redir_check(self, interface_id, method_id, err)
    end subroutine redir_policy_t_out_raw
 
    subroutine redir_policy_t_inredir_raw(raw, interface_id, method_id, server, cap)
@@ -928,10 +931,10 @@ contains
       type(rpc_held_t), intent(inout) :: server
       type(rpc_cap_t), intent(inout) :: cap
       type(redir_policy_t), pointer :: self
-      class(rpc_server_t), pointer :: sp
+      type(rpc_server_t), pointer :: sp
       call c_f_pointer(raw, self)
       sp => null()
-      call self%inbound_redirect(interface_id, method_id, sp, cap)
+      call redir_go(self, interface_id, method_id, sp, cap)
       if (associated(sp)) then
          call held_from_server(server, sp)
       else
@@ -946,10 +949,10 @@ contains
       type(rpc_held_t), intent(inout) :: server
       type(rpc_cap_t), intent(inout) :: cap
       type(redir_policy_t), pointer :: self
-      class(rpc_server_t), pointer :: sp
+      type(rpc_server_t), pointer :: sp
       call c_f_pointer(raw, self)
       sp => null()
-      call self%outbound_redirect(interface_id, method_id, sp, cap)
+      call redir_go(self, interface_id, method_id, sp, cap)
       if (associated(sp)) then
          call held_from_server(server, sp)
       else
@@ -959,7 +962,7 @@ contains
 
    subroutine bind_redir_policy_t(obj)
       type(redir_policy_t), intent(inout), target :: obj
-      call rpc_policy_bind(obj%rpc_membrane_policy_t, &
+      call rpc_policy_bind(obj%pol, &
          inbound=redir_policy_t_in_raw, &
          outbound=redir_policy_t_out_raw, &
          in_redir=redir_policy_t_inredir_raw, &
@@ -974,7 +977,7 @@ contains
       integer, intent(out) :: err
       type(reason_policy_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%inbound_call(interface_id, method_id, err)
+      call reason_check(self, interface_id, method_id, err)
    end subroutine reason_policy_t_in_raw
 
    subroutine reason_policy_t_out_raw(raw, interface_id, method_id, err)
@@ -984,7 +987,7 @@ contains
       integer, intent(out) :: err
       type(reason_policy_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%outbound_call(interface_id, method_id, err)
+      call reason_check(self, interface_id, method_id, err)
    end subroutine reason_policy_t_out_raw
 
    subroutine reason_policy_t_inredir_raw(raw, interface_id, method_id, server, cap)
@@ -994,10 +997,10 @@ contains
       type(rpc_held_t), intent(inout) :: server
       type(rpc_cap_t), intent(inout) :: cap
       type(reason_policy_t), pointer :: self
-      class(rpc_server_t), pointer :: sp
+      type(rpc_server_t), pointer :: sp
       call c_f_pointer(raw, self)
       sp => null()
-      call self%inbound_redirect(interface_id, method_id, sp, cap)
+      call reason_go(self, interface_id, method_id, sp, cap)
       if (associated(sp)) then
          call held_from_server(server, sp)
       else
@@ -1012,10 +1015,10 @@ contains
       type(rpc_held_t), intent(inout) :: server
       type(rpc_cap_t), intent(inout) :: cap
       type(reason_policy_t), pointer :: self
-      class(rpc_server_t), pointer :: sp
+      type(rpc_server_t), pointer :: sp
       call c_f_pointer(raw, self)
       sp => null()
-      call self%outbound_redirect(interface_id, method_id, sp, cap)
+      call reason_go(self, interface_id, method_id, sp, cap)
       if (associated(sp)) then
          call held_from_server(server, sp)
       else
@@ -1025,7 +1028,7 @@ contains
 
    subroutine bind_reason_policy_t(obj)
       type(reason_policy_t), intent(inout), target :: obj
-      call rpc_policy_bind(obj%rpc_membrane_policy_t, &
+      call rpc_policy_bind(obj%pol, &
          inbound=reason_policy_t_in_raw, &
          outbound=reason_policy_t_out_raw, &
          in_redir=reason_policy_t_inredir_raw, &

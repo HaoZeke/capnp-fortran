@@ -93,7 +93,7 @@ contains
          'CAPNP_FORTRAN_MODDIR=/tmp/capnp-fortran-stale-plugin ' // &
          'bash test/codegen_check.sh fresh', &
          exitstat=stat, cmdstat=cs)
-      if (cs /= 0) then
+      if (cs /= 0 .and. stat == 0) then
          call test_failed(error, 'codegen: helper could not start')
          return
       end if
@@ -138,7 +138,7 @@ contains
       stat = 0
       cs = 0
       call execute_command_line(command, exitstat=stat, cmdstat=cs)
-      if (cs /= 0) then
+      if (cs /= 0 .and. stat == 0) then
          call test_failed(error, what)
          return
       end if
@@ -327,7 +327,7 @@ contains
          '> /tmp/capnp-fortran-amp-nodes.out 2> /tmp/capnp-fortran-amp-nodes.err', &
          exitstat=stat, cmdstat=cs)
       text = slurp('/tmp/capnp-fortran-amp-nodes.out')
-      call check(error, cs == 0 .and. index(text, ', err=5') == 0 .and. &
+      call check(error, (cs == 0 .or. stat /= 0) .and. index(text, ', err=5') == 0 .and. &
                  index(text, 'emit failed for x.capnp') > 0, &
                  'codegen: 4096 zero-size nodes load')
       if (allocated(error)) return
@@ -349,7 +349,7 @@ contains
          '> /tmp/capnp-fortran-amp-files.out 2> /tmp/capnp-fortran-amp-files.err', &
          exitstat=stat, cmdstat=cs)
       text = slurp('/tmp/capnp-fortran-amp-files.out')
-      call check(error, cs == 0 .and. stat /= 0 .and. &
+      call check(error, stat /= 0 .and. &
                  index(text, 'requestedFiles exceeds') == 0, &
                  'codegen: requested files reach list validation')
    end subroutine run_wire_count

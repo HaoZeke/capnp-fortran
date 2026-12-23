@@ -20,11 +20,10 @@ module test_rpc_peer
    !> Method 2 returns a new local export, and method 7 answers later.
    !> Any other method returns the caller's export 4 as receiverHosted,
    !> as a reflect call does.
-   type, extends(rpc_server_t) :: mix_srv_t
-      class(rpc_server_t), pointer :: inner => null()
-   contains
-      procedure :: dispatch => mix_dispatch
-   end type mix_srv_t
+   type :: mix_srv_t
+   type(rpc_server_t) :: rpc
+      type(rpc_server_t), pointer :: inner => null()
+end type mix_srv_t
 
    type(echo_srv_t), target :: made
    character(len=2), parameter :: NOCAPS(0) = [character(len=2) ::]
@@ -131,7 +130,7 @@ contains
    end subroutine collect_rpc_peer
 
    subroutine mix_dispatch(self, ctx, err)
-      class(mix_srv_t), intent(inout) :: self
+      type(mix_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       type(capnp_ptr_t) :: s, ctab
@@ -168,7 +167,7 @@ contains
    subroutine open_peer(conn, fd, srv)
       type(rpc_conn_t), intent(inout), target :: conn
       integer, intent(out) :: fd
-      class(rpc_server_t), pointer, intent(in) :: srv
+      type(rpc_server_t), pointer, intent(in) :: srv
       type(capnp_message_t), target :: m
       type(message_t) :: msg
       type(bootstrap_t) :: b
@@ -600,12 +599,12 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, d
       integer :: fd
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 1, -1_int64, ['sh'], [6_int64])
       call wcall(fd, 2_int64, 1, -1_int64, ['sp'], [7_int64])
@@ -627,12 +626,12 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, d, f
       integer :: fd
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 1, -1_int64, ['sp'], [6_int64])
       call wcall(fd, 2_int64, 1, -1_int64, ['sp'], [7_int64])
@@ -656,13 +655,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b
       integer :: fd
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 2, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 5, -1_int64, NOCAPS, NOIDS)
@@ -683,15 +682,15 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix, mid
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c
       integer :: fd
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
       call bind_mix_srv_t(mid)
-      mid%inner => made
-      mix%inner => mid
-      srv => mix
+      mid%inner => made%rpc
+      mix%inner => mid%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 2, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -712,13 +711,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b
       integer(int64) :: k
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -738,14 +737,14 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, d
       integer(int64) :: k
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 2, -1_int64, NOCAPS, NOIDS)
@@ -773,13 +772,13 @@ contains
       character(len=*), intent(in) :: label
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, want
       integer(int64) :: k
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -819,13 +818,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, d, f
       integer(int64) :: k1, k2
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -856,13 +855,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, d, f, g
       integer(int64) :: k1, k2
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -900,13 +899,13 @@ contains
       character(len=*), intent(in) :: label
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, d
       integer(int64) :: k
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -966,13 +965,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, d
       integer(int64) :: k
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -1001,7 +1000,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       type(rpc_call_ctx_t), pointer :: ctx
       type(capnp_ptr_t) :: s
       character(len=:), allocatable :: a, b, c
@@ -1009,8 +1008,8 @@ contains
       integer :: fd, e, idx
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 7, -1_int64, NOCAPS, NOIDS)
@@ -1025,7 +1024,7 @@ contains
          call close_peer(conn, fd)
          return
       end if
-      idx = rpc_ctx_export_cap(ctx, made%rpc_server_t, e)
+      idx = rpc_ctx_export_cap(ctx, made%rpc, e)
       s = capnp_new_struct(ctx%rmsg, 0, 1, e)
       call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), e)
       call payload_content_set(ctx%results, s, e)
@@ -1044,7 +1043,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       type(rpc_call_ctx_t), pointer :: ctx
       type(capnp_ptr_t) :: s
       type(capnp_message_t), target :: m
@@ -1057,8 +1056,8 @@ contains
       logical :: handled
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 7, -1_int64, NOCAPS, NOIDS)
@@ -1094,7 +1093,7 @@ contains
          call close_peer(conn, fd)
          return
       end if
-      idx = rpc_ctx_export_cap(ctx, made%rpc_server_t, e)
+      idx = rpc_ctx_export_cap(ctx, made%rpc, e)
       s = capnp_new_struct(ctx%rmsg, 0, 1, e)
       call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), e)
       call payload_content_set(ctx%results, s, e)
@@ -1122,7 +1121,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       type(rpc_call_ctx_t), pointer :: ctx
       type(rpc_cap_t) :: bcap
       type(capnp_ptr_t) :: s, ctab
@@ -1140,8 +1139,8 @@ contains
       logical :: handled
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call rpc_bootstrap_send(conn, bcap, e)
       a = drain(fd)
@@ -1219,7 +1218,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       type(capnp_message_t), target :: m, reply
       type(message_t) :: msg
       type(call_t) :: c
@@ -1232,8 +1231,8 @@ contains
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
@@ -1275,7 +1274,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       type(capnp_message_t), target :: m, reply
       type(message_t) :: msg
       type(exception_t) :: ex
@@ -1289,8 +1288,8 @@ contains
                                                  'remote exception: already']
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       do k = 1, 2
          call open_peer(conn, fd, srv)
          call capnp_message_init_builder(m, e)
@@ -1330,7 +1329,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       type(capnp_message_t), target :: m, reply
       type(message_t) :: msg
       type(disembargo_t) :: d
@@ -1341,8 +1340,8 @@ contains
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 2, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -1376,7 +1375,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       type(capnp_message_t), target :: m, reply
       type(message_t) :: msg
       type(disembargo_t) :: d
@@ -1387,8 +1386,8 @@ contains
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
 
       call open_peer(conn, fd, srv)
       call capnp_message_init_builder(m, e)
@@ -1440,13 +1439,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, d
       integer(int64) :: k
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -1475,13 +1474,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c
       integer(int64) :: k
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -1504,13 +1503,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b
       integer(int64) :: k
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -1532,14 +1531,14 @@ contains
       character(len=*), intent(in) :: label
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c
       integer(int64) :: k1, k2
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -1581,13 +1580,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c
       integer(int64) :: k
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -1610,13 +1609,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b
       integer(int64) :: k
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -1637,13 +1636,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c
       integer(int64) :: k1, k2
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -1669,13 +1668,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c
       integer(int64) :: k
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 7, -1_int64, NOCAPS, NOIDS)
@@ -1698,13 +1697,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c
       integer(int64) :: k
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -1724,13 +1723,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, d, f
       integer(int64) :: k, px
       integer :: fd, e, i
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 7, -1_int64, NOCAPS, NOIDS)
@@ -1762,13 +1761,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, d, f
       integer(int64) :: k, px
       integer :: fd, e, i
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -1797,14 +1796,14 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, d, f
       integer(int64) :: k, px, py
       integer :: fd, e, i
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 2, -1_int64, NOCAPS, NOIDS, npp=.true.)
@@ -1836,13 +1835,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b
       integer :: fd
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 2, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 5, -1_int64, NOCAPS, NOIDS)
@@ -1862,13 +1861,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c
       integer :: fd
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 2, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 5, -1_int64, NOCAPS, NOIDS)
@@ -1894,12 +1893,12 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b
       integer :: fd
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 2_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -1920,13 +1919,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, d
       integer(int64) :: k1, k2, k3
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -1963,13 +1962,13 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c, d
       integer :: fd
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 2, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 5, -1_int64, NOCAPS, NOIDS)
@@ -2016,7 +2015,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       type(rpc_call_ctx_t), pointer :: ctx
       type(capnp_ptr_t) :: s
       character(len=:), allocatable :: a, b, c, d
@@ -2024,8 +2023,8 @@ contains
       integer :: fd, e, i, idx
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 7, -1_int64, NOCAPS, NOIDS)
@@ -2043,7 +2042,7 @@ contains
          call close_peer(conn, fd)
          return
       end if
-      idx = rpc_ctx_export_cap(ctx, made%rpc_server_t, e)
+      idx = rpc_ctx_export_cap(ctx, made%rpc, e)
       s = capnp_new_struct(ctx%rmsg, 0, 1, e)
       call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), e)
       call payload_content_set(ctx%results, s, e)
@@ -2065,14 +2064,14 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       type(rpc_call_ctx_t), pointer :: ctx
       character(len=:), allocatable :: a, b, c, d
       integer(int64) :: k, px
       integer :: fd, e, i
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      srv => mix
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 7, -1_int64, NOCAPS, NOIDS)
@@ -2108,7 +2107,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       type(rpc_call_ctx_t), pointer :: ctx
       type(capnp_ptr_t) :: s
       character(len=:), allocatable :: a, b, c, d
@@ -2116,8 +2115,8 @@ contains
       integer :: fd, e, i, idx
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 7, -1_int64, NOCAPS, NOIDS)
@@ -2135,7 +2134,7 @@ contains
          call close_peer(conn, fd)
          return
       end if
-      idx = rpc_ctx_export_cap(ctx, made%rpc_server_t, e)
+      idx = rpc_ctx_export_cap(ctx, made%rpc, e)
       s = capnp_new_struct(ctx%rmsg, 0, 1, e)
       call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), e)
       call payload_content_set(ctx%results, s, e)
@@ -2159,7 +2158,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       type(rpc_cap_t) :: cap
       type(capnp_message_t), target :: m
       type(payload_t) :: pl
@@ -2168,8 +2167,8 @@ contains
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 2_int64, 2, -1_int64, NOCAPS, NOIDS, npp=.true.)
       a = step(conn, fd, 1)
@@ -2198,7 +2197,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       type(capnp_message_t), target :: rm
       type(message_t) :: msg
       type(return_t) :: ret
@@ -2207,8 +2206,8 @@ contains
       integer :: fd, e
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 99, -1_int64, NOCAPS, NOIDS)
       a = step(conn, fd, 1)
@@ -2245,7 +2244,7 @@ contains
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
       type(echo_srv_t), target :: extra
-      class(rpc_server_t), pointer :: srv, sp
+      type(rpc_server_t), pointer :: srv, sp
       type(rpc_call_ctx_t), pointer :: ctx
       type(capnp_ptr_t) :: s
       character(len=:), allocatable :: a, b, c, d
@@ -2254,9 +2253,9 @@ contains
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
       call bind_echo_srv_t(extra)
-      mix%inner => made
-      srv => mix
-      sp => extra
+      mix%inner => made%rpc
+      srv => mix%rpc
+      sp => extra%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 7, -1_int64, NOCAPS, NOIDS)
@@ -2295,14 +2294,14 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
       type(mix_srv_t), target :: mix
-      class(rpc_server_t), pointer :: srv
+      type(rpc_server_t), pointer :: srv
       character(len=:), allocatable :: a, b, c
       integer(int64) :: k, px
       integer :: fd, e, i
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
-      mix%inner => made
-      srv => mix
+      mix%inner => made%rpc
+      srv => mix%rpc
       call open_peer(conn, fd, srv)
       call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
       call wcall(fd, 2_int64, 7, -1_int64, NOCAPS, NOIDS)
@@ -2339,7 +2338,7 @@ contains
       integer, intent(out) :: err
       type(mix_srv_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%dispatch(ctx, err)
+      call mix_dispatch(self, ctx, err)
    end subroutine mix_srv_t_dispatch_raw
 
    subroutine mix_srv_t_free_raw(raw)
@@ -2351,7 +2350,7 @@ contains
 
    subroutine bind_mix_srv_t(obj)
       type(mix_srv_t), intent(inout), target :: obj
-      call rpc_server_bind(obj%rpc_server_t, mix_srv_t_dispatch_raw, mix_srv_t_free_raw)
+      call rpc_server_bind(obj%rpc, mix_srv_t_dispatch_raw, mix_srv_t_free_raw)
    end subroutine bind_mix_srv_t
 
 end module test_rpc_peer

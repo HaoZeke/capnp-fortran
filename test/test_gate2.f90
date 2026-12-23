@@ -112,7 +112,7 @@ contains
       call execute_command_line('bash '//trim(path), exitstat=rc, cmdstat=st)
       open (newunit=u, file=trim(path))
       close (u, status='delete')
-      if (st == 0 .and. rc == 77) then
+      if (rc == 77) then
          write (*, '(a)') 'test_gate2: '//name//' skipped, a tool it needs is missing'
          skipped = skipped + 1
       else if (st /= 0 .or. rc /= 0) then

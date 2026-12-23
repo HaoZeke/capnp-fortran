@@ -1,7 +1,7 @@
 !> An annotated interface must come out as Fortran that compiles: the
 !> method note is a module parameter, and the server type can be extended.
 module test_annotated
-   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_loc
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_loc, c_funloc
    use testdrive, only: unittest_type, error_type, check
    use capnp
    use capnp_rpc, only: rpc_call_ctx_t, rpc_server_bind, rpc_server_t
@@ -12,8 +12,6 @@ module test_annotated
    public :: collect_annotated
 
    type, extends(annotated_service_server_t) :: ping_srv_t
-   contains
-      procedure :: ping => ping_srv
    end type ping_srv_t
 
 contains
@@ -28,7 +26,7 @@ contains
    end subroutine collect_annotated
 
    subroutine ping_srv(self, ctx, params, results, err)
-      class(ping_srv_t), intent(inout) :: self
+      type(ping_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(annotated_service_ping_params_t), intent(in) :: params
       type(annotated_service_ping_results_t), intent(in) :: results
@@ -87,7 +85,7 @@ contains
       integer, intent(out) :: err
       type(ping_srv_t), pointer :: self
       call c_f_pointer(raw, self)
-      call self%dispatch(ctx, err)
+      call annotated_service_dispatch(self%annotated_service_server_t, ctx, err)
    end subroutine ping_srv_t_dispatch_raw
 
    subroutine ping_srv_t_free_raw(raw)
@@ -97,9 +95,21 @@ contains
       if (associated(self)) deallocate (self)
    end subroutine ping_srv_t_free_raw
 
+   subroutine ping_srv_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(annotated_service_ping_params_t), intent(in) :: params
+      type(annotated_service_ping_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(ping_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call ping_srv(self, ctx, params, results, err)
+   end subroutine ping_srv_raw
+
    subroutine bind_ping_srv_t(obj)
       type(ping_srv_t), intent(inout), target :: obj
-      call rpc_server_bind(obj%rpc_server_t, ping_srv_t_dispatch_raw, ping_srv_t_free_raw)
+      obj%ping = c_funloc(ping_srv_raw)
+      call rpc_server_bind(obj%rpc, ping_srv_t_dispatch_raw, ping_srv_t_free_raw)
    end subroutine bind_ping_srv_t
 
 end module test_annotated
