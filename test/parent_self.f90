@@ -76,5 +76,74 @@ program parent_self
    if (bytes(0) /= 41_int8) stop 17
    call capnp_message_free(src)
    call capnp_message_free(ha%msg)
+
+   call capnp_message_init_builder(src, err, first_words=1_int64)
+   if (err /= CAPNP_OK) stop 18
+   call capnp_message_table(src, segs)
+   if (.not. associated(segs)) stop 19
+   call capnp_seg_reserve(segs(1), 32_int64, err)
+   if (err /= CAPNP_OK) stop 20
+   call capnp_message_table(src, segs)
+   if (.not. segs(1)%owned) stop 21
+   if (segs(1)%pool_at >= 0_int64) stop 22
+   call capnp_seg_view(segs(1), bytes, src)
+   if (.not. associated(bytes)) stop 23
+   bytes(0) = 51_int8
+   dst = src
+   do i = 1, 50
+      dst = dst
+      call capnp_message_table(dst, segs)
+      if (.not. associated(segs)) stop 24
+      call capnp_seg_view(segs(1), bytes, dst)
+      if (.not. associated(bytes)) stop 25
+      if (bytes(0) /= 51_int8) stop 26
+   end do
+   call capnp_message_table(dst, segs)
+   call capnp_seg_view(segs(1), bytes, dst)
+   if (.not. associated(bytes)) stop 27
+   bytes(0) = 52_int8
+   call capnp_message_table(src, segs)
+   call capnp_seg_view(segs(1), bytes, src)
+   if (.not. associated(bytes)) stop 28
+   if (bytes(0) /= 51_int8) stop 29
+   call capnp_message_free(dst)
+   call capnp_message_table(src, segs)
+   call capnp_seg_view(segs(1), bytes, src)
+   if (.not. associated(bytes)) stop 30
+   if (bytes(0) /= 51_int8) stop 31
+
+   call capnp_message_init_builder(ha%msg, err, first_words=1_int64)
+   if (err /= CAPNP_OK) stop 32
+   call capnp_message_table(ha%msg, segs)
+   call capnp_seg_reserve(segs(1), 32_int64, err)
+   if (err /= CAPNP_OK) stop 33
+   call capnp_message_table(ha%msg, segs)
+   call capnp_seg_view(segs(1), bytes, ha%msg)
+   if (.not. associated(bytes)) stop 34
+   bytes(0) = 61_int8
+   hb = ha
+   call capnp_message_table(hb%msg, segs)
+   call capnp_seg_view(segs(1), bytes, hb%msg)
+   if (.not. associated(bytes)) stop 35
+   bytes(0) = 62_int8
+   call capnp_message_table(ha%msg, segs)
+   call capnp_seg_view(segs(1), bytes, ha%msg)
+   if (.not. associated(bytes)) stop 36
+   if (bytes(0) /= 61_int8) stop 37
+   call capnp_message_free(hb%msg)
+   call capnp_message_table(ha%msg, segs)
+   call capnp_seg_view(segs(1), bytes, ha%msg)
+   if (.not. associated(bytes)) stop 38
+   if (bytes(0) /= 61_int8) stop 39
+   do i = 1, 50
+      ha = ha
+      call capnp_message_table(ha%msg, segs)
+      if (.not. associated(segs)) stop 40
+      call capnp_seg_view(segs(1), bytes, ha%msg)
+      if (.not. associated(bytes)) stop 41
+      if (bytes(0) /= 61_int8) stop 42
+   end do
+   call capnp_message_free(ha%msg)
+   call capnp_message_free(src)
    write (*, '(a)') 'PARENT_SELF_OK'
 end program parent_self

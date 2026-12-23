@@ -52,7 +52,7 @@ contains
 
    subroutine collect_depth(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(26))
+      allocate (testsuite(27))
       testsuite(1)%name = "chain-totals"
       testsuite(1)%test => test_chain_totals
       testsuite(2)%name = "chain-copy"
@@ -105,6 +105,8 @@ contains
       testsuite(25)%test => test_pad_facts
       testsuite(26)%name = "cycle-stack"
       testsuite(26)%test => test_cycle_stack
+      testsuite(27)%name = "assign-unpooled"
+      testsuite(27)%test => test_assign_unpooled
    end subroutine collect_depth
 
    subroutine check_(error, cond, name)
@@ -3557,5 +3559,95 @@ contains
       end do
       close (u)
    end subroutine read_rss
+
+   !> An unpooled owned segment is duplicated. Freeing the copy leaves the
+   !> source byte in place, and the copy does not alias the source.
+   subroutine test_assign_unpooled(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t) :: src, dst
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), target :: storage(0:7)
+      integer(int8), pointer :: view(:), bytes(:)
+      integer :: err
+      integer(int8) :: mark
+
+      storage = 7_int8
+      view => storage
+      call capnp_message_init_builder(src, err, first_words=1_int64)
+      call check_(error, err == CAPNP_OK, 'assign-unpooled: builder starts')
+      if (allocated(error)) return
+      call capnp_message_table(src, segs)
+      call check_(error, associated(segs), 'assign-unpooled: table')
+      if (allocated(error)) return
+      call capnp_segment_view(segs(1), view, 8_int64)
+      call capnp_seg_reserve(segs(1), 16_int64, err)
+      call check_(error, err == CAPNP_OK, 'assign-unpooled: reserve')
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         return
+      end if
+      call capnp_message_table(src, segs)
+      call check_(error, segs(1)%owned, 'assign-unpooled: owned')
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         return
+      end if
+      call check_(error, segs(1)%pool_at < 0_int64, 'assign-unpooled: not pooled')
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         return
+      end if
+      call capnp_seg_view(segs(1), bytes, src)
+      call check_(error, associated(bytes), 'assign-unpooled: source has bytes')
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         return
+      end if
+      bytes(0) = 21_int8
+      dst = src
+      call capnp_message_table(dst, segs)
+      call capnp_seg_view(segs(1), bytes, dst)
+      call check_(error, associated(bytes), 'assign-unpooled: copy has bytes')
+      if (allocated(error)) then
+         call capnp_message_free(dst)
+         call capnp_message_free(src)
+         return
+      end if
+      bytes(0) = 22_int8
+      call capnp_message_table(src, segs)
+      call capnp_seg_view(segs(1), bytes, src)
+      call check_(error, associated(bytes), 'assign-unpooled: source view after copy write')
+      if (allocated(error)) then
+         call capnp_message_free(dst)
+         call capnp_message_free(src)
+         return
+      end if
+      mark = bytes(0)
+      call check_(error, mark == 21_int8, 'assign-unpooled: copy does not alias')
+      call capnp_message_free(dst)
+      call capnp_message_table(src, segs)
+      call capnp_seg_view(segs(1), bytes, src)
+      call check_(error, associated(bytes), 'assign-unpooled: source view after free')
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         return
+      end if
+      mark = bytes(0)
+      call check_(error, mark == 21_int8, 'assign-unpooled: source survives free of the copy')
+      dst = src
+      dst = dst
+      call capnp_message_table(dst, segs)
+      call capnp_seg_view(segs(1), bytes, dst)
+      call check_(error, associated(bytes), 'assign-unpooled: direct self has bytes')
+      if (allocated(error)) then
+         call capnp_message_free(dst)
+         call capnp_message_free(src)
+         return
+      end if
+      mark = bytes(0)
+      call check_(error, mark == 21_int8, 'assign-unpooled: direct self keeps the byte')
+      call capnp_message_free(dst)
+      call capnp_message_free(src)
+   end subroutine test_assign_unpooled
 
 end module test_depth
