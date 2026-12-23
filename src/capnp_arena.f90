@@ -197,7 +197,7 @@ contains
       type(capnp_segment_t), intent(inout) :: seg
       integer(int8), intent(in), pointer :: buf(:)
       integer(int64), intent(in) :: nbytes
-      integer(int64) :: n
+      integer(int64) :: n, buf_n
       if (seg%owned .and. seg%pool_at < 0_int64 .and. c_associated(seg%raw)) &
          call capnp_bytes_free(seg%raw)
       seg%owned = .false.
@@ -209,11 +209,15 @@ contains
          seg%len = 0_int64
          return
       end if
+      ! size without a kind is a default integer. The last legal first
+      ! segment is 4294967288 bytes, which that kind stores as -8, so the
+      ! address test has to use the same 64-bit length as cap and len.
+      buf_n = size(buf, kind=int64)
       n = nbytes
       if (n < 0_int64) n = 0_int64
-      if (n > size(buf, kind=int64)) n = size(buf, kind=int64)
-      if (size(buf) > 0) seg%raw = c_loc(buf(lbound(buf, 1)))
-      seg%cap = size(buf, kind=int64)
+      if (n > buf_n) n = buf_n
+      if (buf_n > 0_int64) seg%raw = c_loc(buf(lbound(buf, 1)))
+      seg%cap = buf_n
       seg%len = n
    end subroutine capnp_segment_view
 
@@ -937,7 +941,9 @@ contains
       integer(c_int64_t), intent(in), target :: arr(:)
       type(c_ptr), intent(out) :: base
       base = c_null_ptr
-      if (size(arr) > 0) base = c_loc(arr(1))
+      ! The element count is the arena word count. A default integer
+      ! narrows a count past huge(0) and then drops the base.
+      if (size(arr, kind=int64) > 0_int64) base = c_loc(arr(1))
    end subroutine arena_slot_base
 
    subroutine arena_rebind(msg)
@@ -970,8 +976,9 @@ contains
       type(capnp_segment_t), intent(inout), target :: seg
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
-      integer :: i, stat, nw
+      integer :: i, stat
       integer(int64) :: need, live, pos, old_off, copy_n, cap_i, view_len
+      integer(int64) :: nw
       integer(int64) :: nbytes
       integer(int64) :: k
       type(c_ptr) :: base, old_base, dest_raw
@@ -1038,8 +1045,10 @@ contains
          end do
       end if
       if (.not. found) live = live + need
-      nw = int(round_words(live))
-      if (nw < 1) nw = 1
+      ! round_words is already 64-bit. Storing it in a default integer
+      ! narrows a word count past huge(0) before the arena is allocated.
+      nw = round_words(live)
+      if (nw < 1_int64) nw = 1_int64
 
       if (msg%arena_slot == 1) then
          if (allocated(msg%arena_b)) deallocate (msg%arena_b)
@@ -1075,7 +1084,7 @@ contains
             copy_n = cap_i
             if (c_associated(old_base) .and. copy_n > 0_int64) then
                extent_old(1) = nbytes
-               extent_new(1) = 8_int64*int(nw, int64)
+               extent_new(1) = 8_int64*nw
                call c_f_pointer(old_base, srcb, extent_old)
                call c_f_pointer(base, dstb, extent_new)
                ! A section assignment can allocate a temporary. When the
@@ -1109,7 +1118,7 @@ contains
          if (copy_n > need) copy_n = need
       end if
       if (copy_n > 0_int64) then
-         extent_new(1) = 8_int64*int(nw, int64)
+         extent_new(1) = 8_int64*nw
          call c_f_pointer(base, dstb, extent_new)
          if (seg%owned .and. old_off >= 0_int64 .and. c_associated(old_base)) then
             extent_old(1) = nbytes
