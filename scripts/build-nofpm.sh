@@ -263,7 +263,9 @@ rm -f "$OUT/libcapnp.a"
 
 echo "compile: app/os_errno.c"
 with_retries "$CC" -O0 -g -c app/os_errno.c -o "$OUT/os_errno_c.o"
-APP_OBJS=("$OUT/os_errno_c.o")
+echo "compile: app/cmdline.c"
+with_retries "$CC" -O0 -g -c app/cmdline.c -o "$OUT/cmdline.o"
+APP_OBJS=("$OUT/os_errno_c.o" "$OUT/cmdline.o")
 for f in "${APP_MODULES[@]}"; do
   o="$OUT/$(basename "${f%.*}").o"
   compile_unit "$f" "$o"
