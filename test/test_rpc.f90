@@ -17,6 +17,12 @@ module test_rpc
    implicit none
 
    private
+   public :: bind_counting_membrane_policy_t, bind_many_caps_srv_t, &
+      bind_own_pipeline_srv_t, bind_peer_cap_srv_t, bind_stage_srv_t, &
+      bind_order_srv_t, bind_reflect_srv_t, bind_pump_srv_t, &
+      bind_defer_srv_t, bind_selfie_maker_t, bind_selfie_srv_t, &
+      bind_quiet_srv_t, bind_read_srv_t, bind_acc_srv_t, &
+      bind_fail_stream_t, bind_table_stream_t
    public :: collect_rpc
 
    type, extends(rpc_membrane_policy_t) :: counting_membrane_policy_t
@@ -153,11 +159,6 @@ module test_rpc
 
    type, extends(rpc_byte_stream_t) :: fail_stream_t
       integer :: accept_sends = 0
-   contains
-      procedure :: send_all => fail_stream_send
-      procedure :: recv_all => fail_stream_recv
-      procedure :: poll_in => fail_stream_poll
-      procedure :: close => fail_stream_close
    end type fail_stream_t
 
    !> Serves a segment table of nsegs entries of 0xFFFFFFFF words without
@@ -165,11 +166,6 @@ module test_rpc
    type, extends(rpc_byte_stream_t) :: table_stream_t
       integer(int64) :: nsegs = 1_int64
       integer(int64) :: pos = 0_int64
-   contains
-      procedure :: send_all => table_stream_send
-      procedure :: recv_all => table_stream_recv
-      procedure :: poll_in => table_stream_poll
-      procedure :: close => table_stream_close
    end type table_stream_t
 
    type(rpc_conn_t), target :: cli, srv
@@ -304,6 +300,7 @@ contains
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       ! Ordered cases. They share one socketpair, so a failure
       ! names the check and the later checks still run.
+      call bind_echo_srv_t(echo)
       allocate (testsuite(162))
       testsuite(1)%name = "rpc-bootstrap-and-echo"
       testsuite(1)%test => w_bootstrap_and_echo
@@ -635,12 +632,14 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       logical, intent(in) :: cond
       character(len=*), intent(in) :: name
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       call check(error, cond, name)
    end subroutine check_
 
    subroutine alarm_handler(signum) bind(c)
       integer(c_int), value :: signum
+   call bind_echo_srv_t(echo)
    end subroutine alarm_handler
 
    !> A signal that interrupts recv() must not turn a live socket into I/O
@@ -652,6 +651,7 @@ contains
       integer(c_int) :: pid, status, ignored, waited
       type(c_funptr) :: previous
 
+      call bind_echo_srv_t(echo)
       sent = [11_int8, 22_int8, 33_int8, 44_int8]
       received = -1_int8
       call px_socketpair(fa, fb, e)
@@ -696,10 +696,12 @@ contains
       class(rpc_server_t), pointer :: sp
       type(capnp_ptr_t) :: s
       integer :: k, idx
+      call bind_echo_srv_t(echo)
       s = capnp_new_struct(ctx%rmsg, 0, self%ncaps, err)
       if (err /= CAPNP_OK) return
       do k = 0, self%ncaps - 1
          allocate (ad)
+         call bind_adder_srv_t(ad)
          ad%base = int(100 * k, int64)
          sp => ad
          idx = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
@@ -721,6 +723,7 @@ contains
       type(cap_descriptor_t) :: cd
       type(promised_answer_t) :: pa
       type(promised_answer_op_t) :: op
+      call bind_echo_srv_t(echo)
       s = capnp_new_struct(ctx%rmsg, 0, 1, err)
       if (err == CAPNP_OK) call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, 0), err)
       if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
@@ -739,6 +742,7 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: s, ctab
       type(cap_descriptor_t) :: cd
+      call bind_echo_srv_t(echo)
       s = capnp_new_struct(ctx%rmsg, 0, 1, err)
       if (err == CAPNP_OK) call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, 0), err)
       if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
@@ -751,12 +755,19 @@ contains
       class(stage_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
+      call bind_echo_srv_t(echo)
       err = CAPNP_OK
       if (.not. associated(self%staged)) then
          err = CAPNP_ERR_ARG
          return
       end if
-      ctx%staged(0)%s => self%staged
+      select type (p => self%staged)
+      class is (rpc_server_t)
+         call held_from_server(ctx%staged(0)%s, p)
+      class default
+         err = CAPNP_ERR_KIND
+         return
+      end select
       ctx%nexp = 1
    end subroutine stage_srv_dispatch
 
@@ -765,6 +776,7 @@ contains
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       type(capnp_ptr_t) :: s
+      call bind_echo_srv_t(echo)
       err = CAPNP_OK
       self%n = self%n + 1
       if (self%n <= size(self%seen)) self%seen(self%n) = ctx%method_id
@@ -777,6 +789,7 @@ contains
       integer(int64), intent(in) :: interface_id
       integer, intent(in) :: method_id
       integer, intent(out) :: err
+      call bind_echo_srv_t(echo)
       self%inbound_calls = self%inbound_calls + 1
       if (method_id < 0) self%inbound_calls = self%inbound_calls + int(interface_id)
       if (self%block) then
@@ -791,6 +804,7 @@ contains
       integer(int64), intent(in) :: interface_id
       integer, intent(in) :: method_id
       integer, intent(out) :: err
+      call bind_echo_srv_t(echo)
       self%outbound_calls = self%outbound_calls + 1
       if (method_id < 0) self%outbound_calls = self%outbound_calls + int(interface_id)
       if (self%block) then
@@ -802,6 +816,7 @@ contains
 
    subroutine ensure_rpc(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       if (rpc_up) return
       call px_socketpair(fda, fdb, err)
       if (err /= CAPNP_OK) then
@@ -811,47 +826,55 @@ contains
       boot => echo
       call rpc_conn_init(srv, fdb, boot)
       boot => null()
-      call rpc_conn_init(cli, fda, boot)
+      call rpc_conn_init(cli, fda)
       rpc_up = .true.
    end subroutine ensure_rpc
 
    subroutine w_no_finish_needed(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_no_finish_needed(error)
    end subroutine w_no_finish_needed
 
    subroutine w_resolve_accepted(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_accepted(error)
    end subroutine w_resolve_accepted
 
    subroutine w_unknown_tags(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_unknown_tags(error)
    end subroutine w_unknown_tags
 
    subroutine w_resolve_chained_local(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_chained_local(error)
    end subroutine w_resolve_chained_local
 
    subroutine w_resolve_reused_id_target(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_reused_id_target(error)
    end subroutine w_resolve_reused_id_target
 
    subroutine w_resolve_released_no_embargo(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_released_no_embargo(error)
    end subroutine w_resolve_released_no_embargo
 
    subroutine w_reused_handle_provide_join(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_reused_handle_provide_join(error)
    end subroutine w_reused_handle_provide_join
 
    subroutine w_resolve_remote_reused_id(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_remote_reused_id(error)
    end subroutine w_resolve_remote_reused_id
 
@@ -861,6 +884,7 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: ctab
       type(cap_descriptor_t) :: cd
+      call bind_echo_srv_t(echo)
       err = CAPNP_OK
       if (ctx%method_id < 0) then
          err = CAPNP_ERR_ARG
@@ -888,8 +912,10 @@ contains
       class(rpc_server_t), pointer :: sp
       type(capnp_ptr_t) :: s
       integer :: idx
+      call bind_echo_srv_t(echo)
       err = CAPNP_OK
       allocate (t)
+      call bind_selfie_srv_t(t)
       t%base = capnp_get_i64(ctx%params, 0_int64)
       t%me => t
       sp => t
@@ -909,6 +935,7 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: s
       integer :: idx
+      call bind_echo_srv_t(echo)
       err = CAPNP_OK
       select case (ctx%method_id)
       case (0)
@@ -931,6 +958,7 @@ contains
       class(defer_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
+      call bind_echo_srv_t(echo)
       err = CAPNP_OK
       self%last = ctx%answer_id
       call rpc_ctx_defer(ctx)
@@ -948,6 +976,7 @@ contains
       type(promised_answer_op_t) :: op
       type(capnp_ptr_t) :: ctab, ops
       integer :: e, idx, k
+      call bind_echo_srv_t(echo)
       if (associated(self%conn) .and. ctx%method_id >= 0) then
          do k = 1, self%npump
             call rpc_pump_once(self%conn, e)
@@ -1011,297 +1040,356 @@ contains
 
    subroutine w_sender_loopback_echo(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_sender_loopback_echo(error)
       if (.not. allocated(error)) call t_sender_loopback_echo_yourself(error)
    end subroutine w_sender_loopback_echo
 
    subroutine w_result_third_party_vine(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_result_third_party_vine(error)
    end subroutine w_result_third_party_vine
 
    subroutine w_result_third_party_vine_finish(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_result_third_party_vine_finish(error)
    end subroutine w_result_third_party_vine_finish
 
    subroutine w_result_third_party_vine_reused_id(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_result_third_party_vine_reused_id(error)
    end subroutine w_result_third_party_vine_reused_id
 
    subroutine w_delayed_result_cap_reused_id(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_delayed_result_cap_reused_id(error)
    end subroutine w_delayed_result_cap_reused_id
 
    subroutine w_resolve_multiref_release(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_multiref_release(error)
    end subroutine w_resolve_multiref_release
 
    subroutine w_vine_done_after_finish_reused_id(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_vine_done_after_finish_reused_id(error)
    end subroutine w_vine_done_after_finish_reused_id
 
    subroutine w_disembargo_promised_bad_walk(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_disembargo_promised_bad_walk(error)
    end subroutine w_disembargo_promised_bad_walk
 
    subroutine w_finish_after_resolve(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_finish_after_resolve(error)
    end subroutine w_finish_after_resolve
 
    subroutine w_vine_finish_shared_id(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_vine_finish_shared_id(error)
    end subroutine w_vine_finish_shared_id
 
    subroutine w_vine_done_shared_id_finish(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_vine_done_shared_id_finish(error)
    end subroutine w_vine_done_shared_id_finish
 
    subroutine w_vine_past_sixteen_caps(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_vine_past_sixteen_caps(error)
    end subroutine w_vine_past_sixteen_caps
 
    subroutine w_resolve_invalid_receiver_hosted(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_invalid_receiver_hosted(error)
    end subroutine w_resolve_invalid_receiver_hosted
 
    subroutine w_resolve_receiver_answer_walk(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_receiver_answer_walk(error)
    end subroutine w_resolve_receiver_answer_walk
 
    subroutine w_resolve_pending_receiver_answer(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_pending_receiver_answer(error)
    end subroutine w_resolve_pending_receiver_answer
 
    subroutine w_resolve_receiver_answer_reflected_caps(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_receiver_answer_reflected_caps(error)
    end subroutine w_resolve_receiver_answer_reflected_caps
 
    subroutine w_resolve_receiver_answer_exception(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_receiver_answer_exception(error)
    end subroutine w_resolve_receiver_answer_exception
 
    subroutine w_resolve_receiver_answer_bad_cap_index(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_receiver_answer_bad_cap_index(error)
    end subroutine w_resolve_receiver_answer_bad_cap_index
 
    subroutine w_finish_released_result_export(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_finish_released_result_export(error)
    end subroutine w_finish_released_result_export
 
    subroutine w_resolve_unknown_receiver_answer(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_unknown_receiver_answer(error)
    end subroutine w_resolve_unknown_receiver_answer
 
    subroutine w_call_bootstrap_answer_transform(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_call_bootstrap_answer_transform(error)
    end subroutine w_call_bootstrap_answer_transform
 
    subroutine w_resolve_pending_receiver_answer_errors(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_pending_receiver_answer_errors(error)
    end subroutine w_resolve_pending_receiver_answer_errors
 
    subroutine w_call_promised_answer_outcomes(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_call_promised_answer_outcomes(error)
    end subroutine w_call_promised_answer_outcomes
 
    subroutine w_call_pending_promised_answer(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_call_pending_promised_answer(error)
    end subroutine w_call_pending_promised_answer
 
    subroutine w_finish_before_return_answers(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_finish_before_return_answers(error)
    end subroutine w_finish_before_return_answers
 
    subroutine w_resolve_unknown_promise_reads_answer(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_unknown_promise_reads_answer(error)
    end subroutine w_resolve_unknown_promise_reads_answer
 
    subroutine w_cancel_call_on_pending_answer(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_cancel_call_on_pending_answer(error)
    end subroutine w_cancel_call_on_pending_answer
 
    subroutine w_close_forgets_introductions(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_close_forgets_introductions(error)
    end subroutine w_close_forgets_introductions
 
    subroutine w_seventy_concurrent_questions(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_seventy_concurrent_questions(error)
    end subroutine w_seventy_concurrent_questions
 
    subroutine w_seventy_live_exports(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_seventy_live_exports(error)
    end subroutine w_seventy_live_exports
 
    subroutine w_twenty_caps_in_one_result(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_twenty_caps_in_one_result(error)
    end subroutine w_twenty_caps_in_one_result
 
    subroutine w_pipelined_call_to_import_is_forwarded(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_pipelined_call_to_import_is_forwarded(error)
    end subroutine w_pipelined_call_to_import_is_forwarded
 
    subroutine w_resolve_to_own_receiver_answer(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_to_own_receiver_answer(error)
    end subroutine w_resolve_to_own_receiver_answer
 
    subroutine w_queued_call_is_retargeted(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_queued_call_is_retargeted(error)
    end subroutine w_queued_call_is_retargeted
 
    subroutine w_take_answer_keeps_promise_transform(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_take_answer_keeps_promise_transform(error)
    end subroutine w_take_answer_keeps_promise_transform
 
    subroutine w_finish_cancels_queued_call(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_finish_cancels_queued_call(error)
    end subroutine w_finish_cancels_queued_call
 
    subroutine w_early_finish_keeps_queued_call(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_early_finish_keeps_queued_call(error)
    end subroutine w_early_finish_keeps_queued_call
 
    subroutine w_disembargo_on_forwarded_answer(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_disembargo_on_forwarded_answer(error)
    end subroutine w_disembargo_on_forwarded_answer
 
    subroutine w_forward_answer_param(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_forward_answer_param(error)
    end subroutine w_forward_answer_param
 
    subroutine w_forward_releases_param_caps(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_forward_releases_param_caps(error)
    end subroutine w_forward_releases_param_caps
 
    subroutine w_forward_opp_keeps_param_caps(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_forward_opp_keeps_param_caps(error)
    end subroutine w_forward_opp_keeps_param_caps
    subroutine w_pipeline_on_none_entry(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_pipeline_on_none_entry(error)
    end subroutine w_pipeline_on_none_entry
 
    subroutine w_resolve_unknown_descriptor_aborts(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_resolve_unknown_descriptor_aborts(error)
    end subroutine w_resolve_unknown_descriptor_aborts
 
    subroutine w_forward_needs_live_question(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_forward_needs_live_question(error)
    end subroutine w_forward_needs_live_question
 
    subroutine w_finish_after_abort_is_silent(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_finish_after_abort_is_silent(error)
    end subroutine w_finish_after_abort_is_silent
 
    subroutine w_peer_eof_gets_abort(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_peer_eof_gets_abort(error)
    end subroutine w_peer_eof_gets_abort
 
    subroutine w_param_caps_released_at_finish(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_param_caps_released_at_finish(error)
    end subroutine w_param_caps_released_at_finish
 
    subroutine w_param_promise_resolve_releases(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_param_promise_resolve_releases(error)
    end subroutine w_param_promise_resolve_releases
 
    subroutine w_only_pipeline_call_sends_no_return(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_only_pipeline_call_sends_no_return(error)
    end subroutine w_only_pipeline_call_sends_no_return
 
    subroutine w_return_after_finish_is_legal(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_return_after_finish_is_legal(error)
    end subroutine w_return_after_finish_is_legal
 
    subroutine w_elsewhere_keeps_param_caps(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_elsewhere_keeps_param_caps(error)
    end subroutine w_elsewhere_keeps_param_caps
 
    subroutine w_no_pipelining_answer_refuses_pipeline(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_no_pipelining_answer_refuses_pipeline(error)
    end subroutine w_no_pipelining_answer_refuses_pipeline
 
    subroutine w_finish_queued_yourself_call(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_finish_queued_yourself_call(error)
    end subroutine w_finish_queued_yourself_call
 
    subroutine w_no_pipelining_broken_target(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_no_pipelining_broken_target(error)
    end subroutine w_no_pipelining_broken_target
 
    subroutine w_deferred_call_answers_later(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_deferred_call_answers_later(error)
       if (.not. allocated(error)) call t_deferred_call_refused_vine(error)
    end subroutine w_deferred_call_answers_later
 
    subroutine w_queued_call_param_promise_resolve(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_queued_call_param_promise_resolve(error)
    end subroutine w_queued_call_param_promise_resolve
 
    subroutine w_param_promise_resolves_twice(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_param_promise_resolves_twice(error)
    end subroutine w_param_promise_resolves_twice
 
    subroutine w_forward_drops_unreferenced_caps(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_forward_drops_unreferenced_caps(error)
    end subroutine w_forward_drops_unreferenced_caps
 
    subroutine w_released_result_export_id_reused(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_released_result_export_id_reused(error)
       if (.not. allocated(error)) call t_pinned_export_reexported(error)
       if (.not. allocated(error)) call t_kept_result_export_reexported(error)
@@ -1309,36 +1397,43 @@ contains
 
    subroutine w_npp_call_forwards_plain(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_npp_call_forwards_plain(error)
    end subroutine w_npp_call_forwards_plain
 
    subroutine w_failed_plain_forward_finishes(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_failed_plain_forward_finishes(error)
    end subroutine w_failed_plain_forward_finishes
 
    subroutine w_quiet_results_take_no_export_id(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_quiet_results_take_no_export_id(error)
    end subroutine w_quiet_results_take_no_export_id
 
    subroutine w_npp_walk_aborts_on_bad_path(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_npp_walk_aborts_on_bad_path(error)
    end subroutine w_npp_walk_aborts_on_bad_path
 
    subroutine w_forwarded_promise_resolve_disembargo(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_forwarded_promise_resolve_disembargo(error)
    end subroutine w_forwarded_promise_resolve_disembargo
 
    subroutine w_deferred_call_frees_released_id(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call t_deferred_call_frees_released_id(error)
    end subroutine w_deferred_call_frees_released_id
 
    subroutine w_shutdown(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       if (.not. rpc_up) return
       call rpc_conn_close(cli)
       call rpc_conn_close(srv)
@@ -1347,6 +1442,7 @@ contains
 
    subroutine w_bootstrap_and_echo(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_bootstrap_and_echo(error)
@@ -1354,6 +1450,7 @@ contains
 
    subroutine w_cap_result_and_pipeline(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_cap_result_and_pipeline(error)
@@ -1361,6 +1458,7 @@ contains
 
    subroutine w_exception(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_exception(error)
@@ -1368,6 +1466,7 @@ contains
 
    subroutine w_unimplemented(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_unimplemented(error)
@@ -1375,6 +1474,7 @@ contains
 
    subroutine w_persistent_save(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_persistent_save(error)
@@ -1382,6 +1482,7 @@ contains
 
    subroutine w_resolve_and_tail_calls(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_resolve_and_tail_calls(error)
@@ -1389,6 +1490,7 @@ contains
 
    subroutine w_sender_promise_import(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_sender_promise_import(error)
@@ -1396,6 +1498,7 @@ contains
 
    subroutine w_disembargo_echo(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_disembargo_echo(error)
@@ -1403,6 +1506,7 @@ contains
 
    subroutine w_disembargo_promised_answer(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_disembargo_promised_answer(error)
@@ -1410,6 +1514,7 @@ contains
 
    subroutine w_disembargo_receiver_loopback_absorbed(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_disembargo_receiver_loopback_absorbed(error)
@@ -1417,6 +1522,7 @@ contains
 
    subroutine w_pump_poll(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_pump_poll(error)
@@ -1424,6 +1530,7 @@ contains
 
    subroutine w_provide_and_accept(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_provide_and_accept(error)
@@ -1431,6 +1538,7 @@ contains
 
    subroutine w_accept_unknown_nonce(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_accept_unknown_nonce(error)
@@ -1438,6 +1546,7 @@ contains
 
    subroutine w_provide_unhosted(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_provide_unhosted(error)
@@ -1445,6 +1554,7 @@ contains
 
    subroutine w_two_provisions_independent(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_two_provisions_independent(error)
@@ -1452,6 +1562,7 @@ contains
 
    subroutine w_accept_embargo(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_accept_embargo(error)
@@ -1459,6 +1570,7 @@ contains
 
    subroutine w_third_party_introduction(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_third_party_introduction(error)
@@ -1466,6 +1578,7 @@ contains
 
    subroutine w_introduction_in_an_answer(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_introduction_in_an_answer(error)
@@ -1473,6 +1586,7 @@ contains
 
    subroutine w_overlong_host_refused(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_overlong_host_refused(error)
@@ -1480,6 +1594,7 @@ contains
 
    subroutine w_reference_introduction(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_reference_introduction(error)
@@ -1487,6 +1602,7 @@ contains
 
    subroutine w_reference_frames(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_reference_frames(error)
@@ -1494,6 +1610,7 @@ contains
 
    subroutine w_join_same_capability(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_join_same_capability(error)
@@ -1501,6 +1618,7 @@ contains
 
    subroutine w_join_unresolvable_part(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_join_unresolvable_part(error)
@@ -1508,6 +1626,7 @@ contains
 
    subroutine w_join_all_parts_unresolvable(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_join_all_parts_unresolvable(error)
@@ -1515,6 +1634,7 @@ contains
 
    subroutine w_join_client_api(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_join_client_api(error)
@@ -1522,6 +1642,7 @@ contains
 
    subroutine w_join_incomplete_set_is_silent(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_join_incomplete_set_is_silent(error)
@@ -1529,6 +1650,7 @@ contains
 
    subroutine w_join_finish_one_part(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_join_finish_one_part(error)
@@ -1536,6 +1658,7 @@ contains
 
    subroutine w_join_send_unwinds(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_join_send_unwinds(error)
@@ -1543,6 +1666,7 @@ contains
 
    subroutine w_join_finish_releases_cap(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_join_finish_releases_cap(error)
@@ -1550,6 +1674,7 @@ contains
 
    subroutine w_abandoned_join_cleared(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_abandoned_join_cleared(error)
@@ -1557,6 +1682,7 @@ contains
 
    subroutine w_finish_provide_qid(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_finish_provide_qid(error)
@@ -1564,6 +1690,7 @@ contains
 
    subroutine w_request_cancellation(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_request_cancellation(error)
@@ -1571,6 +1698,7 @@ contains
 
    subroutine w_cancel_reserves_qid(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_cancel_reserves_qid(error)
@@ -1578,6 +1706,7 @@ contains
 
    subroutine w_send_failure_releases_qid(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_send_failure_releases_qid(error)
@@ -1585,6 +1714,7 @@ contains
 
    subroutine w_call_send_failure_releases(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_call_send_failure_releases(error)
@@ -1592,6 +1722,7 @@ contains
 
    subroutine w_malformed_root_is_freed(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_malformed_root_is_freed(error)
@@ -1599,6 +1730,7 @@ contains
 
    subroutine w_membrane_unwrap_frees(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_membrane_unwrap_frees(error)
@@ -1606,6 +1738,7 @@ contains
 
    subroutine w_provide_overrelease_keeps_server(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_provide_overrelease_keeps_server(error)
@@ -1613,6 +1746,7 @@ contains
 
    subroutine w_embargo_finish_answers_recipient(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_embargo_finish_answers_recipient(error)
@@ -1620,6 +1754,7 @@ contains
 
    subroutine w_accept_finish_releases_cap(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_accept_finish_releases_cap(error)
@@ -1627,6 +1762,7 @@ contains
 
    subroutine w_accept_finish_after_embargo(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_accept_finish_after_embargo(error)
@@ -1634,6 +1770,7 @@ contains
 
    subroutine w_embargo_recipient_close(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_embargo_recipient_close(error)
@@ -1641,6 +1778,7 @@ contains
 
    subroutine w_membrane(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_membrane(error)
@@ -1648,6 +1786,7 @@ contains
 
    subroutine w_export_table_full(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_export_table_full(error)
@@ -1655,6 +1794,7 @@ contains
 
    subroutine w_pluggable_transport(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_pluggable_transport(error)
@@ -1662,6 +1802,7 @@ contains
 
    subroutine w_dial_guard(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_dial_guard(error)
@@ -1669,6 +1810,7 @@ contains
 
    subroutine w_question_id_duplicate(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_question_id_duplicate(error)
@@ -1676,6 +1818,7 @@ contains
 
    subroutine w_question_id_out_of_range(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_question_id_out_of_range(error)
@@ -1683,6 +1826,7 @@ contains
 
    subroutine w_duplicate_return(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_duplicate_return(error)
@@ -1690,6 +1834,7 @@ contains
 
    subroutine w_take_from_normal_answer(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_take_from_normal_answer(error)
@@ -1697,6 +1842,7 @@ contains
 
    subroutine w_resolve_to_hosted(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_resolve_to_hosted(error)
@@ -1704,6 +1850,7 @@ contains
 
    subroutine w_resolve_none(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_resolve_none(error)
@@ -1711,6 +1858,7 @@ contains
 
    subroutine w_resolve_non_promise(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_resolve_non_promise(error)
@@ -1718,6 +1866,7 @@ contains
 
    subroutine w_resolve_exception(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_resolve_exception(error)
@@ -1725,6 +1874,7 @@ contains
 
    subroutine w_resolve_embargo(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_resolve_embargo(error)
@@ -1732,6 +1882,7 @@ contains
 
    subroutine w_join_duplicate_qid(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_join_duplicate_qid(error)
@@ -1739,6 +1890,7 @@ contains
 
    subroutine w_disembargo_provide_wrong_conn(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_disembargo_provide_wrong_conn(error)
@@ -1746,6 +1898,7 @@ contains
 
    subroutine w_third_party_tail_aborts(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_third_party_tail_aborts(error)
@@ -1753,6 +1906,7 @@ contains
 
    subroutine w_yourself_splice(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_yourself_splice(error)
@@ -1760,6 +1914,7 @@ contains
 
    subroutine w_release_live_over(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_release_live_over(error)
@@ -1767,6 +1922,7 @@ contains
 
    subroutine w_call_order(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_call_order(error)
@@ -1774,6 +1930,7 @@ contains
 
    subroutine w_call_missing_export(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_call_missing_export(error)
@@ -1781,6 +1938,7 @@ contains
 
    subroutine w_return_unknown_question(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_return_unknown_question(error)
@@ -1788,6 +1946,7 @@ contains
 
    subroutine w_return_after_finish(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_return_after_finish(error)
@@ -1795,6 +1954,7 @@ contains
 
    subroutine w_return_answer_id_64(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_return_answer_id_64(error)
@@ -1802,6 +1962,7 @@ contains
 
    subroutine w_return_high_bit_ignored(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_return_high_bit_ignored(error)
@@ -1809,6 +1970,7 @@ contains
 
    subroutine w_return_falsely_canceled(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_return_falsely_canceled(error)
@@ -1816,6 +1978,7 @@ contains
 
    subroutine w_return_canceled_after_cancel(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_return_canceled_after_cancel(error)
@@ -1823,6 +1986,7 @@ contains
 
    subroutine w_take_from_canceled_missing(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_take_from_canceled_missing(error)
@@ -1830,6 +1994,7 @@ contains
 
    subroutine w_take_from_live_missing(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_take_from_live_missing(error)
@@ -1837,6 +2002,7 @@ contains
 
    subroutine w_return_elsewhere_not_tail(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_return_elsewhere_not_tail(error)
@@ -1844,6 +2010,7 @@ contains
 
    subroutine w_tail_return_with_results(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_tail_return_with_results(error)
@@ -1851,6 +2018,7 @@ contains
 
    subroutine w_tail_return_with_exception(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_tail_return_with_exception(error)
@@ -1858,6 +2026,7 @@ contains
 
    subroutine w_resolve_second_ignored(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_resolve_second_ignored(error)
@@ -1865,6 +2034,7 @@ contains
 
    subroutine w_unimplemented_bootstrap(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_unimplemented_bootstrap(error)
@@ -1872,6 +2042,7 @@ contains
 
    subroutine w_embargo_queues_locally(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call ensure_rpc(error)
       if (allocated(error)) return
       call t_embargo_queues_locally(error)
@@ -1889,6 +2060,7 @@ contains
       type(join_t) :: jn
       type(message_target_t) :: tgt
       type(join_key_part_t) :: kp
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -1921,6 +2093,7 @@ contains
       type(capnp_message_t), target :: m
       type(message_t) :: msg
       type(finish_t) :: f
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -1937,6 +2110,7 @@ contains
    subroutine two_live_exports(a, b, n)
       integer, intent(out) :: a, b, n
       integer :: i
+      call bind_echo_srv_t(echo)
       a = -1
       b = -1
       n = 0
@@ -1963,6 +2137,7 @@ contains
       type(message_t) :: msg
       type(accept_t) :: ac
       type(provision_id_t) :: pid
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -1990,6 +2165,7 @@ contains
       type(capnp_message_t), target :: m
       type(message_t) :: msg
       type(disembargo_t) :: d
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -2012,6 +2188,7 @@ contains
       integer(int64) :: ansid
       integer(int64), parameter :: nonce = 20816_int64
       logical :: is_exc, readable
+      call bind_echo_srv_t(echo)
       call two_live_exports(a, b, n)
       if (allocated(error)) return
       before = rpc_pending_provisions(srv)
@@ -2072,6 +2249,7 @@ contains
       type(payload_t) :: params
       type(cap_descriptor_t) :: cd
       type(capnp_ptr_t) :: ctab
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -2115,6 +2293,7 @@ contains
       type(capnp_message_t), target :: m
       type(message_t) :: msg
       type(release_t) :: rel
+      call bind_echo_srv_t(echo)
       match = .false.
       call px_poll_in(cli%fd, 50, readable, e)
       if (e /= CAPNP_OK .or. .not. readable) return
@@ -2139,6 +2318,7 @@ contains
       integer :: kind, n
       integer(int64) :: ansid
       logical :: is_exc
+      call bind_echo_srv_t(echo)
       call check_(error, rpc_pending_introductions(srv) == 0, &
                   'intro: none held yet')
       if (allocated(error)) return
@@ -2195,6 +2375,7 @@ contains
       type(payload_t) :: results
       type(cap_descriptor_t) :: cd
       type(capnp_ptr_t) :: ctab
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -2226,6 +2407,7 @@ contains
       type(payload_t) :: unused_params
       integer :: n, before
       integer(int64) :: qinj
+      call bind_echo_srv_t(echo)
       before = rpc_pending_introductions(cli)
       call rpc_bootstrap_send(cli, bootcap, err)
       ! Let the server answer, and take that answer off the wire, so the
@@ -2261,6 +2443,7 @@ contains
       integer :: kind, before
       integer(int64) :: ansid
       logical :: is_exc
+      call bind_echo_srv_t(echo)
       host = repeat('h', len(host))
       before = rpc_pending_introductions(srv)
       call send_call_with_third_party_cap(62_int64, 0, host, 5000, &
@@ -2283,6 +2466,7 @@ contains
       integer :: kind, before, n
       integer(int64) :: ansid
       logical :: is_exc
+      call bind_echo_srv_t(echo)
       before = rpc_pending_introductions(srv)
       call capnp_read_file('test/fixtures/rpc-introduce.bin', frame, err)
       call check_(error, err == CAPNP_OK, 'frames: introduce golden readable')
@@ -2319,6 +2503,7 @@ contains
       integer :: a, b, n, kind, before
       integer(int64) :: ansid
       logical :: is_exc
+      call bind_echo_srv_t(echo)
       call two_live_exports(a, b, n)
       call check_(error, a == 0, 'frames: export 0 is the bootstrap capability')
       if (allocated(error)) return
@@ -2356,6 +2541,7 @@ contains
    subroutine t_join_same_capability(error)
       type(error_type), allocatable, intent(inout) :: error
       integer :: a, b, n
+      call bind_echo_srv_t(echo)
       call two_live_exports(a, b, n)
       call check_(error, n >= 1, 'join: server has a live export')
       if (allocated(error)) return
@@ -2378,6 +2564,7 @@ contains
    subroutine t_join_unresolvable_part(error)
       type(error_type), allocatable, intent(inout) :: error
       integer :: a, b, n, dead
+      call bind_echo_srv_t(echo)
       call two_live_exports(a, b, n)
       call check_(error, n >= 1, 'join: server has a live export')
       if (allocated(error)) return
@@ -2401,6 +2588,7 @@ contains
    subroutine t_join_all_parts_unresolvable(error)
       type(error_type), allocatable, intent(inout) :: error
       integer :: dead
+      call bind_echo_srv_t(echo)
       dead = free_export_slot()
       call check_(error, dead >= 0, 'join: found an unused export id')
       if (allocated(error)) return
@@ -2424,6 +2612,7 @@ contains
       type(rpc_cap_t) :: caps(2)
       integer(int64) :: qids(2)
       integer :: a, b, n
+      call bind_echo_srv_t(echo)
       call two_live_exports(a, b, n)
       call check_(error, n >= 1, 'join client: server has a live export')
       if (allocated(error)) return
@@ -2450,6 +2639,7 @@ contains
    !> An export id the server is not using.
    function free_export_slot() result(idx)
       integer :: idx, i
+      call bind_echo_srv_t(echo)
       idx = -1
       do i = size(srv%exports) - 1, 0, -1
          if (.not. srv%exports(i)%used) then
@@ -2463,6 +2653,7 @@ contains
    subroutine t_join_incomplete_set_is_silent(error)
       type(error_type), allocatable, intent(inout) :: error
       integer :: a, b, n
+      call bind_echo_srv_t(echo)
       call two_live_exports(a, b, n)
       if (allocated(error)) return
 
@@ -2495,6 +2686,7 @@ contains
       integer(int64) :: qids(2)
       integer :: a, b, n, i
       logical :: held
+      call bind_echo_srv_t(echo)
       call two_live_exports(a, b, n)
       call check_(error, n >= 1, 'join unwind: server has a live export')
       if (allocated(error)) return
@@ -2526,13 +2718,15 @@ contains
       type(rpc_cap_t) :: cap, caps(1)
       integer(int64) :: qboot, qids(1)
       integer :: fa, fb, e, before
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       call check_(error, e == CAPNP_OK, 'join release: socketpair')
       if (allocated(error)) return
       local_boot => local_echo
       call rpc_conn_init(sconn, fb, local_boot)
       local_boot => null()
-      call rpc_conn_init(cconn, fa, local_boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -2566,13 +2760,15 @@ contains
       type(join_key_part_t) :: kp
       integer :: fa, fb, e, i
       logical :: held
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       call check_(error, e == CAPNP_OK, 'join death: socketpair')
       if (allocated(error)) return
       local_boot => local_echo
       call rpc_conn_init(sconn, fb, local_boot)
       local_boot => null()
-      call rpc_conn_init(cconn, fa, local_boot)
+      call rpc_conn_init(cconn, fa)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       jn = message_join_init(msg, e)
@@ -2620,13 +2816,15 @@ contains
       type(finish_t) :: f
       integer(int64) :: qboot
       integer :: fa, fb, e, before, refs
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       call check_(error, e == CAPNP_OK, 'provide finish: socketpair')
       if (allocated(error)) return
       local_boot => local_echo
       call rpc_conn_init(sconn, fb, local_boot)
       local_boot => null()
-      call rpc_conn_init(cconn, fa, local_boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -2684,6 +2882,7 @@ contains
       type(finish_t) :: finish
       integer(int64) :: qid
       integer :: a, b, n
+      call bind_echo_srv_t(echo)
       call two_live_exports(a, b, n)
       call check_(error, n >= 1, 'cancel: server has a live export')
       if (allocated(error)) return
@@ -2734,13 +2933,15 @@ contains
       type(capnp_ptr_t) :: s, content
       integer(int64) :: qboot, q1, q2
       integer :: fa, fb, e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       call check_(error, e == CAPNP_OK, 'cancel id: socketpair')
       if (allocated(error)) return
       local_boot => local_echo
       call rpc_conn_init(sconn, fb, local_boot)
       local_boot => null()
-      call rpc_conn_init(cconn, fa, local_boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -2793,6 +2994,7 @@ contains
       class(fail_stream_t), intent(inout) :: self
       integer(int8), intent(inout), target :: bytes(:)
       integer, intent(out) :: err
+      call bind_echo_srv_t(echo)
       if (self%accept_sends > 0) then
          self%accept_sends = self%accept_sends - 1
          err = CAPNP_OK
@@ -2806,6 +3008,7 @@ contains
       class(fail_stream_t), intent(inout) :: self
       integer(int8), intent(inout), target :: bytes(:)
       integer, intent(out) :: err
+      call bind_echo_srv_t(echo)
       err = CAPNP_ERR_IO
       if (size(bytes) < 0) self%accept_sends = 0
    end subroutine fail_stream_recv
@@ -2815,6 +3018,7 @@ contains
       integer, intent(in) :: timeout_ms
       logical, intent(out) :: readable
       integer, intent(out) :: err
+      call bind_echo_srv_t(echo)
       readable = .false.
       err = CAPNP_OK
       if (timeout_ms < 0) self%accept_sends = 0
@@ -2822,6 +3026,7 @@ contains
 
    subroutine fail_stream_close(self)
       class(fail_stream_t), intent(inout) :: self
+      call bind_echo_srv_t(echo)
       self%accept_sends = 0
    end subroutine fail_stream_close
 
@@ -2837,9 +3042,11 @@ contains
       type(payload_t) :: params
       integer(int64) :: qid
       integer :: i, e
+      call bind_echo_srv_t(echo)
+      call bind_fail_stream_t(broken)
       local_boot => null()
       broken%accept_sends = 0
-      call rpc_conn_init_stream(cconn, broken, local_boot)
+      call rpc_conn_init_stream(cconn, broken%rpc_byte_stream_t)
       qid = 0_int64
       do i = 1, 65
          call rpc_bootstrap_send(cconn, cap, e)
@@ -2875,6 +3082,9 @@ contains
       integer :: ma, mb, e
       logical :: handled
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(inner_server)
+      call bind_counting_membrane_policy_t(policy_store)
       call px_socketpair(ma, mb, e)
       call check_(error, e == CAPNP_OK, 'membrane: socketpair')
       if (allocated(error)) return
@@ -2884,7 +3094,7 @@ contains
       mboot => wrapped_server
       call rpc_conn_init(msrv, mb, mboot)
       mboot => null()
-      call rpc_conn_init(mcli, ma, mboot)
+      call rpc_conn_init(mcli, ma)
 
       call rpc_bootstrap_send(mcli, root, e)
       qb = root%id
@@ -2945,7 +3155,7 @@ contains
       call capnp_message_free(m)
       blocked = rpc_pipeline_cap(mcli, qa, [0])
 
-      call rpc_membrane_revoke(policy_store, 'test membrane revoked')
+      call rpc_membrane_revoke(policy_store%rpc_membrane_policy_t, 'test membrane revoked')
       call rpc_call_begin(mcli, blocked, ECHO_IFACE, 0, m, params, qa, e)
       call check_(error, e == RPC_ERR_EXCEPTION .and. qa < 0_int64, &
                   'membrane: revoked pipeline does not send')
@@ -2984,6 +3194,9 @@ contains
       type(capnp_ptr_t) :: s, content
       integer(int64) :: q
       integer :: ma, mb, e, i, nused
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(inner_server)
+      call bind_counting_membrane_policy_t(policy_store)
       call px_socketpair(ma, mb, e)
       call check_(error, e == CAPNP_OK, 'export full: socketpair')
       if (allocated(error)) return
@@ -2994,7 +3207,7 @@ contains
       call rpc_conn_init(msrv, mb, mboot)
       msrv%max_exports = size(msrv%exports)
       mboot => null()
-      call rpc_conn_init(mcli, ma, mboot)
+      call rpc_conn_init(mcli, ma)
       call rpc_bootstrap_send(mcli, root, e)
       q = root%id
       call rpc_pump_once(msrv, e)
@@ -3063,11 +3276,13 @@ contains
       class(rpc_server_t), pointer :: stream_boot
       type(rpc_cap_t) :: cap
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(stream_server)
       call rpc_socketpair_streams(astream, bstream, e)
       call check_(error, e == CAPNP_OK, 'transport: stream socketpair')
       if (allocated(error)) return
       stream_boot => null()
-      call rpc_conn_init_stream(aconn, astream, stream_boot)
+      call rpc_conn_init_stream(aconn, astream)
       stream_boot => stream_server
       call rpc_conn_init_stream(bconn, bstream, stream_boot)
       call rpc_bootstrap_send(aconn, cap, e)
@@ -3091,6 +3306,7 @@ contains
       integer(int64) :: q0, q1, q2
       character(len=:), allocatable :: txt
 
+      call bind_echo_srv_t(echo)
       call rpc_bootstrap_send(cli, bootcap, err)
       call check_(error, err == CAPNP_OK .and. bootcap%kind == RPC_CAP_PIPELINE, 'rpc: bootstrap sent')
       q0 = bootcap%id
@@ -3154,6 +3370,7 @@ contains
       type(capnp_ptr_t) :: s, content
       integer(int64) :: qb, qm, qp, qs
 
+      call bind_echo_srv_t(echo)
       call rpc_bootstrap_send(cli, bootcap, err)
       qb = bootcap%id
       call rpc_pump_once(srv, err)
@@ -3246,6 +3463,7 @@ contains
       type(payload_t) :: params
       type(capnp_ptr_t) :: s, content
       integer(int64) :: qb, qx
+      call bind_echo_srv_t(echo)
       call rpc_bootstrap_send(cli, bootcap, err)
       qb = bootcap%id
       call rpc_pump_once(srv, err)
@@ -3274,6 +3492,7 @@ contains
       type(message_t) :: msg, rmsg
       type(exception_t) :: ex
       character(len=:), allocatable :: reason
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, err)
       msg = message_new_root(m, err)
       call message_obsolete_delete_set(msg, capnp_new_struct(m, 1, 0, err), err)
@@ -3336,6 +3555,7 @@ contains
       type(message_target_t) :: tgt
       type(recipient_id_t) :: rid
       type(vat_id_t) :: vat
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -3372,6 +3592,7 @@ contains
       type(message_t) :: msg
       type(accept_t) :: ac
       type(provision_id_t) :: pid
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -3405,6 +3626,7 @@ contains
       type(payload_t) :: pl
       type(capnp_ptr_t) :: content
       logical :: readable
+      call bind_echo_srv_t(echo)
       ansid = -1_int64
       is_exc = .false.
       kind = CAPNP_PK_NULL
@@ -3445,6 +3667,7 @@ contains
       integer(int64) :: ansid
       integer(int64), parameter :: nonce = int(z'FEEDFACE', int64)
       logical :: is_exc
+      call bind_echo_srv_t(echo)
       call two_live_exports(a, b, n)
       call check_(error, a >= 0, 'provide: server has a live export')
       if (allocated(error)) return
@@ -3487,6 +3710,7 @@ contains
       integer(int64) :: ansid
       integer(int64), parameter :: arranged = int(z'C0FFEE', int64)
       logical :: is_exc
+      call bind_echo_srv_t(echo)
       call two_live_exports(a, b, n)
       call check_(error, a >= 0, 'accept: server has a live export')
       if (allocated(error)) return
@@ -3518,6 +3742,7 @@ contains
       integer :: kind, before
       integer(int64) :: ansid
       logical :: is_exc
+      call bind_echo_srv_t(echo)
       before = rpc_pending_provisions(srv)
       call send_provide(86_int64, size(srv%exports) - 1, 1234_int64, err)
       call rpc_pump_once(srv, err)
@@ -3535,6 +3760,7 @@ contains
       integer :: a, b, n, kind, before
       integer(int64) :: ansid
       logical :: is_exc
+      call bind_echo_srv_t(echo)
       call two_live_exports(a, b, n)
       if (allocated(error)) return
       before = rpc_pending_provisions(srv)
@@ -3572,6 +3798,7 @@ contains
       type(capnp_ptr_t) :: owner, sturdy_ref, save_results
       integer(int64) :: qb, qs
       character(len=:), allocatable :: ref
+      call bind_echo_srv_t(echo)
       call rpc_bootstrap_send(cli, bootcap, err)
       qb = bootcap%id
       call rpc_pump_once(srv, err)
@@ -3618,6 +3845,7 @@ contains
 
       ! A Resolve for an import this vat has never seen drops the incoming
       ! senderHosted capability, so its sender receives Release(id, 1).
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, err)
       msg = message_new_root(m, err)
       rv = message_resolve_init(msg, err)
@@ -3685,6 +3913,7 @@ contains
 
       ! Impersonate the peer: swallow the bootstrap off the raw fd and
       ! answer it with a senderPromise capability.
+      call bind_echo_srv_t(echo)
       call rpc_bootstrap_send(cli, bootcap, err)
       qb = bootcap%id
       block
@@ -3728,11 +3957,13 @@ contains
       character(len=:), allocatable :: reason
       integer :: fa, fb, e
       integer(int64) :: qboot
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -3761,7 +3992,7 @@ contains
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call send_loopback(cconn%fd, 100_int64, 3_int64, e)
       call rpc_pump_once(sconn, e)
       call check_(error, .not. rpc_conn_alive(sconn), &
@@ -3796,11 +4027,13 @@ contains
       character(len=:), allocatable :: reason
       integer :: fa, fb, e
       integer(int64) :: qboot
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -3833,7 +4066,7 @@ contains
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       d = message_disembargo_init(msg, e)
@@ -3872,11 +4105,13 @@ contains
       type(exception_t) :: ex
       character(len=:), allocatable :: reason
       integer :: fa, fb, e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       d = message_disembargo_init(msg, e)
@@ -3910,6 +4145,7 @@ contains
       type(message_t) :: msg
       type(disembargo_t) :: d
       type(message_target_t) :: tgt
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -3932,6 +4168,7 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       type(rpc_cap_t) :: bootcap
       logical :: handled
+      call bind_echo_srv_t(echo)
       call rpc_pump_poll(srv, 10, handled, err)
       call check_(error, err == CAPNP_OK .and. .not. handled, 'poll: quiet times out')
       call rpc_bootstrap_send(cli, bootcap, err)
@@ -3950,6 +4187,7 @@ contains
       integer, intent(in) :: fd
       integer(int8), intent(in) :: bytes(:)
       integer, intent(out) :: e
+      call bind_echo_srv_t(echo)
       call px_send_all(fd, bytes, e)
       call px_shutdown_wr(fd)
    end subroutine send_closed
@@ -3963,6 +4201,7 @@ contains
       integer(int8), allocatable :: single(:), frame(:)
       integer(int64) :: header_bytes, seg0_bytes, seg0_words, extra_bytes
       integer :: fa, fb, e, i
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(src, e)
       call check_(error, e == CAPNP_OK, 'framing 511: init builder')
       s = capnp_new_struct(src, 1, 0, e)
@@ -4026,6 +4265,7 @@ contains
       integer(int64) :: header_bytes, seg0_bytes
       integer :: fa, fb, e, i, k, nsegs(2)
 
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(src, e)
       s = capnp_new_struct(src, 1, 0, e)
       call capnp_set_i64(s, 0_int64, 515151_int64, e)
@@ -4150,6 +4390,7 @@ contains
       integer :: fa, fb, e
 
       ! Single segment one word past the 64 MiB default traversal limit.
+      call bind_echo_srv_t(echo)
       call px_socketpair(fa, fb, e)
       call check_(error, e == CAPNP_OK, 'oversized default+1: socketpair')
       if (.not. allocated(error)) then
@@ -4258,6 +4499,7 @@ contains
       integer(int8) :: head(0:7), unread(0:7)
       integer :: fa, fb, e
 
+      call bind_echo_srv_t(echo)
       call px_socketpair(fa, fb, e)
       call check_(error, e == CAPNP_OK, 'negative traversal: socketpair')
       if (.not. allocated(error)) then
@@ -4302,6 +4544,7 @@ contains
       integer(int8) :: buf(0:39)
       integer :: e
 
+      call bind_echo_srv_t(echo)
       buf = 0_int8
       call cp_put_i32(buf, 0_int64, 1_int32)
       call cp_put_i32(buf, 4_int64, 1_int32)
@@ -4337,6 +4580,7 @@ contains
       character(len=*), intent(in) :: host
       integer, intent(in) :: port
       logical, intent(out) :: allow
+      call bind_echo_srv_t(echo)
       allow = .false.
       if (port < 0 .and. len(host) < 0) allow = .true.
    end subroutine deny_dial
@@ -4345,6 +4589,7 @@ contains
       character(len=*), intent(in) :: host
       integer, intent(in) :: port
       logical, intent(out) :: allow
+      call bind_echo_srv_t(echo)
       allow = host == '127.0.0.1' .and. port > 0
    end subroutine allow_local_dial
 
@@ -4352,6 +4597,7 @@ contains
       character(len=*), intent(in) :: host
       integer, intent(in) :: port
       logical, intent(out) :: allow
+      call bind_echo_srv_t(echo)
       allow = .true.
       if (port < 0 .and. len(host) < 0) allow = .false.
    end subroutine allow_any_dial
@@ -4364,26 +4610,27 @@ contains
       class(rpc_server_t), pointer :: boot
       integer :: fa, fb, lfd, port, acc, e
       logical :: readable
+      call bind_echo_srv_t(echo)
       call px_socketpair(fa, fb, e)
       call px_tcp_listen(0, lfd, e)
       call px_tcp_bound_port(lfd, port, e)
       call check_(error, e == CAPNP_OK .and. port > 0, 'dial: listener')
       if (allocated(error)) return
       boot => null()
-      call rpc_conn_init(holder, fa, boot)
+      call rpc_conn_init(holder, fa)
       holder%introductions(0)%used = .true.
       holder%introductions(0)%nonce = 55_int64
       holder%introductions(0)%host = '127.0.0.1'
       holder%introductions(0)%host_len = 9
       holder%introductions(0)%port = port
       holder%dial_allow => deny_dial
-      call rpc_introduction_dial(holder, 55_int64, introduced, boot, e)
+      call rpc_introduction_dial(holder, 55_int64, introduced, err=e)
       call check_(error, e == CAPNP_ERR_ARG, 'dial: hook refusal is an argument error')
       call px_poll_in(lfd, 100, readable, e)
       call check_(error, e == CAPNP_OK .and. .not. readable, 'dial: refused hook does not connect')
 
       holder%dial_allow => allow_local_dial
-      call rpc_introduction_dial(holder, 55_int64, introduced, boot, e)
+      call rpc_introduction_dial(holder, 55_int64, introduced, err=e)
       call check_(error, e == CAPNP_OK, 'dial: allowed local connect')
       call px_poll_in(lfd, 500, readable, e)
       call check_(error, readable, 'dial: listener sees the allowed connect')
@@ -4394,7 +4641,7 @@ contains
       holder%introductions(0)%host = '127.0.0.1'
       holder%introductions(0)%port = port
       holder%dial_allow => null()
-      call rpc_introduction_dial(holder, 55_int64, introduced, boot, e)
+      call rpc_introduction_dial(holder, 55_int64, introduced, err=e)
       call check_(error, e == CAPNP_ERR_ARG, 'dial: no hook is a refusal')
       call px_poll_in(lfd, 100, readable, e)
       call check_(error, e == CAPNP_OK .and. .not. readable, &
@@ -4404,7 +4651,7 @@ contains
       holder%introductions(0)%port = 81
       holder%dial_allow => allow_any_dial
       holder%dial_timeout_ms = 300
-      call rpc_introduction_dial(holder, 55_int64, introduced, boot, e)
+      call rpc_introduction_dial(holder, 55_int64, introduced, err=e)
       call check_(error, e /= CAPNP_OK, 'dial: timeout or refusal returns')
       call rpc_conn_close(holder)
       call px_close(fb)
@@ -4417,6 +4664,7 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       integer :: a, b, n, i
       logical :: held
+      call bind_echo_srv_t(echo)
       call two_live_exports(a, b, n)
       call check_(error, n >= 1, 'join finish: server has a live export')
       if (allocated(error)) return
@@ -4449,9 +4697,11 @@ contains
       type(cap_descriptor_t) :: cd
       integer(int64) :: qid
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_fail_stream_t(broken)
       noboot => null()
       broken%accept_sends = 0
-      call rpc_conn_init_stream(cconn, broken, noboot)
+      call rpc_conn_init_stream(cconn, broken%rpc_byte_stream_t)
       cconn%exports(0)%used = .true.
       cconn%exports(0)%refcount = 1
       cconn%exports(1)%used = .true.
@@ -4492,6 +4742,8 @@ contains
       integer(int8) :: frame(0:15)
       integer(int64) :: qboot
       integer :: fa, fb, e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       frame = 0_int8
       frame(4) = 1_int8
       frame(8) = int(z'90', int8)
@@ -4501,7 +4753,7 @@ contains
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call px_send_all(fa, frame, e)
       call rpc_pump_once(sconn, e)
       call check_(error, e /= CAPNP_OK .and. .not. sconn%dead, &
@@ -4528,6 +4780,11 @@ contains
       type(rpc_call_ctx_t) :: ctx
       integer :: live, e
       logical :: inner
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(plain)
+      call bind_stage_srv_t(inner_fwd)
+      call bind_stage_srv_t(inner_rev)
+      call bind_counting_membrane_policy_t(policy)
       pol => policy
       pplain => plain
       inner_fwd%staged => pplain
@@ -4536,19 +4793,33 @@ contains
       live = rpc_membrane_owned_live()
       ctx%interface_id = 1_int64
       ctx%method_id = 0
-      call fwd%dispatch(ctx, e)
+      call membrane_dispatch(fwd, ctx, e)
       call check_(error, e == CAPNP_OK .and. rpc_membrane_owned_live() == live + 1, &
                   'membrane unwrap: crossing allocates one wrapper')
       if (allocated(error)) return
-      inner_rev%staged => ctx%staged(0)%s
+      block
+         type(echo_srv_t), pointer :: unwrap_echo
+         type(rpc_membrane_server_t), pointer :: unwrap_mem
+         if (ctx%staged(0)%s%kind == RPC_KIND_MEMBRANE) then
+            call c_f_pointer(ctx%staged(0)%s%raw, unwrap_mem)
+            inner_rev%staged => unwrap_mem
+         else
+            call c_f_pointer(ctx%staged(0)%s%raw, unwrap_echo)
+            inner_rev%staged => unwrap_echo
+         end if
+      end block
       prev => inner_rev
       call rpc_membrane_server_init(rev, prev, pol, reverse=.true.)
-      call rev%dispatch(ctx, e)
+      call membrane_dispatch(rev, ctx, e)
       inner = .false.
-      select type (s => ctx%staged(0)%s)
-      class is (echo_srv_t)
-         inner = associated(s, plain)
-      end select
+      block
+         type(echo_srv_t), pointer :: unwrap_echo
+         if (held_live(ctx%staged(0)%s) .and. &
+             ctx%staged(0)%s%kind == RPC_KIND_SERVER) then
+            call c_f_pointer(ctx%staged(0)%s%raw, unwrap_echo)
+            inner = associated(unwrap_echo, plain)
+         end if
+      end block
       call check_(error, e == CAPNP_OK .and. inner, &
                   'membrane unwrap: reverse crossing returns the inner server')
       call check_(error, rpc_membrane_owned_live() == live, &
@@ -4573,26 +4844,36 @@ contains
       type(release_t) :: rel
       integer(int64) :: qboot, qacc
       integer :: fa, fb, e, live, refs
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(plain)
+      call bind_stage_srv_t(inner_fwd)
+      call bind_counting_membrane_policy_t(policy)
       pol => policy
       inner_fwd%staged => plain
       pfwd => inner_fwd
       call rpc_membrane_server_init(fwd, pfwd, pol, reverse=.false.)
       ctx%interface_id = 1_int64
       ctx%method_id = 0
-      call fwd%dispatch(ctx, e)
+      call membrane_dispatch(fwd, ctx, e)
       call check_(error, e == CAPNP_OK, 'overrelease: wrapper built')
       if (allocated(error)) return
-      select type (s => ctx%staged(0)%s)
-      class is (rpc_server_t)
-         owned_boot => s
-      class default
+      owned_boot => null()
+      if (held_live(ctx%staged(0)%s) .and. &
+          ctx%staged(0)%s%kind == RPC_KIND_MEMBRANE) then
+         block
+            type(rpc_membrane_server_t), pointer :: unwrap_mem
+            call c_f_pointer(ctx%staged(0)%s%raw, unwrap_mem)
+            owned_boot => unwrap_mem
+         end block
+      end if
+      if (.not. associated(owned_boot)) then
          call check_(error, .false., 'overrelease: wrapper is a server')
          return
-      end select
+      end if
       call px_socketpair(fa, fb, e)
       call rpc_conn_init(sconn, fb, owned_boot)
       owned_boot => null()
-      call rpc_conn_init(cconn, fa, owned_boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -4655,6 +4936,8 @@ contains
       integer(int64) :: ansid
       logical :: is_exc, readable
       integer :: kind
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       vat => vat_store
       call px_socketpair(ia, pa, e)
       call px_socketpair(ra, pb, e)
@@ -4666,8 +4949,8 @@ contains
       call rpc_conn_set_vat(prov_a, vat)
       call rpc_conn_set_vat(prov_b, vat)
       boot => null()
-      call rpc_conn_init(intro, ia, boot)
-      call rpc_conn_init(recip, ra, boot)
+      call rpc_conn_init(intro, ia)
+      call rpc_conn_init(recip, ra)
       call rpc_bootstrap_send(intro, cap, e)
       qboot = cap%id
       call rpc_pump_once(prov_a, e)
@@ -4709,8 +4992,8 @@ contains
       call rpc_conn_set_vat(prov_a, vat)
       call rpc_conn_set_vat(prov_b, vat)
       boot => null()
-      call rpc_conn_init(intro, ia, boot)
-      call rpc_conn_init(recip, ra, boot)
+      call rpc_conn_init(intro, ia)
+      call rpc_conn_init(recip, ra)
       call rpc_bootstrap_send(intro, cap, e)
       qboot = cap%id
       call rpc_pump_once(prov_a, e)
@@ -4745,6 +5028,8 @@ contains
       type(rpc_cap_t) :: cap
       integer(int64) :: qboot, pq, aq
       integer :: ia, pa, ra, pb, e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       vat => vat_store
       call px_socketpair(ia, pa, e)
       call px_socketpair(ra, pb, e)
@@ -4754,8 +5039,8 @@ contains
       call rpc_conn_set_vat(prov_a, vat)
       call rpc_conn_set_vat(prov_b, vat)
       boot => null()
-      call rpc_conn_init(intro, ia, boot)
-      call rpc_conn_init(recip, ra, boot)
+      call rpc_conn_init(intro, ia)
+      call rpc_conn_init(recip, ra)
       call rpc_bootstrap_send(intro, cap, e)
       qboot = cap%id
       call rpc_pump_once(prov_a, e)
@@ -4795,6 +5080,8 @@ contains
       integer(int64) :: qboot, pq, aq
       integer :: ia, pa, ra, pb, e
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       vat => vat_store
       call px_socketpair(ia, pa, e)
       call px_socketpair(ra, pb, e)
@@ -4804,8 +5091,8 @@ contains
       call rpc_conn_set_vat(prov_a, vat)
       call rpc_conn_set_vat(prov_b, vat)
       boot => null()
-      call rpc_conn_init(intro, ia, boot)
-      call rpc_conn_init(recip, ra, boot)
+      call rpc_conn_init(intro, ia)
+      call rpc_conn_init(recip, ra)
       call rpc_bootstrap_send(intro, cap, e)
       qboot = cap%id
       call rpc_pump_once(prov_a, e)
@@ -4852,6 +5139,8 @@ contains
       integer(int64) :: qboot, pq, aq
       integer :: ia, pa, ra, pb, e, refs
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       vat => vat_store
       call px_socketpair(ia, pa, e)
       call px_socketpair(ra, pb, e)
@@ -4861,8 +5150,8 @@ contains
       call rpc_conn_set_vat(prov_a, vat)
       call rpc_conn_set_vat(prov_b, vat)
       boot => null()
-      call rpc_conn_init(intro, ia, boot)
-      call rpc_conn_init(recip, ra, boot)
+      call rpc_conn_init(intro, ia)
+      call rpc_conn_init(recip, ra)
       call rpc_bootstrap_send(intro, cap, e)
       qboot = cap%id
       call rpc_pump_once(prov_a, e)
@@ -4908,6 +5197,7 @@ contains
       type(capnp_message_t), target :: m
       type(message_t) :: msg
       type(return_t) :: r
+      call bind_echo_srv_t(echo)
       ansid = -1_int64
       is_exc = .false.
       kind = CAPNP_PK_NULL
@@ -4940,6 +5230,7 @@ contains
       type(capnp_message_t), target :: m
       type(message_t) :: msg
       type(finish_t) :: f
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -4958,6 +5249,7 @@ contains
       type(capnp_message_t), target :: m
       type(message_t) :: msg
       type(bootstrap_t) :: b
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -4982,11 +5274,13 @@ contains
       type(exception_t) :: ex
       character(len=:), allocatable :: reason
       integer :: fa, fb, e, refs
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call send_finish_on(cconn%fd, 7_int64, e)
       call rpc_pump_once(sconn, e)
       call check_(error, rpc_conn_alive(sconn), 'qid: unknown Finish stays up')
@@ -5030,11 +5324,13 @@ contains
       type(cap_descriptor_t) :: cd
       integer :: fa, fb, e
       integer(int64) :: qcall, hosted
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call send_raw_bootstrap(cconn%fd, 100_int64, e)
       call rpc_pump_once(sconn, e)
       call check_(error, e == CAPNP_OK, 'qid: id 100 is answered')
@@ -5091,11 +5387,13 @@ contains
       character(len=:), allocatable :: reason
       integer :: fa, fb, e
       integer(int64) :: qboot
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -5143,11 +5441,13 @@ contains
       character(len=:), allocatable :: reason
       integer :: fa, fb, e
       integer(int64) :: qboot, qy, qsrv
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -5206,6 +5506,7 @@ contains
       type(return_t) :: r
       type(cap_descriptor_t) :: cd
       type(capnp_ptr_t) :: ctab
+      call bind_echo_srv_t(echo)
       call rpc_call_begin(client, base, ECHO_IFACE, 0, m, params, q, e)
       if (e /= CAPNP_OK) return
       call capnp_message_free(m)
@@ -5234,6 +5535,7 @@ contains
       type(message_t) :: msg
       type(resolve_t) :: rv
       type(cap_descriptor_t) :: cd
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -5267,11 +5569,13 @@ contains
       integer :: fa, fb, e
       integer(int64) :: qboot, qprom, qcall
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, echo_cap, e)
       qboot = echo_cap%id
       call rpc_pump_once(sconn, e)
@@ -5285,7 +5589,7 @@ contains
       if (allocated(error)) return
       sconn%exports(4)%used = .true.
       sconn%exports(4)%refcount = 1
-      sconn%exports(4)%srv => local_echo
+      call held_from_server(sconn%exports(4)%srv, local_echo%rpc_server_t)
       call send_resolve_hosted(sconn%fd, 4_int64, 0_int64, e)
       call rpc_pump_once(cconn, e)
       call check_(error, e == CAPNP_OK .and. rpc_conn_alive(cconn), &
@@ -5345,11 +5649,13 @@ contains
       character(len=:), allocatable :: reason
       integer :: fa, fb, e
       integer(int64) :: qboot, qprom
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, echo_cap, e)
       qboot = echo_cap%id
       call rpc_pump_once(sconn, e)
@@ -5391,11 +5697,13 @@ contains
       character(len=:), allocatable :: reason
       integer :: fa, fb, e
       integer(int64) :: qboot
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, echo_cap, e)
       qboot = echo_cap%id
       call rpc_pump_once(sconn, e)
@@ -5428,11 +5736,13 @@ contains
       type(payload_t) :: params
       integer :: fa, fb, e
       integer(int64) :: qboot, qprom, qcall
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, echo_cap, e)
       qboot = echo_cap%id
       call rpc_pump_once(sconn, e)
@@ -5481,15 +5791,17 @@ contains
       integer :: fa, fb, e, nmsg
       integer(int64) :: qboot, qquiet, qprom, qcall, qreuse, emb
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       ! receiverHosted 0 names this export; a missing id would be broken.
       cconn%exports(0)%used = .true.
       cconn%exports(0)%refcount = 1
-      cconn%exports(0)%srv => local_echo
+      call held_from_server(cconn%exports(0)%srv, local_echo%rpc_server_t)
       call rpc_bootstrap_send(cconn, echo_cap, e)
       qboot = echo_cap%id
       call rpc_pump_once(sconn, e)
@@ -5526,7 +5838,7 @@ contains
       ! delivery receives a separate local import handle.
       sconn%exports(4)%used = .true.
       sconn%exports(4)%refcount = 1
-      sconn%exports(4)%srv => local_echo
+      call held_from_server(sconn%exports(4)%srv, local_echo%rpc_server_t)
       call inject_promise(sconn%fd, cconn, echo_cap, 4_int64, qreuse, e)
       call rpc_wait(cconn, qreuse, e)
       call rpc_result_cap(cconn, qreuse, [integer ::], reused, e)
@@ -5563,7 +5875,7 @@ contains
       call rpc_call_send(cconn, m, e)
       sconn%exports(6)%used = .true.
       sconn%exports(6)%refcount = 1
-      sconn%exports(6)%srv => local_echo
+      call held_from_server(sconn%exports(6)%srv, local_echo%rpc_server_t)
       call rpc_pump_once(sconn, e)
       call rpc_wait(cconn, qcall, e)
       call capnp_message_init_builder(m, e)
@@ -5630,11 +5942,13 @@ contains
       type(rpc_cap_t) :: cap
       integer :: fa, fb, e, refs
       integer(int64) :: qboot
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -5667,6 +5981,8 @@ contains
       integer(int64) :: qboot, pq, aq
       integer :: ia, pa, ra, pb, e
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       vat => vat_store
       call px_socketpair(ia, pa, e)
       call px_socketpair(ra, pb, e)
@@ -5676,8 +5992,8 @@ contains
       call rpc_conn_set_vat(prov_a, vat)
       call rpc_conn_set_vat(prov_b, vat)
       boot => null()
-      call rpc_conn_init(intro, ia, boot)
-      call rpc_conn_init(recip, ra, boot)
+      call rpc_conn_init(intro, ia)
+      call rpc_conn_init(recip, ra)
       call rpc_bootstrap_send(intro, cap, e)
       qboot = cap%id
       call rpc_pump_once(prov_a, e)
@@ -5728,11 +6044,13 @@ contains
       character(len=:), allocatable :: reason
       integer :: fa, fb, e
       integer(int64) :: qboot, qy
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -5779,11 +6097,13 @@ contains
       integer :: fa, fb, e
       integer(int64) :: qboot, qy, qsrv
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -5841,11 +6161,13 @@ contains
       character(len=:), allocatable :: reason
       integer :: fa, fb, e, refs
       integer(int64) :: qboot
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -5888,11 +6210,13 @@ contains
       type(capnp_ptr_t) :: s
       integer :: fa, fb, e
       integer(int64) :: qa, qb
+      call bind_echo_srv_t(echo)
+      call bind_order_srv_t(order)
       call px_socketpair(fa, fb, e)
       boot => order
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       call rpc_call_begin(cconn, cap, ECHO_IFACE, 1, m, params, qa, e)
       s = capnp_new_struct(m, 0, 0, e)
@@ -5928,6 +6252,7 @@ contains
       character(len=*), intent(in) :: name
       logical :: readable
       integer :: e
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       call px_poll_in(fd, 1000, readable, e)
       call check_(error, e == CAPNP_OK .and. readable, trim(name)//' timed out')
@@ -5942,6 +6267,7 @@ contains
       character(len=*), intent(in) :: name
       logical :: readable
       integer :: e
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       call px_poll_in(conn%fd, 1000, readable, e)
       call check_(error, e == CAPNP_OK .and. readable, name)
@@ -5956,6 +6282,7 @@ contains
       character(len=*), intent(in) :: name
       integer :: i, e, q
       logical :: handled
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       if (qid < 0_int64 .or. qid >= int(size(conn%questions), int64)) then
          call check_(error, .false., name)
@@ -5976,12 +6303,14 @@ contains
       integer, intent(out) :: e
       class(rpc_server_t), pointer :: boot
       integer :: fa, fb
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call px_socketpair(fa, fb, e)
       if (e /= CAPNP_OK) return
       boot => echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
    end subroutine open_echo_pair
 
    subroutine send_raw_call(fd, qid, export_id, e, npp, opp)
@@ -5995,6 +6324,7 @@ contains
       type(call_t) :: c
       type(message_target_t) :: tgt
       type(payload_t) :: params
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -6034,6 +6364,7 @@ contains
       type(return_t) :: r
       type(payload_t) :: pl
       type(exception_t) :: ex
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -6066,6 +6397,7 @@ contains
       type(capnp_message_t), target :: m
       type(message_t) :: msg
       type(return_t) :: r
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -6090,6 +6422,7 @@ contains
       type(exception_t) :: ex
       character(len=:), allocatable :: reason
       integer :: e
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       call rpc_pump_once(conn, e)
       call check_(error, .not. rpc_conn_alive(conn), name)
@@ -6107,6 +6440,7 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       character(len=*), intent(in) :: name
       type(capnp_message_t), target :: m
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       call recv_within(fd, m, error, name)
       if (allocated(error)) return
@@ -6119,6 +6453,8 @@ contains
       type(rpc_conn_t), target :: cconn, sconn
       type(echo_srv_t), target :: echo
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call send_raw_call(cconn%fd, 1_int64, 9_int64, e)
       call expect_abort(sconn, cconn%fd, 'not a current export ID', error, &
@@ -6133,6 +6469,8 @@ contains
       type(rpc_conn_t), target :: cconn, sconn
       type(echo_srv_t), target :: echo
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call send_raw_return(sconn%fd, 3_int64, 'results', e)
       call expect_abort(cconn, sconn%fd, 'Invalid question ID in Return message.', error, &
@@ -6149,6 +6487,8 @@ contains
       type(rpc_cap_t) :: cap
       integer :: e
       integer(int64) :: q
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call rpc_bootstrap_send(cconn, cap, e)
       q = cap%id
@@ -6169,6 +6509,8 @@ contains
       type(rpc_conn_t), target :: cconn, sconn
       type(echo_srv_t), target :: echo
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call send_raw_return(sconn%fd, 64_int64, 'results', e)
       call expect_abort(cconn, sconn%fd, 'Invalid question ID in Return message.', error, &
@@ -6184,6 +6526,8 @@ contains
       type(echo_srv_t), target :: echo
       logical :: readable
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call send_raw_return(sconn%fd, 2147483648_int64, 'results', e)
       call rpc_pump_once(cconn, e)
@@ -6207,6 +6551,8 @@ contains
       type(capnp_ptr_t) :: s
       integer :: e
       integer(int64) :: qboot, q
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
@@ -6238,6 +6584,8 @@ contains
       type(capnp_ptr_t) :: s
       integer :: e
       integer(int64) :: qboot, q
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
@@ -6274,6 +6622,8 @@ contains
       type(capnp_ptr_t) :: s
       integer :: e
       integer(int64) :: qboot, q
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
@@ -6310,6 +6660,8 @@ contains
       type(capnp_ptr_t) :: s
       integer :: e
       integer(int64) :: qboot, q
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
@@ -6341,6 +6693,8 @@ contains
       type(capnp_ptr_t) :: s
       integer :: e
       integer(int64) :: qboot, q
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
@@ -6374,6 +6728,8 @@ contains
       type(capnp_ptr_t) :: s
       integer :: e
       integer(int64) :: qboot, q
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
@@ -6410,6 +6766,8 @@ contains
       type(capnp_ptr_t) :: s
       integer :: e
       integer(int64) :: qboot, q
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
@@ -6446,6 +6804,8 @@ contains
       logical :: readable
       integer :: e
       integer(int64) :: qboot, qprom, qcall
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
@@ -6457,7 +6817,7 @@ contains
       call rpc_result_cap(cconn, qprom, [integer ::], pcap, e)
       sconn%exports(4)%used = .true.
       sconn%exports(4)%refcount = 1
-      sconn%exports(4)%srv => echo
+      call held_from_server(sconn%exports(4)%srv, echo%rpc_server_t)
       call send_resolve_hosted(sconn%fd, 4_int64, 0_int64, e)
       call rpc_pump_once(cconn, e)
       call drain_one(sconn%fd, error, 'resolve: second drains the promise release')
@@ -6492,6 +6852,8 @@ contains
       type(message_t) :: msg, inner
       type(bootstrap_t) :: b
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
@@ -6525,6 +6887,9 @@ contains
       logical :: readable
       integer :: fa, fb, e
       integer(int64) :: qboot, qsrv, qprom, qprobe, qheld, qlater, emb
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(client_echo)
+      call bind_echo_srv_t(server_echo)
       call px_socketpair(fa, fb, e)
       boot => server_echo
       call rpc_conn_init(sconn, fb, boot)
@@ -6631,11 +6996,13 @@ contains
       type(capnp_ptr_t) :: s
       integer :: fa, fb, e
       integer(int64) :: qboot, q
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -6682,11 +7049,13 @@ contains
       type(capnp_ptr_t) :: s, content, ops
       integer :: fa, fb, e
       integer(int64) :: qboot, qprom, qcall
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(cconn, fa, boot)
       boot => null()
-      call rpc_conn_init(sconn, fb, boot)
+      call rpc_conn_init(sconn, fb)
       ! The client answers this bootstrap, so receiverAnswer can name it.
       call rpc_bootstrap_send(sconn, cap, e)
       qboot = cap%id
@@ -6764,11 +7133,13 @@ contains
       character(len=:), allocatable :: reason
       integer :: fa, fb, e
       integer(int64) :: q
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       call pump_ready(sconn, error, 'message arrives')
       call wait_for(cconn, cap%id, error, 'question returns')
@@ -6800,7 +7171,7 @@ contains
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       c = message_call_init(msg, e)
@@ -6829,7 +7200,7 @@ contains
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       inner = message_unimplemented_init(msg, e)
@@ -6857,7 +7228,7 @@ contains
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       q = cap%id
       call pump_ready(sconn, error, 'message arrives')
@@ -6894,7 +7265,7 @@ contains
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       call pump_ready(sconn, error, 'message arrives')
       call wait_for(cconn, cap%id, error, 'question returns')
@@ -6945,6 +7316,8 @@ contains
       integer(int64) :: qboot, q10, q11, qcall
       logical :: readable
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
@@ -7076,6 +7449,8 @@ contains
       integer :: fa, fb, e
       integer(int64) :: qboot, q4, q5, q6, qcall
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
@@ -7209,6 +7584,8 @@ contains
       integer(int64) :: qboot, q7, qcall
       logical :: readable
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
@@ -7323,6 +7700,8 @@ contains
       integer :: fa, fb, e
       integer(int64) :: qboot, q4, qreuse, pq, jq(2)
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
@@ -7358,7 +7737,7 @@ contains
       if (.not. allocated(error)) then
          sconn%exports(4)%used = .true.
          sconn%exports(4)%refcount = 1
-         sconn%exports(4)%srv => local_echo
+         call held_from_server(sconn%exports(4)%srv, local_echo%rpc_server_t)
          call inject_promise(sconn%fd, cconn, echo_cap, 4_int64, qreuse, e)
          call rpc_wait(cconn, qreuse, e)
          call rpc_result_cap(cconn, qreuse, [integer ::], reused, e)
@@ -7403,11 +7782,13 @@ contains
       integer :: fa, fb, e, nmsg
       integer(int64) :: qboot, qold, qfresh
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, echo_cap, e)
       qboot = echo_cap%id
       call rpc_pump_once(sconn, e)
@@ -7484,11 +7865,13 @@ contains
       type(capnp_ptr_t) :: s
       integer :: fa, fb, e
       integer(int64) :: qboot, qcall
+      call bind_echo_srv_t(echo)
+      call bind_reflect_srv_t(reflector)
       call px_socketpair(fa, fb, e)
       boot => reflector
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -7554,11 +7937,13 @@ contains
       type(capnp_ptr_t) :: s
       integer :: fa, fb, e
       integer(int64) :: qboot, qcall
+      call bind_echo_srv_t(echo)
+      call bind_reflect_srv_t(reflector)
       call px_socketpair(fa, fb, e)
       boot => reflector
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -7627,11 +8012,13 @@ contains
       integer :: fa, fb, e, n
       integer(int64) :: qboot, qcall
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -7701,11 +8088,13 @@ contains
       integer :: fa, fb, e
       integer(int64) :: qboot, qcall
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -7760,11 +8149,13 @@ contains
       type(capnp_ptr_t) :: ctab
       integer :: fa, fb, e
       integer(int64) :: qboot, qcall
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -7809,11 +8200,13 @@ contains
       type(capnp_ptr_t) :: s, content, first
       integer(int64) :: qboot, qids(ncalls)
       integer :: fa, fb, e, i, nok
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       local_boot => local_echo
       call rpc_conn_init(sconn, fb, local_boot)
       local_boot => null()
-      call rpc_conn_init(cconn, fa, local_boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -7877,11 +8270,13 @@ contains
       type(capnp_ptr_t) :: s, content
       integer(int64) :: qboot, q
       integer :: fa, fb, e, i, nok
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       local_boot => local_echo
       call rpc_conn_init(sconn, fb, local_boot)
       local_boot => null()
-      call rpc_conn_init(cconn, fa, local_boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -7937,12 +8332,14 @@ contains
       type(capnp_ptr_t) :: s, content
       integer(int64) :: qboot, q
       integer :: fa, fb, e
+      call bind_echo_srv_t(echo)
+      call bind_many_caps_srv_t(local_many)
       local_many%ncaps = 20
       call px_socketpair(fa, fb, e)
       local_boot => local_many
       call rpc_conn_init(sconn, fb, local_boot)
       local_boot => null()
-      call rpc_conn_init(cconn, fa, local_boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -7998,11 +8395,13 @@ contains
       integer :: fa, fb, e
       integer(int64) :: qboot, qcall, qcall2
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -8089,11 +8488,13 @@ contains
       integer :: fa, fb, e
       integer(int64) :: qboot, q1, q2
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -8202,11 +8603,13 @@ contains
       type(release_t) :: rel
       integer :: fa, fb, e
       integer(int64) :: qboot, q1, q2
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -8308,11 +8711,13 @@ contains
       integer :: fa, fb, e
       integer(int64) :: qboot, q1, q2, q3
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -8453,11 +8858,13 @@ contains
       integer :: fa, fb, e
       integer(int64) :: qboot, qcall
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_reflect_srv_t(rsrv)
       call px_socketpair(fa, fb, e)
       boot => rsrv
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -8527,11 +8934,13 @@ contains
       integer(int64) :: qboot, q1
       logical :: readable, saw_finish, saw_target, saw_promise_again
       logical :: flag
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -8627,10 +9036,11 @@ contains
       class(rpc_server_t), pointer :: none
       integer :: fa, fb, e
       integer(int64) :: qboot
+      call bind_echo_srv_t(echo)
       call px_socketpair(fa, fb, e)
       call rpc_conn_init(sconn, fb, srv)
       none => null()
-      call rpc_conn_init(cconn, fa, none)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -8654,6 +9064,7 @@ contains
       type(capnp_ptr_t) :: s, ctab
       type(cap_descriptor_t) :: cd
       integer :: i, e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       r = message_return_init(msg, e)
@@ -8698,6 +9109,7 @@ contains
       type(finish_t) :: fin
       type(release_t) :: rel
       integer :: e
+      call bind_echo_srv_t(echo)
       got = .false.
       tag = -1
       a = -1_int64
@@ -8740,6 +9152,8 @@ contains
       integer(int64) :: q1, q2, a, b
       integer :: e, tag
       logical :: got
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       srv => local_echo
       call scripted_pair(cconn, sconn, srv, cap)
       call rpc_call_begin(cconn, cap, 1_int64, 0, m, params, q1, e)
@@ -8783,6 +9197,8 @@ contains
       integer(int64) :: q1, q2, q3, q4, a, b
       integer :: e, tag
       logical :: got
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       srv => local_echo
       call scripted_pair(cconn, sconn, srv, cap)
       call rpc_call_begin(cconn, cap, 1_int64, 0, m, params, q1, e)
@@ -8837,6 +9253,8 @@ contains
       integer(int64) :: q, a, b
       integer :: e, tag, n, nrel
       logical :: got, saw_finish, saw_vine
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       srv => local_echo
       call scripted_pair(cconn, sconn, srv, cap)
       call rpc_call_begin(cconn, cap, 1_int64, 0, m, params, q, e)
@@ -8882,6 +9300,7 @@ contains
       integer(int64) :: q, qc, a, b
       integer :: e, tag
       logical :: got
+      call bind_echo_srv_t(echo)
       call rpc_call_begin(cconn, cap, 1_int64, 0, m, params, q, e)
       call capnp_message_free(m)
       call scripted_caps_return(cconn, sconn, q, 1, -1, pid, 0_int64, promise_at=0)
@@ -8902,6 +9321,7 @@ contains
       type(resolve_t) :: rv
       type(cap_descriptor_t) :: cd
       integer :: e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       rv = message_resolve_init(msg, e)
@@ -8928,6 +9348,9 @@ contains
       integer :: e, tag
       logical :: got
       character(len=*), parameter :: why = "invalid 'receiverHosted' export ID"
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
+      call bind_echo_srv_t(pinned_echo)
       srv => local_echo
       call scripted_pair(cconn, sconn, srv, cap)
 
@@ -8946,7 +9369,7 @@ contains
       cconn%exports(5)%used = .true.
       cconn%exports(5)%refcount = 0
       cconn%exports(5)%pins = 1
-      cconn%exports(5)%srv => srv
+      call held_from_server(cconn%exports(5)%srv, srv)
       call scripted_called_promise(cconn, sconn, cap, 6_int64, promised)
       call scripted_resolve_receiver_hosted(cconn, sconn, 6_int64, 5_int64)
       call scripted_frame(sconn, 1000, got, tag, a, b)
@@ -8959,7 +9382,7 @@ contains
       call check_(error, rpc_conn_alive(cconn), 'receiverHosted: connection stays up')
       cconn%exports(5)%used = .false.
       cconn%exports(5)%pins = 0
-      cconn%exports(5)%srv => null()
+      call held_clear(cconn%exports(5)%srv)
       call rpc_conn_close(cconn)
       call rpc_conn_close(sconn)
    end subroutine t_resolve_invalid_receiver_hosted
@@ -8977,10 +9400,11 @@ contains
       type(capnp_message_t), target :: m
       type(payload_t) :: params
       integer :: fa, fb, e
+      call bind_echo_srv_t(echo)
       call px_socketpair(fa, fb, e)
       call rpc_conn_init(cconn, fa, srv)
       none => null()
-      call rpc_conn_init(sconn, fb, none)
+      call rpc_conn_init(sconn, fb)
       call rpc_bootstrap_send(sconn, boot, e)
       qboot = boot%id
       call rpc_pump_once(cconn, e)
@@ -9004,6 +9428,7 @@ contains
       type(payload_t) :: params
       integer(int64) :: q, qc
       integer :: e
+      call bind_echo_srv_t(echo)
       base = rpc_cap_t()
       base%kind = RPC_CAP_IMPORT
       base%id = 0_int64
@@ -9029,6 +9454,7 @@ contains
       type(promised_answer_op_t) :: op
       type(capnp_ptr_t) :: ops
       integer :: i, e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       rv = message_resolve_init(msg, e)
@@ -9059,6 +9485,7 @@ contains
       integer(int64) :: a, b
       integer :: n, tag
       logical :: got
+      call bind_echo_srv_t(echo)
       released = .false.
       disembargo = .false.
       do n = 1, 20
@@ -9089,6 +9516,8 @@ contains
       character(len=*), parameter :: not_struct = "Schema mismatch: Message contains " // &
                                      "non-struct pointer where struct pointerwas expected."
       character(len=*), parameter :: bad_transform = 'Invalid pipeline transform.'
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       srv => local_echo
 
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
@@ -9181,8 +9610,12 @@ contains
       integer :: e, mode, dis_at, rel_at, ret_at
       character(len=*), parameter :: null_cap = 'Called null capability.'
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
+      call bind_pump_srv_t(pumper)
       do mode = 1, 2
          pumper = pump_srv_t()
+         call bind_pump_srv_t(pumper)
          pumper%mode = mode
          srv => local_echo
          pumper%inner => srv
@@ -9243,7 +9676,11 @@ contains
       integer(int64) :: qp, emb
       integer :: dis_at, rel_at, ret_at
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
+      call bind_pump_srv_t(pumper)
       pumper = pump_srv_t()
+      call bind_pump_srv_t(pumper)
       pumper%mode = 1
       pumper%cancel_probe = .true.
       srv => local_echo
@@ -9286,8 +9723,12 @@ contains
       character(len=*), parameter :: bad_cap = 'Message contains invalid capability pointer.'
       character(len=120) :: want
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
+      call bind_pump_srv_t(pumper)
       do k = 1, 3
          pumper = pump_srv_t()
+         call bind_pump_srv_t(pumper)
          pumper%mode = modes(k)
          srv => local_echo
          pumper%inner => srv
@@ -9328,12 +9769,14 @@ contains
       type(payload_t) :: params
       integer(int64) :: qboot
       integer :: fa, fb, e
+      call bind_echo_srv_t(echo)
+      call bind_pump_srv_t(pumper)
       call px_socketpair(fa, fb, e)
       pumper%conn => cconn
       srv => pumper
       call rpc_conn_init(cconn, fa, srv)
       none => null()
-      call rpc_conn_init(sconn, fb, none)
+      call rpc_conn_init(sconn, fb)
       call rpc_bootstrap_send(sconn, peer_boot, e)
       qboot = peer_boot%id
       call rpc_pump_once(cconn, e)
@@ -9354,6 +9797,7 @@ contains
       integer(int64) :: a, b
       integer :: n, tag
       logical :: got
+      call bind_echo_srv_t(echo)
       dis_at = 0
       rel_at = 0
       ret_at = 0
@@ -9375,6 +9819,7 @@ contains
       type(disembargo_t) :: d
       type(message_target_t) :: tgt
       integer :: e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       d = message_disembargo_init(msg, e)
@@ -9394,6 +9839,7 @@ contains
       type(capnp_message_t), target :: m
       type(payload_t) :: params
       type(capnp_ptr_t) :: s
+      call bind_echo_srv_t(echo)
       call rpc_call_begin(conn, cap, ECHO_IFACE, 0, m, params, q, e)
       if (e /= CAPNP_OK) return
       s = capnp_new_struct(m, 1, 1, e)
@@ -9410,6 +9856,7 @@ contains
       integer(int64) :: v
       type(capnp_ptr_t) :: content
       integer :: e
+      call bind_echo_srv_t(echo)
       v = -1_int64
       if (q < 0_int64) return
       if (.not. conn%questions(int(q))%returned) return
@@ -9426,6 +9873,7 @@ contains
       type(return_t) :: ret
       type(exception_t) :: ex
       integer :: e
+      call bind_echo_srv_t(echo)
       txt = ''
       msg = message_read_root(conn%questions(int(q))%retmsg, e)
       if (e == CAPNP_OK) ret = message_return_get(msg, e)
@@ -9452,6 +9900,8 @@ contains
       integer :: e
       logical :: released, disembargo
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       srv => local_echo
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
       msg = message_read_root(cconn%answers(int(qboot))%retmsg, e)
@@ -9546,6 +9996,7 @@ contains
       type(message_target_t) :: tgt
       logical :: got
       integer :: e, n
+      call bind_echo_srv_t(echo)
       id = -1_int64
       do n = 1, 10
          call px_poll_in(sconn%fd, 100, got, e)
@@ -9584,6 +10035,9 @@ contains
       logical :: released, disembargo
       character(len=*), parameter :: raised = 'method raised error'
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
+      call bind_pump_srv_t(pumper)
       srv => local_echo
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
       peer_boot = rpc_cap_t()
@@ -9630,7 +10084,7 @@ contains
       srv => pumper
       call rpc_conn_init(cconn, fa, srv)
       none => null()
-      call rpc_conn_init(sconn, fb, none)
+      call rpc_conn_init(sconn, fb)
       call rpc_bootstrap_send(sconn, peer_boot, e)
       qboot = peer_boot%id
       call rpc_pump_once(cconn, e)
@@ -9670,6 +10124,8 @@ contains
       integer(int64) :: qboot, qadder, eid, slot
       integer :: e
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       srv => local_echo
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
       msg = message_read_root(cconn%answers(int(qadder))%retmsg, e)
@@ -9707,6 +10163,7 @@ contains
       type(message_t) :: msg
       type(finish_t) :: f
       integer :: e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       f = message_finish_init(msg, e)
@@ -9731,6 +10188,8 @@ contains
       integer(int64) :: qboot, qadder, eid
       integer :: e
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       srv => local_echo
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
       call raw_finish(cconn, sconn, qadder, .true.)
@@ -9771,6 +10230,8 @@ contains
       integer :: e
       logical :: released, disembargo
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       srv => local_echo
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
       call ra_called_promise(cconn, sconn, 4_int64, promised)
@@ -9796,6 +10257,8 @@ contains
       class(rpc_server_t), pointer :: srv
       integer(int64) :: qboot, qadder, eid
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       srv => local_echo
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
       call ra_resolve(cconn, sconn, 900_int64, qadder, [1])
@@ -9823,6 +10286,7 @@ contains
       character(len=:), allocatable, intent(out) :: reason
       logical :: got
       integer :: e
+      call bind_echo_srv_t(echo)
       call pa_send(sconn, cq, qid, fields)
       call rpc_pump_once(cconn, e)
       call pa_await(sconn, cq, got, is_exception, reason)
@@ -9842,6 +10306,7 @@ contains
       type(capnp_ptr_t) :: ops
       type(payload_t) :: params
       integer :: i, e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       c = message_call_init(msg, e)
@@ -9880,6 +10345,7 @@ contains
       type(exception_t) :: ex
       logical :: ready
       integer :: n, e
+      call bind_echo_srv_t(echo)
       got = .false.
       is_exception = .false.
       reason = ''
@@ -9919,6 +10385,8 @@ contains
       logical :: is_exception
       character(len=:), allocatable :: reason
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       srv => local_echo
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
       call pa_call(cconn, sconn, 30_int64, qboot, [integer ::], is_exception, reason)
@@ -9953,6 +10421,8 @@ contains
       character(len=*), parameter :: closed = 'Pipeline call on a request that ' // &
                                      'returned no capabilities or was already closed.'
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       srv => local_echo
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
       boot = rpc_cap_t()
@@ -10016,6 +10486,7 @@ contains
       logical, intent(out) :: ok
       logical :: ready
       integer :: e
+      call bind_echo_srv_t(echo)
       ok = .false.
       call px_poll_in(fd, 200, ready, e)
       if (e /= CAPNP_OK .or. .not. ready) return
@@ -10045,6 +10516,8 @@ contains
       integer :: e
       logical :: ok, forwarded, took
 
+      call bind_echo_srv_t(echo)
+      call bind_peer_cap_srv_t(local_peer_cap)
       local_peer_cap%peer_id = 77_int64
       srv => local_peer_cap
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
@@ -10159,6 +10632,8 @@ contains
       integer :: e, n
       logical :: released, disembargo, ok, pipelined
 
+      call bind_echo_srv_t(echo)
+      call bind_own_pipeline_srv_t(local_pipe)
       local_pipe%qid = 0_int64
       local_pipe%op = 1
       srv => local_pipe
@@ -10223,8 +10698,12 @@ contains
                                                  'method raised error', &
                                                  'Message contains invalid capability pointer.']
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
+      call bind_pump_srv_t(pumper)
       do k = 1, 4
          pumper = pump_srv_t()
+         call bind_pump_srv_t(pumper)
          pumper%mode = modes(k)
          srv => local_echo
          pumper%inner => srv
@@ -10264,8 +10743,12 @@ contains
       character(len=:), allocatable :: reason
       integer, parameter :: modes(3) = [1, 2, 0]
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
+      call bind_pump_srv_t(pumper)
       do k = 1, 3
          pumper = pump_srv_t()
+         call bind_pump_srv_t(pumper)
          pumper%mode = modes(k)
          srv => local_echo
          pumper%inner => srv
@@ -10308,6 +10791,7 @@ contains
       type(capnp_ptr_t) :: lst
       integer :: n, i, e
       logical :: ok
+      call bind_echo_srv_t(echo)
       which = -1
       id = -1_int64
       allocate (ops(0))
@@ -10355,7 +10839,11 @@ contains
       integer :: which
       integer, allocatable :: ops(:)
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
+      call bind_pump_srv_t(pumper)
       pumper = pump_srv_t()
+      call bind_pump_srv_t(pumper)
       pumper%mode = 4
       pumper%ref_id = 0_int64
       srv => local_echo
@@ -10399,12 +10887,14 @@ contains
       type(capnp_ptr_t) :: ctab
       integer(int64) :: qboot, q
       integer :: fa, fb, e
+      call bind_echo_srv_t(echo)
+      call bind_pump_srv_t(pumper)
       call px_socketpair(fa, fb, e)
       pumper%conn => cconn
       srv => pumper
       call rpc_conn_init(cconn, fa, srv)
       none => null()
-      call rpc_conn_init(sconn, fb, none)
+      call rpc_conn_init(sconn, fb)
       call rpc_bootstrap_send(sconn, peer_boot, e)
       qboot = peer_boot%id
       call rpc_pump_once(cconn, e)
@@ -10457,7 +10947,11 @@ contains
       integer :: e, n, nops, op0
       logical :: ok
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
+      call bind_pump_srv_t(pumper)
       pumper = pump_srv_t()
+      call bind_pump_srv_t(pumper)
       pumper%mode = 5
       pumper%npump = 2
       pumper%ref_id = 77_int64
@@ -10535,6 +11029,7 @@ contains
       type(cap_descriptor_t) :: cd
       type(payload_t) :: params
       integer :: i, e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       c = message_call_init(msg, e)
@@ -10579,6 +11074,7 @@ contains
       type(message_t) :: msg
       type(finish_t) :: f
       integer :: e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       f = message_finish_init(msg, e)
@@ -10607,7 +11103,11 @@ contains
       integer :: e, n, at30, atqp, n30
       logical :: ok, canceled, released
 
+      call bind_echo_srv_t(echo)
+      call bind_order_srv_t(inner)
+      call bind_pump_srv_t(pumper)
       pumper = pump_srv_t()
+      call bind_pump_srv_t(pumper)
       pumper%mode = 1
       pumper%npump = 2
       srv => inner
@@ -10673,7 +11173,11 @@ contains
       integer :: e, n, w30, wqp
       logical :: ok
 
+      call bind_echo_srv_t(echo)
+      call bind_order_srv_t(inner)
+      call bind_pump_srv_t(pumper)
       pumper = pump_srv_t()
+      call bind_pump_srv_t(pumper)
       pumper%mode = 1
       pumper%npump = 2
       srv => inner
@@ -10723,6 +11227,8 @@ contains
       integer :: e, n
       logical :: ok, echoed
 
+      call bind_echo_srv_t(echo)
+      call bind_peer_cap_srv_t(local_peer_cap)
       local_peer_cap%peer_id = 77_int64
       srv => local_peer_cap
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
@@ -10789,6 +11295,7 @@ contains
       type(cap_descriptor_t) :: cd
       type(payload_t) :: params
       integer :: i, e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       c = message_call_init(msg, e)
@@ -10832,6 +11339,8 @@ contains
       integer :: e, n, refs
       logical :: ok, carried
 
+      call bind_echo_srv_t(echo)
+      call bind_peer_cap_srv_t(local_peer_cap)
       local_peer_cap%peer_id = 77_int64
       srv => local_peer_cap
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
@@ -10880,6 +11389,8 @@ contains
       integer :: e, n
       logical :: ok, early, released
 
+      call bind_echo_srv_t(echo)
+      call bind_peer_cap_srv_t(local_peer_cap)
       local_peer_cap%peer_id = 77_int64
       srv => local_peer_cap
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
@@ -10946,6 +11457,8 @@ contains
       integer :: e, n, fin_at, rel_at
       logical :: ok, early
 
+      call bind_echo_srv_t(echo)
+      call bind_peer_cap_srv_t(local_peer_cap)
       local_peer_cap%peer_id = 77_int64
       srv => local_peer_cap
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
@@ -11025,6 +11538,7 @@ contains
       type(cap_descriptor_t) :: cd
       type(payload_t) :: params
       integer :: e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       c = message_call_init(msg, e)
@@ -11058,7 +11572,10 @@ contains
       logical :: is_exception
       character(len=:), allocatable :: reason
 
+      call bind_echo_srv_t(echo)
+      call bind_pump_srv_t(pumper)
       pumper = pump_srv_t()
+      call bind_pump_srv_t(pumper)
       pumper%mode = 6
       srv => pumper
       call ra_pair(cconn, sconn, srv, qboot, qnone, eid)
@@ -11086,6 +11603,8 @@ contains
       integer(int64) :: qboot, qadder, eid, pid
       integer :: e, k
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       do k = 1, 2
          srv => local_echo
          call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
@@ -11129,6 +11648,8 @@ contains
       integer :: e, n
       logical :: ok, sent, failed
 
+      call bind_echo_srv_t(echo)
+      call bind_own_pipeline_srv_t(local_pipe)
       local_pipe%qid = 50_int64
       local_pipe%op = 1
       srv => local_pipe
@@ -11172,6 +11693,8 @@ contains
       integer :: e, n, after
       logical :: ok, aborted
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       srv => echo
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
       call capnp_message_init_builder(m, e)
@@ -11213,6 +11736,8 @@ contains
       integer :: fa, fb, e
       logical :: ok, got
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       srv => echo
       call px_socketpair(fa, fb, e)
       call rpc_conn_init(conn, fa, srv)
@@ -11247,6 +11772,7 @@ contains
       character(len=64) :: buf
       integer :: e
       logical :: ok
+      call bind_echo_srv_t(echo)
       txt = ''
       call raw_next(fd, reply, msg, ok)
       if (.not. ok) return
@@ -11282,6 +11808,7 @@ contains
       type(cap_descriptor_t) :: cd
       type(payload_t) :: params
       integer :: e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       c = message_call_init(msg, e)
@@ -11313,6 +11840,7 @@ contains
       type(message_t) :: msg
       type(finish_t) :: f
       integer :: e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       f = message_finish_init(msg, e)
@@ -11334,6 +11862,8 @@ contains
       character(len=:), allocatable :: a, b, c, d
       integer :: fa, fb, e
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       srv => echo
       call px_socketpair(fa, fb, e)
       call rpc_conn_init(conn, fa, srv)
@@ -11374,6 +11904,8 @@ contains
       character(len=:), allocatable :: a, b, c
       integer :: fa, fb, e
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       srv => echo
       call px_socketpair(fa, fb, e)
       call rpc_conn_init(conn, fa, srv)
@@ -11412,6 +11944,8 @@ contains
       character(len=:), allocatable :: a, b, d
       integer :: fa, fb, e
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       srv => echo
       call px_socketpair(fa, fb, e)
       call rpc_conn_init(conn, fa, srv)
@@ -11464,9 +11998,10 @@ contains
       integer :: fa, fb, e
       logical :: ok
 
+      call bind_echo_srv_t(echo)
       none => null()
       call px_socketpair(fa, fb, e)
-      call rpc_conn_init(conn, fa, none)
+      call rpc_conn_init(conn, fa)
       cap = rpc_cap_t()
       cap%kind = RPC_CAP_IMPORT
       cap%id = 0_int64
@@ -11506,6 +12041,8 @@ contains
       character(len=:), allocatable :: a, b, c
       integer :: fa, fb, e
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       srv => echo
       call px_socketpair(fa, fb, e)
       call rpc_conn_init(conn, fa, srv)
@@ -11544,6 +12081,8 @@ contains
       integer :: fa, fb, e
       logical :: got, is_exc
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       srv => echo
       call px_socketpair(fa, fb, e)
       call rpc_conn_init(conn, fa, srv)
@@ -11596,7 +12135,11 @@ contains
       integer :: e, n, which30
       logical :: ok
 
+      call bind_echo_srv_t(echo)
+      call bind_order_srv_t(inner)
+      call bind_pump_srv_t(pumper)
       pumper = pump_srv_t()
+      call bind_pump_srv_t(pumper)
       pumper%mode = 1
       pumper%npump = 2
       srv => inner
@@ -11642,6 +12185,8 @@ contains
       integer :: fa, fb, e
       logical :: got1, got2, x1, x2
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       srv => echo
       call px_socketpair(fa, fb, e)
       call rpc_conn_init(conn, fa, srv)
@@ -11694,6 +12239,9 @@ contains
       integer :: fa, fb, e, idx, tag3
       logical :: got1, got2, got3, x1, x2, x3, early
 
+      call bind_echo_srv_t(echo)
+      call bind_defer_srv_t(dsrv)
+      call bind_echo_srv_t(echo_local)
       srvp => dsrv
       ep => echo_local
       call px_socketpair(fa, fb, e)
@@ -11762,6 +12310,8 @@ contains
       integer :: fa, fb, e
       logical :: early
 
+      call bind_echo_srv_t(echo)
+      call bind_defer_srv_t(dsrv)
       srvp => dsrv
       host = repeat('h', len(host))
       call px_socketpair(fa, fb, e)
@@ -11811,6 +12361,7 @@ contains
       type(message_target_t) :: tgt
       type(payload_t) :: params
       integer :: e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       c = message_call_init(msg, e)
@@ -11830,6 +12381,7 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: s
+      call bind_echo_srv_t(echo)
       s = capnp_new_struct(ctx%rmsg, 1, 0, err)
       if (err == CAPNP_OK) call capnp_set_i64(s, 0_int64, n, err)
       if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
@@ -11850,6 +12402,9 @@ contains
       character(len=:), allocatable :: a, rel1, ret1, ret2, rel2
       integer :: fa, fb, e, idx
 
+      call bind_echo_srv_t(echo)
+      call bind_defer_srv_t(dsrv)
+      call bind_echo_srv_t(echo_local)
       srvp => dsrv
       ep => echo_local
       call px_socketpair(fa, fb, e)
@@ -11899,6 +12454,7 @@ contains
       type(cap_descriptor_t) :: cd
       type(payload_t) :: params
       integer :: e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       c = message_call_init(msg, e)
@@ -11931,6 +12487,8 @@ contains
       character(len=:), allocatable :: a, b, c, d
       integer :: fa, fb, e
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       srv => echo
       call px_socketpair(fa, fb, e)
       call rpc_conn_init(conn, fa, srv)
@@ -11964,6 +12522,7 @@ contains
       type(message_t) :: msg
       type(resolve_t) :: rv
       type(cap_descriptor_t) :: cd
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       if (e /= CAPNP_OK) return
       msg = message_new_root(m, e)
@@ -11994,6 +12553,8 @@ contains
       integer :: e, n
       logical :: ok, seen
 
+      call bind_echo_srv_t(echo)
+      call bind_peer_cap_srv_t(local_peer_cap)
       local_peer_cap%peer_id = 77_int64
       srv => local_peer_cap
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
@@ -12047,12 +12608,14 @@ contains
       integer(int64) :: qboot, qmake, q2, q3
       integer :: fa, fb, e
 
+      call bind_echo_srv_t(echo)
+      call bind_selfie_maker_t(maker)
       selfie_finals = 0
       srv => maker
       none => null()
       call px_socketpair(fa, fb, e)
       call rpc_conn_init(cconn, fa, srv)
-      call rpc_conn_init(sconn, fb, none)
+      call rpc_conn_init(sconn, fb)
       call rpc_bootstrap_send(sconn, boot, e)
       qboot = boot%id
       call rpc_pump_once(cconn, e)
@@ -12112,6 +12675,8 @@ contains
       integer(int64) :: qboot, qmake, eid, q2, q3, aid
       integer :: e
 
+      call bind_echo_srv_t(echo)
+      call bind_selfie_maker_t(maker)
       selfie_finals = 0
       srv => maker
       call ra_pair(cconn, sconn, srv, qboot, qmake, eid)
@@ -12171,6 +12736,8 @@ contains
       integer(int64) :: qboot, qadder, eid, q2, aid
       integer :: e
 
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       srv => local_echo
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
       call rpc_result_cap(sconn, qadder, [0], acap, e)
@@ -12217,6 +12784,8 @@ contains
       integer :: e, n, which, rwhich
       logical :: ok, npp, fin_first
 
+      call bind_echo_srv_t(echo)
+      call bind_peer_cap_srv_t(local_peer_cap)
       local_peer_cap%peer_id = 77_int64
       srv => local_peer_cap
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
@@ -12285,6 +12854,8 @@ contains
       integer :: e, n, which
       logical :: ok
 
+      call bind_echo_srv_t(echo)
+      call bind_peer_cap_srv_t(local_peer_cap)
       local_peer_cap%peer_id = 77_int64
       srv => local_peer_cap
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
@@ -12336,6 +12907,8 @@ contains
       integer(int64) :: id
       integer :: fa, fb, e
 
+      call bind_echo_srv_t(echo)
+      call bind_many_caps_srv_t(many)
       many%ncaps = 1
       srvp => many
       call px_socketpair(fa, fb, e)
@@ -12366,6 +12939,7 @@ contains
       type(cap_descriptor_t) :: cd
       integer :: n, e
       logical :: ok
+      call bind_echo_srv_t(echo)
       id = -1_int64
       do n = 1, 4
          call raw_next(fd, reply, msg, ok)
@@ -12400,6 +12974,8 @@ contains
       integer(int64) :: id
       integer :: fa, fb, e
 
+      call bind_echo_srv_t(echo)
+      call bind_many_caps_srv_t(many)
       many%ncaps = 1
       srvp => many
       call px_socketpair(fa, fb, e)
@@ -12435,6 +13011,7 @@ contains
       type(capnp_ptr_t) :: ops
       type(payload_t) :: params
       integer :: i, e
+      call bind_echo_srv_t(echo)
       call capnp_message_init_builder(m, e)
       msg = message_new_root(m, e)
       c = message_call_init(msg, e)
@@ -12472,6 +13049,8 @@ contains
       integer :: e, n
       logical :: ok, seen_call, dis_first
 
+      call bind_echo_srv_t(echo)
+      call bind_peer_cap_srv_t(local_peer_cap)
       local_peer_cap%peer_id = 77_int64
       srv => local_peer_cap
       call ra_pair(cconn, sconn, srv, qboot, qadder, eid)
@@ -12533,6 +13112,9 @@ contains
       integer(int64) :: id
       integer :: fa, fb, e, idx
 
+      call bind_echo_srv_t(echo)
+      call bind_defer_srv_t(dsrv)
+      call bind_echo_srv_t(echo_local)
       srvp => dsrv
       ep => echo_local
       call px_socketpair(fa, fb, e)
@@ -12570,6 +13152,7 @@ contains
       class(table_stream_t), intent(inout) :: self
       integer(int8), intent(inout), target :: bytes(:)
       integer, intent(out) :: err
+      call bind_echo_srv_t(echo)
       err = CAPNP_ERR_IO
       if (size(bytes) < 0) self%pos = 0_int64
    end subroutine table_stream_send
@@ -12580,6 +13163,7 @@ contains
       integer, intent(out) :: err
       integer(int8) :: head(0:3)
       integer(int64) :: k, n, table_end
+      call bind_echo_srv_t(echo)
       n = size(bytes, kind=int64)
       table_end = (self%nsegs + 1_int64)*4_int64
       call cp_put_i32(head, 0_int64, int(self%nsegs - 1_int64, int32))
@@ -12598,6 +13182,7 @@ contains
       integer, intent(in) :: timeout_ms
       logical, intent(out) :: readable
       integer, intent(out) :: err
+      call bind_echo_srv_t(echo)
       readable = .true.
       err = CAPNP_OK
       if (timeout_ms < 0) self%pos = 0_int64
@@ -12605,6 +13190,7 @@ contains
 
    subroutine table_stream_close(self)
       class(table_stream_t), intent(inout) :: self
+      call bind_echo_srv_t(echo)
       self%pos = 0_int64
    end subroutine table_stream_close
 
@@ -12616,8 +13202,10 @@ contains
       type(capnp_message_t) :: dst
       character(len=:), allocatable :: why
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_table_stream_t(table)
       table%nsegs = 268435457_int64
-      call rpc_recv_message(table, dst, e, traversal_words=huge(0_int64), detail=why)
+      call rpc_recv_message(table%rpc_byte_stream_t, dst, e, traversal_words=huge(0_int64), detail=why)
       call check_(error, e == CAPNP_ERR_FRAMING, 'size overflow: framing error')
       call check_(error, dst%nsegs == 0, 'size overflow: message empty')
       call check_(error, table%pos <= (table%nsegs + 2_int64)*4_int64, &
@@ -12644,11 +13232,13 @@ contains
       integer :: fa, fb, e, k
       integer(int64) :: qboot, q1
       logical :: readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(local_echo)
       call px_socketpair(fa, fb, e)
       boot => local_echo
       call rpc_conn_init(sconn, fb, boot)
       boot => null()
-      call rpc_conn_init(cconn, fa, boot)
+      call rpc_conn_init(cconn, fa)
       call rpc_bootstrap_send(cconn, cap, e)
       qboot = cap%id
       call rpc_pump_once(sconn, e)
@@ -12714,6 +13304,7 @@ contains
       type(message_t) :: msg
       type(release_t) :: rel
       integer :: e
+      call bind_echo_srv_t(echo)
       seen = .false.
       do
          call px_poll_in(fd, 50, readable, e)
@@ -12738,6 +13329,7 @@ contains
       integer(int8) :: hdr(0:7)
       integer :: nwords, nbytes
       logical :: readable
+      call bind_echo_srv_t(echo)
       call px_poll_in(fd, 200, readable, err)
       if (err /= CAPNP_OK) return
       if (.not. readable) then
@@ -12766,6 +13358,7 @@ contains
       integer, intent(out) :: err
       integer :: i
       integer(int8), allocatable :: frame(:)
+      call bind_echo_srv_t(echo)
       err = CAPNP_OK
       do i = 1, n
          call read_one_frame(fd, frame, err)
@@ -12776,6 +13369,7 @@ contains
    subroutine frames_match(got, expect, same)
       integer(int8), intent(in) :: got(:), expect(:)
       logical, intent(out) :: same
+      call bind_echo_srv_t(echo)
       same = size(got) == size(expect)
       if (same) same = all(got == expect)
    end subroutine frames_match
@@ -12788,6 +13382,7 @@ contains
       integer(int8), allocatable :: req(:), reply(:), got(:)
       integer :: e
       logical :: same
+      call bind_echo_srv_t(echo)
       call capnp_read_file(req_path, req, e)
       call check_(error, e == CAPNP_OK, label // ' request readable')
       if (allocated(error)) return
@@ -12812,6 +13407,8 @@ contains
       type(echo_srv_t), target :: echo
       type(rpc_cap_t) :: cap
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call check_(error, e == CAPNP_OK, 'echo: socketpair')
       if (allocated(error)) return
@@ -12865,6 +13462,7 @@ contains
    !> Each row is one check, and the reply is that check's Abort frame.
    subroutine t_cpp14_copy_fail_abort(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call fail_row('bad', 'struct', error)
       call fail_row('cap', 'cap', error)
       call fail_row('ldata', 'list-data', error)
@@ -12911,6 +13509,8 @@ contains
       type(rpc_cap_t) :: cap
       integer(int8), allocatable :: req(:)
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call check_(error, e == CAPNP_OK, 'boundary: socketpair')
       if (allocated(error)) return
@@ -12967,6 +13567,7 @@ contains
       class(quiet_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
+      call bind_echo_srv_t(echo)
       self%method = ctx%method_id
       err = CAPNP_OK
    end subroutine quiet_dispatch
@@ -12978,6 +13579,7 @@ contains
       type(capnp_message_t), target :: dst
       type(capnp_ptr_t) :: copied
       integer :: e
+      call bind_echo_srv_t(echo)
       self%op_err = CAPNP_OK
       select case (self%how)
       case (1)
@@ -13013,6 +13615,7 @@ contains
       integer(int64) :: before
       integer :: e
       logical :: bv
+      call bind_echo_srv_t(echo)
       err = CAPNP_OK
       self%ok = .false.
       self%op_err = CAPNP_OK
@@ -13066,6 +13669,7 @@ contains
    !> on the traversal limit. Reply bytes are the 1.4.0 oracle's.
    subroutine t_cpp14_buffer_read(error)
       type(error_type), allocatable, intent(out) :: error
+      call bind_echo_srv_t(echo)
       call type_size_row(error)
       call buffer_row(4096_int64, .false., .false., .true., 's4096-whole', error)
       call buffer_row(4096_int64, .false., .true., .true., 's4096-split', error)
@@ -13095,6 +13699,8 @@ contains
       integer(int8), allocatable :: req(:), got(:)
       character(len=:), allocatable :: golden
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       if (two) then
          call make_two_seg_void(8388597_int64, words, req, e)
@@ -13131,6 +13737,7 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       character(len=*), parameter :: ok = 'test/fixtures/cpp14-call-v8388588.rep'
       character(len=*), parameter :: bad = 'test/fixtures/cpp14-call-trav.rep'
+      call bind_echo_srv_t(echo)
       call call_row(8388588_int64, 0_int64, .false., .false., ok, 'noread-8388588', error)
       call call_row(8388589_int64, 0_int64, .false., .false., ok, 'noread-8388589', error)
       call call_row(8388600_int64, 0_int64, .false., .false., ok, 'noread-8388600', error)
@@ -13172,6 +13779,7 @@ contains
       character(len=*), intent(in) :: label
       type(error_type), allocatable, intent(inout) :: error
       character(len=*), parameter :: bad = 'test/fixtures/cpp14-call-trav.rep'
+      call bind_echo_srv_t(echo)
       call call_row(8388594_int64, 0_int64, .false., .true., bad, &
                     label // '-8388594', error, shape)
       call call_row(8388595_int64, 0_int64, .false., .true., bad, &
@@ -13191,6 +13799,8 @@ contains
       type(echo_srv_t), target :: echo
       integer(int8), allocatable :: req(:), got(:)
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       call make_two_seg_void(8388597_int64, 8192_int64, req, e)
       call check_(error, e == CAPNP_OK, 's2-8192-hdr-body built')
@@ -13217,6 +13827,8 @@ contains
       integer(int8), allocatable :: req(:), got(:)
       integer(int64) :: seg0, bound
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       call make_two_seg_void(8388597_int64, 8192_int64, req, e)
       call check_(error, e == CAPNP_OK, 'bound built')
@@ -13240,6 +13852,7 @@ contains
    !> the body settles, and each final write stays below one AF_UNIX skb.
    subroutine three_seg_rows(error)
       type(error_type), allocatable, intent(inout) :: error
+      call bind_echo_srv_t(echo)
       call three_seg_row(8192_int64, 0_int64, 0, 0, .true., 's3-8192-whole', error)
       call three_seg_row(8192_int64, 4094_int64, 4, 32760, .true., 's3-8192-under-min', error)
       call three_seg_row(8192_int64, 4094_int64, 4, 32768, .false., 's3-8192-at-min', error)
@@ -13259,6 +13872,8 @@ contains
       integer(int8), allocatable :: req(:), got(:)
       character(len=:), allocatable :: golden
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       call make_three_seg_void(8388597_int64, words, req, e, seg0_words=seg0_pad)
       call check_(error, e == CAPNP_OK, label // ' built')
@@ -13288,6 +13903,7 @@ contains
    !> charges the traversal budget once per target object.
    subroutine unread_accessor_rows(error)
       type(error_type), allocatable, intent(inout) :: error
+      call bind_echo_srv_t(echo)
       call acc_row(1, 1, 1_int64, 'acc-bool-get-all', error)
       call acc_row(1, 2, 1_int64, 'acc-bool-set-all', error)
       call acc_row(1, 3, 1_int64, 'acc-bool-elem', error)
@@ -13315,6 +13931,8 @@ contains
       type(capnp_ptr_t) :: obj
       integer(int64) :: qid
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_acc_srv_t(srv)
       if (allocated(error)) return
       srv%mode = mode
       call open_boot_pair(cconn, sconn, srv, e)
@@ -13367,6 +13985,7 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       integer(int8), allocatable :: first(:), second(:), req(:)
       integer :: e, k
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       call make_two_seg_void(0_int64, 12_int64, first, e)
       if (e == CAPNP_OK) call capnp_read_file('test/fixtures/cpp14-joinkey.req', second, e)
@@ -13391,6 +14010,8 @@ contains
       integer(int8), allocatable :: got(:)
       character(len=8) :: label
       integer :: e, queued
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       write (label, '(a,i1)') 'pre', k
       call open_echo_pair(cconn, sconn, echo, e)
@@ -13425,6 +14046,7 @@ contains
       type(capnp_ptr_t), target :: p
       type(capnp_message_t), target :: m
       integer(c_intptr_t) :: frozen_at, npad_at, msize, npad_bytes
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       frozen_at = transfer(c_loc(p%frozen), 0_c_intptr_t) - transfer(c_loc(p), 0_c_intptr_t)
       npad_at = transfer(c_loc(m%npad), 0_c_intptr_t) - transfer(c_loc(m), 0_c_intptr_t)
@@ -13453,6 +14075,9 @@ contains
       type(bootstrap_t) :: b
       integer(int8), allocatable :: req(:), boot_rep(:), got(:)
       integer :: e
+      call bind_echo_srv_t(echo)
+      call bind_quiet_srv_t(quiet)
+      call bind_read_srv_t(reader)
       if (allocated(error)) return
       if (present(how)) reader%how = how
       if (read_list) then
@@ -13530,6 +14155,7 @@ contains
       integer(int8), allocatable :: req(:), got(:), golden(:)
       class(rpc_server_t), pointer :: boot
       logical :: same
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       same = .false.
       call capnp_read_file('test/fixtures/cpp14-joinkey.req', req, e)
@@ -13541,7 +14167,7 @@ contains
       do i = 1, nconn
          call px_socketpair(fa(i), fb, e)
          if (e /= CAPNP_OK) exit
-         call rpc_conn_init(srv(i), fb, boot)
+         call rpc_conn_init(srv(i), fb)
          call px_send_all(fa(i), req, e)
          if (e /= CAPNP_OK) exit
          call px_send_all(fa(i), req, e)
@@ -13586,6 +14212,7 @@ contains
       integer(int8), allocatable :: src(:)
       integer(int64) :: w, nbytes
       integer :: astat
+      call bind_echo_srv_t(echo)
       call capnp_read_file('test/fixtures/cpp14-call-v8388588.req', src, err)
       if (err /= CAPNP_OK) return
       if (count < 0_int64) then
@@ -13622,6 +14249,7 @@ contains
       integer(int8), allocatable :: src(:)
       integer(int64) :: body, extra, nbytes, at
       integer :: astat
+      call bind_echo_srv_t(echo)
       call capnp_read_file('test/fixtures/cpp14-call-v8388588.req', src, err)
       if (err /= CAPNP_OK) return
       body = int(cp_get_i32(src, 4_int64), int64)
@@ -13657,12 +14285,13 @@ contains
       integer, intent(out) :: e
       class(rpc_server_t), pointer :: p
       integer :: fa, fb
+      call bind_echo_srv_t(echo)
       call px_socketpair(fa, fb, e)
       if (e /= CAPNP_OK) return
       p => boot
       call rpc_conn_init(sconn, fb, p)
       p => null()
-      call rpc_conn_init(cconn, fa, p)
+      call rpc_conn_init(cconn, fa)
    end subroutine open_boot_pair
 
    subroutine expect_reply(cconn, sconn, got, golden, abort, label, error)
@@ -13678,6 +14307,7 @@ contains
       integer :: e
       integer(int64) :: qid
       logical :: same, readable
+      call bind_echo_srv_t(echo)
       call capnp_read_file(golden, reply, e)
       call check_(error, e == CAPNP_OK, label // ' golden readable')
       if (allocated(error)) return
@@ -13718,6 +14348,7 @@ contains
       integer(int8), intent(in) :: req(0:)
       integer(int8), allocatable, intent(out) :: reply(:)
       integer, intent(out) :: err
+      call bind_echo_srv_t(echo)
       call px_send_all(fd, req, err)
       if (err /= CAPNP_OK) return
       call rpc_pump_once(conn, err)
@@ -13741,6 +14372,7 @@ contains
       integer(c_int) :: rc, rerr
       integer(int8), pointer :: view(:)
       integer :: ignored, nshape(1), at
+      call bind_echo_srv_t(echo)
       err = CAPNP_ERR_IO
       at = 0
       if (present(prefix)) at = prefix
@@ -13789,6 +14421,7 @@ contains
       integer(int8), allocatable :: hdr(:)
       integer(int64) :: nsegs, header, words, i, n, total
       logical :: readable
+      call bind_echo_srv_t(echo)
       call px_poll_in(fd, 2000, readable, err)
       if (err /= CAPNP_OK) return
       if (.not. readable) then
@@ -13822,6 +14455,7 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       integer(int8), allocatable :: req(:)
       integer :: e
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       call make_boundary(kind, n, req, e)
       call check_(error, e == CAPNP_OK, label // ': request built')
@@ -13834,6 +14468,7 @@ contains
       integer(int64), intent(in) :: n
       integer(int8), allocatable, intent(out) :: frame(:)
       integer, intent(out) :: err
+      call bind_echo_srv_t(echo)
       err = CAPNP_ERR_ARG
       select case (kind)
       case ('void')
@@ -13857,6 +14492,7 @@ contains
       integer(int8), allocatable :: reply(:), got(:)
       integer :: e
       logical :: same
+      call bind_echo_srv_t(echo)
       call pump_exchange(conn, fd, req, got, e)
       call check_(error, e == CAPNP_OK, label // ' served')
       if (allocated(error)) return
@@ -13870,6 +14506,7 @@ contains
    subroutine fail_row(stem, label, error)
       character(len=*), intent(in) :: stem, label
       type(error_type), allocatable, intent(inout) :: error
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       call drive_copy_fail('test/fixtures/cpp14-' // trim(stem) // '.req', &
                            'test/fixtures/cpp14-' // trim(stem) // '.rep', &
@@ -13881,6 +14518,7 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       integer(int8), allocatable :: req(:)
       integer :: e
+      call bind_echo_srv_t(echo)
       call capnp_read_file(req_path, req, e)
       call check_(error, e == CAPNP_OK, label // ': request readable')
       if (allocated(error)) return
@@ -13901,6 +14539,8 @@ contains
       integer :: e
       integer(int64) :: qid
       logical :: same, readable
+      call bind_echo_srv_t(echo)
+      call bind_echo_srv_t(echo)
       call open_echo_pair(cconn, sconn, echo, e)
       call check_(error, e == CAPNP_OK, label // ': socketpair')
       if (allocated(error)) return
@@ -13937,6 +14577,7 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       integer(int8), allocatable :: req(:)
       integer :: e
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       call make_comp_claim(claim, data_words, req, e)
       call check_(error, e == CAPNP_OK, label // ': request built')
@@ -13950,6 +14591,7 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       integer(int8), allocatable :: req(:)
       integer :: e
+      call bind_echo_srv_t(echo)
       if (allocated(error)) return
       call make_far_shared(n, req, e)
       call check_(error, e == CAPNP_OK, label // ': request built')
@@ -13969,6 +14611,7 @@ contains
       integer(int8), allocatable :: req(:), reply(:), got(:)
       integer :: e
       logical :: same
+      call bind_echo_srv_t(echo)
       call make_comp_claim(claim, data_words, req, e)
       call check_(error, e == CAPNP_OK, label // ' request built')
       if (allocated(error)) return
@@ -13996,6 +14639,7 @@ contains
       type(capnp_message_t), target :: m
       type(message_t) :: msg
       integer :: e, which
+      call bind_echo_srv_t(echo)
       which = -1
       call make_far_shared(n, req, e)
       call check_(error, e == CAPNP_OK, label // ' request built')
@@ -14025,6 +14669,7 @@ contains
       integer(c_int) :: rc, rerr
       integer(int8), pointer :: view(:)
       integer :: ignored, nshape(1)
+      call bind_echo_srv_t(echo)
       err = CAPNP_ERR_IO
       job = rpc_frame_job_new(int(fd, c_int), c_loc(req(0)), &
                               int(size(req), c_size_t))
@@ -14067,6 +14712,7 @@ contains
       integer(int8), allocatable :: skel(:)
       integer(int64) :: old_words, new_words, nbytes, tag, listw, at
       integer :: astat
+      call bind_echo_srv_t(echo)
       call load_joinkey(skel, old_words, err)
       if (err /= CAPNP_OK) return
       new_words = old_words + 1_int64 + claim
@@ -14095,6 +14741,7 @@ contains
       integer(int8), allocatable :: skel(:)
       integer(int64) :: old_words, new_words, nbytes, far, pad, at, i
       integer :: astat
+      call bind_echo_srv_t(echo)
       call load_joinkey(skel, old_words, err)
       if (err /= CAPNP_OK) return
       new_words = old_words + n + 2_int64
@@ -14125,6 +14772,7 @@ contains
       integer(int8), allocatable :: skel(:)
       integer(int64) :: old_words, nbytes
       integer :: astat
+      call bind_echo_srv_t(echo)
       call load_joinkey(skel, old_words, err)
       if (err /= CAPNP_OK) return
       nbytes = 8_int64 + old_words*8_int64
@@ -14146,6 +14794,7 @@ contains
       integer(int8), allocatable :: skel(:)
       integer(int64) :: old_words, new_words, nbytes, at
       integer :: astat
+      call bind_echo_srv_t(echo)
       call load_joinkey(skel, old_words, err)
       if (err /= CAPNP_OK) return
       new_words = old_words + 1_int64
@@ -14171,6 +14820,7 @@ contains
       integer(int8), allocatable :: skel(:)
       integer(int64) :: old_words, new_words, nbytes, at
       integer :: astat
+      call bind_echo_srv_t(echo)
       call load_joinkey(skel, old_words, err)
       if (err /= CAPNP_OK) return
       new_words = old_words + 1_int64
@@ -14196,6 +14846,7 @@ contains
       integer(int8), allocatable :: skel(:)
       integer(int64) :: old_words, new_words, nbytes, at
       integer :: astat
+      call bind_echo_srv_t(echo)
       call load_joinkey(skel, old_words, err)
       if (err /= CAPNP_OK) return
       new_words = old_words + 2_int64
@@ -14218,6 +14869,7 @@ contains
       integer(int8), allocatable, intent(out) :: skel(:)
       integer(int64), intent(out) :: words
       integer, intent(out) :: err
+      call bind_echo_srv_t(echo)
       call capnp_read_file('test/fixtures/cpp14-joinkey.req', skel, err)
       if (err /= CAPNP_OK) return
       words = int(cp_get_i32(skel, 4_int64), int64)
@@ -14232,6 +14884,7 @@ contains
       integer(int8), allocatable :: skel(:)
       integer(int64) :: old_words, nbytes
       integer :: astat
+      call bind_echo_srv_t(echo)
       call load_joinkey(skel, old_words, err)
       if (err /= CAPNP_OK) return
       nbytes = words*8_int64
@@ -14255,6 +14908,7 @@ contains
       integer(int8), allocatable :: skel(:)
       integer(int64) :: old_words, seg1, nbytes
       integer :: astat
+      call bind_echo_srv_t(echo)
       call load_joinkey(skel, old_words, err)
       if (err /= CAPNP_OK) return
       seg1 = words - 2_int64 - old_words
@@ -14283,6 +14937,7 @@ contains
       integer(int8), allocatable :: skel(:)
       integer(int64) :: old_words, s0, seg2, nbytes
       integer :: astat
+      call bind_echo_srv_t(echo)
       call load_joinkey(skel, old_words, err)
       if (err /= CAPNP_OK) return
       s0 = old_words
@@ -14313,5 +14968,403 @@ contains
       w = ior(w, shiftl(int(esize, int64), 32))
       w = ior(w, shiftl(count, 35))
    end function list_word
+
+
+   subroutine counting_membrane_policy_t_in_raw(raw, interface_id, method_id, err)
+      type(c_ptr), intent(in) :: raw
+      integer(int64), intent(in) :: interface_id
+      integer, intent(in) :: method_id
+      integer, intent(out) :: err
+      type(counting_membrane_policy_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%inbound_call(interface_id, method_id, err)
+   end subroutine counting_membrane_policy_t_in_raw
+
+   subroutine counting_membrane_policy_t_out_raw(raw, interface_id, method_id, err)
+      type(c_ptr), intent(in) :: raw
+      integer(int64), intent(in) :: interface_id
+      integer, intent(in) :: method_id
+      integer, intent(out) :: err
+      type(counting_membrane_policy_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%outbound_call(interface_id, method_id, err)
+   end subroutine counting_membrane_policy_t_out_raw
+
+   subroutine bind_counting_membrane_policy_t(obj)
+      type(counting_membrane_policy_t), intent(inout), target :: obj
+      call rpc_policy_bind(obj%rpc_membrane_policy_t, &
+         inbound=counting_membrane_policy_t_in_raw, &
+         outbound=counting_membrane_policy_t_out_raw)
+   end subroutine bind_counting_membrane_policy_t
+
+
+   subroutine many_caps_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(many_caps_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine many_caps_srv_t_dispatch_raw
+
+   subroutine many_caps_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(many_caps_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine many_caps_srv_t_free_raw
+
+   subroutine bind_many_caps_srv_t(obj)
+      type(many_caps_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, many_caps_srv_t_dispatch_raw, many_caps_srv_t_free_raw)
+   end subroutine bind_many_caps_srv_t
+
+
+   subroutine own_pipeline_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(own_pipeline_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine own_pipeline_srv_t_dispatch_raw
+
+   subroutine own_pipeline_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(own_pipeline_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine own_pipeline_srv_t_free_raw
+
+   subroutine bind_own_pipeline_srv_t(obj)
+      type(own_pipeline_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, own_pipeline_srv_t_dispatch_raw, own_pipeline_srv_t_free_raw)
+   end subroutine bind_own_pipeline_srv_t
+
+
+   subroutine peer_cap_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(peer_cap_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine peer_cap_srv_t_dispatch_raw
+
+   subroutine peer_cap_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(peer_cap_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine peer_cap_srv_t_free_raw
+
+   subroutine bind_peer_cap_srv_t(obj)
+      type(peer_cap_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, peer_cap_srv_t_dispatch_raw, peer_cap_srv_t_free_raw)
+   end subroutine bind_peer_cap_srv_t
+
+
+   subroutine stage_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(stage_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine stage_srv_t_dispatch_raw
+
+   subroutine stage_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(stage_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine stage_srv_t_free_raw
+
+   subroutine bind_stage_srv_t(obj)
+      type(stage_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, stage_srv_t_dispatch_raw, stage_srv_t_free_raw)
+   end subroutine bind_stage_srv_t
+
+
+   subroutine order_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(order_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine order_srv_t_dispatch_raw
+
+   subroutine order_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(order_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine order_srv_t_free_raw
+
+   subroutine bind_order_srv_t(obj)
+      type(order_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, order_srv_t_dispatch_raw, order_srv_t_free_raw)
+   end subroutine bind_order_srv_t
+
+
+   subroutine reflect_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(reflect_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine reflect_srv_t_dispatch_raw
+
+   subroutine reflect_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(reflect_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine reflect_srv_t_free_raw
+
+   subroutine bind_reflect_srv_t(obj)
+      type(reflect_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, reflect_srv_t_dispatch_raw, reflect_srv_t_free_raw)
+   end subroutine bind_reflect_srv_t
+
+
+   subroutine pump_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(pump_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine pump_srv_t_dispatch_raw
+
+   subroutine pump_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(pump_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine pump_srv_t_free_raw
+
+   subroutine bind_pump_srv_t(obj)
+      type(pump_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, pump_srv_t_dispatch_raw, pump_srv_t_free_raw)
+   end subroutine bind_pump_srv_t
+
+
+   subroutine defer_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(defer_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine defer_srv_t_dispatch_raw
+
+   subroutine defer_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(defer_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine defer_srv_t_free_raw
+
+   subroutine bind_defer_srv_t(obj)
+      type(defer_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, defer_srv_t_dispatch_raw, defer_srv_t_free_raw)
+   end subroutine bind_defer_srv_t
+
+
+   subroutine selfie_maker_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(selfie_maker_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine selfie_maker_t_dispatch_raw
+
+   subroutine selfie_maker_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(selfie_maker_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine selfie_maker_t_free_raw
+
+   subroutine bind_selfie_maker_t(obj)
+      type(selfie_maker_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, selfie_maker_t_dispatch_raw, selfie_maker_t_free_raw)
+   end subroutine bind_selfie_maker_t
+
+
+   subroutine selfie_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(selfie_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine selfie_srv_t_dispatch_raw
+
+   subroutine selfie_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(selfie_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine selfie_srv_t_free_raw
+
+   subroutine bind_selfie_srv_t(obj)
+      type(selfie_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, selfie_srv_t_dispatch_raw, selfie_srv_t_free_raw)
+   end subroutine bind_selfie_srv_t
+
+
+   subroutine quiet_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(quiet_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine quiet_srv_t_dispatch_raw
+
+   subroutine quiet_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(quiet_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine quiet_srv_t_free_raw
+
+   subroutine bind_quiet_srv_t(obj)
+      type(quiet_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, quiet_srv_t_dispatch_raw, quiet_srv_t_free_raw)
+   end subroutine bind_quiet_srv_t
+
+
+   subroutine read_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(read_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine read_srv_t_dispatch_raw
+
+   subroutine read_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(read_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine read_srv_t_free_raw
+
+   subroutine bind_read_srv_t(obj)
+      type(read_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, read_srv_t_dispatch_raw, read_srv_t_free_raw)
+   end subroutine bind_read_srv_t
+
+
+   subroutine acc_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(acc_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine acc_srv_t_dispatch_raw
+
+   subroutine acc_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(acc_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine acc_srv_t_free_raw
+
+   subroutine bind_acc_srv_t(obj)
+      type(acc_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, acc_srv_t_dispatch_raw, acc_srv_t_free_raw)
+   end subroutine bind_acc_srv_t
+
+
+   subroutine fail_stream_t_send_raw(raw, bytes, err)
+      type(c_ptr), intent(in) :: raw
+      integer(int8), intent(inout), target :: bytes(:)
+      integer, intent(out) :: err
+      type(fail_stream_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call fail_stream_send(self, bytes, err)
+   end subroutine fail_stream_t_send_raw
+
+   subroutine fail_stream_t_recv_raw(raw, bytes, err)
+      type(c_ptr), intent(in) :: raw
+      integer(int8), intent(inout), target :: bytes(:)
+      integer, intent(out) :: err
+      type(fail_stream_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call fail_stream_recv(self, bytes, err)
+   end subroutine fail_stream_t_recv_raw
+
+   subroutine fail_stream_t_poll_raw(raw, timeout_ms, readable, err)
+      type(c_ptr), intent(in) :: raw
+      integer, intent(in) :: timeout_ms
+      logical, intent(out) :: readable
+      integer, intent(out) :: err
+      type(fail_stream_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call fail_stream_poll(self, timeout_ms, readable, err)
+   end subroutine fail_stream_t_poll_raw
+
+   subroutine fail_stream_t_close_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(fail_stream_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call fail_stream_close(self)
+   end subroutine fail_stream_t_close_raw
+
+   subroutine bind_fail_stream_t(obj)
+      type(fail_stream_t), intent(inout), target :: obj
+      call rpc_stream_bind(obj%rpc_byte_stream_t, fail_stream_t_send_raw, &
+         fail_stream_t_recv_raw, fail_stream_t_poll_raw, fail_stream_t_close_raw, c_loc(obj))
+   end subroutine bind_fail_stream_t
+
+
+   subroutine table_stream_t_send_raw(raw, bytes, err)
+      type(c_ptr), intent(in) :: raw
+      integer(int8), intent(inout), target :: bytes(:)
+      integer, intent(out) :: err
+      type(table_stream_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call table_stream_send(self, bytes, err)
+   end subroutine table_stream_t_send_raw
+
+   subroutine table_stream_t_recv_raw(raw, bytes, err)
+      type(c_ptr), intent(in) :: raw
+      integer(int8), intent(inout), target :: bytes(:)
+      integer, intent(out) :: err
+      type(table_stream_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call table_stream_recv(self, bytes, err)
+   end subroutine table_stream_t_recv_raw
+
+   subroutine table_stream_t_poll_raw(raw, timeout_ms, readable, err)
+      type(c_ptr), intent(in) :: raw
+      integer, intent(in) :: timeout_ms
+      logical, intent(out) :: readable
+      integer, intent(out) :: err
+      type(table_stream_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call table_stream_poll(self, timeout_ms, readable, err)
+   end subroutine table_stream_t_poll_raw
+
+   subroutine table_stream_t_close_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(table_stream_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call table_stream_close(self)
+   end subroutine table_stream_t_close_raw
+
+   subroutine bind_table_stream_t(obj)
+      type(table_stream_t), intent(inout), target :: obj
+      call rpc_stream_bind(obj%rpc_byte_stream_t, table_stream_t_send_raw, &
+         table_stream_t_recv_raw, table_stream_t_poll_raw, table_stream_t_close_raw, c_loc(obj))
+   end subroutine bind_table_stream_t
 
 end module test_rpc

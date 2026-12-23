@@ -45,12 +45,13 @@ contains
       integer(int64) :: qid
       integer :: fda, fdb, err
 
+      call bind_my_adder_t(impl)
       call px_socketpair(fda, fdb, err)
       call check_(error, err == CAPNP_OK, 'typed: socketpair')
       boot => impl
       call rpc_conn_init(srv, fdb, boot)
       boot => null()
-      call rpc_conn_init(cli, fda, boot)
+      call rpc_conn_init(cli, fda)
 
       ! Bootstrap resolves the typed client; the pipeline cap works as-is.
       call rpc_bootstrap_send(cli, client%cap, err)
@@ -105,6 +106,7 @@ contains
       character(len=:), allocatable :: reason
       integer :: fda, fdb, err
 
+      call bind_my_adder_t(impl)
       call px_socketpair(fda, fdb, err)
       call check_(error, err == CAPNP_OK, 'unimpl: socketpair')
       boot => impl

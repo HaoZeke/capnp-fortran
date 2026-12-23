@@ -1,12 +1,13 @@
 !> Round-trip implicit method parameters through the generated client.
 module implicit_server
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_funloc
    use capnp
    use capnp_rpc, only: rpc_call_ctx_t, rpc_server_t, rpc_ctx_export_cap
    use capnp_any, only: any_list_t, any_struct_t, capability_client_t
    use implicit_capnp
    implicit none
    private
-   public :: my_factory_t, my_holder_t
+   public :: my_factory_t, my_holder_t, arm_factory, arm_holder
 
    type, extends(factory_server_t) :: my_factory_t
       class(rpc_server_t), pointer :: me => null()
@@ -198,6 +199,34 @@ contains
       call holder_put_results_out_set_data(results, raw, err)
    end subroutine my_put
 
+   subroutine arm_factory(obj)
+      type(my_factory_t), intent(inout), target :: obj
+      obj%dispatch_fp = c_funloc(factory_raw)
+   end subroutine arm_factory
+
+   subroutine factory_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(my_factory_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine factory_raw
+
+   subroutine arm_holder(obj)
+      type(my_holder_t), intent(inout), target :: obj
+      obj%dispatch_fp = c_funloc(holder_raw)
+   end subroutine arm_holder
+
+   subroutine holder_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(my_holder_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine holder_raw
+
 end module implicit_server
 
 program implicit_roundtrip
@@ -242,6 +271,7 @@ program implicit_roundtrip
 
    call px_socketpair(fda, fdb, err)
    if (err /= CAPNP_OK) error stop 'socketpair'
+   call arm_factory(impl)
    impl%me => impl
    boot => impl
    call rpc_conn_init(srv, fdb, boot)
@@ -391,6 +421,7 @@ program implicit_roundtrip
 
    call px_socketpair(fda, fdb, err)
    if (err /= CAPNP_OK) error stop 'holder socket'
+   call arm_holder(himpl)
    boot => himpl
    call rpc_conn_init(srv, fdb, boot)
    boot => null()

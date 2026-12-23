@@ -1,12 +1,14 @@
 !> Capability servers for the RPC tests: an echo/factory service and the
 !> adder capabilities it mints.
 module rpc_servers
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_loc
    use capnp
    use rpc_capnp
    use capnp_rpc
    implicit none
    private
 
+   public :: bind_echo_srv_t, bind_adder_srv_t
    public :: echo_srv_t, adder_srv_t, ECHO_IFACE, free_minted_adders
 
    type :: adder_ref_t
@@ -84,6 +86,7 @@ contains
          if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
       case (1)
          allocate (ad)
+         call bind_adder_srv_t(ad)
          next_adder_token = next_adder_token + 1
          ad%token = next_adder_token
          call remember_adder(ad)
@@ -99,7 +102,7 @@ contains
          s = capnp_new_struct(ctx%rmsg, 0, 1, err)
          if (err /= CAPNP_OK) then
             ctx%nexp = ctx%nexp - 1
-            ctx%staged(idx)%s => null()
+            call held_clear(ctx%staged(idx)%s)
             ctx%staged(idx)%owned = .false.
             deallocate (ad)
             return
@@ -108,7 +111,7 @@ contains
          if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
          if (err /= CAPNP_OK) then
             ctx%nexp = ctx%nexp - 1
-            ctx%staged(idx)%s => null()
+            call held_clear(ctx%staged(idx)%s)
             ctx%staged(idx)%owned = .false.
             deallocate (ad)
          end if
@@ -171,5 +174,49 @@ contains
       call capnp_set_i64(s, 0_int64, self%base + capnp_get_i64(ctx%params, 0_int64), err)
       if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
    end subroutine adder_dispatch
+
+
+   subroutine echo_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(echo_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine echo_srv_t_dispatch_raw
+
+   subroutine echo_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(echo_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine echo_srv_t_free_raw
+
+   subroutine bind_echo_srv_t(obj)
+      type(echo_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, echo_srv_t_dispatch_raw, echo_srv_t_free_raw)
+   end subroutine bind_echo_srv_t
+
+
+   subroutine adder_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(adder_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine adder_srv_t_dispatch_raw
+
+   subroutine adder_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(adder_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine adder_srv_t_free_raw
+
+   subroutine bind_adder_srv_t(obj)
+      type(adder_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, adder_srv_t_dispatch_raw, adder_srv_t_free_raw)
+   end subroutine bind_adder_srv_t
 
 end module rpc_servers

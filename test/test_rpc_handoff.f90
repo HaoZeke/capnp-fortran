@@ -14,6 +14,7 @@
 !> lets Bob hand the capability over without taking Carol's word for who
 !> sent her.
 module test_rpc_handoff
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_loc
    use testdrive, only: unittest_type, error_type, check
    use capnp
    use rpc_capnp
@@ -21,10 +22,11 @@ module test_rpc_handoff
    use capnp_posix
    use capnp_rpc
    use capnp_rpc_transport
-   use rpc_servers, only: echo_srv_t, adder_srv_t, ECHO_IFACE
+   use rpc_servers, only: echo_srv_t, adder_srv_t, ECHO_IFACE, bind_adder_srv_t, bind_echo_srv_t
    implicit none
 
    private
+   public :: bind_allow_policy_t, bind_owned_inner_srv_t, bind_owned_factory_srv_t
    public :: collect_rpc_handoff
 
    integer(int64), parameter :: NONCE = 24301_int64
@@ -120,6 +122,7 @@ contains
       associate (factory => self)
       end associate
       allocate (inner)
+      call bind_owned_inner_srv_t(inner)
       server => inner
       idx = rpc_ctx_export_cap(ctx, server, err, owned=.true.)
       if (err /= CAPNP_OK) then
@@ -209,7 +212,7 @@ contains
       call check_(error, err == CAPNP_OK, 'introduction capacity: socket pair')
       if (allocated(error)) return
       boot => null()
-      call rpc_conn_init(receiver, receiver_fd, boot)
+      call rpc_conn_init(receiver, receiver_fd)
       call tell_where_to_go(sender_fd, 91_int64, '127.0.0.1', 1, 300_int64, &
                             700_int64, err, count=9)
       call check_(error, err == CAPNP_OK, 'introduction capacity: message sent')
@@ -237,13 +240,14 @@ contains
       integer :: sender_fd, receiver_fd, err, n, i, returns
       logical :: found
 
+      call bind_echo_srv_t(hosted)
       call px_socketpair(sender_fd, receiver_fd, err)
       call check_(error, err == CAPNP_OK, 'introduction bound: socket pair')
       if (allocated(error)) return
       boot => hosted
       call rpc_conn_init(receiver, receiver_fd, boot)
       boot => null()
-      call rpc_conn_init(sender, sender_fd, boot)
+      call rpc_conn_init(sender, sender_fd)
       call rpc_bootstrap_send(sender, bootcap, err)
       call rpc_pump_once(receiver, err)
       call rpc_wait(sender, bootcap%id, err)
@@ -343,6 +347,9 @@ contains
       type(payload_t) :: params
       type(capnp_ptr_t) :: s
 
+      call bind_echo_srv_t(hosted)
+      call bind_echo_srv_t(carols)
+      call bind_adder_srv_t(sidecar)
       call px_socketpair(ab, ba, err)
       call check_(error, err == CAPNP_OK, 'handoff: alice-bob pair')
       call px_socketpair(ac, ca, err)
@@ -354,8 +361,8 @@ contains
       if (allocated(error)) return
 
       boot => null()
-      call rpc_conn_init(alice_to_bob, ab, boot)
-      call rpc_conn_init(alice_to_carol, ac, boot)
+      call rpc_conn_init(alice_to_bob, ab)
+      call rpc_conn_init(alice_to_carol, ac)
       boot => hosted
       call rpc_conn_init(bob_to_alice, ba, boot)
       boot => carols
@@ -400,7 +407,7 @@ contains
       ! connection belonging to the same vat.
       boot => null()
       carol_to_alice%dial_allow => allow_local_dial
-      call rpc_introduction_dial(carol_to_alice, NONCE, carol_to_bob, boot, err)
+      call rpc_introduction_dial(carol_to_alice, NONCE, carol_to_bob, err=err)
       call check_(error, err == CAPNP_OK, 'handoff: introduction dialed')
       call px_tcp_accept(listen_fd, bc, err)
       call check_(error, err == CAPNP_OK, 'handoff: bob accepted Carol')
@@ -515,6 +522,8 @@ contains
       integer :: ab, ba, cb, bc, err
       integer(int64) :: qb, qm, provide_qid, claim, qcall
 
+      call bind_echo_srv_t(inner)
+      call bind_allow_policy_t(policy_store)
       call px_socketpair(ab, ba, err)
       call check_(error, err == CAPNP_OK, 'membrane handoff: alice pair')
       call px_socketpair(cb, bc, err)
@@ -525,8 +534,8 @@ contains
       policy => policy_store
       call rpc_membrane_server_init(wrapped, inner_p, policy)
       boot => null()
-      call rpc_conn_init(alice, ab, boot)
-      call rpc_conn_init(carol, cb, boot)
+      call rpc_conn_init(alice, ab)
+      call rpc_conn_init(carol, cb)
       boot => wrapped
       call rpc_conn_init(bob_alice, ba, boot)
       call rpc_conn_init(bob_carol, bc, boot)
@@ -610,6 +619,8 @@ contains
       type(capnp_ptr_t) :: empty
       integer :: fa, fb, err
       integer(int64) :: qb, q
+      call bind_owned_factory_srv_t(factory)
+      call bind_allow_policy_t(policy_store)
       call px_socketpair(fa, fb, err)
       call check_(error, err == CAPNP_OK, 'membrane inner: socketpair')
       if (allocated(error)) return
@@ -619,7 +630,7 @@ contains
       boot => wrapped
       call rpc_conn_init(srv, fb, boot)
       boot => null()
-      call rpc_conn_init(cli, fa, boot)
+      call rpc_conn_init(cli, fa)
       owned_inner_deaths = 0
       call rpc_bootstrap_send(cli, pipe, err)
       qb = pipe%id
@@ -657,6 +668,8 @@ contains
       type(capnp_ptr_t) :: empty
       integer :: fa, fb, err, i, before_live
       integer(int64) :: qb, q
+      call bind_owned_factory_srv_t(factory)
+      call bind_allow_policy_t(policy_store)
       call px_socketpair(fa, fb, err)
       call check_(error, err == CAPNP_OK, 'membrane flush fail: socketpair')
       if (allocated(error)) return
@@ -667,7 +680,7 @@ contains
       call rpc_conn_init(srv, fb, boot)
       srv%max_exports = size(srv%exports)
       boot => null()
-      call rpc_conn_init(cli, fa, boot)
+      call rpc_conn_init(cli, fa)
       owned_inner_deaths = 0
       before_live = rpc_membrane_owned_live()
       call rpc_bootstrap_send(cli, pipe, err)
@@ -680,7 +693,7 @@ contains
          do i = 1, size(srv%exports) - 1
             srv%exports(i)%used = .true.
             srv%exports(i)%refcount = 1
-            srv%exports(i)%srv => factory
+            call held_from_server(srv%exports(i)%srv, factory%rpc_server_t)
          end do
          call rpc_call_begin(cli, pipe, 991_int64, 0, m, params, q, err)
          if (err == CAPNP_OK) empty = capnp_new_struct(m, 0, 0, err)
@@ -710,6 +723,8 @@ contains
       type(capnp_ptr_t) :: empty
       integer :: fa, fb, err, before_live
       integer(int64) :: qb, q
+      call bind_owned_factory_srv_t(factory)
+      call bind_allow_policy_t(policy_store)
       call px_socketpair(fa, fb, err)
       call check_(error, err == CAPNP_OK, 'membrane twice: socketpair')
       if (allocated(error)) return
@@ -719,7 +734,7 @@ contains
       boot => wrapped
       call rpc_conn_init(srv, fb, boot)
       boot => null()
-      call rpc_conn_init(cli, fa, boot)
+      call rpc_conn_init(cli, fa)
       owned_inner_deaths = 0
       before_live = rpc_membrane_owned_live()
       call rpc_bootstrap_send(cli, pipe, err)
@@ -760,6 +775,8 @@ contains
       type(capnp_ptr_t) :: empty
       integer :: ia, pa, ra, pb, err, before_live, before_shared
       integer(int64) :: qb, qo, pq, aq
+      call bind_owned_factory_srv_t(factory)
+      call bind_allow_policy_t(policy_store)
       call px_socketpair(ia, pa, err)
       if (err == CAPNP_OK) call px_socketpair(ra, pb, err)
       call check_(error, err == CAPNP_OK, 'membrane owned handoff: socketpairs')
@@ -773,8 +790,8 @@ contains
       call rpc_conn_set_vat(prov_a, vat)
       call rpc_conn_set_vat(prov_b, vat)
       boot => null()
-      call rpc_conn_init(intro, ia, boot)
-      call rpc_conn_init(recip, ra, boot)
+      call rpc_conn_init(intro, ia)
+      call rpc_conn_init(recip, ra)
       owned_inner_deaths = 0
       before_live = rpc_membrane_owned_live()
       before_shared = rpc_shared_owners_live()
@@ -827,5 +844,77 @@ contains
       logical, intent(out) :: allow
       allow = host == '127.0.0.1' .and. port > 0
    end subroutine allow_local_dial
+
+
+   subroutine allow_policy_t_in_raw(raw, interface_id, method_id, err)
+      type(c_ptr), intent(in) :: raw
+      integer(int64), intent(in) :: interface_id
+      integer, intent(in) :: method_id
+      integer, intent(out) :: err
+      type(allow_policy_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%inbound_call(interface_id, method_id, err)
+   end subroutine allow_policy_t_in_raw
+
+   subroutine allow_policy_t_out_raw(raw, interface_id, method_id, err)
+      type(c_ptr), intent(in) :: raw
+      integer(int64), intent(in) :: interface_id
+      integer, intent(in) :: method_id
+      integer, intent(out) :: err
+      type(allow_policy_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%outbound_call(interface_id, method_id, err)
+   end subroutine allow_policy_t_out_raw
+
+   subroutine bind_allow_policy_t(obj)
+      type(allow_policy_t), intent(inout), target :: obj
+      call rpc_policy_bind(obj%rpc_membrane_policy_t, &
+         inbound=allow_policy_t_in_raw, &
+         outbound=allow_policy_t_out_raw)
+   end subroutine bind_allow_policy_t
+
+
+   subroutine owned_inner_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(owned_inner_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine owned_inner_srv_t_dispatch_raw
+
+   subroutine owned_inner_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(owned_inner_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine owned_inner_srv_t_free_raw
+
+   subroutine bind_owned_inner_srv_t(obj)
+      type(owned_inner_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, owned_inner_srv_t_dispatch_raw, owned_inner_srv_t_free_raw)
+   end subroutine bind_owned_inner_srv_t
+
+
+   subroutine owned_factory_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(owned_factory_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine owned_factory_srv_t_dispatch_raw
+
+   subroutine owned_factory_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(owned_factory_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine owned_factory_srv_t_free_raw
+
+   subroutine bind_owned_factory_srv_t(obj)
+      type(owned_factory_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, owned_factory_srv_t_dispatch_raw, owned_factory_srv_t_free_raw)
+   end subroutine bind_owned_factory_srv_t
 
 end module test_rpc_handoff

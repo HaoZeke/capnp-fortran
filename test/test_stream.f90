@@ -2,7 +2,7 @@
 !> ordinary Call/Return wire traffic, plus the streaming error rule
 !> (first failure surfaces at finish; later sends fail fast).
 module test_stream
-   use iso_c_binding, only: c_int, c_loc, c_ptr
+   use iso_c_binding, only: c_int, c_loc, c_ptr, c_f_pointer
    use testdrive, only: unittest_type, error_type, check, test_failed, skip_test
    use capnp
    use streamer_capnp
@@ -12,6 +12,7 @@ module test_stream
    implicit none
 
    private
+   public :: bind_hold_writer_t
    public :: collect_stream
 
    integer(c_int), parameter :: c_sol_socket = 1_c_int
@@ -77,11 +78,12 @@ contains
       integer(int64) :: qid, sent
       integer :: fda, fdb, err, i
 
+      call bind_my_writer_t(impl)
       call px_socketpair(fda, fdb, err)
       boot => impl
       call rpc_conn_init(srv, fdb, boot)
       boot => null()
-      call rpc_conn_init(cli, fda, boot)
+      call rpc_conn_init(cli, fda)
 
       call rpc_bootstrap_send(cli, client%cap, err)
       call rpc_pump_once(srv, err)
@@ -219,6 +221,7 @@ contains
       integer :: fda, fdb, err, snd, nsent, expect
       logical :: handled
       character(len=120) :: label
+      call bind_hold_writer_t(impl)
       if (allocated(error)) return
       call px_socketpair(fda, fdb, err)
       call check_(error, err == CAPNP_OK, 'window: socketpair')
@@ -233,7 +236,7 @@ contains
       boot => impl
       call rpc_conn_init(srv, fdb, boot)
       boot => null()
-      call rpc_conn_init(cli, fda, boot)
+      call rpc_conn_init(cli, fda)
       call rpc_bootstrap_send(cli, client%cap, err)
       call rpc_pump_poll(srv, 1000, handled, err)
       call check_(error, err == CAPNP_OK .and. handled, 'window: bootstrap')
@@ -375,5 +378,27 @@ contains
       end associate
       err = CAPNP_OK
    end subroutine hold_done
+
+
+   subroutine hold_writer_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(hold_writer_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine hold_writer_t_dispatch_raw
+
+   subroutine hold_writer_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(hold_writer_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine hold_writer_t_free_raw
+
+   subroutine bind_hold_writer_t(obj)
+      type(hold_writer_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, hold_writer_t_dispatch_raw, hold_writer_t_free_raw)
+   end subroutine bind_hold_writer_t
 
 end module test_stream

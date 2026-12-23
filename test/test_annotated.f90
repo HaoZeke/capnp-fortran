@@ -1,12 +1,14 @@
 !> An annotated interface must come out as Fortran that compiles: the
 !> method note is a module parameter, and the server type can be extended.
 module test_annotated
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_loc
    use testdrive, only: unittest_type, error_type, check
    use capnp
-   use capnp_rpc, only: rpc_call_ctx_t
+   use capnp_rpc, only: rpc_call_ctx_t, rpc_server_bind, rpc_server_t
    use dynamic_capnp
    implicit none
    private
+   public :: bind_ping_srv_t
    public :: collect_annotated
 
    type, extends(annotated_service_server_t) :: ping_srv_t
@@ -45,6 +47,7 @@ contains
    subroutine run_annotated(error)
       type(error_type), allocatable, intent(out) :: error
       type(ping_srv_t) :: srv
+      call bind_ping_srv_t(srv)
       call check(error, &
                  ANNOTATED_SERVICE_PING_ANNOTATION_METHOD_NOTE == 'ping method', &
                  'annotated: method note is generated')
@@ -76,5 +79,27 @@ contains
       call check(error, got == 0_int32, 'union set leaves the value unset')
       call capnp_message_free(msg)
    end subroutine run_union_disc_bounds
+
+
+   subroutine ping_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(ping_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine ping_srv_t_dispatch_raw
+
+   subroutine ping_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(ping_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine ping_srv_t_free_raw
+
+   subroutine bind_ping_srv_t(obj)
+      type(ping_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, ping_srv_t_dispatch_raw, ping_srv_t_free_raw)
+   end subroutine bind_ping_srv_t
 
 end module test_annotated

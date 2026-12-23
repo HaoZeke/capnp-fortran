@@ -1,12 +1,14 @@
 !> Typed Adder implementation on the generated abstract server base:
 !> the emitter's dispatch routes method ordinals here.
 module rpc_adder_impl
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_loc
    use capnp
-   use capnp_rpc, only: rpc_call_ctx_t
+   use capnp_rpc, only: rpc_call_ctx_t, rpc_server_bind, rpc_server_t
    use adder_capnp
    implicit none
    private
 
+   public :: bind_my_adder_t
    public :: my_adder_t
 
    type, extends(adder_server_t) :: my_adder_t
@@ -58,5 +60,27 @@ contains
       call adder_cancellation_count_results_count_set( &
          results, int(self%canceled, int64), err)
    end subroutine my_cancellation_count
+
+
+   subroutine my_adder_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(my_adder_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine my_adder_t_dispatch_raw
+
+   subroutine my_adder_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(my_adder_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine my_adder_t_free_raw
+
+   subroutine bind_my_adder_t(obj)
+      type(my_adder_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc_server_t, my_adder_t_dispatch_raw, my_adder_t_free_raw)
+   end subroutine bind_my_adder_t
 
 end module rpc_adder_impl

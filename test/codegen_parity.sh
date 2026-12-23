@@ -823,7 +823,7 @@ contains
       integer, intent(out) :: err
       type(srv_t), pointer :: p
       allocate (p)
-      exported = rpc_ctx_export_cap(ctx, p, err)
+      exported = rpc_ctx_export_cap(ctx, p%rpc_server_t, err)
    end subroutine do_add
 end module impl
 program drv
@@ -989,6 +989,7 @@ if "alpha_foo_params_t" in chunk:
 PY
   cat > drv.f90 << 'EOF'
 module impl
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_funloc
    use capnp
    use capnp_rpc
    use supers_capnp
@@ -1033,6 +1034,20 @@ contains
       baz_hits = baz_hits + 1
       err = CAPNP_OK
    end subroutine do_beta_baz
+
+   subroutine srv_arm(obj)
+      type(srv_t), intent(inout), target :: obj
+      obj%dispatch_fp = c_funloc(srv_raw)
+   end subroutine srv_arm
+
+   subroutine srv_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine srv_raw
 end module impl
 
 program drv
@@ -1060,6 +1075,7 @@ program drv
    integer :: fa, fb, err, rval
    call px_socketpair(fa, fb, err)
    if (err /= CAPNP_OK) error stop 1
+   call srv_arm(srv)
    boot => srv
    call rpc_conn_init(srv_conn, fb, boot)
    boot => null()
@@ -3007,6 +3023,7 @@ EOF
   grep -q 'function child_as_beta(' pair_capnp.f90
   cat > drv.f90 << 'EOF'
 module impl
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_funloc
    use capnp
    use capnp_rpc
    use pair_capnp
@@ -3036,6 +3053,20 @@ contains
       err = CAPNP_OK
       call beta_pong_results_y_set(results, 9_int32, err)
    end subroutine do_pong
+
+   subroutine srv_arm(obj)
+      type(srv_t), intent(inout), target :: obj
+      obj%dispatch_fp = c_funloc(srv_raw)
+   end subroutine srv_arm
+
+   subroutine srv_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine srv_raw
 end module impl
 program drv
    use capnp
@@ -3057,6 +3088,7 @@ program drv
    integer :: fa, fb, err, y
    call px_socketpair(fa, fb, err)
    if (err /= CAPNP_OK) error stop 1
+   call srv_arm(srv)
    boot => srv
    call rpc_conn_init(srv_conn, fb, boot)
    boot => null()
@@ -3521,6 +3553,7 @@ EOF
   fi
   cat > drv.f90 << 'EOF'
 module impl
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_funloc
    use capnp
    use capnp_rpc
    use clash_capnp
@@ -3559,6 +3592,20 @@ contains
       err = CAPNP_OK
       call beta_begin_pong_results_y_set(results, 9_int32, err)
    end subroutine do_pong
+
+   subroutine srv_arm(obj)
+      type(srv_t), intent(inout), target :: obj
+      obj%dispatch_fp = c_funloc(srv_raw)
+   end subroutine srv_arm
+
+   subroutine srv_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine srv_raw
 end module impl
 program drv
    use capnp
@@ -3581,6 +3628,7 @@ program drv
    if (child_as_beta_begin /= 4_int64) error stop 1
    call px_socketpair(fa, fb, err)
    if (err /= CAPNP_OK) error stop 2
+   call srv_arm(srv)
    boot => srv
    call rpc_conn_init(srv_conn, fb, boot)
    boot => null()
@@ -3680,6 +3728,7 @@ EOF
   fi
   cat > drv.f90 << 'EOF'
 module impl
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_funloc
    use capnp
    use capnp_rpc
    use dia_capnp
@@ -3744,6 +3793,34 @@ contains
       err = CAPNP_OK
       call b_b_results_n_set(results, 66_int32, err)
    end subroutine e_do_b
+
+   subroutine d_arm(obj)
+      type(dsrv_t), intent(inout), target :: obj
+      obj%dispatch_fp = c_funloc(d_raw)
+   end subroutine d_arm
+
+   subroutine d_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(dsrv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine d_raw
+
+   subroutine e_arm(obj)
+      type(esrv_t), intent(inout), target :: obj
+      obj%dispatch_fp = c_funloc(e_raw)
+   end subroutine e_arm
+
+   subroutine e_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(esrv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call self%dispatch(ctx, err)
+   end subroutine e_raw
 end module impl
 program drv
    use capnp
@@ -3791,6 +3868,7 @@ contains
       integer(int64) :: q
       call px_socketpair(fa, fb, err)
       if (err /= CAPNP_OK) error stop 11
+      call d_arm(dsrv)
       boot => dsrv
       call rpc_conn_init(srv_conn, fb, boot)
       boot => null()
@@ -3809,6 +3887,7 @@ contains
       integer(int64) :: q
       call px_socketpair(fa, fb, err)
       if (err /= CAPNP_OK) error stop 12
+      call e_arm(esrv)
       boot => esrv
       call rpc_conn_init(srv_conn, fb, boot)
       boot => null()
