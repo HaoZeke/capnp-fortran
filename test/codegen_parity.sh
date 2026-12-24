@@ -274,6 +274,7 @@ LIB=$(cd "$(dirname "$LIB")" && pwd)/$(basename "$LIB")
 # A module file is readable only by the compiler that wrote it.
 case "$MOD" in
   */flang-new-18_*) FC=flang-new-18 ;;
+  */flang-new-20_*) FC=flang-new-20 ;;
   */flang-20_*) FC=flang-20 ;;
 esac
 LIBARGS=("$LIB")

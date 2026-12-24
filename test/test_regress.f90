@@ -1786,7 +1786,7 @@ contains
          //' case "$dir" in' &
          //' */lfortran_*) fc=lfortran; fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
          //' */flang-new-18_*) fc=flang-new-18; fcheck="-std=f2018";;' &
-         //' */flang-20_*) fc=flang-20; fcheck="-std=f2018";;' &
+         //' */flang-new-20_*) fc=flang-new-20; fcheck="-std=f2018";; */flang-20_*) fc=flang-20; fcheck="-std=f2018";;' &
          //' esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
          //' then san="-fsanitize=address,undefined"; fi' &
@@ -1828,7 +1828,7 @@ contains
          //' case "$dir" in' &
          //' */lfortran_*) fc=lfortran; fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
          //' */flang-new-18_*) fc=flang-new-18; fcheck="-std=f2018";;' &
-         //' */flang-20_*) fc=flang-20; fcheck="-std=f2018";;' &
+         //' */flang-new-20_*) fc=flang-new-20; fcheck="-std=f2018";; */flang-20_*) fc=flang-20; fcheck="-std=f2018";;' &
          //' esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
          //' then san="-fsanitize=address,undefined"; fi' &
@@ -1944,7 +1944,7 @@ contains
          //' case "$dir" in' &
          //' */lfortran_*) fc=lfortran; fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
          //' */flang-new-18_*) fc=flang-new-18; fcheck="-std=f2018";;' &
-         //' */flang-20_*) fc=flang-20; fcheck="-std=f2018";;' &
+         //' */flang-new-20_*) fc=flang-new-20; fcheck="-std=f2018";; */flang-20_*) fc=flang-20; fcheck="-std=f2018";;' &
          //' esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
          //' then san="-fsanitize=address,undefined"; fi' &

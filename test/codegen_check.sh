@@ -45,6 +45,10 @@ case "$moddir" in
     fc=flang-new-18
     fstd="-std=f2018"
     ;;
+  */flang-new-20_*)
+    fc=flang-new-20
+    fstd="-std=f2018"
+    ;;
   */flang-20_*)
     fc=flang-20
     fstd="-std=f2018"
