@@ -9,11 +9,20 @@ import sys
 
 
 def real_lfortran():
+    self_path = os.path.realpath(__file__)
     chosen = os.environ.get("CAPNP_LFORTRAN", "lfortran")
     parts = shlex.split(chosen)
     if not parts:
         parts = ["lfortran"]
     found = shutil.which(parts[0])
+    if found is not None and os.path.realpath(found) == self_path:
+        found = None
+        for directory in os.environ.get("PATH", "").split(os.pathsep):
+            candidate = os.path.join(directory or ".", "lfortran")
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK) and os.path.realpath(candidate) != self_path:
+                found = candidate
+                parts = [found]
+                break
     if found is None:
         sys.stderr.write("meson-lfortran: cannot find %s\n" % parts[0])
         sys.exit(127)
@@ -182,9 +191,7 @@ def translate(argv):
             i += 1
             continue
         if arg.startswith("-Wl,"):
-            for piece in arg[4:].split(","):
-                if piece:
-                    out.append("--linker-arg=" + piece)
+            out.append(arg)
             i += 1
             continue
         if arg in ("-O0", "-O1", "-O2", "-O3", "-Os"):

@@ -730,6 +730,8 @@ contains
          achar(10) // &
          'case "${fc0##*/}" in' // &
          achar(10) // &
+         '  meson-lfortran) ;;' // &
+         achar(10) // &
          '  *lfortran*)' // &
          achar(10) // &
          '    CAPNP_LFORTRAN="$(type -P "$fc0")"; export CAPNP_LFORTRAN' // &
