@@ -1,34 +1,32 @@
 !> Local Echo and Worker hosted by the probe client.
 module probe_servers
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer
    use capnp
    use rpc_capnp
    use capnp_rpc
    implicit none
-   public :: echo_t, worker_t, ECHO_IFACE, WORKER_IFACE
+   public :: echo_t, worker_t, bind_echo_t, bind_worker_t, ECHO_IFACE, WORKER_IFACE
 
    integer(int64), parameter :: ECHO_IFACE = -5689160577013907439_int64
    integer(int64), parameter :: WORKER_IFACE = -5689160577013907438_int64
 
-   type, extends(rpc_server_t) :: worker_t
+   type :: worker_t
+      type(rpc_server_t) :: rpc
       integer(int32) :: base = 40_int32
-   contains
-      procedure :: dispatch => worker_dispatch
    end type worker_t
 
-   type, extends(rpc_server_t) :: echo_t
+   type :: echo_t
+      type(rpc_server_t) :: rpc
       type(worker_t), pointer :: worker => null()
-   contains
-      procedure :: dispatch => echo_dispatch
    end type echo_t
 
 contains
 
    subroutine echo_dispatch(self, ctx, err)
-      class(echo_t), intent(inout) :: self
+      type(echo_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       type(capnp_ptr_t) :: s
-      class(rpc_server_t), pointer :: sp
       integer :: idx
       err = CAPNP_OK
       if (ctx%interface_id /= ECHO_IFACE) then
@@ -48,8 +46,7 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         sp => self%worker
-         idx = rpc_ctx_export_cap(ctx, sp, err)
+         idx = rpc_ctx_export_cap(ctx, self%worker%rpc, err)
          if (err /= CAPNP_OK) return
          s = capnp_new_struct(ctx%rmsg, 0, 1, err)
          if (err /= CAPNP_OK) return
@@ -61,7 +58,7 @@ contains
    end subroutine echo_dispatch
 
    subroutine worker_dispatch(self, ctx, err)
-      class(worker_t), intent(inout) :: self
+      type(worker_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       type(capnp_ptr_t) :: s
@@ -77,6 +74,38 @@ contains
       call capnp_set_i32(s, 0_int64, self%base + n, err)
       if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
    end subroutine worker_dispatch
+
+   subroutine echo_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(echo_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call echo_dispatch(self, ctx, err)
+   end subroutine echo_t_dispatch_raw
+
+   subroutine worker_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(worker_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call worker_dispatch(self, ctx, err)
+   end subroutine worker_t_dispatch_raw
+
+   subroutine probe_keep_raw(raw)
+      type(c_ptr), intent(in) :: raw
+   end subroutine probe_keep_raw
+
+   subroutine bind_echo_t(obj)
+      type(echo_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc, echo_t_dispatch_raw, probe_keep_raw)
+   end subroutine bind_echo_t
+
+   subroutine bind_worker_t(obj)
+      type(worker_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc, worker_t_dispatch_raw, probe_keep_raw)
+   end subroutine bind_worker_t
 
 end module probe_servers
 
@@ -97,16 +126,17 @@ program probe_client
    type(rpc_conn_t), target :: conn
    type(echo_t), target :: echo
    type(worker_t), target :: worker
-   class(rpc_server_t), pointer :: nosrv, esp
+   type(rpc_server_t), pointer :: nosrv => null()
    type(rpc_cap_t) :: boot
    character(len=16) :: arg
    character(len=32) :: scen
    integer :: port, fd, err, i, nfail
 
    nfail = 0
-   nosrv => null()
    worker%base = 40_int32
    echo%worker => worker
+   call bind_worker_t(worker)
+   call bind_echo_t(echo)
    port = 43118
    scen = 'bootstrap-ok'
    call get_command_argument(1, arg)
@@ -124,10 +154,9 @@ program probe_client
       error stop 1
    end if
    call rpc_conn_init(conn, fd, nosrv)
-   esp => echo
    conn%exports(0)%used = .true.
    conn%exports(0)%refcount = 1
-   conn%exports(0)%srv => esp
+   call held_from_server(conn%exports(0)%srv, echo%rpc)
 
    call do_bootstrap()
    if (nfail > 0) call finish_program()
