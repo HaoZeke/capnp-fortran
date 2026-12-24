@@ -65,6 +65,16 @@ echo "   version $(pkg-config --modversion capnp-fortran)"
 "$WORK/pc-smoke"
 
 echo "== 4. meson subproject (.wrap path)"
+# Meson does not recognize LFortran. The adapter presents a GNU Fortran
+# driver and calls LFortran.
+case "${FC##*/}" in
+  *lfortran*)
+    CAPNP_LFORTRAN="$(type -P "${FC%% *}")"
+    export CAPNP_LFORTRAN
+    FC="$ROOT/scripts/meson-lfortran"
+    export FC
+    ;;
+esac
 mkdir -p "$WORK/mw/subprojects"
 # A local wrap; the published one points at the git tag instead.
 ln -s "$ROOT" "$WORK/mw/subprojects/capnp-fortran"

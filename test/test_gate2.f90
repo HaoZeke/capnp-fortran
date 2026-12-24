@@ -726,6 +726,21 @@ contains
          achar(10) // &
          'pkg-config --exists capnp-rpc || exit 77' // &
          achar(10) // &
+         'fc0=${FC:-gfortran}; fc0=${fc0%% *}' // &
+         achar(10) // &
+         'case "${fc0##*/}" in' // &
+         achar(10) // &
+         '  *lfortran*)' // &
+         achar(10) // &
+         '    CAPNP_LFORTRAN="$(type -P "$fc0")"; export CAPNP_LFORTRAN' // &
+         achar(10) // &
+         '    FC="${CAPNP_FORTRAN_ROOT:-.}"; FC="$(cd "$FC" && pwd)/scri' // &
+         'pts/meson-lfortran"; export FC' // &
+         achar(10) // &
+         '    ;;' // &
+         achar(10) // &
+         'esac' // &
+         achar(10) // &
          'd=/tmp/g2-mb-$$' // &
          achar(10) // &
          'meson setup "$d" . -Drpc_interop=enabled > /dev/null 2>&1 ||' // &

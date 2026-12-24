@@ -307,6 +307,11 @@ capnp_fortran_dep = dependency(
 executable('myapp', 'myapp.f90', dependencies: capnp_fortran_dep)
 ```
 
+Meson does not recognize LFortran.
+Point `FC` at `scripts/meson-lfortran` when Meson builds this project with LFortran.
+That driver answers Meson's GNU Fortran probes and calls LFortran.
+`CAPNP_LFORTRAN` names the LFortran executable when it is not `lfortran` on `PATH`.
+
 ### CMake / FetchContent
 
 Official Cap'n Proto C++ uses `find_package(CapnProto)` and `CapnProto::capnp`.
