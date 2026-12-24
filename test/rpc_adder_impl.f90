@@ -1,5 +1,5 @@
-!> Typed Adder implementation on the generated abstract server base:
-!> the emitter's dispatch routes method ordinals here.
+!> Typed Adder implementation on the generated server.
+!> The emitter's dispatch routes method ordinals here.
 module rpc_adder_impl
    use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_loc, c_funloc
    use capnp
@@ -32,7 +32,7 @@ contains
    end subroutine my_add
 
    !> The reference peer waits until the caller cancels. This local
-   !> server only has to answer so the generated base can be extended.
+   !> server only has to answer.
    subroutine my_wait_forever(self, ctx, params, results, err)
       type(my_adder_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx

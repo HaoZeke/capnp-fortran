@@ -77,7 +77,7 @@ and capnp-C++:
 | RPC level 4 (`Join`, reference equality) | no | no | sender emits Join; a received Join is answered with Unimplemented, as in 1.4.0 |
 | `-> stream` flow control and cancellation | no | yes | yes (`rpc_stream_t`, windowed, Finish cancellation) |
 | Capability membranes | no | yes | partial (call checks, redirect, shared revocation, recursive result caps, unwrap on return) |
-| Typed interface stubs in generated code | no | yes | partial (client helpers + abstract server base) |
+| Typed interface stubs in generated code | no | yes | partial (client helpers + server type) |
 | Generics in generated code | no | yes | partial (tested brand-resolved instantiations) |
 | Dynamic reflection API | no | yes | partial (named scalar, text, and pointer operations) |
 | Text format (`capnp decode` / `encode`) | no | yes | yes (`capnp_text`) |

@@ -86,7 +86,7 @@ Two conventions to carry into every program that touches this API:
 
 * A typed RPC client and server
 
-The code generator also emits client stubs and an abstract server base
+The code generator also emits client stubs and a server type
 for =interface= declarations. This section builds both ends of a
 call over a single process, connected by a socket pair, using the
 =Adder= interface from =schema/adder.capnp=:
@@ -101,33 +101,37 @@ Compile it the same way as the struct schema above; the generator
 adds an =adder_capnp= module with:
 
 - =adder_client_t= -- a client handle wrapping an =rpc_cap_t=.
-- =adder_server_t= -- an abstract, extensible server base with one
-  deferred procedure, =add(self, params, results, err)=.
+- =adder_server_t= -- a server value. Its =rpc= component is an
+  =rpc_server_t=, and each method is a =c_funptr= slot.
 - =adder_add_begin= / =adder_add_wait= -- fill parameters and
   send a call, then block until the result returns.
 
 ** Implement the server
 
-Extend =adder_server_t= and implement =add=:
+Extend =adder_server_t= and store the method procedures in its
+=c_funptr= slots. =rpc_server_bind= installs the dispatch procedure
+on the =rpc= component.
 
 #+begin_src fortran
 module rpc_adder_impl
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_funloc
    use capnp
+   use capnp_rpc, only: rpc_call_ctx_t, rpc_server_bind
    use adder_capnp
    implicit none
    private
 
+   public :: bind_my_adder_t
    public :: my_adder_t
 
    type, extends(adder_server_t) :: my_adder_t
-   contains
-      procedure :: add => my_add
    end type my_adder_t
 
 contains
 
-   subroutine my_add(self, params, results, err)
-      class(my_adder_t), intent(inout) :: self
+   subroutine my_add(self, ctx, params, results, err)
+      type(my_adder_t), intent(inout) :: self
+      type(rpc_call_ctx_t), intent(inout) :: ctx
       type(adder_add_params_t), intent(in) :: params
       type(adder_add_results_t), intent(in) :: results
       integer, intent(out) :: err
@@ -137,12 +141,46 @@ contains
                                      adder_add_params_b_get(params), err)
    end subroutine my_add
 
+   subroutine my_add_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(adder_add_params_t), intent(in) :: params
+      type(adder_add_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(my_adder_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call my_add(self, ctx, params, results, err)
+   end subroutine my_add_raw
+
+   subroutine my_adder_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(my_adder_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call adder_dispatch(self%adder_server_t, ctx, err)
+   end subroutine my_adder_dispatch_raw
+
+   subroutine my_adder_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(my_adder_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine my_adder_free_raw
+
+   subroutine bind_my_adder_t(obj)
+      type(my_adder_t), intent(inout), target :: obj
+      obj%add = c_funloc(my_add_raw)
+      call rpc_server_bind(obj%rpc, my_adder_dispatch_raw, my_adder_free_raw)
+   end subroutine bind_my_adder_t
+
 end module rpc_adder_impl
 #+end_src
 
-The generated =dispatch= procedure on =adder_server_t= decodes the
+The generated =adder_dispatch= procedure decodes the
 interface and method ordinals from an incoming call and routes to
-=add= -- application code never touches ordinals directly.
+the procedure stored in =add=. Application code never touches
+ordinals directly.
 
 ** Wire up a connection and call it
 
@@ -157,7 +195,6 @@ program adder_demo
 
    type(rpc_conn_t), target :: cli, srv
    type(my_adder_t), target :: impl
-   class(rpc_server_t), pointer :: boot
    type(adder_client_t) :: client
    type(capnp_message_t), target :: m
    type(adder_add_params_t) :: params
@@ -168,10 +205,9 @@ program adder_demo
    ! A socketpair stands in for a TCP connection; rpc_conn_init takes
    ! any connected stream file descriptor.
    call px_socketpair(fda, fdb, err)
-   boot => impl
-   call rpc_conn_init(srv, fdb, boot)
-   boot => null()
-   call rpc_conn_init(cli, fda, boot)
+   call bind_my_adder_t(impl)
+   call rpc_conn_init(srv, fdb, impl%rpc)
+   call rpc_conn_init(cli, fda)
 
    ! Bootstrap resolves the typed client; the pipeline cap works
    ! before the bootstrap call even returns.

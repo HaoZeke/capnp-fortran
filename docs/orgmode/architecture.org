@@ -143,11 +143,11 @@ For a file that declares one or more =interface= nodes, the
 generator adds =use capnp_rpc= and, per interface, emits: a client
 handle type wrapping an =rpc_cap_t=, a call-begin/call-wait
 procedure pair per method that fills parameters through
-=rpc_call_begin= and blocks on =rpc_wait=, and an abstract server
-base extending =rpc_server_t= whose generated =dispatch=
-decodes the interface and method ordinals and routes to a
+=rpc_call_begin= and blocks on =rpc_wait=, and a server type
+whose =rpc= component is an =rpc_server_t=. Its generated
+dispatch decodes the interface and method ordinals and routes to the
 #+begin_export rst
-deferred, per-method procedure the application implements (see
+``c_funptr`` stored for that method (see
 :doc:`tutorial`, part 2).
 #+end_export
 

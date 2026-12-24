@@ -93,12 +93,29 @@ target_include_directories(capnp_fortran
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/capnp_fortran>
 )
 
-# Free-form F2018; gfortran and typical flang accept these.
-if(CMAKE_Fortran_COMPILER_ID MATCHES "GNU|LLVMFlang|Flang")
-  target_compile_options(capnp_fortran PRIVATE
-    $<$<COMPILE_LANGUAGE:Fortran>:-std=f2018>
-    $<$<COMPILE_LANGUAGE:Fortran>:-ffree-line-length-none>)
+# Free-form F2018. Only gfortran accepts -ffree-line-length-none.
+# LFortran reports an unknown compiler id, so match its executable name.
+get_filename_component(_capnp_fortran_fc "${CMAKE_Fortran_COMPILER}" NAME)
+set(_capnp_fortran_flags "")
+if(_capnp_fortran_fc MATCHES "lfortran")
+  # CMake has no LFortran module-directory flag, so name it here.
+  # LFortran otherwise writes the .mod files into the working directory.
+  file(MAKE_DIRECTORY "${_capnp_fortran_mod_dir}")
+  set(_capnp_fortran_flags
+    --separate-compilation
+    --cpp
+    --realloc-lhs-arrays
+    -J
+    "${_capnp_fortran_mod_dir}")
+elseif(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+  set(_capnp_fortran_flags -std=f2018 -ffree-line-length-none)
+elseif(CMAKE_Fortran_COMPILER_ID MATCHES "LLVMFlang|Flang")
+  set(_capnp_fortran_flags -std=f2018)
 endif()
+foreach(_capnp_flag IN LISTS _capnp_fortran_flags)
+  target_compile_options(capnp_fortran PRIVATE
+    $<$<COMPILE_LANGUAGE:Fortran>:${_capnp_flag}>)
+endforeach()
 
 if(CAPNP_FORTRAN_BUILD_PLUGIN)
   enable_language(C)
@@ -118,14 +135,12 @@ if(CAPNP_FORTRAN_BUILD_PLUGIN)
   set_target_properties(capnpc-fortran capnpf PROPERTIES
     Fortran_MODULE_DIRECTORY "${_capnp_fortran_mod_dir}"
   )
-  if(CMAKE_Fortran_COMPILER_ID MATCHES "GNU|LLVMFlang|Flang")
+  foreach(_capnp_flag IN LISTS _capnp_fortran_flags)
     target_compile_options(capnpc-fortran PRIVATE
-      $<$<COMPILE_LANGUAGE:Fortran>:-std=f2018>
-      $<$<COMPILE_LANGUAGE:Fortran>:-ffree-line-length-none>)
+      $<$<COMPILE_LANGUAGE:Fortran>:${_capnp_flag}>)
     target_compile_options(capnpf PRIVATE
-      $<$<COMPILE_LANGUAGE:Fortran>:-std=f2018>
-      $<$<COMPILE_LANGUAGE:Fortran>:-ffree-line-length-none>)
-  endif()
+      $<$<COMPILE_LANGUAGE:Fortran>:${_capnp_flag}>)
+  endforeach()
 endif()
 
 if(CAPNP_FORTRAN_INSTALL)

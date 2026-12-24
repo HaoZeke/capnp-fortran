@@ -45,10 +45,11 @@ needs no separate opt-in.
 * Writing a server
 
 #+begin_export rst
-Extend ``rpc_server_t`` and implement ``dispatch``, or -- for
-schema-generated interfaces -- extend the generated
-``<interface>_server_t`` base and implement its one deferred
-per-method procedure (:doc:`tutorial`, part 2.1). A capability object
+A server is a plain derived type. ``rpc_server_bind`` stores the
+dispatch and free procedures in the ``c_funptr`` components of
+``rpc_server_t``. A schema-generated ``<interface>_server_t`` carries
+that server in its ``rpc`` component and stores one ``c_funptr`` for
+each method (:doc:`tutorial`, part 2.1). A capability object
 stays alive as long as it has a nonzero refcount in some vat's export
 table; ``rpc_ctx_export_cap`` stages a freshly minted capability
 (e.g. one method's result is itself a capability) into the current
@@ -191,7 +192,7 @@ on the wire.
 
 | Procedure              | Signature                                                            | Notes                                              |
 |-------------------------+-----------------------------------------------------------------------+-----------------------------------------------------|
-| ~rpc_conn_init~         | ~(conn, fd, bootstrap)~                                              | ~bootstrap~ is a ~class(rpc_server_t), pointer~ (may be null) |
+| ~rpc_conn_init~         | ~(conn, fd, bootstrap)~                                              | ~bootstrap~ is a ~type(rpc_server_t)~ (may be omitted) |
 | ~rpc_conn_init_stream~  | ~(conn, stream, bootstrap)~                                          | use an application-defined ~rpc_byte_stream_t~         |
 | ~rpc_conn_close~        | ~(conn)~                                                             | half-closes and frees tables; an in-call owned server is freed when dispatch returns |
 | ~rpc_bootstrap_send~    | ~(conn, cap, err)~                                                   | returns a pipeline cap, usable immediately          |
