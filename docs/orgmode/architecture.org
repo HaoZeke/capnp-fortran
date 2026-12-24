@@ -66,9 +66,10 @@ never a far-pointer landing pad.
 
 ** Segments and the arena
 
-A message (=capnp_message_t=) owns an array of =capnp_segment_t=:
-a flat =integer(int8)= buffer, a used-length prefix, and an
-=owned= flag. Deserializing into a fresh message copies segment
+A message (=capnp_message_t=) owns an array of =capnp_segment_t=.
+Each segment keeps its bytes in a C block or in caller memory,
+with a byte capacity, a used-length prefix, and an =owned= flag.
+Deserializing into a fresh message copies segment
 bytes; =capnp_deserialize_view= instead aliases the caller's
 buffer, so =owned= stays =.false.= and =capnp_message_free=
 does not deallocate it -- the buffer must outlive the message.
