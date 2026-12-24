@@ -1,8 +1,8 @@
 !> Segments and the message arena. A message owns a set of flat byte
 !> segments; builders allocate zeroed word runs from them, readers either
 !> copy received bytes or view them in place (zero-copy, capn_init_mem
-!> parity). Segment storage is a pointer array so a view can alias caller
-!> memory; `owned` records who deallocates.
+!> parity). Segment storage is a C block or a caller view, and `owned`
+!> records who deallocates.
 module capnp_arena
    use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_associated, &
                                          c_f_pointer, c_loc, c_int64_t, &

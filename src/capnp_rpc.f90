@@ -11112,7 +11112,6 @@ contains
       if (conn%exports(eid)%refcount > 0 .or. conn%exports(eid)%pins > 0) return
       held = conn%exports(eid)%srv
       call drop_proxy(conn, held)
-      ! A disassociated selector is not allowed in select type.
       if (held_live(held)) then
          if (held%kind /= RPC_KIND_MEMBRANE) then
             if (conn%exports(eid)%owned) &
@@ -11147,7 +11146,6 @@ contains
          call drop_proxy(conn, held)
          ! Membranes use their own refcount. Any other owned export is
          ! freed here so close drops a server the peer never Releases.
-         ! A disassociated selector is not allowed in select type.
          if (held_live(held)) then
             if (held%kind /= RPC_KIND_MEMBRANE) then
                if (conn%exports(eid)%owned) &
