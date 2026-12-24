@@ -194,8 +194,12 @@ def translate(argv):
             out.append(arg)
             i += 1
             continue
-        if arg in ("-fPIC", "-fPIE", "-fpic", "-fpie"):
-            out.append(arg)
+        if arg in ("-fPIC", "-fpic"):
+            out.append("-fPIC")
+            i += 1
+            continue
+        if arg in ("-fPIE", "-fpie"):
+            out.append("-fPIE")
             i += 1
             continue
         if arg in ("-O0", "-O1", "-O2", "-O3", "-Os"):

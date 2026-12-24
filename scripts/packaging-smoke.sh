@@ -26,7 +26,8 @@ export FC
 if ver="$("$FC" -dumpversion 2>/dev/null)"; then
   :
 else
-  ver="$("$FC" --version 2>/dev/null | head -n 1)"
+  ver="$("$FC" --version 2>/dev/null || true)"
+  ver="${ver%%$'\n'*}"
 fi
 echo "using FC=$FC ($ver)"
 
