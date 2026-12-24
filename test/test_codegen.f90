@@ -270,7 +270,7 @@ contains
 
    subroutine run_rpc_name(error)
       type(error_type), allocatable, intent(out) :: error
-      call run_with_capnp(error, 'rpc-name', 'codegen: a method named rpc keeps the server base')
+      call run_with_capnp(error, 'rpc-name', 'codegen: names spelled rpc keep the server base')
    end subroutine run_rpc_name
 
    subroutine run_box_any_tag(error)

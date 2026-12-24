@@ -140,6 +140,15 @@ module capnpc_emit
    !> g_rpc_pub marks the symbols the module imports under their own name
    !> and so re-exports.
    character(len=64) :: g_rpc_to(N_RPC_SYMS) = ''
+   !> capnp_rpc names the generated interface code writes. A name this
+   !> file declares itself is imported under an alias.
+   integer, parameter :: N_LIB_SYMS = 13
+   character(len=40), parameter :: LIB_SYMS(N_LIB_SYMS) = [character(len=40) :: &
+      'rpc_cap_t', 'rpc_server_t', 'rpc_conn_t', 'rpc_call_begin', &
+      'rpc_wait', 'rpc_result_content', 'rpc_stream_t', 'rpc_stream_send', &
+      'rpc_call_ctx_t', 'rpc_ctx_unimplemented_interface', &
+      'rpc_ctx_unimplemented_method', 'rpc_cap_none', 'rpc_cap_import']
+   character(len=64) :: g_lib_to(N_LIB_SYMS) = ''
    logical :: g_rpc_pub(N_RPC_SYMS) = .false.
    logical :: g_rpc_imp(N_RPC_SYMS) = .false.
    !> The private names this module gives any_struct_t, any_list_t and
@@ -1218,7 +1227,7 @@ contains
       if (g_has_iface) call w('      c_null_funptr, c_f_procpointer, c_f_pointer, c_loc, c_associated')
       call w('   use capnp')
       call emit_any_use()
-      if (g_has_iface) call w('   use capnp_rpc')
+      if (g_has_iface) call emit_lib_use()
       ! rpc_capnp is the schema module. capnp_rpc already uses the
       ! three-party schema, so a capability field must not pull capnp_rpc
       ! back in. Descriptor symbols are enough to read a cap table.
@@ -1460,6 +1469,12 @@ contains
             g_rpc_pub(k) = .true.
             call ns_add(exported, trim(RPC_SYMS(k)))
          end if
+      end do
+      do k = 1, N_LIB_SYMS
+         g_lib_to(k) = ''
+         if (.not. g_has_iface) cycle
+         if (rpc_sym_clash(trim(LIB_SYMS(k)), nimp, iek)) &
+            g_lib_to(k) = free_name('capnp_rpc_'//trim(LIB_SYMS(k)), taken_names(nimp, iek))
       end do
       g_capcli = free_name('capnp_any_capability_client_t', taken_names(nimp, iek))
       g_anystruct = free_name('capnp_any_any_struct_t', taken_names(nimp, iek))
@@ -1856,6 +1871,15 @@ contains
          if (len(text) > 0) text = text//', '
          text = text//trim(g_capcli)
       end if
+      do k = 1, N_LIB_SYMS
+         if (len_trim(g_lib_to(k)) == 0) cycle
+         if (len(text) > 0 .and. len(text) + len_trim(g_lib_to(k)) > 80) then
+            call w('   private :: '//text)
+            text = ''
+         end if
+         if (len(text) > 0) text = text//', '
+         text = text//trim(g_lib_to(k))
+      end do
       if (len(text) > 0) call w('   private :: '//text)
    end subroutine emit_rpc_private
 
@@ -1882,6 +1906,40 @@ contains
       end do
       if (len(text) > 0) call w('   use rpc_capnp, only: '//text)
    end subroutine emit_rpc_use
+
+   !> Import capnp_rpc. A library name this file declares is renamed here.
+   subroutine emit_lib_use()
+      character(len=:), allocatable :: text, item
+      integer :: k
+      text = '   use capnp_rpc'
+      do k = 1, N_LIB_SYMS
+         if (len_trim(g_lib_to(k)) == 0) cycle
+         item = trim(g_lib_to(k))//' => '//trim(LIB_SYMS(k))
+         if (len(text) + len(item) > 80) then
+            call w(text//', &')
+            text = '      '//item
+         else
+            text = text//', '//item
+         end if
+      end do
+      call w(text)
+   end subroutine emit_lib_use
+
+   !> A symbol of capnp_rpc under the name this module uses for it.
+   function libn(sym, plain) result(o)
+      character(len=*), intent(in) :: sym
+      character(len=*), intent(in), optional :: plain
+      character(len=:), allocatable :: o
+      integer :: k
+      o = sym
+      if (present(plain)) o = plain
+      do k = 1, N_LIB_SYMS
+         if (trim(LIB_SYMS(k)) == sym .and. len_trim(g_lib_to(k)) > 0) then
+            o = trim(g_lib_to(k))
+            return
+         end if
+      end do
+   end function libn
 
    !> A symbol of rpc_capnp under the name this module uses for it.
    function rpcn(sym) result(o)
@@ -3305,7 +3363,7 @@ contains
       call w('      type('//tn//'_t) :: c')
       call w('      type(capnp_ptr_t), intent(in), optional :: ctab')
       call w('      type(capnp_ptr_t) :: q')
-      call w('      c%cap%kind = RPC_CAP_NONE')
+      call w('      c%cap%kind = '//libn('rpc_cap_none', 'RPC_CAP_NONE'))
       call w('      c%cap%id = 0_int64')
       call emit_arm_guard(gchk)
       call w('      q = capnp_getp(h%p, '//itoa(int(pidx, int64))//', err)')
@@ -3314,7 +3372,7 @@ contains
       call w('      if (present(ctab)) then')
       call w('         call '//trim(g_cap_resolve)//'(ctab, q%capidx, c%cap, err)')
       call w('      else')
-      call w('         c%cap%kind = RPC_CAP_IMPORT')
+      call w('         c%cap%kind = '//libn('rpc_cap_import', 'RPC_CAP_IMPORT'))
       call w('         c%cap%id = q%capidx')
       call w('      end if')
       call w('   end function '//an//'_get')
@@ -4856,14 +4914,14 @@ contains
          call w('   type, extends('//parent//'_client_t) :: '//tn//'_client_t')
       else
          call w('   type :: '//tn//'_client_t')
-         call w('      type(rpc_cap_t) :: cap')
+         call w('      type('//libn('rpc_cap_t')//') :: cap')
       end if
       call w('   end type '//tn//'_client_t')
       if (len(parent) > 0) then
          call w('   type, extends('//parent//'_server_t) :: '//tn//'_server_t')
       else
          call w('   type :: '//tn//'_server_t')
-         call w('      type(rpc_server_t) :: rpc')
+         call w('      type('//libn('rpc_server_t')//') :: rpc')
       end if
       do i = 0_int64, capnp_list_len(ml) - 1_int64
          bn = trim(own(i + 1))
@@ -4927,14 +4985,14 @@ contains
          call method_types(mp, pn, rn, err)
          if (err /= CAPNP_OK) return
          call w('   subroutine '//ident_fit(tn//'_'//mn//'_begin')//'(conn, client, m, params, qid, err)')
-         call w('      type(rpc_conn_t), intent(inout), target :: conn')
+         call w('      type('//libn('rpc_conn_t')//'), intent(inout), target :: conn')
          call w('      type('//tn//'_client_t), intent(in) :: client')
          call w('      type(capnp_message_t), intent(inout), target :: m')
          call w('      type('//pn//'_t), intent(out) :: params')
          call w('      integer(int64), intent(out) :: qid')
          call w('      integer, intent(out) :: err')
          call w('      type('//rpcn('payload_t')//') :: pl')
-         call w('      call rpc_call_begin(conn, client%cap, '// &
+         call w('      call '//libn('rpc_call_begin')//'(conn, client%cap, '// &
                 ident_const(upcase(tn)//'_INTERFACE_ID')//', '//itoa(i)// &
                 ', m, pl, qid, err)')
          call w('      if (err /= CAPNP_OK) return')
@@ -4951,14 +5009,14 @@ contains
          if (nimpl > 0_int64) then
             gn = ident_fit(tn//'_'//mn//'_request')
             call w_proc('subroutine', gn, '(conn, client, m, params, qid, err)')
-            call w('      type(rpc_conn_t), intent(inout), target :: conn')
+            call w('      type('//libn('rpc_conn_t')//'), intent(inout), target :: conn')
             call w('      type('//tn//'_client_t), intent(in) :: client')
             call w('      type(capnp_message_t), intent(inout), target :: m')
             call w('      type('//pn//'_t), intent(out) :: params')
             call w('      integer(int64), intent(out) :: qid')
             call w('      integer, intent(out) :: err')
             call w('      type('//rpcn('payload_t')//') :: pl')
-            call w('      call rpc_call_begin(conn, client%cap, '// &
+            call w('      call '//libn('rpc_call_begin')//'(conn, client%cap, '// &
                    ident_const(upcase(tn)//'_INTERFACE_ID')//', '//itoa(i)// &
                    ', m, pl, qid, err)')
             call w('      if (err /= CAPNP_OK) return')
@@ -4970,32 +5028,32 @@ contains
             call w('')
          end if
          call w('   subroutine '//ident_fit(tn//'_'//mn//'_wait')//'(conn, qid, results, err)')
-         call w('      type(rpc_conn_t), intent(inout), target :: conn')
+         call w('      type('//libn('rpc_conn_t')//'), intent(inout), target :: conn')
          call w('      integer(int64), intent(in) :: qid')
          call w('      type('//rn//'_t), intent(out) :: results')
          call w('      integer, intent(out) :: err')
-         call w('      call rpc_wait(conn, qid, err)')
+         call w('      call '//libn('rpc_wait')//'(conn, qid, err)')
          call w('      if (err /= CAPNP_OK) return')
-         call w('      call rpc_result_content(conn, qid, results%p, err)')
+         call w('      call '//libn('rpc_result_content')//'(conn, qid, results%p, err)')
          call w('   end subroutine '//ident_fit(tn//'_'//mn//'_wait'))
          call w('')
          if (method_result_struct_type(mp) == STREAM_RESULT_ID) then
             ! schema.h isStreaming: the result type is StreamResult.
             ! capnpc-c++.c++ emits StreamingRequest / newStreamingCall.
             call w('   subroutine '//ident_fit(tn//'_'//mn//'_stream')//'(conn, stream, m, qid, err)')
-            call w('      type(rpc_conn_t), intent(inout), target :: conn')
-            call w('      type(rpc_stream_t), intent(inout) :: stream')
+            call w('      type('//libn('rpc_conn_t')//'), intent(inout), target :: conn')
+            call w('      type('//libn('rpc_stream_t')//'), intent(inout) :: stream')
             call w('      type(capnp_message_t), intent(inout) :: m')
             call w('      integer(int64), intent(in) :: qid')
             call w('      integer, intent(out) :: err')
-            call w('      call rpc_stream_send(conn, stream, m, qid, err)')
+            call w('      call '//libn('rpc_stream_send')//'(conn, stream, m, qid, err)')
             call w('   end subroutine '//ident_fit(tn//'_'//mn//'_stream'))
             call w('')
          end if
       end do
       call w('   subroutine '//tn//'_dispatch(self, ctx, err)')
       call w('      type('//tn//'_server_t), intent(inout), target :: self')
-      call w('      type(rpc_call_ctx_t), intent(inout) :: ctx')
+      call w('      type('//libn('rpc_call_ctx_t')//'), intent(inout) :: ctx')
       call w('      integer, intent(out) :: err')
       pre = '      character(len=*), parameter :: ifname = '
       call w(pre//ftext(dn, len(pre)))
@@ -5022,7 +5080,7 @@ contains
       else
          call w('      if (ctx%interface_id /= '// &
                 ident_const(upcase(tn)//'_INTERFACE_ID')//') then')
-         call w('         call rpc_ctx_unimplemented_interface(ctx, ifname, err)')
+         call w('         call '//libn('rpc_ctx_unimplemented_interface')//'(ctx, ifname, err)')
          call w('         return')
          call w('      end if')
       end if
@@ -5056,7 +5114,7 @@ contains
          call w('         end block')
       end do
       call w('      case default')
-      call w('         call rpc_ctx_unimplemented_method(ctx, ifname, &')
+      call w('         call '//libn('rpc_ctx_unimplemented_method')//'(ctx, ifname, &')
       call w('            '//ident_const(upcase(tn)//'_INTERFACE_ID')//', err)')
       call w('      end select')
       call w('   end subroutine '//tn//'_dispatch')
@@ -5135,12 +5193,12 @@ contains
       ifcn = ident_fit(tn//'_'//mn//'_ifc')
       call w('      subroutine '//ifcn//'(raw, ctx, params, results, err)')
       if (pn == rn) then
-         call w('         import :: c_ptr, rpc_call_ctx_t, '//pn//'_t')
+         call w('         import :: c_ptr, '//libn('rpc_call_ctx_t')//', '//pn//'_t')
       else
-         call w('         import :: c_ptr, rpc_call_ctx_t, '//pn//'_t, '//rn//'_t')
+         call w('         import :: c_ptr, '//libn('rpc_call_ctx_t')//', '//pn//'_t, '//rn//'_t')
       end if
       call w('         type(c_ptr), intent(in) :: raw')
-      call w('         type(rpc_call_ctx_t), intent(inout) :: ctx')
+      call w('         type('//libn('rpc_call_ctx_t')//'), intent(inout) :: ctx')
       call w('         type('//pn//'_t), intent(in) :: params')
       call w('         type('//rn//'_t), intent(in) :: results')
       call w('         integer, intent(out) :: err')
@@ -5697,10 +5755,10 @@ contains
       call w('   subroutine '//trim(g_cap_resolve)//'(ctab, idx, cap, err)')
       call w('      type(capnp_ptr_t), intent(in) :: ctab')
       call w('      integer(int64), intent(in) :: idx')
-      call w('      type(rpc_cap_t), intent(out) :: cap')
+      call w('      type('//libn('rpc_cap_t')//'), intent(out) :: cap')
       call w('      integer, intent(out) :: err')
       call w('      type('//rpcn('cap_descriptor_t')//') :: cd')
-      call w('      cap%kind = RPC_CAP_NONE')
+      call w('      cap%kind = '//libn('rpc_cap_none', 'RPC_CAP_NONE'))
       call w('      cap%id = 0_int64')
       call w('      err = CAPNP_OK')
       call w('      if (idx < 0_int64 .or. idx >= capnp_list_len(ctab)) then')
@@ -5711,15 +5769,15 @@ contains
       call w('      if (err /= CAPNP_OK) return')
       call w('      select case ('//rpcn('cap_descriptor_which')//'(cd))')
       call w('      case ('//rpcn('cap_descriptor_none_tag')//')')
-      call w('         cap%kind = RPC_CAP_NONE')
+      call w('         cap%kind = '//libn('rpc_cap_none', 'RPC_CAP_NONE'))
       call w('      case ('//rpcn('cap_descriptor_sender_hosted_tag')//')')
-      call w('         cap%kind = RPC_CAP_IMPORT')
+      call w('         cap%kind = '//libn('rpc_cap_import', 'RPC_CAP_IMPORT'))
       call w('         cap%id = '//rpcn('cap_descriptor_sender_hosted_get')//'(cd)')
       call w('      case ('//rpcn('cap_descriptor_sender_promise_tag')//')')
-      call w('         cap%kind = RPC_CAP_IMPORT')
+      call w('         cap%kind = '//libn('rpc_cap_import', 'RPC_CAP_IMPORT'))
       call w('         cap%id = '//rpcn('cap_descriptor_sender_promise_get')//'(cd)')
       call w('      case ('//rpcn('cap_descriptor_receiver_hosted_tag')//')')
-      call w('         cap%kind = RPC_CAP_IMPORT')
+      call w('         cap%kind = '//libn('rpc_cap_import', 'RPC_CAP_IMPORT'))
       call w('         cap%id = '//rpcn('cap_descriptor_receiver_hosted_get')//'(cd)')
       call w('      case default')
       call w('         err = CAPNP_ERR_KIND')

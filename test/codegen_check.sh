@@ -589,6 +589,9 @@ interface Adder {
   rpc @0 () -> (sum :Int32);
   dispatch @1 () -> (sum :Int32);
 }
+interface Rpc {
+  ping @0 () -> (sum :Int32);
+}
 EOS
   mkdir -p "$out/rt-rpc_name"
   cat > "$out/rt-rpc_name/drv.f90" << 'EOF'
@@ -598,9 +601,12 @@ program drv
    use rpc_name_capnp
    implicit none
    type(adder_server_t) :: srv
+   type(rpc_server_t) :: own
    if (c_associated(srv%rpc%dispatch_fp)) error stop 1
    if (c_associated(srv%adder_rpc)) error stop 2
    if (c_associated(srv%adder_dispatch)) error stop 3
+   if (c_associated(own%rpc%dispatch_fp)) error stop 4
+   if (c_associated(own%ping)) error stop 5
    print '(a)', 'rpc-name ok'
 end program drv
 EOF
