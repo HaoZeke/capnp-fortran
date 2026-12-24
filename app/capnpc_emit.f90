@@ -1719,8 +1719,8 @@ contains
       end if
       if (g_niside_owner == size(g_iside_owner)) then
          allocate (tmp(2*size(g_iside_owner)), fin(2*size(g_iside_owner)))
-         tmp(1:g_niside_owner) = g_iside_owner(1:g_iside_owner)
-         fin(1:g_iside_owner) = g_iside_final(1:g_iside_owner)
+         tmp(1:g_niside_owner) = g_iside_owner(1:g_niside_owner)
+         fin(1:g_niside_owner) = g_iside_final(1:g_niside_owner)
          deallocate (g_iside_owner, g_iside_final)
          allocate (g_iside_owner(size(tmp)), g_iside_final(size(tmp)))
          g_iside_owner(1:g_niside_owner) = tmp(1:g_niside_owner)
@@ -1729,7 +1729,7 @@ contains
       end if
       g_niside_owner = g_niside_owner + 1
       g_iside_owner(g_niside_owner) = owner
-      g_iside_final(g_iside_owner) = .false.
+      g_iside_final(g_niside_owner) = .false.
    end subroutine side_owner_add
 
    subroutine side_add(owner, idx, base, taken)
@@ -5147,9 +5147,8 @@ contains
       call ref_stem(sidx, pname)
    end subroutine iface_parent
 
-   !> Interface declarations: the interface id, a client handle type, an
-   !> abstract server base extending rpc_server_t whose generated dispatch
-   !> routes method ordinals to deferred typed procedures.
+   !> Interface declarations: the interface id, a client handle type, and a
+   !> server handle whose generated dispatch routes method ordinals.
    subroutine emit_interface_decl(np, err)
       type(capnp_ptr_t), intent(in) :: np
       integer, intent(out) :: err
