@@ -196,7 +196,7 @@ contains
       call say_err(err)
    end subroutine child
 
-   !> The child status line is one unbuffered write, not a formatted write.
+   !> The child status line is one unbuffered write.
    subroutine say_err(err)
       integer, intent(in) :: err
       interface

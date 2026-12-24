@@ -89,7 +89,7 @@ module capnp_arena
       type(capnp_segment_t), allocatable :: slot_a(:), slot_b(:)
       integer :: table_slot = 0
       ! Owned segment bytes live in an allocatable arena, also released
-      ! at scope exit. The arena has two slots for the same reason.
+      ! at scope exit. Growth allocates the other arena slot once.
       integer(c_int64_t), allocatable :: arena_a(:), arena_b(:)
       integer :: arena_slot = 0
       integer(int64) :: arena_end = 0_int64
