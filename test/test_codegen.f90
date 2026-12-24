@@ -269,7 +269,7 @@ contains
    end subroutine run_box_const
 
    subroutine run_rpc_name(error)
-      type(error_type), allocatable :: error
+      type(error_type), allocatable, intent(out) :: error
       call run_with_capnp(error, 'rpc-name', 'codegen: a method named rpc keeps the server base')
    end subroutine run_rpc_name
 
