@@ -18,6 +18,13 @@
 
 cmake_minimum_required(VERSION 3.16)
 
+# LFortran takes the module directory as the argument after -J.
+# A trailing space keeps that split when CMake joins the flag to the
+# directory, and the Fortran dependency copy then looks in fortran_mods.
+if(CMAKE_Fortran_COMPILER MATCHES "lfortran" OR "$ENV{FC}" MATCHES "lfortran")
+  set(CMAKE_Fortran_MODDIR_FLAG "-J ")
+endif()
+
 project(
   capnp_fortran
   VERSION 0.4.5
@@ -98,15 +105,12 @@ target_include_directories(capnp_fortran
 get_filename_component(_capnp_fortran_fc "${CMAKE_Fortran_COMPILER}" NAME)
 set(_capnp_fortran_flags "")
 if(_capnp_fortran_fc MATCHES "lfortran")
-  # CMake has no LFortran module-directory flag, so name it here.
-  # LFortran otherwise writes the .mod files into the working directory.
+  # LFortran writes module files into fortran_mods through CMAKE_Fortran_MODDIR_FLAG.
   file(MAKE_DIRECTORY "${_capnp_fortran_mod_dir}")
   set(_capnp_fortran_flags
     --separate-compilation
     --cpp
-    --realloc-lhs-arrays
-    -J
-    "${_capnp_fortran_mod_dir}")
+    --realloc-lhs-arrays)
 elseif(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
   set(_capnp_fortran_flags -std=f2018 -ffree-line-length-none)
 elseif(CMAKE_Fortran_COMPILER_ID MATCHES "LLVMFlang|Flang")
@@ -135,6 +139,14 @@ if(CAPNP_FORTRAN_BUILD_PLUGIN)
   set_target_properties(capnpc-fortran capnpf PROPERTIES
     Fortran_MODULE_DIRECTORY "${_capnp_fortran_mod_dir}"
   )
+  if(_capnp_fortran_fc MATCHES "lfortran")
+    # LFortran does not produce a PIE binary, so CMake's install-time
+    # relink looks for a CMakeRelink output that was never written.
+    # Linking with the install rpath lets cmake --install copy the
+    # executable and the module files.
+    set_target_properties(capnpc-fortran capnpf PROPERTIES
+      BUILD_WITH_INSTALL_RPATH TRUE)
+  endif()
   foreach(_capnp_flag IN LISTS _capnp_fortran_flags)
     target_compile_options(capnpc-fortran PRIVATE
       $<$<COMPILE_LANGUAGE:Fortran>:${_capnp_flag}>)
