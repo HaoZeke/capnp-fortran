@@ -195,8 +195,9 @@ lib_complete() {
   syms=$(nm "$flag" --defined-only "$lib" 2> /dev/null) || return 1
   for m in capnp_rpc capnp_posix; do
     # gfortran spells a module symbol __capnp_rpc_MOD_. LFortran spells
-    # it __module_capnp_rpc_. Either name means the object is in the archive.
-    grep -E "__${m}_MOD_|__module_${m}_" <<< "$syms" > /dev/null || return 1
+    # it __module_capnp_rpc_. LLVM flang spells it _QMcapnp_rpcP.
+    # Any of those names means the object is in the archive.
+    grep -E "__${m}_MOD_|__module_${m}_|_QM${m}[PE]" <<< "$syms" > /dev/null || return 1
   done
 }
 
