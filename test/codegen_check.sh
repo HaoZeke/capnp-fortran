@@ -611,6 +611,72 @@ program drv
 end program drv
 EOF
   run_codegen_drv rpc_name
+  cat > "$out/rpc_side.capnp" << 'EOS'
+@0xa17c3e90b54d2f61;
+interface Rpc {
+  ping @0 () -> (sum :Int32);
+}
+struct RpcServer {
+  n @0 :Int32;
+}
+interface Foo {
+  ping @0 () -> (sum :Int32);
+}
+struct FooClient {
+  n @0 :Int32;
+}
+struct Holder {
+  rpc @0 :Rpc;
+  foo @1 :Foo;
+}
+EOS
+  cat > "$out/rpc_side_use.capnp" << 'EOS'
+@0xb28d4fa1c65e3072;
+using Side = import "rpc_side.capnp";
+struct Wrap {
+  rpc @0 :Side.Rpc;
+  foo @1 :Side.Foo;
+}
+EOS
+  mkdir -p "$out/rt-rpc_side"
+  cat > "$out/rt-rpc_side/drv.f90" << 'EOF'
+program drv
+   use, intrinsic :: iso_c_binding, only: c_associated
+   use capnp
+   use rpc_side_capnp
+   use rpc_side_use_capnp
+   implicit none
+   type(rpc_server_iface_t) :: srv
+   type(rpc_server_t) :: handle
+   type(foo_client_iface_t) :: cli
+   type(foo_client_t) :: other
+   type(holder_t) :: holder
+   type(wrap_t) :: wrap
+   if (c_associated(srv%rpc%dispatch_fp)) error stop 1
+   if (c_associated(srv%ping)) error stop 2
+   handle%p = capnp_ptr_t()
+   other%p = capnp_ptr_t()
+   holder%p = capnp_ptr_t()
+   wrap%p = capnp_ptr_t()
+   cli%cap%id = 0_int64
+   print '(a)', 'rpc-side ok'
+end program drv
+EOF
+  (cd "$out" && capnp compile -o- rpc_side.capnp rpc_side_use.capnp) > "$out/rpc_side.cgr"
+  "$bin" "$out/rpc_side.cgr"
+  side=$(find "$out" -name rpc_side_capnp.f90 | head -1)
+  side_use=$(find "$out" -name rpc_side_use_capnp.f90 | head -1)
+  test -n "$side"
+  test -n "$side_use"
+  test "$(grep -c 'type :: rpc_server_iface_t$' "$side")" -eq 1
+  test "$(grep -c 'type :: rpc_server_t$' "$side")" -eq 1
+  test "$(grep -c 'type :: foo_client_iface_t$' "$side")" -eq 1
+  test "$(grep -c 'type :: foo_client_t$' "$side")" -eq 1
+  test "$(grep -c 'type(foo_client_iface_t)' "$side_use")" -ge 1
+  "$fc" $san $cov $fstd \
+    -J"$out/rt-rpc_side" -I"$out/rt-rpc_side" -I"$moddir" \
+    "$side" "$side_use" "$out/rt-rpc_side/drv.f90" "$lib" -o "$out/rt-rpc_side/roundtrip"
+  "$out/rt-rpc_side/roundtrip"
   ;;
 *)
   echo "usage: codegen_check.sh multifile|suffix|annot|longann|fresh|voidconst|implicit-golden|implicit-roundtrip|box-plain|box-default|box-const|box-any-tag|rpc-name" >&2
