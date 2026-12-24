@@ -2,6 +2,7 @@
 !> upgrade/downgrade views, u64 surface, List(Text).
 module test_parity
    use testdrive, only: unittest_type, error_type, check, test_failed, skip_test
+   use, intrinsic :: iso_c_binding, only: c_loc, c_associated, c_ptr
    use capnp
    implicit none
 
@@ -390,12 +391,17 @@ contains
    end subroutine t_incremental_pack
 
    subroutine t_views_and_lengths(error)
+      type(capnp_segment_t), pointer :: segs(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
-      integer(int8), pointer :: view(:)
+      integer(int8), pointer :: view(:), again(:)
       integer(int8) :: blob(0:3)
-      integer :: err
+      integer(int8), allocatable :: later(:)
+      integer(int64) :: byte_off
+      integer :: err, n, seg_idx
+      type(c_ptr) :: held
+      type(capnp_builder_options_t) :: opt
       call capnp_message_init_builder(msg, err)
       root = capnp_new_struct(msg, 0, 2, err)
       call capnp_set_text(root, 0, 'hello', err)
@@ -409,6 +415,49 @@ contains
       call capnp_get_data_view(root, 1, view, err)
       call check_(error, err == CAPNP_OK .and. associated(view), 'view: data view exists')
       call check_(error, size(view) == 4 .and. all(view == blob), 'view: data view bytes')
+      allocate (later(0:19999))
+      later = 7_int8
+      do n = 1, 8
+         call capnp_set_data(root, 0, later, err)
+         call check_(error, err == CAPNP_OK, 'view: later segment')
+      end do
+      call check_(error, associated(view), 'view: data view survives later segments')
+      if (associated(view)) then
+         call check_(error, size(view) == 4 .and. all(view == blob), &
+                     'view: data view bytes after later segments')
+      end if
+      deallocate (later)
+      call capnp_message_free(msg)
+
+      opt%first_segment_words = 1_int64
+      opt%allocation_strategy = CAPNP_ALLOC_FIXED_SIZE
+      call capnp_message_init_builder(msg, err, options=opt)
+      call capnp_message_table(msg, segs)
+      call capnp_seg_reserve(segs(1), 32_int64, err)
+      call check_(error, err == CAPNP_OK, 'view: loose storage')
+      call capnp_message_table(msg, segs)
+      call capnp_seg_view(segs(1), view, msg)
+      call check_(error, associated(view), 'view: loose view exists')
+      if (associated(view)) then
+         view(0) = 9_int8
+         held = c_loc(view(0))
+      end if
+      do n = 1, 16
+         call capnp_arena_alloc(msg, 1_int64, seg_idx, byte_off, err)
+         call check_(error, err == CAPNP_OK, 'view: later loose-table segment')
+         if (allocated(error)) exit
+      end do
+      call check_(error, msg%nsegs > 4, 'view: descriptor table grew')
+      call check_(error, associated(view), 'view: loose view survives table growth')
+      if (associated(view)) then
+         call check_(error, view(0) == 9_int8, 'view: loose bytes after table growth')
+         call capnp_message_table(msg, segs)
+         call capnp_seg_view(segs(1), again, msg)
+         if (associated(again)) then
+            call check_(error, c_associated(held, c_loc(again(0))), &
+                        'view: loose address after table growth')
+         end if
+      end if
       call capnp_message_free(msg)
    end subroutine t_views_and_lengths
 

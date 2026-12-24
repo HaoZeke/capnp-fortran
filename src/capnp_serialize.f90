@@ -384,7 +384,8 @@ contains
             call capnp_message_table(msg, capnp__s1)
             if (allocated(capnp__s1(k)%loose)) deallocate (capnp__s1(k)%loose)
             call capnp_message_table(msg, capnp__s1)
-            if (capnp__s1(k)%owned .and. capnp__s1(k)%pool_at < 0_int64 .and. c_associated(capnp__s1(k)%raw)) then
+            if (capnp__s1(k)%owned .and. capnp__s1(k)%pool_at < 0_int64 .and. &
+                capnp__s1(k)%pool_chunk == 0 .and. c_associated(capnp__s1(k)%raw)) then
                call capnp_message_table(msg, capnp__s1)
                call capnp_bytes_free(capnp__s1(k)%raw)
             end if
@@ -398,6 +399,8 @@ contains
             capnp__s1(k)%len = 0_int64
             call capnp_message_table(msg, capnp__s1)
             capnp__s1(k)%pool_at = -1_int64
+            call capnp_message_table(msg, capnp__s1)
+            capnp__s1(k)%pool_chunk = 0
          end do
       end if
       call capnp_message_table(msg, capnp__s1)
@@ -407,8 +410,10 @@ contains
       msg%table_slot = 0
       if (allocated(msg%arena_a)) deallocate (msg%arena_a)
       if (allocated(msg%arena_b)) deallocate (msg%arena_b)
+      if (allocated(msg%overflow)) deallocate (msg%overflow)
       msg%arena_slot = 0
       msg%arena_end = 0_int64
+      msg%overflow_n = 0
       msg%nsegs = 0
    end subroutine release_partial
 

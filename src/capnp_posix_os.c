@@ -96,3 +96,20 @@ int capnp_empty_count(void)
     volatile int z = 0;
     return z;
 }
+
+/* Swap one segment descriptor with another without copying the bytes its
+   allocatable loose component owns. The source receives the destination's
+   descriptor, so releasing the old descriptor table does not free those bytes. */
+void capnp_desc_move(void *dst, void *src, int64_t n)
+{
+    unsigned char *d = dst;
+    unsigned char *s = src;
+    int64_t i;
+    if (n <= 0)
+        return;
+    for (i = 0; i < n; i++) {
+        unsigned char b = d[i];
+        d[i] = s[i];
+        s[i] = b;
+    }
+}

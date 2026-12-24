@@ -2,7 +2,7 @@
 !> segments; builders allocate zeroed word runs from them, readers either
 !> copy received bytes or view them in place (zero-copy, capn_init_mem
 !> parity). Pooled segment bytes live in the message arena. Unpooled owned
-!> bytes live in `loose`, or in a C block when `loose` cannot be allocated.
+!> bytes live in `loose`.
 !> A caller view aliases caller memory, and `owned` records who deallocates.
 module capnp_arena
    use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_associated, &
@@ -19,16 +19,15 @@ module capnp_arena
    private
 
    interface
-      function capnp_bytes_realloc(p, n) bind(c, name="capnp_bytes_realloc") result(q)
-         import :: c_ptr, c_int64_t
-         type(c_ptr), value :: p
-         integer(c_int64_t), value :: n
-         type(c_ptr) :: q
-      end function capnp_bytes_realloc
       subroutine capnp_bytes_free(p) bind(c, name="capnp_bytes_free")
          import :: c_ptr
          type(c_ptr), value :: p
       end subroutine capnp_bytes_free
+      subroutine capnp_desc_move(dst, src, n) bind(c, name="capnp_desc_move")
+         import :: c_ptr, c_int64_t
+         type(c_ptr), value :: dst, src
+         integer(c_int64_t), value :: n
+      end subroutine capnp_desc_move
    end interface
 
    public :: capnp_segment_t, capnp_message_t
@@ -49,13 +48,21 @@ module capnp_arena
    integer(int64), parameter :: MAX_SEGMENT_WORDS = 536870912_int64
    ! Last legal first-segment word count. One below the segment cap.
    integer(int64), parameter :: LAST_LEGAL_SEGMENT_WORDS = MAX_SEGMENT_WORDS - 1_int64
+   ! gfortran 13 does not deep-copy a recursive allocatable component
+   ! (PR 114612), so a parent assignment would share the tail of a chain.
+   ! Pages are ordinary allocatable arrays, which that assignment copies.
+   ! A page's slot array is allocated once and never resized, so an earlier
+   ! chunk stays at the address where it was allocated.
+   integer, parameter :: overflow_page_slots = 64
+   integer, parameter :: overflow_page_cap = 4096
+   integer, parameter :: overflow_chunk_cap = overflow_page_cap*overflow_page_slots
 
    type :: capnp_segment_t
       !> Storage, 0-based. `cap` is the byte capacity; len is the used prefix.
       !> owned segments are deallocated by capnp_message_free; views alias
       !> caller memory, which must outlive the message.
       !> Pooled bytes live in the message arena. Unpooled owned bytes live in
-      !> `loose`, or in a C block when `loose` cannot be allocated. A view
+      !> `loose`. A view
       !> aliases caller memory. A rank-1
       !> pointer component would make ALLOCATE of an array of segments allocate
       !> one heap descriptor per element, and LFortran 0.71.0 does not check
@@ -71,12 +78,25 @@ module capnp_arena
       !> Byte offset of this segment in the message byte arena, or -1
       !> when the bytes are a view or a block that is not pooled.
       integer(int64) :: pool_at = -1_int64
+      !> Zero when the pooled bytes are in arena_a or arena_b.
+      !> A positive value is the overflow chunk that holds them.
+      integer :: pool_chunk = 0
       !> Unpooled owned bytes. A parent assignment does not call the module
       !> assignment, so these bytes have to be an allocatable component.
       !> Intrinsic assignment then copies them. raw stays null for this case,
       !> and a C block is not shared with the source.
       integer(int8), allocatable :: loose(:)
    end type capnp_segment_t
+
+   ! One overflow segment. Its words are allocated once and never resized.
+   type :: overflow_chunk_t
+      integer(c_int64_t), allocatable :: words(:)
+   end type overflow_chunk_t
+
+   ! Fixed slot table for overflow_page_slots chunks. Not resized.
+   type :: overflow_page_t
+      type(overflow_chunk_t), allocatable :: slots(:)
+   end type overflow_page_t
 
    type :: capnp_message_t
       ! The descriptor table lives in one of two allocatable slots, so
@@ -89,10 +109,13 @@ module capnp_arena
       type(capnp_segment_t), allocatable :: slot_a(:), slot_b(:)
       integer :: table_slot = 0
       ! Owned segment bytes live in an allocatable arena, also released
-      ! at scope exit. Growth allocates the other arena slot once.
+      ! at scope exit. Once that arena exists, a later segment that needs
+      ! new storage gets its own overflow chunk.
       integer(c_int64_t), allocatable :: arena_a(:), arena_b(:)
       integer :: arena_slot = 0
       integer(int64) :: arena_end = 0_int64
+      type(overflow_page_t), allocatable :: overflow(:)
+      integer :: overflow_n = 0
       integer :: nsegs = 0
       logical :: is_builder = .false.
       !> Reader guards; builders leave them untouched.
@@ -117,11 +140,13 @@ module capnp_arena
 
    ! Direct assignment uses this procedure. A parent assignment does not:
    ! gfortran, flang 18, flang 20, and LFortran 0.71 leave a component on
-   ! the intrinsic path. The loose component covers that path. This
-   ! procedure covers dst = src, including a failed duplicate that must
-   ! not free a C block the source still owns. The passed object is
-   ! type(capnp_message_t), not class, so flang 18 does not need a
-   ! polymorphic type.
+   ! the intrinsic path. The loose component and the overflow pages cover
+   ! that path. This procedure covers a distinct dst = src, including a
+   ! failed duplicate that must not free a C block the source still owns.
+   ! gfortran 13 turns dst = dst into a shallow temporary, calls this
+   ! procedure, then reads the allocatable components that procedure freed.
+   ! The passed object is type(capnp_message_t), not class, so flang 18
+   ! does not need a polymorphic type.
    interface assignment(=)
       module procedure capnp_message_assign
    end interface assignment(=)
@@ -220,10 +245,11 @@ contains
       integer(int64), intent(in) :: nbytes
       integer(int64) :: n, buf_n
       if (allocated(seg%loose)) deallocate (seg%loose)
-      if (seg%owned .and. seg%pool_at < 0_int64 .and. c_associated(seg%raw)) &
+      if (seg%owned .and. seg%pool_at < 0_int64 .and. seg%pool_chunk == 0 .and. c_associated(seg%raw)) &
          call capnp_bytes_free(seg%raw)
       seg%owned = .false.
       seg%pool_at = -1_int64
+      seg%pool_chunk = 0
       seg%far_pad = .false.
       seg%raw = c_null_ptr
       seg%cap = 0_int64
@@ -257,10 +283,21 @@ contains
    end subroutine capnp_message_table
 
    subroutine capnp_message_assign(dst, src)
-      type(capnp_message_t), intent(inout) :: dst
-      type(capnp_message_t), intent(in) :: src
+      type(capnp_message_t), intent(inout), target :: dst
+      type(capnp_message_t), intent(in), target :: src
       type(capnp_message_t) :: tmp
       integer :: stat
+      if (c_associated(c_loc(dst), c_loc(src))) return
+      ! gfortran 13 passes a shallow temporary for dst = dst.
+      if (dst%table_slot == 1 .and. src%table_slot == 1) then
+         if (allocated(dst%slot_a) .and. allocated(src%slot_a)) then
+            if (c_associated(c_loc(dst%slot_a), c_loc(src%slot_a))) return
+         end if
+      else if (dst%table_slot == 2 .and. src%table_slot == 2) then
+         if (allocated(dst%slot_b) .and. allocated(src%slot_b)) then
+            if (c_associated(c_loc(dst%slot_b), c_loc(src%slot_b))) return
+         end if
+      end if
       call message_duplicate(tmp, src, stat)
       if (stat /= 0) then
          call capnp_message_free(tmp)
@@ -325,6 +362,7 @@ contains
             dst%slot_b(i)%owned = ss(i)%owned
             dst%slot_b(i)%far_pad = ss(i)%far_pad
             dst%slot_b(i)%pool_at = ss(i)%pool_at
+            dst%slot_b(i)%pool_chunk = ss(i)%pool_chunk
          end do
          dst%table_slot = 2
       else
@@ -341,6 +379,7 @@ contains
             dst%slot_a(i)%owned = ss(i)%owned
             dst%slot_a(i)%far_pad = ss(i)%far_pad
             dst%slot_a(i)%pool_at = ss(i)%pool_at
+            dst%slot_a(i)%pool_chunk = ss(i)%pool_chunk
          end do
          dst%table_slot = 1
       end if
@@ -418,6 +457,7 @@ contains
             dst%arena_b = src%arena_b
          end if
       end if
+      call overflow_copy(dst, src, stat)
    end subroutine copy_arena
 
    subroutine duplicate_unpooled_bytes(dst, src, stat)
@@ -428,7 +468,7 @@ contains
       type(c_ptr) :: grown
       integer(int8), pointer :: blk(:), old(:)
       integer(int64) :: extent(1), cap, ncopy, k
-      integer :: i, n, astat
+      integer :: i, n
       stat = 0
       call capnp_message_table(dst, ds)
       call capnp_message_table(src, ss)
@@ -438,20 +478,23 @@ contains
       do i = 1, n
          call capnp_message_table(src, ss)
          if (.not. ss(i)%owned) cycle
-         if (ss(i)%pool_at >= 0_int64) cycle
+         if (ss(i)%pool_at >= 0_int64 .or. ss(i)%pool_chunk > 0) cycle
          cap = ss(i)%cap
          if (cap < 1_int64) cycle
          if (.not. allocated(ss(i)%loose) .and. .not. c_associated(ss(i)%raw)) cycle
          ! cap is the byte count the duplicate requests. A preload can
          ! reject this exact size. The destination raw was already cleared,
          ! so a failure here does not free the source block.
-         grown = capnp_bytes_realloc(c_null_ptr, cap)
-         if (.not. c_associated(grown)) then
+         call capnp_message_table(dst, ds)
+         if (allocated(ds(i)%loose)) deallocate (ds(i)%loose)
+         call capnp_message_table(dst, ds)
+         allocate (ds(i)%loose(0:cap - 1), stat=stat)
+         if (stat /= 0) return
+         call capnp_message_table(dst, ds)
+         if (.not. allocated(ds(i)%loose)) then
             stat = 1
             return
          end if
-         extent(1) = cap
-         call c_f_pointer(grown, blk, extent)
          ncopy = 0_int64
          call capnp_message_table(src, ss)
          if (allocated(ss(i)%loose)) then
@@ -461,30 +504,19 @@ contains
          end if
          if (ncopy > cap) ncopy = cap
          if (ncopy > 0_int64 .and. allocated(ss(i)%loose)) then
-            do k = 1_int64, ncopy
-               blk(k) = ss(i)%loose(k - 1_int64)
+            do k = 0_int64, ncopy - 1_int64
+               ds(i)%loose(k) = ss(i)%loose(k)
             end do
          else if (ncopy > 0_int64 .and. c_associated(ss(i)%raw)) then
+            extent(1) = cap
             call c_f_pointer(ss(i)%raw, old, extent)
             do k = 1_int64, ncopy
-               blk(k) = old(k)
+               ds(i)%loose(k - 1_int64) = old(k)
             end do
          end if
          call capnp_message_table(dst, ds)
-         if (allocated(ds(i)%loose)) deallocate (ds(i)%loose)
-         allocate (ds(i)%loose(0:cap - 1), stat=astat)
-         if (astat /= 0 .or. .not. allocated(ds(i)%loose)) then
-            call capnp_bytes_free(grown)
-            stat = 1
-            return
-         end if
-         call capnp_message_table(dst, ds)
-         do k = 1_int64, cap
-            ds(i)%loose(k - 1_int64) = blk(k)
-         end do
-         call capnp_bytes_free(grown)
-         call capnp_message_table(dst, ds)
          ds(i)%raw = c_null_ptr
+         ds(i)%pool_chunk = 0
       end do
    end subroutine duplicate_unpooled_bytes
 
@@ -546,6 +578,8 @@ contains
             dst%arena_b = src%arena_b
          end if
       end if
+      call overflow_copy(dst, src, stat)
+      if (stat /= 0) return
       if (allocated(src%pad_seg)) then
          n64 = size(src%pad_seg, kind=int64)
          if (n64 > 0_int64) then
@@ -582,7 +616,8 @@ contains
             call capnp_message_table(msg, capnp__s1)
             if (allocated(capnp__s1(i)%loose)) deallocate (capnp__s1(i)%loose)
             call capnp_message_table(msg, capnp__s1)
-            if (capnp__s1(i)%owned .and. capnp__s1(i)%pool_at < 0_int64 .and. c_associated(capnp__s1(i)%raw)) then
+            if (capnp__s1(i)%owned .and. capnp__s1(i)%pool_at < 0_int64 .and. &
+                capnp__s1(i)%pool_chunk == 0 .and. c_associated(capnp__s1(i)%raw)) then
                call capnp_message_table(msg, capnp__s1)
                call capnp_bytes_free(capnp__s1(i)%raw)
             end if
@@ -592,6 +627,8 @@ contains
             capnp__s1(i)%cap = 0_int64
             call capnp_message_table(msg, capnp__s1)
             capnp__s1(i)%pool_at = -1_int64
+            call capnp_message_table(msg, capnp__s1)
+            capnp__s1(i)%pool_chunk = 0
          end do
       end if
       call table_drop(msg)
@@ -627,7 +664,6 @@ contains
       integer(int64) :: need, cap
       logical :: force_new
       err = CAPNP_OK
-      call arena_rebind(msg)
       seg_idx = 0
       byte_off = 0_int64
       force_new = .false.
@@ -726,7 +762,6 @@ contains
       integer, intent(out) :: err
       integer(int64) :: need, used
       err = CAPNP_OK
-      call arena_rebind(msg)
       byte_off = 0_int64
       if (.not. msg%is_builder .or. seg_idx < 1 .or. seg_idx > msg%nsegs) then
          err = CAPNP_ERR_ARG
@@ -784,8 +819,6 @@ contains
       err = CAPNP_OK
       call capnp_message_table(msg, capnp__s1)
       if (msg%nsegs == size(capnp__s1)) then
-         ! Grow by copying descriptors through a local temporary, not by
-         ! move_alloc.
          call table_grow(msg, stat)
          if (stat /= 0) then
             err = CAPNP_ERR_ALLOC
@@ -1063,10 +1096,13 @@ contains
       ! source address. Pooled bytes are addressed from this message.
       if (present(msg)) then
          if (seg%owned .and. seg%pool_at >= 0_int64) then
-            call arena_bytes(msg, base, nbytes)
+            call pooled_base(msg, seg%pool_chunk, base, nbytes)
             raw = c_null_ptr
             if (c_associated(base) .and. seg%pool_at < nbytes) &
                call raw_from(base, seg%pool_at, raw)
+         else if (seg%owned .and. seg%pool_chunk > 0) then
+            call pooled_base(msg, seg%pool_chunk, base, nbytes)
+            raw = base
          end if
       end if
       if (.not. c_associated(raw)) return
@@ -1077,16 +1113,18 @@ contains
       bytes(0_int64:seg%cap - 1_int64) => one
    end subroutine capnp_seg_view
 
-   !> Give a segment at least cap_bytes. Owned storage grows with realloc.
-   !> A view is copied into a new owned C block. Failure leaves the previous
-   !> storage in place. The new bytes are not cleared.
+   !> Give a segment at least cap_bytes.
+   !> Owned storage moves into loose.
+   !> A view is copied into that owned storage.
+   !> Failure leaves the previous storage in place.
+   !> The new bytes are not cleared.
    subroutine seg_set_storage(seg, cap_bytes, err)
-      type(capnp_segment_t), intent(inout) :: seg
+      type(capnp_segment_t), intent(inout), target :: seg
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
-      type(c_ptr) :: grown, old_raw
-      integer(int8), pointer :: src(:), dst(:)
-      integer(int8), allocatable :: mirror(:)
+      type(capnp_segment_t), target :: held
+      type(c_ptr) :: old_raw
+      integer(int8), pointer :: src(:)
       integer(int64) :: extent(1), ncopy, k, old_cap
       integer :: stat
       logical :: free_old
@@ -1101,15 +1139,16 @@ contains
       end if
       if (seg%owned .and. allocated(seg%loose) .and. seg%cap >= cap_bytes .and. &
           .not. c_associated(seg%raw)) return
+      if (seg%owned .and. seg%pool_at < 0_int64 .and. c_associated(seg%raw) .and. &
+          seg%cap >= cap_bytes) return
       if (.not. seg%owned .and. c_associated(seg%raw) .and. seg%cap >= cap_bytes .and. &
           .not. allocated(seg%loose)) return
-      grown = capnp_bytes_realloc(c_null_ptr, cap_bytes)
-      if (.not. c_associated(grown)) then
+      allocate (held%loose(0:cap_bytes - 1), stat=stat)
+      if (stat /= 0 .or. .not. allocated(held%loose)) then
+         if (allocated(held%loose)) deallocate (held%loose)
          err = CAPNP_ERR_ALLOC
          return
       end if
-      extent(1) = cap_bytes
-      call c_f_pointer(grown, dst, extent)
       ncopy = 0_int64
       if (allocated(seg%loose)) then
          ncopy = size(seg%loose, kind=int64)
@@ -1123,56 +1162,29 @@ contains
       if (ncopy < 0_int64) ncopy = 0_int64
       if (ncopy > cap_bytes) ncopy = cap_bytes
       if (ncopy > 0_int64 .and. allocated(seg%loose)) then
-         do k = 1_int64, ncopy
-            dst(k) = seg%loose(k - 1_int64)
+         do k = 0_int64, ncopy - 1_int64
+            held%loose(k) = seg%loose(k)
          end do
       else if (ncopy > 0_int64 .and. c_associated(seg%raw)) then
          old_cap = seg%cap
          if (old_cap < ncopy) old_cap = ncopy
          extent(1) = old_cap
          call c_f_pointer(seg%raw, src, extent)
-         extent(1) = cap_bytes
-         call c_f_pointer(grown, dst, extent)
          do k = 1_int64, ncopy
-            dst(k) = src(k)
+            held%loose(k - 1_int64) = src(k)
          end do
       end if
-      allocate (mirror(0:cap_bytes - 1), stat=stat)
-      if (stat /= 0 .or. .not. allocated(mirror)) then
-         free_old = seg%owned .and. seg%pool_at < 0_int64 .and. c_associated(seg%raw)
-         old_raw = seg%raw
-         if (allocated(seg%loose)) deallocate (seg%loose)
-         seg%raw = grown
-         seg%owned = .true.
-         seg%pool_at = -1_int64
-         seg%cap = cap_bytes
-         if (free_old) call capnp_bytes_free(old_raw)
-         return
-      end if
-      extent(1) = cap_bytes
-      call c_f_pointer(grown, dst, extent)
-      do k = 1_int64, cap_bytes
-         mirror(k - 1_int64) = dst(k)
-      end do
-      free_old = seg%owned .and. seg%pool_at < 0_int64 .and. c_associated(seg%raw)
+      free_old = seg%owned .and. seg%pool_at < 0_int64 .and. seg%pool_chunk == 0 .and. c_associated(seg%raw)
       old_raw = seg%raw
+      held%raw = c_null_ptr
+      held%len = seg%len
+      held%far_pad = seg%far_pad
       if (allocated(seg%loose)) deallocate (seg%loose)
-      allocate (seg%loose(0:cap_bytes - 1), stat=stat)
-      if (stat /= 0 .or. .not. allocated(seg%loose)) then
-         seg%raw = grown
-         seg%owned = .true.
-         seg%pool_at = -1_int64
-         seg%cap = cap_bytes
-         if (free_old) call capnp_bytes_free(old_raw)
-         return
-      end if
-      do k = 0_int64, cap_bytes - 1_int64
-         seg%loose(k) = mirror(k)
-      end do
-      call capnp_bytes_free(grown)
+      call desc_move(seg, held)
       seg%raw = c_null_ptr
       seg%owned = .true.
       seg%pool_at = -1_int64
+      seg%pool_chunk = 0
       seg%cap = cap_bytes
       if (free_old) call capnp_bytes_free(old_raw)
    end subroutine seg_set_storage
@@ -1216,6 +1228,14 @@ contains
       call table_bind(msg)
    end subroutine table_alloc
 
+   ! The descriptor bits swap, so an allocatable loose array stays where it is.
+   ! The source receives the destination's unallocated descriptor, so dropping
+   ! the old table does not free that array.
+   subroutine desc_move(dst, src)
+      type(capnp_segment_t), intent(inout), target :: dst, src
+      call capnp_desc_move(c_loc(dst), c_loc(src), int(storage_size(src)/8, c_int64_t))
+   end subroutine desc_move
+
    subroutine table_grow(msg, stat)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_message_t), intent(inout) :: msg
@@ -1240,7 +1260,7 @@ contains
          end if
          do i = 1, msg%nsegs
             call capnp_message_table(msg, capnp__s1)
-            msg%slot_b(i) = capnp__s1(i)
+            call desc_move(msg%slot_b(i), capnp__s1(i))
          end do
          msg%table_slot = 2
          call table_bind(msg)
@@ -1255,7 +1275,7 @@ contains
          end if
          do i = 1, msg%nsegs
             call capnp_message_table(msg, capnp__s1)
-            msg%slot_a(i) = capnp__s1(i)
+            call desc_move(msg%slot_a(i), capnp__s1(i))
          end do
          msg%table_slot = 1
          call table_bind(msg)
@@ -1263,13 +1283,207 @@ contains
       end if
    end subroutine table_grow
 
+   subroutine overflow_drop(msg)
+      type(capnp_message_t), intent(inout) :: msg
+      integer :: p, s
+      if (.not. allocated(msg%overflow)) then
+         msg%overflow_n = 0
+         return
+      end if
+      ! flang-new 18 does not release a nested allocatable when the outer
+      ! overflow array is deallocated, so each chunk is released here.
+      do p = 1, size(msg%overflow)
+         if (.not. allocated(msg%overflow(p)%slots)) cycle
+         do s = 1, size(msg%overflow(p)%slots)
+            if (allocated(msg%overflow(p)%slots(s)%words)) &
+               deallocate (msg%overflow(p)%slots(s)%words)
+         end do
+         deallocate (msg%overflow(p)%slots)
+      end do
+      deallocate (msg%overflow)
+      msg%overflow_n = 0
+   end subroutine overflow_drop
+
    subroutine arena_drop(msg)
       type(capnp_message_t), intent(inout) :: msg
       if (allocated(msg%arena_a)) deallocate (msg%arena_a)
       if (allocated(msg%arena_b)) deallocate (msg%arena_b)
+      call overflow_drop(msg)
       msg%arena_slot = 0
       msg%arena_end = 0_int64
    end subroutine arena_drop
+
+   pure subroutine overflow_locate(chunk, page, slot)
+      integer, intent(in) :: chunk
+      integer, intent(out) :: page, slot
+      page = (chunk - 1)/overflow_page_slots + 1
+      slot = mod(chunk - 1, overflow_page_slots) + 1
+   end subroutine overflow_locate
+
+   subroutine pooled_base(msg, chunk, base, nbytes)
+      type(capnp_message_t), intent(in) :: msg
+      integer, intent(in) :: chunk
+      type(c_ptr), intent(out) :: base
+      integer(int64), intent(out) :: nbytes
+      integer :: page, slot
+      base = c_null_ptr
+      nbytes = 0_int64
+      if (chunk <= 0) then
+         call arena_bytes(msg, base, nbytes)
+         return
+      end if
+      if (.not. allocated(msg%overflow) .or. chunk > msg%overflow_n) return
+      call overflow_locate(chunk, page, slot)
+      if (page < 1 .or. page > size(msg%overflow)) return
+      if (.not. allocated(msg%overflow(page)%slots)) return
+      if (slot < 1 .or. slot > size(msg%overflow(page)%slots)) return
+      if (.not. allocated(msg%overflow(page)%slots(slot)%words)) return
+      nbytes = 8_int64*size(msg%overflow(page)%slots(slot)%words, kind=int64)
+      call arena_slot_base(msg%overflow(page)%slots(slot)%words, base)
+   end subroutine pooled_base
+
+   subroutine overflow_copy(dst, src, stat)
+      type(capnp_message_t), intent(inout) :: dst
+      type(capnp_message_t), intent(in) :: src
+      integer, intent(out) :: stat
+      integer :: p, s, np, ns
+      integer(int64) :: n64
+      stat = 0
+      call overflow_drop(dst)
+      if (.not. allocated(src%overflow) .or. src%overflow_n <= 0) return
+      np = size(src%overflow)
+      allocate (dst%overflow(np), stat=stat)
+      if (stat /= 0 .or. .not. allocated(dst%overflow)) then
+         stat = 1
+         return
+      end if
+      do p = 1, np
+         if (.not. allocated(src%overflow(p)%slots)) cycle
+         ns = size(src%overflow(p)%slots)
+         allocate (dst%overflow(p)%slots(ns), stat=stat)
+         if (stat /= 0 .or. .not. allocated(dst%overflow(p)%slots)) then
+            call overflow_drop(dst)
+            stat = 1
+            return
+         end if
+         do s = 1, ns
+            if (.not. allocated(src%overflow(p)%slots(s)%words)) cycle
+            n64 = size(src%overflow(p)%slots(s)%words, kind=int64)
+            allocate (dst%overflow(p)%slots(s)%words(n64), stat=stat)
+            if (stat /= 0 .or. .not. allocated(dst%overflow(p)%slots(s)%words)) then
+               call overflow_drop(dst)
+               stat = 1
+               return
+            end if
+            dst%overflow(p)%slots(s)%words = src%overflow(p)%slots(s)%words
+         end do
+      end do
+      dst%overflow_n = src%overflow_n
+   end subroutine overflow_copy
+
+   subroutine overflow_place(msg, seg, cap_bytes, need, view, view_len, err)
+      type(capnp_message_t), intent(inout) :: msg
+      type(capnp_segment_t), intent(inout), target :: seg
+      integer(int64), intent(in) :: cap_bytes, need, view_len
+      logical, intent(in) :: view
+      integer, intent(out) :: err
+      type(c_ptr) :: base, grown
+      integer(int8), pointer :: srcb(:), dstb(:)
+      integer(int64) :: extent_old(1), extent_new(1)
+      integer(int64) :: nw, copy_n, k, nbytes
+      integer :: stat, chunk, page, slot
+      err = CAPNP_OK
+      nw = round_words(need)
+      if (nw < 1_int64) nw = 1_int64
+      if (msg%overflow_n >= overflow_chunk_cap) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      chunk = msg%overflow_n + 1
+      call overflow_locate(chunk, page, slot)
+      if (.not. allocated(msg%overflow)) then
+         allocate (msg%overflow(overflow_page_cap), stat=stat)
+         if (stat /= 0 .or. .not. allocated(msg%overflow)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+      end if
+      if (page < 1 .or. page > size(msg%overflow)) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      if (.not. allocated(msg%overflow(page)%slots)) then
+         allocate (msg%overflow(page)%slots(overflow_page_slots), stat=stat)
+         if (stat /= 0 .or. .not. allocated(msg%overflow(page)%slots)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+      end if
+      allocate (msg%overflow(page)%slots(slot)%words(nw), stat=stat)
+      if (stat /= 0 .or. .not. allocated(msg%overflow(page)%slots(slot)%words)) then
+         if (allocated(msg%overflow(page)%slots(slot)%words)) &
+            deallocate (msg%overflow(page)%slots(slot)%words)
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      call arena_slot_base(msg%overflow(page)%slots(slot)%words, base)
+      copy_n = 0_int64
+      if (seg%owned .and. seg%pool_at >= 0_int64) then
+         copy_n = min(seg%cap, need)
+      else if (view) then
+         copy_n = min(view_len, need)
+      else if (seg%owned .and. seg%pool_chunk > 0) then
+         copy_n = min(seg%cap, need)
+      else if (seg%owned .and. allocated(seg%loose)) then
+         copy_n = min(size(seg%loose, kind=int64), need)
+         if (seg%cap >= 0_int64) copy_n = min(copy_n, seg%cap)
+      else if (seg%owned .and. c_associated(seg%raw)) then
+         copy_n = min(seg%cap, need)
+      end if
+      if (copy_n > 0_int64) then
+         extent_new(1) = 8_int64*nw
+         call c_f_pointer(base, dstb, extent_new)
+         if (seg%owned .and. seg%pool_at >= 0_int64) then
+            call pooled_base(msg, seg%pool_chunk, grown, nbytes)
+            if (c_associated(grown)) then
+               extent_old(1) = nbytes
+               call c_f_pointer(grown, srcb, extent_old)
+               do k = 1_int64, copy_n
+                  dstb(k) = srcb(seg%pool_at + k)
+               end do
+            end if
+         else if (seg%owned .and. seg%pool_chunk > 0) then
+            call pooled_base(msg, seg%pool_chunk, grown, nbytes)
+            if (c_associated(grown)) then
+               extent_old(1) = nbytes
+               call c_f_pointer(grown, srcb, extent_old)
+               do k = 1_int64, copy_n
+                  dstb(k) = srcb(k)
+               end do
+            end if
+         else if (allocated(seg%loose)) then
+            do k = 1_int64, copy_n
+               dstb(k) = seg%loose(k - 1_int64)
+            end do
+         else if (c_associated(seg%raw)) then
+            extent_old(1) = max(seg%cap, 1_int64)
+            call c_f_pointer(seg%raw, srcb, extent_old)
+            do k = 1_int64, copy_n
+               dstb(k) = srcb(k)
+            end do
+         end if
+      end if
+      grown = c_null_ptr
+      if (seg%owned .and. seg%pool_at < 0_int64 .and. seg%pool_chunk == 0 .and. c_associated(seg%raw)) grown = seg%raw
+      seg%pool_chunk = chunk
+      msg%overflow_n = chunk
+      seg%pool_at = 0_int64
+      seg%raw = base
+      if (seg%cap < cap_bytes) seg%cap = cap_bytes
+      seg%owned = .true.
+      if (allocated(seg%loose)) deallocate (seg%loose)
+      if (c_associated(grown)) call capnp_bytes_free(grown)
+   end subroutine overflow_place
 
    subroutine arena_bytes(msg, base, nbytes)
       type(capnp_message_t), intent(in) :: msg
@@ -1329,7 +1543,7 @@ contains
       type(capnp_message_t), intent(inout) :: msg
       type(c_ptr) :: base
       integer(int64) :: nbytes
-      integer :: i
+      integer :: i, stat
       call capnp_message_table(msg, capnp__s1)
       if (.not. associated(capnp__s1)) return
       call arena_bytes(msg, base, nbytes)
@@ -1339,15 +1553,23 @@ contains
          call capnp_message_table(msg, capnp__s1)
          if (capnp__s1(i)%owned .and. capnp__s1(i)%pool_at >= 0_int64) then
             call capnp_message_table(msg, capnp__s1)
-            call raw_from(base, capnp__s1(i)%pool_at, capnp__s1(i)%raw)
+            call pooled_base(msg, capnp__s1(i)%pool_chunk, base, nbytes)
+            call capnp_message_table(msg, capnp__s1)
+            if (c_associated(base)) call raw_from(base, capnp__s1(i)%pool_at, capnp__s1(i)%raw)
+         else if (capnp__s1(i)%owned .and. capnp__s1(i)%pool_chunk > 0) then
+            call capnp_message_table(msg, capnp__s1)
+            call pooled_base(msg, capnp__s1(i)%pool_chunk, base, nbytes)
+            call capnp_message_table(msg, capnp__s1)
+            if (c_associated(base)) capnp__s1(i)%raw = base
          end if
       end do
    end subroutine arena_rebind
 
    !> Put an owned segment into the message byte arena. The arena is
    !> allocatable, so it is released when the message leaves scope.
-   !> Growth allocates the other arena slot once and copies the live
-   !> segments into it. A view is copied into that owned storage.
+   !> Once the arena exists, a segment that needs new storage gets its own
+   !> overflow chunk.
+   !> Earlier segments stay where they are.
    subroutine arena_reserve(msg, seg, cap_bytes, err)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_message_t), intent(inout) :: msg
@@ -1389,7 +1611,15 @@ contains
 
       call arena_bytes(msg, old_base, nbytes)
 
-      if (seg%owned .and. seg%pool_at >= 0_int64 .and. c_associated(old_base)) then
+      if (c_associated(old_base)) then
+         if (.not. (seg%owned .and. seg%pool_at >= 0_int64 .and. seg%pool_chunk == 0)) then
+            call overflow_place(msg, seg, cap_bytes, need, view, view_len, err)
+            return
+         end if
+      end if
+
+      if (seg%owned .and. seg%pool_at >= 0_int64 .and. seg%pool_chunk == 0 .and. &
+          c_associated(old_base)) then
          last = .true.
          call capnp_message_table(msg, capnp__s1)
          if (associated(capnp__s1)) then
@@ -1398,7 +1628,8 @@ contains
                call capnp_message_table(msg, capnp__s1)
                if (same_segment(capnp__s1(i), seg)) cycle
                call capnp_message_table(msg, capnp__s1)
-               if (capnp__s1(i)%owned .and. capnp__s1(i)%pool_at > seg%pool_at) last = .false.
+               if (capnp__s1(i)%owned .and. capnp__s1(i)%pool_chunk == 0 .and. &
+                   capnp__s1(i)%pool_at > seg%pool_at) last = .false.
             end do
          end if
          if (last .and. nbytes >= seg%pool_at + need) then
@@ -1406,6 +1637,11 @@ contains
             msg%arena_end = seg%pool_at + need
             return
          end if
+      end if
+
+      if (c_associated(old_base)) then
+         call overflow_place(msg, seg, cap_bytes, need, view, view_len, err)
+         return
       end if
 
       live = 0_int64
@@ -1528,6 +1764,7 @@ contains
          grown = c_null_ptr
       end if
       seg%pool_at = pos
+      seg%pool_chunk = 0
       call raw_from(base, pos, dest_raw)
       seg%raw = dest_raw
       if (seg%cap < cap_bytes) seg%cap = cap_bytes

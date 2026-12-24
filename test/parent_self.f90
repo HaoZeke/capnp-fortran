@@ -145,5 +145,138 @@ program parent_self
    end do
    call capnp_message_free(ha%msg)
    call capnp_message_free(src)
+   call check_overflow()
    write (*, '(a)') 'PARENT_SELF_OK'
+contains
+   subroutine check_overflow()
+      type(hold_t) :: ha, hb
+      type(capnp_message_t) :: src, dst
+      type(capnp_builder_options_t) :: opt
+      type(capnp_segment_t), pointer :: segs(:)
+      type(capnp_ptr_t) :: obj
+      integer(int8), pointer :: bytes(:), saved(:)
+      integer :: err, i, nseg, npos
+      integer(int8) :: mark
+      opt%first_segment_words = 1_int64
+      opt%allocation_strategy = CAPNP_ALLOC_FIXED_SIZE
+      call capnp_message_init_builder(ha%msg, err, options=opt)
+      if (err /= CAPNP_OK) stop 50
+      do i = 1, 5
+         obj = capnp_new_struct(ha%msg, 2, 0, err)
+         if (err /= CAPNP_OK) stop 51
+      end do
+      nseg = ha%msg%nsegs
+      if (nseg < 3) stop 52
+      npos = 0
+      do i = 1, nseg
+         call capnp_message_table(ha%msg, segs)
+         if (segs(i)%pool_chunk > 0) npos = npos + 1
+         call capnp_seg_view(segs(i), bytes, ha%msg)
+         if (.not. associated(bytes)) stop 53
+         if (size(bytes) < 1) stop 54
+         bytes(0) = int(40 + i, int8)
+      end do
+      if (npos < 2) stop 55
+      call capnp_message_table(ha%msg, segs)
+      call capnp_seg_view(segs(nseg), bytes, ha%msg)
+      saved => bytes
+      hb = ha
+      do i = 1, hb%msg%nsegs
+         call capnp_message_table(hb%msg, segs)
+         call capnp_seg_view(segs(i), bytes, hb%msg)
+         if (.not. associated(bytes)) stop 56
+         bytes(0) = int(80 + i, int8)
+      end do
+      if (saved(0) /= int(40 + nseg, int8)) stop 57
+      do i = 1, ha%msg%nsegs
+         call capnp_message_table(ha%msg, segs)
+         call capnp_seg_view(segs(i), bytes, ha%msg)
+         if (.not. associated(bytes)) stop 58
+         mark = bytes(0)
+         if (mark /= int(40 + i, int8)) stop 59
+      end do
+      call capnp_message_free(hb%msg)
+      do i = 1, ha%msg%nsegs
+         call capnp_message_table(ha%msg, segs)
+         call capnp_seg_view(segs(i), bytes, ha%msg)
+         if (.not. associated(bytes)) stop 60
+         if (bytes(0) /= int(40 + i, int8)) stop 61
+      end do
+      do i = 1, 20
+         ha = ha
+      end do
+      call capnp_message_table(ha%msg, segs)
+      call capnp_seg_view(segs(nseg), bytes, ha%msg)
+      if (.not. associated(bytes)) stop 62
+      if (bytes(0) /= int(40 + nseg, int8)) stop 63
+
+      call capnp_message_init_builder(src, err, options=opt)
+      if (err /= CAPNP_OK) stop 64
+      do i = 1, 5
+         obj = capnp_new_struct(src, 2, 0, err)
+         if (err /= CAPNP_OK) stop 65
+      end do
+      do i = 1, src%nsegs
+         call capnp_message_table(src, segs)
+         call capnp_seg_view(segs(i), bytes, src)
+         if (.not. associated(bytes)) stop 66
+         bytes(0) = int(10 + i, int8)
+      end do
+      dst = src
+      do i = 1, dst%nsegs
+         call capnp_message_table(dst, segs)
+         call capnp_seg_view(segs(i), bytes, dst)
+         if (.not. associated(bytes)) stop 67
+         if (bytes(0) /= int(10 + i, int8)) stop 68
+         bytes(0) = int(20 + i, int8)
+      end do
+      call capnp_message_free(src)
+      do i = 1, dst%nsegs
+         call capnp_message_table(dst, segs)
+         call capnp_seg_view(segs(i), bytes, dst)
+         if (.not. associated(bytes)) stop 69
+         if (bytes(0) /= int(20 + i, int8)) stop 70
+      end do
+      call capnp_message_free(dst)
+
+      call release_into(hb)
+      if (hb%msg%nsegs < 3) stop 71
+      npos = 0
+      do i = 1, hb%msg%nsegs
+         call capnp_message_table(hb%msg, segs)
+         if (segs(i)%pool_chunk > 0) npos = npos + 1
+         call capnp_seg_view(segs(i), bytes, hb%msg)
+         if (.not. associated(bytes)) stop 72
+         if (bytes(0) /= int(90 + i, int8)) stop 73
+      end do
+      if (npos < 2) stop 74
+      call capnp_message_free(hb%msg)
+      call capnp_message_free(ha%msg)
+   end subroutine check_overflow
+
+   !> Parent assignment out of a local, then release of that local.
+   subroutine release_into(dst)
+      type(hold_t), intent(out) :: dst
+      type(hold_t) :: local
+      type(capnp_builder_options_t) :: opt
+      type(capnp_segment_t), pointer :: segs(:)
+      type(capnp_ptr_t) :: obj
+      integer(int8), pointer :: bytes(:)
+      integer :: err, i
+      opt%first_segment_words = 1_int64
+      opt%allocation_strategy = CAPNP_ALLOC_FIXED_SIZE
+      call capnp_message_init_builder(local%msg, err, options=opt)
+      if (err /= CAPNP_OK) stop 75
+      do i = 1, 5
+         obj = capnp_new_struct(local%msg, 2, 0, err)
+         if (err /= CAPNP_OK) stop 76
+      end do
+      do i = 1, local%msg%nsegs
+         call capnp_message_table(local%msg, segs)
+         call capnp_seg_view(segs(i), bytes, local%msg)
+         if (.not. associated(bytes)) stop 77
+         bytes(0) = int(90 + i, int8)
+      end do
+      dst = local
+   end subroutine release_into
 end program parent_self
