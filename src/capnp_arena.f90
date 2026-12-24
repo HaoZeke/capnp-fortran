@@ -1,8 +1,9 @@
 !> Segments and the message arena. A message owns a set of flat byte
 !> segments; builders allocate zeroed word runs from them, readers either
 !> copy received bytes or view them in place (zero-copy, capn_init_mem
-!> parity). Segment storage is a C block or a caller view, and `owned`
-!> records who deallocates.
+!> parity). Pooled segment bytes live in the message arena. Unpooled owned
+!> bytes live in `loose`, or in a C block when `loose` cannot be allocated.
+!> A caller view aliases caller memory, and `owned` records who deallocates.
 module capnp_arena
    use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_associated, &
                                          c_f_pointer, c_loc, c_int64_t, &
@@ -53,7 +54,9 @@ module capnp_arena
       !> Storage, 0-based. `cap` is the byte capacity; len is the used prefix.
       !> owned segments are deallocated by capnp_message_free; views alias
       !> caller memory, which must outlive the message.
-      !> The bytes live in a C block, or in caller memory for a view. A rank-1
+      !> Pooled bytes live in the message arena. Unpooled owned bytes live in
+      !> `loose`, or in a C block when `loose` cannot be allocated. A view
+      !> aliases caller memory. A rank-1
       !> pointer component would make ALLOCATE of an array of segments allocate
       !> one heap descriptor per element, and LFortran 0.71.0 does not check
       !> that allocation. `capnp_seg_bytes` rebuilds the 0-based pointer view.
