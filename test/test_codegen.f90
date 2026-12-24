@@ -12,7 +12,7 @@ contains
 
    subroutine collect_codegen(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(15))
+      allocate (testsuite(16))
       testsuite(1)%name = "codegen-multifile-generics"
       testsuite(1)%test => run_multifile
       testsuite(2)%name = "codegen-suffix-clamp"
@@ -43,6 +43,8 @@ contains
       testsuite(14)%test => run_box_const
       testsuite(15)%name = "codegen-box-any-tag"
       testsuite(15)%test => run_box_any_tag
+      testsuite(16)%name = "codegen-rpc-name"
+      testsuite(16)%test => run_rpc_name
    end subroutine collect_codegen
 
    subroutine run_multifile(error)
@@ -265,6 +267,11 @@ contains
       type(error_type), allocatable, intent(out) :: error
       call run_with_capnp(error, 'box-const', 'codegen: const default decodes')
    end subroutine run_box_const
+
+   subroutine run_rpc_name(error)
+      type(error_type), allocatable :: error
+      call run_with_capnp(error, 'rpc-name', 'codegen: a method named rpc keeps the server base')
+   end subroutine run_rpc_name
 
    subroutine run_box_any_tag(error)
       type(error_type), allocatable, intent(out) :: error

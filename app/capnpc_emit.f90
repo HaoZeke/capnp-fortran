@@ -5322,10 +5322,10 @@ contains
       do i = 0_int64, int(n, int64) - 1_int64
          mn = trim(raw(i + 1))
          bn = mn
-         if (bn == 'dispatch' .or. ns_has(seen, bn)) then
+         if (bn == 'dispatch' .or. bn == 'rpc' .or. ns_has(seen, bn)) then
             bn = ident_fit(tn//'_'//mn)
             k = 0
-            do while (bn == 'dispatch' .or. ns_has(seen, bn) .or. is_raw(bn))
+            do while (bn == 'dispatch' .or. bn == 'rpc' .or. ns_has(seen, bn) .or. is_raw(bn))
                k = k + 1
                bn = ident_fit(tn//'_'//mn//'_'//itoa(i))
                if (k > 1) bn = ident_fit(tn//'_'//mn//'_'//itoa(i)//'_'//itoa(int(k, int64)))
@@ -5350,9 +5350,9 @@ contains
             if (err /= CAPNP_OK) return
             mn = snake(mn)
             bn = ident_fit(mn)
-            if (bn == 'dispatch' .or. ns_has(seen, bn)) then
+            if (bn == 'dispatch' .or. bn == 'rpc' .or. ns_has(seen, bn)) then
                bn = ident_fit(sn//'_'//mn)
-               if (bn == 'dispatch' .or. ns_has(seen, bn)) then
+               if (bn == 'dispatch' .or. bn == 'rpc' .or. ns_has(seen, bn)) then
                   bn = ident_fit(sn//'_'//mn//'_'//itoa(i))
                   k = 1
                   do while (ns_has(seen, bn))

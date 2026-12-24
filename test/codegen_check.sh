@@ -576,8 +576,34 @@ end program drv
 EOF
   run_codegen_drv box_any_tag
   ;;
+rpc-name)
+  need_capnp
+  load_runtime
+  cat > "$out/rpc_name.capnp" << 'EOS'
+@0xc4e81a57d2b0936f;
+interface Adder {
+  rpc @0 () -> (sum :Int32);
+  dispatch @1 () -> (sum :Int32);
+}
+EOS
+  mkdir -p "$out/rt-rpc_name"
+  cat > "$out/rt-rpc_name/drv.f90" << 'EOF'
+program drv
+   use, intrinsic :: iso_c_binding, only: c_associated
+   use capnp
+   use rpc_name_capnp
+   implicit none
+   type(adder_server_t) :: srv
+   if (c_associated(srv%rpc%dispatch_fp)) error stop 1
+   if (c_associated(srv%adder_rpc)) error stop 2
+   if (c_associated(srv%adder_dispatch)) error stop 3
+   print '(a)', 'rpc-name ok'
+end program drv
+EOF
+  run_codegen_drv rpc_name
+  ;;
 *)
-  echo "usage: codegen_check.sh multifile|suffix|annot|longann|fresh|voidconst|implicit-golden|implicit-roundtrip|box-plain|box-default|box-const|box-any-tag" >&2
+  echo "usage: codegen_check.sh multifile|suffix|annot|longann|fresh|voidconst|implicit-golden|implicit-roundtrip|box-plain|box-default|box-const|box-any-tag|rpc-name" >&2
   exit 2
   ;;
 esac
