@@ -1,6 +1,16 @@
 # Smoke: build a tiny program against capnp_fortran via add_subdirectory
 # (same path as FetchContent_MakeAvailable).
 cmake_minimum_required(VERSION 3.16)
+# Ninja will not generate a try_compile for an unrecognized Fortran
+# compiler until this rule exists in the project that first enables Fortran.
+if(CMAKE_Fortran_COMPILER MATCHES "lfortran" OR "$ENV{FC}" MATCHES "lfortran")
+  set(CMAKE_Fortran_MODDIR_FLAG "-J ")
+  set(CMAKE_Fortran_PREPROCESS_SOURCE
+    "<CMAKE_Fortran_COMPILER> --cpp <DEFINES> <INCLUDES> <FLAGS> -E <SOURCE> -o <PREPROCESSED_SOURCE>")
+  list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
+    CMAKE_Fortran_PREPROCESS_SOURCE
+    CMAKE_Fortran_MODDIR_FLAG)
+endif()
 project(capnp_fortran_fetchcontent_smoke LANGUAGES Fortran)
 
 set(CAPNP_FORTRAN_BUILD_PLUGIN OFF CACHE BOOL "" FORCE)

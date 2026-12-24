@@ -23,6 +23,14 @@ cmake_minimum_required(VERSION 3.16)
 # directory, and the Fortran dependency copy then looks in fortran_mods.
 if(CMAKE_Fortran_COMPILER MATCHES "lfortran" OR "$ENV{FC}" MATCHES "lfortran")
   set(CMAKE_Fortran_MODDIR_FLAG "-J ")
+  # Ninja refuses to generate a try_compile for an unrecognized Fortran
+  # compiler until this rule exists, and the rule has to be copied into
+  # that test project.
+  set(CMAKE_Fortran_PREPROCESS_SOURCE
+    "<CMAKE_Fortran_COMPILER> --cpp <DEFINES> <INCLUDES> <FLAGS> -E <SOURCE> -o <PREPROCESSED_SOURCE>")
+  list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
+    CMAKE_Fortran_PREPROCESS_SOURCE
+    CMAKE_Fortran_MODDIR_FLAG)
 endif()
 
 project(
