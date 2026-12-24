@@ -194,6 +194,10 @@ def translate(argv):
             out.append(arg)
             i += 1
             continue
+        if arg in ("-fPIC", "-fPIE", "-fpic", "-fpie"):
+            out.append(arg)
+            i += 1
+            continue
         if arg in ("-O0", "-O1", "-O2", "-O3", "-Os"):
             out.append(arg)
             i += 1
@@ -219,7 +223,7 @@ def translate(argv):
             i += 1
             continue
         if arg.startswith("-"):
-            # GNU driver flags LFortran does not take: -Wall, -fPIC, -pie, -std=.
+            # GNU driver flags LFortran does not take: -Wall, -pie, -std=.
             i += 1
             continue
         out.append(arg)
