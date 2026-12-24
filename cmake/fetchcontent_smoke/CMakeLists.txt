@@ -13,6 +13,11 @@ if(CMAKE_Fortran_COMPILER MATCHES "lfortran" OR "$ENV{FC}" MATCHES "lfortran")
 endif()
 project(capnp_fortran_fetchcontent_smoke LANGUAGES Fortran)
 
+# Compiler detection inside project() replaces CMAKE_Fortran_MODDIR_FLAG.
+if(CMAKE_Fortran_COMPILER MATCHES "lfortran")
+  set(CMAKE_Fortran_MODDIR_FLAG "-J ")
+endif()
+
 set(CAPNP_FORTRAN_BUILD_PLUGIN OFF CACHE BOOL "" FORCE)
 set(CAPNP_FORTRAN_INSTALL OFF CACHE BOOL "" FORCE)
 add_subdirectory("${CAPNP_FORTRAN_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/capnp_fortran-build")

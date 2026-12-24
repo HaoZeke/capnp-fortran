@@ -40,6 +40,12 @@ project(
   LANGUAGES Fortran C
 )
 
+# Compiler detection inside project() replaces CMAKE_Fortran_MODDIR_FLAG.
+# Set it again so -J and the directory stay two words.
+if(CMAKE_Fortran_COMPILER MATCHES "lfortran")
+  set(CMAKE_Fortran_MODDIR_FLAG "-J ")
+endif()
+
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
