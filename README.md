@@ -8,8 +8,7 @@ canonicalization, and a `capnpc-fortran` schema compiler backend. No C
 library underneath; only `iso_fortran_env` kinds and, for the optional C API,
 `iso_c_binding`.
 
-Documentation: **https://capnp-fortran.rgoswami.me** (Sphinx site; sources under `docs/`).
-Local docs: `pixi run -e docs docs`. Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md). Linkcheck: `pixi run -e docs linkcheck` (needs `lychee` on PATH). Hooks: `prek install` then `prek run -a` (config in `prek.toml`; version bumps via `python3 scripts/cog_bump.py`).
+Documentation: **https://capnp-fortran.rgoswami.me** (sources in `docs/orgmode/`).
 
 ## Features
 
@@ -236,9 +235,12 @@ are not implemented. Membranes are local capability machinery. Their
 tests run between Fortran vats, because no membrane state appears
 on the wire.
 
-## Changelog
+## Development
 
-See [CHANGELOG.md](CHANGELOG.md) for release notes.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers building, testing and the manual.
+[RELEASING.md](https://github.com/stackhands/.github/blob/main/RELEASING.md) describes a release.
+[CHANGELOG.md](CHANGELOG.md) lists the changes.
+[SECURITY.md](SECURITY.md) says how to report a vulnerability.
 
 ## Install
 
@@ -400,7 +402,7 @@ return errors and defaults for malformed inputs covered by the test suite.
 | `schema/`, `test/fixtures/` | Fixture schemas and `capnp`-tool golden bytes |
 | `test/` | fpm test programs, including generated-code and interop decoding tests |
 | `interop/`, `meson.build` | cmocka golden-master tier against c-capnproto |
-| `docs/` | Sphinx site (org → rst); live at https://capnp-fortran.rgoswami.me |
+| `docs/` | Sources of the manual, https://capnp-fortran.rgoswami.me |
 | `CMakeLists.txt`, `cmake/` | FetchContent / `capnp_fortran::capnp_fortran` (not CapnProto::) |
 
 ## Family

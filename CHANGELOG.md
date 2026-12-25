@@ -8,7 +8,7 @@ Pre-1.0 minor releases may include breaking API changes.
 
 <!-- towncrier release notes start -->
 
-## [0.4.5] - 2026-12-19
+## [0.4.5](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.4.5) - 2026-12-19
 
 ### Added
 
@@ -38,7 +38,7 @@ Pre-1.0 minor releases may include breaking API changes.
   A text read returns that error when its empty string allocation fails.
   test/alloc_status.f90 keeps one row for each of those returns.
 
-## [0.4.4] - 2026-12-16
+## [0.4.4](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.4.4) - 2026-12-16
 
 ### Added
 
@@ -98,8 +98,7 @@ Pre-1.0 minor releases may include breaking API changes.
       -O2 108000540 8000040
       -O3 54000270 8000040
 
-
-## [0.4.3] - 2026-12-13
+## [0.4.3](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.4.3) - 2026-12-13
 
 ### Fixed
 
@@ -107,14 +106,13 @@ Pre-1.0 minor releases may include breaking API changes.
 - Builder and reader total size and deep copy follow Cap'n Proto 1.4.0 nesting. The library default nesting limit is 64. A reader applies its configured depth_limit: a limit of 1024 still rejects a deeper chain, and a limit of the maximum integer sizes and copies a chain of 5000 links. Builder total size and copy walk the whole tree, matching a 1.4.0 builder, which has no nesting limit. Pointer zeroing stops after 64 levels. 1.4.0 zeroObject has no nesting counter. 1024 is only the suggested first-segment size. There is no library cap at 1024 or 4096. Cap'n Proto 1.4.0 sets the command-line nesting limit to the maximum integer, and that recursive copy then faults the stack on a self-pointer. capnpf stops that walk at 4096 so a cycle exits 1. A struct or list already in hand is counted and copied when its remaining nesting limit is zero. Total size skips a null pointer before the nesting check, so a pointer list of nulls and a composite list whose only pointer is null are counted at a limit of one. With no level left, total size reports a capability child and an out-of-bounds far child as nesting errors. With a level left, that far child is a bounds error. An untyped field read follows the far pad first. At a limit of one, an out-of-bounds far is CAPNP_ERR_BOUNDS (1), an unknown segment and a zero-length segment are CAPNP_ERR_SEGMENT (9), and a double-far pad of another pointer kind is CAPNP_ERR_KIND (2). A capability reached through a far pad is returned. A struct or list field read nests before that follow. With no level left, an out-of-bounds far, an unknown segment, a zero-length segment, and a double-far pad of another pointer kind are CAPNP_ERR_DEPTH (3). With a level left and a traversal budget that covers the landing pad, an out-of-bounds far is CAPNP_ERR_BOUNDS (1), an unknown segment and a zero-length segment are CAPNP_ERR_SEGMENT (9), and a double-far pad of another pointer kind is CAPNP_ERR_KIND (2), the 1.4.0 sentence that the second word of a double-far pad must be a far pointer. totalSize nests before it inspects the pointer kind, so an unknown child at a limit of one is the short nesting sentence. When a level remains, a near void list adds no words to totalSize and charges zero words. A single-far void list adds no words and charges the one-word landing pad. A double-far void list adds no words and charges the two-word landing pad. The returned count is zero, so those pad words stay spent. pad-facts checks that kind error and this far void-list charge. A root struct read nests before it follows a far pad, so a far capability at a limit of zero is a nesting error at a two-word budget and at a three-word budget. The root read follows a far or double-far pad first and then checks nesting only for a struct or a list, so a capability root, including one behind a double-far pad, is accepted at a limit of zero, and an out-of-bounds root pad is a bounds error at that limit. Copy follows a far or double-far landing pad before the nesting check, so an unknown segment or a pad past the segment is reported even when no level remains, and then checks nesting only for a struct or list. A capability pointer, including one reached through a double-far pad, is copied with no nesting check. Reading a struct or list pointer at a limit of zero is rejected. capnp_root_why stores the 1.4.0 text of a failed root read, including a message with no segments. capnp_root returns the error code. An untyped read of a far pointer whose landing pad is another far pointer reports far pointer not followed?. totalSize and copy report Unexpected FAR pointer. Struct and list total size gives the counted words back to the traversal budget. Passing budget=.false. leaves that counter unchanged. Deep total size and copy keep 1024 resume frames on a fixed stack, after the recursive walk has already covered 1024 levels. That 1024-frame array is a local of the call, so two threads can copy one message at the same time and each result matches a serial copy. A nest that needs more frames uses the heap and releases that buffer before the call returns, on success and on an error. capnp_get_text and capnp_get_data read a byte blob with no nesting check, matching readTextPointer and readDataPointer, so a struct held at nesting limit 1 still returns its text and its data.  Root target size leaves that budget spent. capnp_copy_root writes the copied pointer into the destination root word. capnp_message_init_builder accepts a first segment of 536870911 words and rejects 536870912. capnp_arena_alloc accepts an object of 536870912 words. An inline-composite list whose elements overrun its word count reports total size with the actualSize check and the sentence that the struct list's elements overran size, followed by the bounds paragraph. A list read, including a root list read, reports upgradeBound<uint64_t>(size) * wordsPerElement and the sentence that the INLINE_COMPOSITE list's elements overrun its word count. Copy reports wordsPerElement * upgradeBound<uint64_t>(elementCount) and that same sentence. A non-struct inline-composite tag reports total size with the sentence that a non-STRUCT inline composite is unhandled. A list read or a copy reports that INLINE_COMPOSITE lists of non-STRUCT type are not supported.
 - Copying a list of bits clears the unused bits of the last byte. The bits inside the element count are kept, and the rest of that byte is zero, matching Cap'n Proto 1.4.0.
 
-
-## [0.4.2] - 2026-12-09
+## [0.4.2](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.4.2) - 2026-12-09
 
 ### Fixed
 
 - Synchronized `capnpf --version` output in `app/capnpf.f90` with `fpm.toml` package version.
 
-## [0.4.1] - 2026-12-08
+## [0.4.1](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.4.1) - 2026-12-08
 
 ### Added
 
@@ -420,8 +418,7 @@ Pre-1.0 minor releases may include breaking API changes.
   and a later `takeFromOtherQuestion` returns those held results. A take
   from any other answer aborts. A third party tail call aborts the connection.
 
-
-## [0.4.0] - 2026-11-21
+## [0.4.0](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.4.0) - 2026-11-21
 
 ### Added
 
@@ -466,7 +463,7 @@ Pre-1.0 minor releases may include breaking API changes.
 - Release validation checks that the fpm, Meson, CMake, citation, and Sphinx
   versions match the release tag before publication.
 
-## [0.3.1] - 2026-08-15
+## [0.3.1](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.3.1) - 2026-08-15
 
 ### Fixed
 
@@ -479,7 +476,7 @@ Pre-1.0 minor releases may include breaking API changes.
   `include/capnp-fortran`, and the schema plugin installed beside them.
   Found while packaging for conda-forge.
 
-## [0.3.0] - 2026-08-15
+## [0.3.0](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.3.0) - 2026-08-15
 
 The release to depend on. 0.2.1 through 0.2.4 were four patch tags cut in
 one afternoon while WrapDB's matrix found real portability bugs, and one
@@ -495,7 +492,7 @@ fixes are all in here.
   initialise
 - 0.2.4: version strings, which 0.2.3 left behind
 
-## [0.2.4] - 2026-08-15
+## [0.2.4](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.2.4) - 2026-08-15
 
 ### Fixed
 
@@ -503,7 +500,7 @@ fixes are all in here.
   That tag carries the flang fix below and describes itself as the
   release before it; use this one.
 
-## [0.2.3] - 2026-08-15
+## [0.2.3](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.2.3) - 2026-08-15
 
 ### Fixed
 
@@ -514,7 +511,7 @@ fixes are all in here.
   `retmsg`, where gfortran accepts it. Found by WrapDB's MSYS2 CLANG64
   and CLANGARM64 runners, which have no gfortran and build with flang.
 
-## [0.2.2] - 2026-08-15
+## [0.2.2](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.2.2) - 2026-08-15
 
 ### Fixed
 
@@ -524,14 +521,14 @@ fixes are all in here.
   building with `--fatal-meson-warnings` then fails on a dependency this
   project does not need. Found by WrapDB's CI on Alpine, MSYS2 and MSVC.
 
-## [0.2.1] - 2026-08-15
+## [0.2.1](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.2.1) - 2026-08-15
 
 ### Fixed
 
 - The Sphinx release string is back in lockstep with `fpm.toml`. v0.2.0
   was tagged one commit early and its tree fails the repo's own check.
 
-## [0.2.0] - 2026-08-15
+## [0.2.0](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.2.0) - 2026-08-15
 
 RPC levels 1 through 4, with level 3 over a network layer this family
 defines, and packaging for CMake, meson and pkg-config consumers.
@@ -574,7 +571,7 @@ defines, and packaging for CMake, meson and pkg-config consumers.
   `addressbook.packed.bin`.
 - Empty struct encodes as B=-1 (`0xFFFFFFFC`), not a null pointer.
 
-## [0.1.1] — 2026-07-09
+## [0.1.1](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.1.1) - 2026-07-09
 
 Quality and packaging track after the first public release.
 
@@ -609,7 +606,7 @@ Quality and packaging track after the first public release.
   with `…_kind_set`). Call sites of generated enum constants need the `_E`
   suffix (breaking for generated code consumers).
 
-## [0.1.0] — 2026-07-08
+## [0.1.0](https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.1.0) - 2026-07-08
 
 First public release: a native modern-Fortran (F2018) Cap'n Proto stack
 (wire runtime, packed and canonical codecs, `capnpc-fortran` schema plugin,
@@ -673,18 +670,3 @@ optional C ABI, and two-party RPC).
   A big-endian (s390x) workflow is provided; confirm on your CI after clone.
 - Optional C++ RPC peer and cmocka golden master require the `interop` pixi environment
   and system Cap'n Proto / C++ tooling as documented under `interop/`.
-
-[0.4.5]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.4...v0.4.5
-[0.4.4]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.3...v0.4.4
-[0.4.3]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.2...v0.4.3
-[0.4.1]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.0...v0.4.1
-[0.4.0]: https://github.com/HaoZeke/capnp-fortran/compare/v0.3.1...v0.4.0
-[0.3.1]: https://github.com/HaoZeke/capnp-fortran/compare/v0.3.0...v0.3.1
-[0.3.0]: https://github.com/HaoZeke/capnp-fortran/compare/v0.2.4...v0.3.0
-[0.2.4]: https://github.com/HaoZeke/capnp-fortran/compare/v0.2.3...v0.2.4
-[0.2.3]: https://github.com/HaoZeke/capnp-fortran/compare/v0.2.2...v0.2.3
-[0.2.2]: https://github.com/HaoZeke/capnp-fortran/compare/v0.2.1...v0.2.2
-[0.2.1]: https://github.com/HaoZeke/capnp-fortran/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/HaoZeke/capnp-fortran/compare/v0.1.1...v0.2.0
-[0.1.1]: https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.1.1
-[0.1.0]: https://github.com/HaoZeke/capnp-fortran/releases/tag/v0.1.0

@@ -29,9 +29,9 @@ pixi run test
 fpm test
 ```
 
-Docs: `pixi run -e docs docs`. Hooks: `prek install` then `prek run -a`
-(config in `prek.toml`). Release steps, fragments, and labels are in
-`CONVENTIONS.md`.
+Docs: `pixi run -e docs docbld`. Hooks: `prek install` then `prek run -a`
+(config in `prek.toml`). Fragments and labels are in `CONVENTIONS.md`.
+[RELEASING.md](https://github.com/stackhands/.github/blob/main/RELEASING.md) describes a release.
 
 ## Code style
 
@@ -40,8 +40,7 @@ Docs: `pixi run -e docs docs`. Hooks: `prek install` then `prek run -a`
 - Prefer small, tested modules; keep generated `*_capnp.f90` regeneration
   deterministic via `capnpc-fortran`
 - Conventional Commits for subjects (`feat:`, `fix:`, `docs:`, `test:`, …)
-- Do not commit secrets, machine-local paths, or agent/process narration in
-  public commits
+- Do not commit secrets or machine-local paths
 
 ## Tests
 
