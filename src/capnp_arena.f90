@@ -48,13 +48,6 @@ module capnp_arena
    integer(int64), parameter :: MAX_SEGMENT_WORDS = 536870912_int64
    ! Last legal first-segment word count. One below the segment cap.
    integer(int64), parameter :: LAST_LEGAL_SEGMENT_WORDS = MAX_SEGMENT_WORDS - 1_int64
-   ! Overflow banks are flat word arrays that are components of the message.
-   ! A parent assignment copies those arrays. Each bank is allocated once and
-   ! never resized, so an earlier chunk stays at the address where it was
-   ! allocated.
-   integer, parameter :: overflow_bank_cap = 8
-   integer(int64), parameter :: overflow_bank_words = 1024_int64
-
    type :: capnp_segment_t
       !> Storage, 0-based. `cap` is the byte capacity; len is the used prefix.
       !> owned segments are deallocated by capnp_message_free; views alias
@@ -102,12 +95,9 @@ module capnp_arena
       integer(c_int64_t), allocatable :: arena_a(:), arena_b(:)
       integer :: arena_slot = 0
       integer(int64) :: arena_end = 0_int64
-      integer(c_int64_t), allocatable :: overflow_1(:), overflow_2(:), &
-                                         overflow_3(:), overflow_4(:), &
-                                         overflow_5(:), overflow_6(:), &
-                                         overflow_7(:), overflow_8(:)
-      integer :: overflow_n = 0
-      integer(int64) :: overflow_used = 0_int64
+      ! Spare segment used to grow an overflow loose array. The new loose
+      ! array is allocated on this spare and the descriptors are swapped.
+      type(capnp_segment_t) :: overflow_hold
       integer :: nsegs = 0
       logical :: is_builder = .false.
       !> Reader guards; builders leave them untouched.
@@ -1277,16 +1267,7 @@ contains
 
    subroutine overflow_drop(msg)
       type(capnp_message_t), intent(inout) :: msg
-      if (allocated(msg%overflow_1)) deallocate (msg%overflow_1)
-      if (allocated(msg%overflow_2)) deallocate (msg%overflow_2)
-      if (allocated(msg%overflow_3)) deallocate (msg%overflow_3)
-      if (allocated(msg%overflow_4)) deallocate (msg%overflow_4)
-      if (allocated(msg%overflow_5)) deallocate (msg%overflow_5)
-      if (allocated(msg%overflow_6)) deallocate (msg%overflow_6)
-      if (allocated(msg%overflow_7)) deallocate (msg%overflow_7)
-      if (allocated(msg%overflow_8)) deallocate (msg%overflow_8)
-      msg%overflow_n = 0
-      msg%overflow_used = 0_int64
+      if (allocated(msg%overflow_hold%loose)) deallocate (msg%overflow_hold%loose)
    end subroutine overflow_drop
 
    subroutine arena_drop(msg)
@@ -1297,57 +1278,6 @@ contains
       msg%arena_slot = 0
       msg%arena_end = 0_int64
    end subroutine arena_drop
-
-   subroutine overflow_bank(msg, bank, base, nbytes)
-      type(capnp_message_t), intent(in) :: msg
-      integer, intent(in) :: bank
-      type(c_ptr), intent(out) :: base
-      integer(int64), intent(out) :: nbytes
-      base = c_null_ptr
-      nbytes = 0_int64
-      select case (bank)
-      case (1)
-         if (allocated(msg%overflow_1)) then
-            nbytes = 8_int64*size(msg%overflow_1, kind=int64)
-            call arena_slot_base(msg%overflow_1, base)
-         end if
-      case (2)
-         if (allocated(msg%overflow_2)) then
-            nbytes = 8_int64*size(msg%overflow_2, kind=int64)
-            call arena_slot_base(msg%overflow_2, base)
-         end if
-      case (3)
-         if (allocated(msg%overflow_3)) then
-            nbytes = 8_int64*size(msg%overflow_3, kind=int64)
-            call arena_slot_base(msg%overflow_3, base)
-         end if
-      case (4)
-         if (allocated(msg%overflow_4)) then
-            nbytes = 8_int64*size(msg%overflow_4, kind=int64)
-            call arena_slot_base(msg%overflow_4, base)
-         end if
-      case (5)
-         if (allocated(msg%overflow_5)) then
-            nbytes = 8_int64*size(msg%overflow_5, kind=int64)
-            call arena_slot_base(msg%overflow_5, base)
-         end if
-      case (6)
-         if (allocated(msg%overflow_6)) then
-            nbytes = 8_int64*size(msg%overflow_6, kind=int64)
-            call arena_slot_base(msg%overflow_6, base)
-         end if
-      case (7)
-         if (allocated(msg%overflow_7)) then
-            nbytes = 8_int64*size(msg%overflow_7, kind=int64)
-            call arena_slot_base(msg%overflow_7, base)
-         end if
-      case (8)
-         if (allocated(msg%overflow_8)) then
-            nbytes = 8_int64*size(msg%overflow_8, kind=int64)
-            call arena_slot_base(msg%overflow_8, base)
-         end if
-      end select
-   end subroutine overflow_bank
 
    subroutine pooled_base(msg, chunk, base, nbytes)
       type(capnp_message_t), intent(in) :: msg
@@ -1360,241 +1290,87 @@ contains
          call arena_bytes(msg, base, nbytes)
          return
       end if
-      if (chunk > msg%overflow_n) return
-      call overflow_bank(msg, chunk, base, nbytes)
    end subroutine pooled_base
-
-   subroutine overflow_bank_alloc(msg, bank, nw, stat)
-      type(capnp_message_t), intent(inout) :: msg
-      integer, intent(in) :: bank
-      integer(int64), intent(in) :: nw
-      integer, intent(out) :: stat
-      integer(int64) :: cap
-      integer :: i
-      stat = 0
-      cap = overflow_bank_words
-      do i = 2, bank
-         if (cap > huge(0_int64)/2_int64) exit
-         cap = 2_int64*cap
-      end do
-      if (cap < nw) cap = nw
-      select case (bank)
-      case (1)
-         allocate (msg%overflow_1(cap), stat=stat)
-      case (2)
-         allocate (msg%overflow_2(cap), stat=stat)
-      case (3)
-         allocate (msg%overflow_3(cap), stat=stat)
-      case (4)
-         allocate (msg%overflow_4(cap), stat=stat)
-      case (5)
-         allocate (msg%overflow_5(cap), stat=stat)
-      case (6)
-         allocate (msg%overflow_6(cap), stat=stat)
-      case (7)
-         allocate (msg%overflow_7(cap), stat=stat)
-      case (8)
-         allocate (msg%overflow_8(cap), stat=stat)
-      case default
-         stat = 1
-      end select
-   end subroutine overflow_bank_alloc
 
    subroutine overflow_copy(dst, src, stat)
       type(capnp_message_t), intent(inout) :: dst
       type(capnp_message_t), intent(in) :: src
       integer, intent(out) :: stat
-      integer(int64) :: n64
       stat = 0
       call overflow_drop(dst)
-      if (src%overflow_n <= 0) return
-      if (allocated(src%overflow_1)) then
-         n64 = size(src%overflow_1, kind=int64)
-         allocate (dst%overflow_1(n64), stat=stat)
-         if (stat /= 0 .or. .not. allocated(dst%overflow_1)) then
-            call overflow_drop(dst)
-            stat = 1
-            return
-         end if
-         dst%overflow_1 = src%overflow_1
-      end if
-      if (allocated(src%overflow_2)) then
-         n64 = size(src%overflow_2, kind=int64)
-         allocate (dst%overflow_2(n64), stat=stat)
-         if (stat /= 0 .or. .not. allocated(dst%overflow_2)) then
-            call overflow_drop(dst)
-            stat = 1
-            return
-         end if
-         dst%overflow_2 = src%overflow_2
-      end if
-      if (allocated(src%overflow_3)) then
-         n64 = size(src%overflow_3, kind=int64)
-         allocate (dst%overflow_3(n64), stat=stat)
-         if (stat /= 0 .or. .not. allocated(dst%overflow_3)) then
-            call overflow_drop(dst)
-            stat = 1
-            return
-         end if
-         dst%overflow_3 = src%overflow_3
-      end if
-      if (allocated(src%overflow_4)) then
-         n64 = size(src%overflow_4, kind=int64)
-         allocate (dst%overflow_4(n64), stat=stat)
-         if (stat /= 0 .or. .not. allocated(dst%overflow_4)) then
-            call overflow_drop(dst)
-            stat = 1
-            return
-         end if
-         dst%overflow_4 = src%overflow_4
-      end if
-      if (allocated(src%overflow_5)) then
-         n64 = size(src%overflow_5, kind=int64)
-         allocate (dst%overflow_5(n64), stat=stat)
-         if (stat /= 0 .or. .not. allocated(dst%overflow_5)) then
-            call overflow_drop(dst)
-            stat = 1
-            return
-         end if
-         dst%overflow_5 = src%overflow_5
-      end if
-      if (allocated(src%overflow_6)) then
-         n64 = size(src%overflow_6, kind=int64)
-         allocate (dst%overflow_6(n64), stat=stat)
-         if (stat /= 0 .or. .not. allocated(dst%overflow_6)) then
-            call overflow_drop(dst)
-            stat = 1
-            return
-         end if
-         dst%overflow_6 = src%overflow_6
-      end if
-      if (allocated(src%overflow_7)) then
-         n64 = size(src%overflow_7, kind=int64)
-         allocate (dst%overflow_7(n64), stat=stat)
-         if (stat /= 0 .or. .not. allocated(dst%overflow_7)) then
-            call overflow_drop(dst)
-            stat = 1
-            return
-         end if
-         dst%overflow_7 = src%overflow_7
-      end if
-      if (allocated(src%overflow_8)) then
-         n64 = size(src%overflow_8, kind=int64)
-         allocate (dst%overflow_8(n64), stat=stat)
-         if (stat /= 0 .or. .not. allocated(dst%overflow_8)) then
-            call overflow_drop(dst)
-            stat = 1
-            return
-         end if
-         dst%overflow_8 = src%overflow_8
-      end if
-      dst%overflow_n = src%overflow_n
-      dst%overflow_used = src%overflow_used
    end subroutine overflow_copy
 
    subroutine overflow_place(msg, seg, cap_bytes, need, view, view_len, err)
-      type(capnp_message_t), intent(inout) :: msg
+      type(capnp_message_t), intent(inout), target :: msg
       type(capnp_segment_t), intent(inout), target :: seg
       integer(int64), intent(in) :: cap_bytes, need, view_len
       logical, intent(in) :: view
       integer, intent(out) :: err
       type(c_ptr) :: base, grown
-      integer(int8), pointer :: srcb(:), dstb(:)
-      integer(int64) :: extent_old(1), extent_new(1)
+      integer(int8), pointer :: srcb(:)
+      integer(int64) :: extent_old(1)
       integer(int64) :: nw, copy_n, k, nbytes
-      integer :: stat, chunk
-      integer(int64) :: at
+      integer :: stat
       err = CAPNP_OK
       nw = round_words(need)
       if (nw < 1_int64) nw = 1_int64
-      chunk = msg%overflow_n
-      at = 0_int64
-      if (chunk > 0) then
-         call overflow_bank(msg, chunk, base, nbytes)
-         if (c_associated(base) .and. msg%overflow_used + nw <= nbytes/8_int64) then
-            at = msg%overflow_used
-         else
-            chunk = chunk + 1
-         end if
-      else
-         chunk = 1
-      end if
-      if (chunk > overflow_bank_cap) then
+      call overflow_drop(msg)
+      allocate (msg%overflow_hold%loose(0:8_int64*nw - 1_int64), stat=stat)
+      if (stat /= 0 .or. .not. allocated(msg%overflow_hold%loose)) then
+         call overflow_drop(msg)
          err = CAPNP_ERR_ALLOC
          return
       end if
-      if (chunk /= msg%overflow_n) then
-         ! The bank is a flat word array of the message. LFortran 0.71.0
-         ! does not allocate a nested descriptor for it.
-         call overflow_bank_alloc(msg, chunk, nw, stat)
-         if (stat /= 0) then
-            err = CAPNP_ERR_ALLOC
-            return
-         end if
-         call overflow_bank(msg, chunk, base, nbytes)
-         if (.not. c_associated(base)) then
-            err = CAPNP_ERR_ALLOC
-            return
-         end if
-         at = 0_int64
-      end if
-      call raw_from(base, 8_int64*at, base)
+      msg%overflow_hold%loose = 0_int8
       copy_n = 0_int64
       if (seg%owned .and. seg%pool_at >= 0_int64) then
-         copy_n = min(seg%cap, need)
+         copy_n = min(seg%cap, 8_int64*nw)
       else if (view) then
-         copy_n = min(view_len, need)
-      else if (seg%owned .and. seg%pool_chunk > 0) then
-         copy_n = min(seg%cap, need)
+         copy_n = min(view_len, 8_int64*nw)
       else if (seg%owned .and. allocated(seg%loose)) then
-         copy_n = min(size(seg%loose, kind=int64), need)
+         copy_n = min(size(seg%loose, kind=int64), 8_int64*nw)
          if (seg%cap >= 0_int64) copy_n = min(copy_n, seg%cap)
       else if (seg%owned .and. c_associated(seg%raw)) then
-         copy_n = min(seg%cap, need)
+         copy_n = min(seg%cap, 8_int64*nw)
       end if
       if (copy_n > 0_int64) then
-         extent_new(1) = 8_int64*nw
-         call c_f_pointer(base, dstb, extent_new)
          if (seg%owned .and. seg%pool_at >= 0_int64) then
             call pooled_base(msg, seg%pool_chunk, grown, nbytes)
             if (c_associated(grown)) then
                extent_old(1) = nbytes
                call c_f_pointer(grown, srcb, extent_old)
                do k = 1_int64, copy_n
-                  dstb(k) = srcb(seg%pool_at + k)
-               end do
-            end if
-         else if (seg%owned .and. seg%pool_chunk > 0) then
-            call pooled_base(msg, seg%pool_chunk, grown, nbytes)
-            if (c_associated(grown)) then
-               extent_old(1) = nbytes
-               call c_f_pointer(grown, srcb, extent_old)
-               do k = 1_int64, copy_n
-                  dstb(k) = srcb(k)
+                  msg%overflow_hold%loose(k - 1_int64) = srcb(seg%pool_at + k)
                end do
             end if
          else if (allocated(seg%loose)) then
-            do k = 1_int64, copy_n
-               dstb(k) = seg%loose(k - 1_int64)
+            do k = 0_int64, copy_n - 1_int64
+               msg%overflow_hold%loose(k) = seg%loose(k)
             end do
          else if (c_associated(seg%raw)) then
             extent_old(1) = max(seg%cap, 1_int64)
             call c_f_pointer(seg%raw, srcb, extent_old)
             do k = 1_int64, copy_n
-               dstb(k) = srcb(k)
+               msg%overflow_hold%loose(k - 1_int64) = srcb(k)
             end do
          end if
       end if
       grown = c_null_ptr
       if (seg%owned .and. seg%pool_at < 0_int64 .and. seg%pool_chunk == 0 .and. c_associated(seg%raw)) grown = seg%raw
-      seg%pool_chunk = chunk
-      msg%overflow_n = chunk
-      msg%overflow_used = at + nw
-      seg%pool_at = 8_int64*at
-      seg%raw = base
+      msg%overflow_hold%len = seg%len
+      msg%overflow_hold%far_pad = seg%far_pad
+      msg%overflow_hold%cap = seg%cap
+      msg%overflow_hold%raw = c_null_ptr
+      msg%overflow_hold%pool_at = -1_int64
+      msg%overflow_hold%pool_chunk = 0
+      msg%overflow_hold%owned = .true.
+      call desc_move(seg, msg%overflow_hold)
+      seg%raw = c_null_ptr
+      seg%pool_chunk = 0
+      seg%pool_at = -1_int64
       if (seg%cap < cap_bytes) seg%cap = cap_bytes
       seg%owned = .true.
-      if (allocated(seg%loose)) deallocate (seg%loose)
+      call overflow_drop(msg)
       if (c_associated(grown)) call capnp_bytes_free(grown)
    end subroutine overflow_place
 
