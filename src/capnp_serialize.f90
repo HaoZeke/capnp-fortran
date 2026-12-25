@@ -410,10 +410,18 @@ contains
       msg%table_slot = 0
       if (allocated(msg%arena_a)) deallocate (msg%arena_a)
       if (allocated(msg%arena_b)) deallocate (msg%arena_b)
-      if (allocated(msg%overflow)) deallocate (msg%overflow)
+      if (allocated(msg%overflow_1)) deallocate (msg%overflow_1)
+      if (allocated(msg%overflow_2)) deallocate (msg%overflow_2)
+      if (allocated(msg%overflow_3)) deallocate (msg%overflow_3)
+      if (allocated(msg%overflow_4)) deallocate (msg%overflow_4)
+      if (allocated(msg%overflow_5)) deallocate (msg%overflow_5)
+      if (allocated(msg%overflow_6)) deallocate (msg%overflow_6)
+      if (allocated(msg%overflow_7)) deallocate (msg%overflow_7)
+      if (allocated(msg%overflow_8)) deallocate (msg%overflow_8)
       msg%arena_slot = 0
       msg%arena_end = 0_int64
       msg%overflow_n = 0
+      msg%overflow_used = 0_int64
       msg%nsegs = 0
    end subroutine release_partial
 
