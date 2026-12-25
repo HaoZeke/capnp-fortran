@@ -86,32 +86,18 @@ jobs:
         run: pixi run -- fpm test --target alloc_status --flag=-fcheck=all
       - name: codegen output matches checked-in modules
         run: |
-          BIN=$(find build -name capnpc-fortran -type f | head -1)
-          mkdir -p /tmp/gen && cd /tmp/gen
-          "$GITHUB_WORKSPACE/$BIN" "$GITHUB_WORKSPACE/test/fixtures/addressbook.cgr.bin"
-          "$GITHUB_WORKSPACE/$BIN" "$GITHUB_WORKSPACE/test/fixtures/kitchen.cgr.bin"
-          "$GITHUB_WORKSPACE/$BIN" "$GITHUB_WORKSPACE/test/fixtures/rpc.cgr.bin"
-          "$GITHUB_WORKSPACE/$BIN" "$GITHUB_WORKSPACE/test/fixtures/rpc-threeparty.cgr.bin"
-          "$GITHUB_WORKSPACE/$BIN" "$GITHUB_WORKSPACE/test/fixtures/adder.cgr.bin"
-          "$GITHUB_WORKSPACE/$BIN" "$GITHUB_WORKSPACE/test/fixtures/box.cgr.bin"
-          "$GITHUB_WORKSPACE/$BIN" "$GITHUB_WORKSPACE/test/fixtures/stream.cgr.bin"
-          "$GITHUB_WORKSPACE/$BIN" "$GITHUB_WORKSPACE/test/fixtures/streamer.cgr.bin"
-          "$GITHUB_WORKSPACE/$BIN" "$GITHUB_WORKSPACE/test/fixtures/dual.cgr.bin"
-          "$GITHUB_WORKSPACE/$BIN" "$GITHUB_WORKSPACE/test/fixtures/holder.cgr.bin"
-          "$GITHUB_WORKSPACE/$BIN" "$GITHUB_WORKSPACE/test/fixtures/dynamic.cgr.bin"
-          diff schema/stream_capnp.f90 "$GITHUB_WORKSPACE/src/stream_capnp.f90"
-          diff schema/streamer_capnp.f90 "$GITHUB_WORKSPACE/test/generated/streamer_capnp.f90"
-          diff schema/adder_capnp.f90 "$GITHUB_WORKSPACE/test/generated/adder_capnp.f90"
-          diff schema/box_capnp.f90 "$GITHUB_WORKSPACE/test/generated/box_capnp.f90"
-          diff schema/addressbook_capnp.f90 "$GITHUB_WORKSPACE/test/generated/addressbook_capnp.f90"
-          diff schema/kitchen_capnp.f90 "$GITHUB_WORKSPACE/test/generated/kitchen_capnp.f90"
-          diff schema/common_capnp.f90 "$GITHUB_WORKSPACE/test/generated/common_capnp.f90"
-          diff schema/dual_capnp.f90 "$GITHUB_WORKSPACE/test/generated/dual_capnp.f90"
-          diff schema/holder_capnp.f90 "$GITHUB_WORKSPACE/test/generated/holder_capnp.f90"
-          diff schema/dynamic_capnp.f90 "$GITHUB_WORKSPACE/test/generated/dynamic_capnp.f90"
-          diff schema/rpc_capnp.f90 "$GITHUB_WORKSPACE/src/rpc_capnp.f90"
-          diff schema/rpc_twoparty_capnp.f90 "$GITHUB_WORKSPACE/src/rpc_twoparty_capnp.f90"
-          diff schema/rpc_threeparty_capnp.f90 "$GITHUB_WORKSPACE/src/rpc_threeparty_capnp.f90"
+          plugin=$(find "$PWD/build" -name capnpc-fortran -type f | head -1)
+          mkdir "$RUNNER_TEMP/generated"
+          cd "$RUNNER_TEMP/generated"
+          for request in addressbook kitchen rpc rpc-threeparty adder box stream streamer dual holder dynamic; do
+            "$plugin" "$GITHUB_WORKSPACE/test/fixtures/$request.cgr.bin"
+          done
+          for module in stream rpc rpc_twoparty rpc_threeparty; do
+            diff "schema/${module}_capnp.f90" "$GITHUB_WORKSPACE/src/"
+          done
+          for module in streamer adder box addressbook kitchen common dual holder dynamic; do
+            diff "schema/${module}_capnp.f90" "$GITHUB_WORKSPACE/test/generated/"
+          done
       - name: self-hosting smoke, the plugin digests schema.capnp itself
         run: |
           BIN=$(find build -name capnpc-fortran -type f | head -1)
