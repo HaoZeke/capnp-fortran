@@ -1090,7 +1090,7 @@ contains
       type(c_ptr) :: raw, base
       integer(int64) :: nbytes
       bytes => null()
-      if (seg%owned .and. seg%pool_at < 0_int64 .and. allocated(seg%loose)) then
+      if (seg%pool_at < 0_int64 .and. allocated(seg%loose)) then
          if (size(seg%loose, kind=int64) >= 1_int64) bytes(0_int64:) => seg%loose
          return
       end if
