@@ -2,8 +2,8 @@
 #+options: toc:nil num:nil
 
 #+begin_export rst
-As of |meter-date| UTC, GitHub recorded |meter-downloads| asset downloads
-across |meter-releases| releases of capnp-fortran.
+As of |updated_utc| UTC, GitHub recorded |github.release_downloads| asset downloads
+across |github.release_count| releases of capnp-fortran.
 
 :download:`Download the counts as JSON <_static/stats.json>`
 #+end_export

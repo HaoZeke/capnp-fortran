@@ -21,23 +21,8 @@ capnproto = ">=1.0"
 # scripts/packaging-smoke.sh consumes the project through CMake as well.
 cmake = ">=3.16"
 
-[feature.docs]
-dependencies = { python = ">=3.10", sphinx = ">=7,<9", graphviz = "*", emacs = "*" }
-[feature.docs.pypi-dependencies]
-sphinx-ookcite = { git = "https://github.com/TurtleTech-ehf/ookcite-ssg.git", rev = "a53493ec66e133fcf2d3129acd828f49b39baae8", subdirectory = "packages/sphinx-ookcite" }
-shibuya = ">=2026.1.9, <2027"
-sphinxcontrib-bibtex = ">=2.6, <3"
-sphinx-copybutton = ">=0.5.2, <1"
-sphinx-design = ">=0.6, <1"
-sphinxcontrib-mermaid = ">=1.0, <2"
 [feature.interop.tasks]
 rpc-diff = { cmd = "bash interop/rpc-diff/check.sh", description = "RPC differential check against Cap'n Proto C++ 1.4.0 (needs python3 on PATH)" }
-
-[feature.docs.tasks]
-orgbld = { cmd = "emacs --batch -l docs/export.el", description = "Export docs/orgmode/*.org to docs/source/*.rst" }
-docs = { cmd = "sphinx-build docs/source docs/build -b html", depends-on = ["orgbld"], description = "Build the Sphinx HTML docs" }
-docs-clean = { cmd = "rm -rf docs/build docs/source/*.rst", description = "Remove built docs and ox-rst output" }
-linkcheck = { cmd = "lychee --config lychee.toml --no-progress 'docs/build/**/*.html' README.md", depends-on = ["docs"], description = "Lychee on built HTML (same as Documentation workflow)" }
 
 # Base toolchain repeated here: a named env only loads listed features, not
 # root [dependencies]. Keep in sync with [dependencies] when those change.
@@ -48,10 +33,24 @@ fpm = ">=0.13"
 gfortran = ">=13"
 capnproto = ">=1.0"
 
+[feature.docs.dependencies]
+emacs = ">=30"
+graphviz = "*"
+python = ">=3.12"
+
+[feature.docs.pypi-dependencies]
+meerkat-stats = { git = "https://github.com/TurtleTech-ehf/meerkat", tag = "v0.10.0", extras = ["site"] }
+sphinx-ookcite = { git = "https://github.com/TurtleTech-ehf/ookcite-ssg", tag = "v0.2.6", subdirectory = "packages/sphinx-ookcite" }
+sphinxcontrib-bibtex = "*"
+sphinxcontrib-mermaid = "*"
+
+[feature.docs.tasks]
+docbld = "sphinx-build -W --keep-going docs/source docs/build"
+
 [environments]
 default = []
 interop = ["interop"]
-docs = ["docs"]
+docs = { features = ["docs"], no-default-feature = true }
 coverage = ["coverage"]
 
 [tasks]

@@ -171,39 +171,37 @@ plus liveness flags:
 - =exports(0:63)= -- capabilities this vat has handed out,
   refcounted; a =Release= message decrements and frees at zero.
 
-#+begin_export rst
-.. graphviz::
+#+attr_rst: :alt The vat reads the tag of each message and takes one of eight branches, from Bootstrap to Abort
+#+begin_src dot :file vat-dispatch.svg
+digraph vat_dispatch {
+   rankdir=TB;
+   node [fontsize=12, style=filled, fillcolor=white,
+         color="#004D40", fontcolor="#004D40"];
+   edge [fontsize=11, color="#004D40", fontcolor="#004D40"];
 
-   digraph vat_dispatch {
-      fontname="Jost";
-      rankdir=TB;
-      node [fontname="Jost", fontsize=12, style=filled, fillcolor=white,
-            color="#004D40", fontcolor="#004D40"];
-      edge [fontname="Jost", fontsize=11, color="#004D40", fontcolor="#004D40"];
+   incoming [label="rpc_recv_message"];
+   tag [label="message_which(msg)", shape=diamond, fillcolor="#F1DB4B"];
+   bootstrap [label="Bootstrap\nexport bootstrap_srv,\nreturn its cap"];
+   call [label="Call\ndispatch() on target,\nfill answer slot"];
+   ret [label="Return\nsettle question slot,\nunblock rpc_wait"];
+   finish [label="Finish\nfree answer slot"];
+   release [label="Release\ndecrement export refcount"];
+   disembargo [label="Disembargo\necho back (embargo release)"];
+   abort [label="Abort", fillcolor="#FF655D", fontcolor=white];
+   unimpl [label="Unimplemented /\nlevel 3-4 (Provide,\nAccept, Join)",
+           fillcolor="#FF655D", fontcolor=white];
 
-      incoming [label="rpc_recv_message"];
-      tag [label="message_which(msg)", shape=diamond, fillcolor="#F1DB4B"];
-      bootstrap [label="Bootstrap\nexport bootstrap_srv,\nreturn its cap"];
-      call [label="Call\ndispatch() on target,\nfill answer slot"];
-      ret [label="Return\nsettle question slot,\nunblock rpc_wait"];
-      finish [label="Finish\nfree answer slot"];
-      release [label="Release\ndecrement export refcount"];
-      disembargo [label="Disembargo\necho back (embargo release)"];
-      abort [label="Abort", fillcolor="#FF655D", fontcolor=white];
-      unimpl [label="Unimplemented /\nlevel 3-4 (Provide,\nAccept, Join)",
-              fillcolor="#FF655D", fontcolor=white];
-
-      incoming -> tag;
-      tag -> bootstrap;
-      tag -> call;
-      tag -> ret;
-      tag -> finish;
-      tag -> release;
-      tag -> disembargo;
-      tag -> abort;
-      tag -> unimpl [label="unrecognized tag"];
-   }
-#+end_export
+   incoming -> tag;
+   tag -> bootstrap;
+   tag -> call;
+   tag -> ret;
+   tag -> finish;
+   tag -> release;
+   tag -> disembargo;
+   tag -> abort;
+   tag -> unimpl [label="unrecognized tag"];
+}
+#+end_src
 
 A call target can be a settled import (=RPC_CAP_IMPORT=) or a
 *pipeline* onto a question that has not returned yet

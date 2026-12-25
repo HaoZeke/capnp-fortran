@@ -46,7 +46,7 @@ Environments:
 |---------+---------|
 | default | library + tests |
 | interop | meson + cmocka + C++ for golden master / C++ peer |
-| docs | Sphinx + emacs ox-rst export |
+| docs | Sphinx and Emacs for this manual |
 
 * Interop suite
 
@@ -65,11 +65,9 @@ against a C++ ``EzRpcServer`` (schema ``adder.capnp``). Details: :doc:`interop`.
 * Building documentation
 
 #+begin_src console
-$ pixi run -e docs docs
+$ pixi run -e docs docbld
 # HTML under docs/build/
 #+end_src
-
-Live site: https://capnp-fortran.rgoswami.me (Cloudflare Pages via the Documentation workflow).
 
 * Using the library from another fpm project
 

@@ -1,33 +1,20 @@
 #+title: capnp-fortran
 #+options: toc:nil num:nil title:nil
 
-#+begin_export rst
-.. raw:: html
+* capnp-fortran
 
-   <div class="cf-hero">
-     <div class="cf-hero-brand">
-       <img class="cf-hero-mark" src="_static/mark.svg" width="56" height="56" alt="" />
-       <div>
-         <p class="cf-hero-name">capnp-fortran</p>
-       </div>
-     </div>
-     <p class="cf-hero-tagline">Native modern-Fortran Cap&rsquo;n Proto: wire runtime, packed and canonical codecs, <code>capnpc-fortran</code> schema plugin, optional C ABI, and two-party RPC. No C library underneath.</p>
-     <div class="cf-hero-pills">
-       <span>F2018</span>
-       <span>wire format</span>
-       <span>capnpc plugin</span>
-       <span>RPC L1</span>
-       <span>fpm</span>
-     </div>
-     <p class="cf-hero-links">
-       <a href="install.html">Install</a>
-       <a href="tutorial.html">First message</a>
-       <a href="https://github.com/HaoZeke/capnp-fortran">GitHub</a>
-     </p>
-   </div>
-#+end_export
+#+attr_rst: :title Cap'n Proto in modern Fortran
+#+begin_hero
+Wire runtime, packed and canonical codecs, the schema plugin =capnpc-fortran=, an optional C ABI, and two-party RPC. No C library underneath.
 
-* New here?
+- Fortran 2018
+- RPC level 1
+- fpm, Meson and CMake
+- [[file:install.org][Install]]
+- [[file:tutorial.org][First message]]
+#+end_hero
+
+** New here?
 
 #+begin_export rst
 .. list-table::
@@ -50,7 +37,7 @@
      - :doc:`reference`
 #+end_export
 
-* Install (shortest path)
+** Install (shortest path)
 
 With [[https://fpm.fortran-lang.org][fpm]] and a recent gfortran:
 
@@ -72,7 +59,7 @@ The plugin binary lands under ``build/gfortran_*/app/capnpc-fortran``.
 Details, codegen, and interop builds: :doc:`install`.
 #+end_export
 
-* What you get
+** What you get
 
 - *Wire runtime*: struct / list / far / double-far / capability pointers, growable arena, default-XOR scalars, Text/Data, traversal and depth guards
 - *Serialization*: stream framing, packed (whole-buffer + incremental), file helpers, zero-copy views, orphans, deep copy
@@ -83,7 +70,7 @@ Details, codegen, and interop builds: :doc:`install`.
 
 Parity table and honesty about L3/L4 (unimplemented, same as C++): see the project README.
 
-* Documentation map
+** Documentation map
 
 #+begin_export rst
 .. grid:: 1 2 2 2
@@ -165,6 +152,7 @@ Parity table and honesty about L3/L4 (unimplemented, same as C++): see the proje
    reference
    citing
    stats
+   changelog
 
 .. footbibliography::
 #+end_export
