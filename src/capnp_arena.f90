@@ -7,7 +7,7 @@
 module capnp_arena
    use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_associated, &
                                          c_f_pointer, c_loc, c_int64_t, &
-                                         c_intptr_t, c_int8_t
+                                         c_intptr_t, c_int8_t, c_int
    use capnp_kinds, only: int8, int64, CAPNP_OK, CAPNP_ERR_ALLOC, CAPNP_ERR_ARG, &
                           CAPNP_ERR_SEGMENT, &
                           CAPNP_WORD_BYTES, CAPNP_DEFAULT_TRAVERSAL_WORDS, &
@@ -44,6 +44,14 @@ module capnp_arena
          integer(c_int64_t), value :: n
          integer(c_int64_t) :: lo
       end function capnp_image_diff
+      ! 0 when slot already has a descriptor, or when slot_n is not a pointer.
+      ! 1 when a missing heap descriptor could not be allocated.
+      function capnp_seed_slot(slot, slot_n) bind(c, name="capnp_seed_slot") result(rc)
+         import :: c_ptr, c_int64_t, c_int
+         type(c_ptr), value :: slot
+         integer(c_int64_t), value :: slot_n
+         integer(c_int) :: rc
+      end function capnp_seed_slot
    end interface
 
    public :: capnp_segment_t, capnp_message_t
@@ -1321,22 +1329,71 @@ contains
       call overflow_drop(dst)
    end subroutine overflow_copy
 
+   ! Bytes from an int8 allocatable to the scalar that follows it.
+   ! That is the descriptor slot of overflow_spare and of loose.
+   ! The measurement builds one local allocatable, so it is cached.
+   function loose_desc_bytes() result(n)
+      integer(c_int64_t) :: n
+      integer(c_int64_t), save :: known = -1_c_int64_t
+      if (known < 0_c_int64_t) known = loose_desc_measure()
+      n = known
+   end function loose_desc_bytes
+
+   function loose_desc_measure() result(n)
+      integer(c_int64_t) :: n
+      type :: pair_t
+         integer(int8), allocatable :: item(:)
+         integer(c_int64_t) :: tail
+      end type pair_t
+      type(pair_t), target :: pair
+      integer(c_intptr_t) :: a, b
+      type(c_ptr) :: pa, pb
+      pa = c_loc(pair)
+      pb = c_loc(pair%tail)
+      a = transfer(pa, a)
+      b = transfer(pb, b)
+      n = int(b - a, c_int64_t)
+   end function loose_desc_measure
+
+   ! Keep a descriptor in the spare. A null pointer-sized slot has none.
+   subroutine spare_seed(msg, required, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      logical, intent(in) :: required
+      integer, intent(inout) :: err
+      integer(c_int64_t) :: desc_n
+      integer(c_intptr_t) :: addr
+      type(c_ptr) :: slot
+      integer(c_int) :: rc
+      desc_n = loose_desc_bytes()
+      if (desc_n <= 0_c_int64_t) return
+      addr = transfer(c_loc(msg%spare_tail), addr)
+      addr = addr - int(desc_n, c_intptr_t)
+      slot = transfer(addr, slot)
+      rc = capnp_seed_slot(slot, desc_n)
+      if (required .and. rc /= 0) err = CAPNP_ERR_ALLOC
+   end subroutine spare_seed
+
    ! Swap the descriptor of msg%overflow_spare with the descriptor of seg%loose.
+   ! The slot ends at spare_tail and at loose_tail.
    ! before is the image of msg taken before overflow_spare was allocated.
-   ! The bytes that changed are the spare descriptor.
+   ! When allocation rewrites the inline descriptor, those changed bytes lie
+   ! in the slot. A stable pointer to a heap descriptor changes no byte of
+   ! msg; the slot in front of the tail is still the descriptor.
    subroutine loose_swap(msg, seg, before, ok)
       type(capnp_message_t), intent(inout), target :: msg
       type(capnp_segment_t), intent(inout), target :: seg
       integer(int8), intent(in), target :: before(0:)
       logical, intent(out) :: ok
-      integer(c_int64_t) :: msg_n, spare_at, seg_at
+      integer(c_int64_t) :: msg_n, spare_at, seg_at, desc_n
+      integer(c_int64_t) :: spare_off, loose_off, changed
       integer(c_int64_t), target :: span
-      integer(c_int64_t) :: n
       integer(c_intptr_t) :: msg_addr, spare_tail_addr, seg_addr_i, loose_tail_addr
       type(c_ptr) :: a, b
       ok = .false.
       msg_n = int(storage_size(msg)/8, c_int64_t)
       if (msg_n > int(size(before), c_int64_t)) return
+      desc_n = loose_desc_bytes()
+      if (desc_n <= 0_c_int64_t) return
       a = c_loc(msg)
       b = c_loc(msg%spare_tail)
       msg_addr = transfer(a, msg_addr)
@@ -1345,14 +1402,18 @@ contains
       b = c_loc(seg%loose_tail)
       seg_addr_i = transfer(a, seg_addr_i)
       loose_tail_addr = transfer(b, loose_tail_addr)
+      spare_off = int(spare_tail_addr - msg_addr, c_int64_t)
+      loose_off = int(loose_tail_addr - seg_addr_i, c_int64_t)
+      spare_at = spare_off - desc_n
+      seg_at = loose_off - desc_n
+      if (spare_at < 0_c_int64_t .or. seg_at < 0_c_int64_t) return
       span = 0_c_int64_t
-      spare_at = capnp_image_diff(c_loc(before), c_loc(msg), msg_n, c_loc(span))
-      if (spare_at < 0_c_int64_t) return
-      n = int(spare_tail_addr - msg_addr, c_int64_t) - spare_at
-      if (n <= 0_c_int64_t) return
-      seg_at = int(loose_tail_addr - seg_addr_i, c_int64_t) - n
-      if (seg_at < 0_c_int64_t) return
-      call capnp_desc_span(c_loc(msg), spare_at, c_loc(seg), seg_at, n)
+      changed = capnp_image_diff(c_loc(before), c_loc(msg), msg_n, c_loc(span))
+      if (changed >= 0_c_int64_t) then
+         if (changed < spare_at) return
+         if (changed + span > spare_at + desc_n) return
+      end if
+      call capnp_desc_span(c_loc(msg), spare_at, c_loc(seg), seg_at, desc_n)
       ok = .true.
    end subroutine loose_swap
 
@@ -1377,6 +1438,8 @@ contains
          err = CAPNP_ERR_ALLOC
          return
       end if
+      call spare_seed(msg, .true., err)
+      if (err /= CAPNP_OK) return
       call capnp_image_copy(c_loc(before), c_loc(msg), int(storage_size(msg)/8, c_int64_t))
       allocate (msg%overflow_spare(0:8_int64*nw - 1_int64), stat=stat)
       if (stat /= 0 .or. .not. allocated(msg%overflow_spare)) then
@@ -1432,6 +1495,11 @@ contains
       if (seg%cap < cap_bytes) seg%cap = cap_bytes
       seg%owned = .true.
       call overflow_drop(msg)
+      ! The swap may have moved the only descriptor onto the segment.
+      ! Replace it so the next allocate does not build one unchecked.
+      ! The bytes are already in loose, so a failed replacement is not
+      ! an allocation failure of this segment.
+      call spare_seed(msg, .false., err)
       if (c_associated(grown)) call capnp_bytes_free(grown)
    end subroutine overflow_place
 

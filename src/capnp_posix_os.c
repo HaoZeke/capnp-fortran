@@ -149,6 +149,33 @@ int64_t capnp_image_diff(const void *before, const void *after, int64_t n, int64
     return lo;
 }
 
+/* A null pointer-sized slot is a missing heap descriptor.
+   LFortran 0.71 allocates that descriptor with an unchecked malloc the
+   next time the allocatable is allocated, and that malloc ends the
+   process. Seed one empty descriptor so the allocatable allocate only
+   requests the bytes. Other compilers keep the descriptor inline and
+   pass a wider slot, which this leaves untouched.
+   Returns 1 when the descriptor itself cannot be allocated. */
+int capnp_seed_slot(void *slot, int64_t slot_n)
+{
+    unsigned char *bytes = slot;
+    unsigned char *desc;
+    int64_t i;
+    if (slot == NULL || slot_n != (int64_t)sizeof(void *))
+        return 0;
+    for (i = 0; i < slot_n; i++) {
+        if (bytes[i] != 0)
+            return 0;
+    }
+    desc = malloc(64);
+    if (desc == NULL)
+        return 1;
+    memset(desc, 0, 64);
+    desc[0x14] = 1;
+    memcpy(slot, &desc, sizeof(void *));
+    return 0;
+}
+
 void capnp_desc_move(void *dst, void *src, int64_t n)
 {
     unsigned char *d = dst;
