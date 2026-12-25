@@ -146,6 +146,7 @@ program parent_self
    call capnp_message_free(ha%msg)
    call capnp_message_free(src)
    call check_overflow()
+   call check_parent_tail()
    write (*, '(a)') 'PARENT_SELF_OK'
 contains
    subroutine check_overflow()
@@ -279,4 +280,93 @@ contains
       end do
       dst = local
    end subroutine release_into
+
+   !> Allocating the next word of a parent copy zeros the first byte of
+   !> that word in the copy and advances the copy's length by that word.
+   !> The byte past the source length stays on the source, and the source
+   !> length stays. After the source is released, and after parent
+   !> self-assignment, that allocation still writes the copy and advances
+   !> its length.
+   subroutine check_parent_tail()
+      type(hold_t) :: ha, hb
+      type(capnp_segment_t), pointer :: segs(:)
+      type(capnp_ptr_t) :: obj
+      integer(int8), pointer :: bytes(:)
+      integer :: err, seg, i
+      integer(int64) :: len0, off
+      call capnp_message_init_builder(ha%msg, err, first_words=8_int64)
+      if (err /= CAPNP_OK) stop 80
+      obj = capnp_new_struct(ha%msg, 1, 0, err)
+      if (err /= CAPNP_OK) stop 81
+      call capnp_message_table(ha%msg, segs)
+      len0 = segs(1)%len
+      call capnp_seg_view(segs(1), bytes, ha%msg)
+      if (.not. associated(bytes)) stop 82
+      if (len0 + 8_int64 > size(bytes, kind=int64)) stop 83
+      bytes(len0) = 99_int8
+      hb = ha
+      call capnp_arena_alloc(hb%msg, 1_int64, seg, off, err, from_seg=1)
+      if (err /= CAPNP_OK) stop 84
+      if (seg /= 1) stop 85
+      if (off /= len0) stop 86
+      call capnp_message_table(hb%msg, segs)
+      if (segs(1)%len /= off + 8_int64) stop 101
+      call capnp_message_table(ha%msg, segs)
+      call capnp_seg_view(segs(1), bytes, ha%msg)
+      if (bytes(len0) /= 99_int8) stop 87
+      call capnp_message_table(ha%msg, segs)
+      if (segs(1)%len /= len0) stop 104
+      call capnp_message_table(hb%msg, segs)
+      call capnp_seg_view(segs(1), bytes, hb%msg)
+      if (bytes(len0) /= 0_int8) stop 88
+      call capnp_message_free(ha%msg)
+      call capnp_message_free(hb%msg)
+      call release_tail(hb)
+      call capnp_arena_alloc(hb%msg, 1_int64, seg, off, err, from_seg=1)
+      if (err /= CAPNP_OK) stop 89
+      call capnp_message_table(hb%msg, segs)
+      call capnp_seg_view(segs(1), bytes, hb%msg)
+      if (.not. associated(bytes)) stop 90
+      if (off < 0_int64 .or. off >= size(bytes, kind=int64)) stop 91
+      if (bytes(off) /= 0_int8) stop 92
+      call capnp_message_table(hb%msg, segs)
+      if (seg < 1 .or. seg > size(segs)) stop 102
+      if (segs(seg)%len /= off + 8_int64) stop 102
+      do i = 1, 20
+         hb = hb
+      end do
+      call capnp_message_table(hb%msg, segs)
+      len0 = segs(1)%len
+      call capnp_seg_view(segs(1), bytes, hb%msg)
+      if (len0 + 8_int64 > size(bytes, kind=int64)) stop 93
+      bytes(len0) = 88_int8
+      call capnp_arena_alloc(hb%msg, 1_int64, seg, off, err, from_seg=1)
+      if (err /= CAPNP_OK) stop 94
+      call capnp_message_table(hb%msg, segs)
+      call capnp_seg_view(segs(1), bytes, hb%msg)
+      if (bytes(len0) /= 0_int8) stop 95
+      call capnp_message_table(hb%msg, segs)
+      if (segs(1)%len /= len0 + 8_int64) stop 103
+      call capnp_message_free(hb%msg)
+   end subroutine check_parent_tail
+
+   subroutine release_tail(dst)
+      type(hold_t), intent(out) :: dst
+      type(hold_t) :: local
+      type(capnp_segment_t), pointer :: segs(:)
+      type(capnp_ptr_t) :: obj
+      integer(int8), pointer :: bytes(:)
+      integer :: err
+      integer(int64) :: len0
+      call capnp_message_init_builder(local%msg, err, first_words=8_int64)
+      if (err /= CAPNP_OK) stop 96
+      obj = capnp_new_struct(local%msg, 1, 0, err)
+      if (err /= CAPNP_OK) stop 97
+      call capnp_message_table(local%msg, segs)
+      len0 = segs(1)%len
+      call capnp_seg_view(segs(1), bytes, local%msg)
+      if (.not. associated(bytes)) stop 98
+      bytes(len0) = 99_int8
+      dst = local
+   end subroutine release_tail
 end program parent_self

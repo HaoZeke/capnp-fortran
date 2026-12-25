@@ -626,7 +626,6 @@ contains
 
    subroutine alarm_handler(signum) bind(c)
       integer(c_int), value :: signum
-   call bind_echo_srv_t(echo)
    end subroutine alarm_handler
 
    !> A signal that interrupts recv() must not turn a live socket into I/O

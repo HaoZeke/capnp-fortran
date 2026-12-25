@@ -76,6 +76,22 @@ void capnp_bytes_free(void *p)
     free(p);
 }
 
+/* Byte address base + off. off may be negative.
+   This does not allocate. */
+void *capnp_ptr_add(void *base, int64_t off)
+{
+    uintptr_t addr = (uintptr_t)base;
+    addr += (uintptr_t)(intptr_t)off;
+    return (void *)addr;
+}
+
+/* Signed number of bytes from lo to hi, hi - lo.
+   This does not allocate. */
+int64_t capnp_ptr_delta(void *hi, void *lo)
+{
+    return (int64_t)((uintptr_t)hi - (uintptr_t)lo);
+}
+
 /* Raise the soft stack limit to the hard limit. A recursive encode that
    fits in 8192 KiB on gfortran can run out of stack on LFortran. */
 int capnp_raise_stack_limit(void)
@@ -98,9 +114,6 @@ int capnp_empty_count(void)
     return z;
 }
 
-/* Swap one segment descriptor with another without copying the bytes its
-   allocatable loose component owns. The source receives the destination's
-   descriptor, so releasing the old descriptor table does not free those bytes. */
 /* Swap n bytes that begin a_off bytes into a and b_off bytes into b.
    Those bytes are the descriptor of a rank-1 allocatable byte array. */
 void capnp_desc_span(void *a, int64_t a_off, void *b, int64_t b_off, int64_t n)
@@ -144,6 +157,10 @@ int capnp_seed_slot(void *slot, int64_t slot_n)
     return 0;
 }
 
+/* Swap the n bytes of two objects of one Fortran type: a segment descriptor,
+   or a whole message. Allocatable components keep their heap blocks, so no
+   bytes they own are copied. src receives the previous dst, and releasing
+   src frees what dst held before. */
 void capnp_desc_move(void *dst, void *src, int64_t n)
 {
     unsigned char *d = dst;

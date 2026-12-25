@@ -68,8 +68,9 @@ never a far-pointer landing pad.
 
 A message (=capnp_message_t=) owns an array of =capnp_segment_t=.
 The message arena stores pooled segment bytes. Unpooled owned
-segments use the =loose= array, falling back to a C block if
-allocating =loose= fails. A view aliases caller memory.
+segments use the =loose= array. If allocating =loose= fails, the
+call returns an allocation error and the previous storage stays.
+A view aliases caller memory.
 Each segment also records a byte capacity, a used-length prefix,
 and an =owned= flag.
 Deserializing into a fresh message copies segment

@@ -3306,7 +3306,9 @@ contains
    !> the last slot of that struct or list stays within 12000 KiB. An
    !> instrumented allocator can add several megabytes on that flat walk.
    !> A growing walk passes once it has risen by more than 15000 KiB, sampled
-   !> every 50 ms for up to 5 s, so a slow runner only takes longer. A flat
+   !> every 50 ms for up to 5 s, so a slow runner only takes longer. The rise
+   !> is from the lowest sample, after a child releases memory it inherited.
+   !> A flat
    !> walk is sampled after half a second. Each walk is then killed. A missing
    !> VmRSS fails this check, and so does a walk that ends.
    subroutine test_cycle_stack(error)
@@ -3505,7 +3507,9 @@ contains
          do k = 1, 100
             call c_usleep(50000_c_int)
             call read_rss(pid, after)
-            if (after <= 0 .or. after - before > 15000) exit
+            if (after <= 0) exit
+            if (after < before) before = after
+            if (after - before > 15000) exit
          end do
       else
          call c_usleep(500000_c_int)

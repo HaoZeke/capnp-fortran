@@ -567,11 +567,11 @@ message's traversal counter stays below zero. After the handler returns,
 the call answers with the exception Return. The next call reads a new
 message, so its counter starts at the default again. Bytes past the
 current frame stay in the socket, including when the segment table
-arrives a few bytes at a time. =capnp_ptr_t= is 80 bytes, with =frozen=
-at offset 68. =capnp_message_t= ends with =npad=. The size of an
+arrives a few bytes at a time. =capnp_ptr_t= keeps =frozen= at offset
+68. The handle's byte size is a compiler choice. =capnp_message_t= ends
+with =npad=. The size of an
 allocatable array descriptor is a compiler choice, so the message size
-is not the same on every compiler. On gfortran the message is 248
-bytes, with =npad= at offset 240.
+is not the same on every compiler.
 
 =capnp_posix= provides the socket
 surface (socketpair, TCP listen/accept/connect, poll) as pure
