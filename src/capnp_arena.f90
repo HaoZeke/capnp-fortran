@@ -33,17 +33,6 @@ module capnp_arena
          type(c_ptr), value :: a, b
          integer(c_int64_t), value :: a_off, b_off, n
       end subroutine capnp_desc_span
-      subroutine capnp_image_copy(dst, src, n) bind(c, name="capnp_image_copy")
-         import :: c_ptr, c_int64_t
-         type(c_ptr), value :: dst, src
-         integer(c_int64_t), value :: n
-      end subroutine capnp_image_copy
-      function capnp_image_diff(before, after, n, span) bind(c, name="capnp_image_diff") result(lo)
-         import :: c_ptr, c_int64_t
-         type(c_ptr), value :: before, after, span
-         integer(c_int64_t), value :: n
-         integer(c_int64_t) :: lo
-      end function capnp_image_diff
       ! 0 when slot already has a descriptor, or when slot_n is not a pointer.
       ! 1 when a missing heap descriptor could not be allocated.
       function capnp_seed_slot(slot, slot_n) bind(c, name="capnp_seed_slot") result(rc)
@@ -146,6 +135,32 @@ module capnp_arena
       integer(int64), allocatable :: pad_word(:)
       integer :: npad = 0
    end type capnp_message_t
+
+   ! Scalar fields and allocation flags around an overflow allocate.
+   ! A byte image of the message also covers padding and the unset tail of
+   ! an unallocated descriptor. Those bytes are not defined, and comparing
+   ! them fails the valgrind gate. These fields are defined.
+   type :: spare_fields_t
+      integer :: table_slot = 0
+      integer :: arena_slot = 0
+      integer(int64) :: arena_end = 0_int64
+      integer(c_int64_t) :: spare_tail = 0_c_int64_t
+      integer :: nsegs = 0
+      logical :: is_builder = .false.
+      integer(int64) :: traversal_words = 0_int64
+      integer(int64) :: traversal_limit = 0_int64
+      integer :: depth_limit = 0
+      integer :: alloc_strategy = 0
+      integer(int64) :: segment_words = 0_int64
+      integer(int64) :: next_words = 0_int64
+      integer :: npad = 0
+      logical :: has_slot_a = .false.
+      logical :: has_slot_b = .false.
+      logical :: has_arena_a = .false.
+      logical :: has_arena_b = .false.
+      logical :: has_pad_seg = .false.
+      logical :: has_pad_word = .false.
+   end type spare_fields_t
 
 
    ! Direct assignment uses this procedure. A parent assignment does not:
@@ -1373,25 +1388,70 @@ contains
       if (required .and. rc /= 0) err = CAPNP_ERR_ALLOC
    end subroutine spare_seed
 
-   ! Swap the descriptor of msg%overflow_spare with the descriptor of seg%loose.
-   ! The slot ends at spare_tail and at loose_tail.
-   ! before is the image of msg taken before overflow_spare was allocated.
-   ! When allocation rewrites the inline descriptor, those changed bytes lie
-   ! in the slot. A stable pointer to a heap descriptor changes no byte of
-   ! msg; the slot in front of the tail is still the descriptor.
-   subroutine loose_swap(msg, seg, before, ok)
+   subroutine spare_fields_save(msg, snap)
+      type(capnp_message_t), intent(in) :: msg
+      type(spare_fields_t), intent(out) :: snap
+      snap%table_slot = msg%table_slot
+      snap%arena_slot = msg%arena_slot
+      snap%arena_end = msg%arena_end
+      snap%spare_tail = msg%spare_tail
+      snap%nsegs = msg%nsegs
+      snap%is_builder = msg%is_builder
+      snap%traversal_words = msg%traversal_words
+      snap%traversal_limit = msg%traversal_limit
+      snap%depth_limit = msg%depth_limit
+      snap%alloc_strategy = msg%alloc_strategy
+      snap%segment_words = msg%segment_words
+      snap%next_words = msg%next_words
+      snap%npad = msg%npad
+      snap%has_slot_a = allocated(msg%slot_a)
+      snap%has_slot_b = allocated(msg%slot_b)
+      snap%has_arena_a = allocated(msg%arena_a)
+      snap%has_arena_b = allocated(msg%arena_b)
+      snap%has_pad_seg = allocated(msg%pad_seg)
+      snap%has_pad_word = allocated(msg%pad_word)
+   end subroutine spare_fields_save
+
+   ! True when allocate of overflow_spare left every other field alone.
+   ! overflow_spare itself is the component that becomes allocated.
+   function spare_fields_same(msg, snap) result(same)
+      type(capnp_message_t), intent(in) :: msg
+      type(spare_fields_t), intent(in) :: snap
+      logical :: same
+      same = snap%table_slot == msg%table_slot .and. &
+             snap%arena_slot == msg%arena_slot .and. &
+             snap%arena_end == msg%arena_end .and. &
+             snap%spare_tail == msg%spare_tail .and. &
+             snap%nsegs == msg%nsegs .and. &
+             (snap%is_builder .eqv. msg%is_builder) .and. &
+             snap%traversal_words == msg%traversal_words .and. &
+             snap%traversal_limit == msg%traversal_limit .and. &
+             snap%depth_limit == msg%depth_limit .and. &
+             snap%alloc_strategy == msg%alloc_strategy .and. &
+             snap%segment_words == msg%segment_words .and. &
+             snap%next_words == msg%next_words .and. &
+             snap%npad == msg%npad .and. &
+             (snap%has_slot_a .eqv. allocated(msg%slot_a)) .and. &
+             (snap%has_slot_b .eqv. allocated(msg%slot_b)) .and. &
+             (snap%has_arena_a .eqv. allocated(msg%arena_a)) .and. &
+             (snap%has_arena_b .eqv. allocated(msg%arena_b)) .and. &
+             (snap%has_pad_seg .eqv. allocated(msg%pad_seg)) .and. &
+             (snap%has_pad_word .eqv. allocated(msg%pad_word))
+   end function spare_fields_same
+
+   ! Swap the whole descriptor of msg%overflow_spare with the whole
+   ! descriptor of seg%loose. The slot ends at spare_tail and at loose_tail.
+   ! A pointer-sized heap descriptor does not change the slot when the
+   ! allocatable is allocated, so the swap is not gated on a byte difference.
+   subroutine loose_swap(msg, seg, ok)
       type(capnp_message_t), intent(inout), target :: msg
       type(capnp_segment_t), intent(inout), target :: seg
-      integer(int8), intent(in), target :: before(0:)
       logical, intent(out) :: ok
-      integer(c_int64_t) :: msg_n, spare_at, seg_at, desc_n
-      integer(c_int64_t) :: spare_off, loose_off, changed
-      integer(c_int64_t), target :: span
+      integer(c_int64_t) :: spare_at, seg_at, desc_n
+      integer(c_int64_t) :: spare_off, loose_off
       integer(c_intptr_t) :: msg_addr, spare_tail_addr, seg_addr_i, loose_tail_addr
       type(c_ptr) :: a, b
       ok = .false.
-      msg_n = int(storage_size(msg)/8, c_int64_t)
-      if (msg_n > int(size(before), c_int64_t)) return
       desc_n = loose_desc_bytes()
       if (desc_n <= 0_c_int64_t) return
       a = c_loc(msg)
@@ -1407,12 +1467,6 @@ contains
       spare_at = spare_off - desc_n
       seg_at = loose_off - desc_n
       if (spare_at < 0_c_int64_t .or. seg_at < 0_c_int64_t) return
-      span = 0_c_int64_t
-      changed = capnp_image_diff(c_loc(before), c_loc(msg), msg_n, c_loc(span))
-      if (changed >= 0_c_int64_t) then
-         if (changed < spare_at) return
-         if (changed + span > spare_at + desc_n) return
-      end if
       call capnp_desc_span(c_loc(msg), spare_at, c_loc(seg), seg_at, desc_n)
       ok = .true.
    end subroutine loose_swap
@@ -1425,7 +1479,7 @@ contains
       integer, intent(out) :: err
       type(c_ptr) :: grown
       integer(int8), pointer :: srcb(:)
-      integer(int8), target :: before(0:1023)
+      type(spare_fields_t) :: snap
       integer(int64) :: extent_old(1)
       integer(int64) :: nw, copy_n, k, nbytes
       integer :: stat
@@ -1434,13 +1488,9 @@ contains
       nw = round_words(need)
       if (nw < 1_int64) nw = 1_int64
       call overflow_drop(msg)
-      if (storage_size(msg)/8 > 1024) then
-         err = CAPNP_ERR_ALLOC
-         return
-      end if
       call spare_seed(msg, .true., err)
       if (err /= CAPNP_OK) return
-      call capnp_image_copy(c_loc(before), c_loc(msg), int(storage_size(msg)/8, c_int64_t))
+      call spare_fields_save(msg, snap)
       allocate (msg%overflow_spare(0:8_int64*nw - 1_int64), stat=stat)
       if (stat /= 0 .or. .not. allocated(msg%overflow_spare)) then
          call overflow_drop(msg)
@@ -1483,7 +1533,12 @@ contains
       end if
       grown = c_null_ptr
       if (seg%owned .and. seg%pool_at < 0_int64 .and. c_associated(seg%raw)) grown = seg%raw
-      call loose_swap(msg, seg, before, ok)
+      if (.not. spare_fields_same(msg, snap)) then
+         call overflow_drop(msg)
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      call loose_swap(msg, seg, ok)
       if (.not. ok) then
          call overflow_drop(msg)
          err = CAPNP_ERR_ALLOC

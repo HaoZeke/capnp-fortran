@@ -117,38 +117,6 @@ void capnp_desc_span(void *a, int64_t a_off, void *b, int64_t b_off, int64_t n)
     }
 }
 
-/* Copy n bytes from src into dst. */
-void capnp_image_copy(void *dst, const void *src, int64_t n)
-{
-    if (n <= 0)
-        return;
-    memcpy(dst, src, (size_t)n);
-}
-
-/* Offset of the first byte that differs between before and after.
-   *span receives the number of bytes from that first difference through
-   the last difference. Returns -1 when the images are equal. */
-int64_t capnp_image_diff(const void *before, const void *after, int64_t n, int64_t *span)
-{
-    const unsigned char *a = before;
-    const unsigned char *b = after;
-    int64_t i, lo = -1, hi = -1;
-    *span = 0;
-    if (n <= 0)
-        return -1;
-    for (i = 0; i < n; i++) {
-        if (a[i] != b[i]) {
-            if (lo < 0)
-                lo = i;
-            hi = i;
-        }
-    }
-    if (lo < 0)
-        return -1;
-    *span = hi - lo + 1;
-    return lo;
-}
-
 /* A null pointer-sized slot is a missing heap descriptor.
    LFortran 0.71 allocates that descriptor with an unchecked malloc the
    next time the allocatable is allocated, and that malloc ends the
