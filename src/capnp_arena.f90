@@ -28,6 +28,22 @@ module capnp_arena
          type(c_ptr), value :: dst, src
          integer(c_int64_t), value :: n
       end subroutine capnp_desc_move
+      subroutine capnp_desc_span(a, a_off, b, b_off, n) bind(c, name="capnp_desc_span")
+         import :: c_ptr, c_int64_t
+         type(c_ptr), value :: a, b
+         integer(c_int64_t), value :: a_off, b_off, n
+      end subroutine capnp_desc_span
+      subroutine capnp_image_copy(dst, src, n) bind(c, name="capnp_image_copy")
+         import :: c_ptr, c_int64_t
+         type(c_ptr), value :: dst, src
+         integer(c_int64_t), value :: n
+      end subroutine capnp_image_copy
+      function capnp_image_diff(before, after, n, span) bind(c, name="capnp_image_diff") result(lo)
+         import :: c_ptr, c_int64_t
+         type(c_ptr), value :: before, after, span
+         integer(c_int64_t), value :: n
+         integer(c_int64_t) :: lo
+      end function capnp_image_diff
    end interface
 
    public :: capnp_segment_t, capnp_message_t
@@ -77,6 +93,8 @@ module capnp_arena
       !> Intrinsic assignment then copies them. raw stays null for this case,
       !> and a C block is not shared with the source.
       integer(int8), allocatable :: loose(:)
+      ! Follows loose so the loose descriptor can be found from this scalar.
+      integer(c_int64_t) :: loose_tail = 0_c_int64_t
    end type capnp_segment_t
 
    type :: capnp_message_t
@@ -95,9 +113,10 @@ module capnp_arena
       integer(c_int64_t), allocatable :: arena_a(:), arena_b(:)
       integer :: arena_slot = 0
       integer(int64) :: arena_end = 0_int64
-      ! Spare segment used to grow an overflow loose array. The new loose
-      ! array is allocated on this spare and the descriptors are swapped.
-      type(capnp_segment_t) :: overflow_hold
+      ! Flat spare for an overflow loose array. The new bytes are allocated
+      ! here, and the descriptor of this array is swapped with loose.
+      integer(int8), allocatable :: overflow_spare(:)
+      integer(c_int64_t) :: spare_tail = 0_c_int64_t
       integer :: nsegs = 0
       logical :: is_builder = .false.
       !> Reader guards; builders leave them untouched.
@@ -119,6 +138,7 @@ module capnp_arena
       integer(int64), allocatable :: pad_word(:)
       integer :: npad = 0
    end type capnp_message_t
+
 
    ! Direct assignment uses this procedure. A parent assignment does not:
    ! gfortran, flang 18, flang 20, and LFortran 0.71 leave a component on
@@ -460,7 +480,8 @@ contains
       do i = 1, n
          call capnp_message_table(src, ss)
          if (.not. ss(i)%owned) cycle
-         if (ss(i)%pool_at >= 0_int64 .or. ss(i)%pool_chunk > 0) cycle
+         if (ss(i)%pool_at >= 0_int64) cycle
+      if (ss(i)%pool_chunk > 0 .and. .not. allocated(ss(i)%loose)) cycle
          cap = ss(i)%cap
          if (cap < 1_int64) cycle
          if (.not. allocated(ss(i)%loose) .and. .not. c_associated(ss(i)%raw)) cycle
@@ -1267,7 +1288,7 @@ contains
 
    subroutine overflow_drop(msg)
       type(capnp_message_t), intent(inout) :: msg
-      if (allocated(msg%overflow_hold%loose)) deallocate (msg%overflow_hold%loose)
+      if (allocated(msg%overflow_spare)) deallocate (msg%overflow_spare)
    end subroutine overflow_drop
 
    subroutine arena_drop(msg)
@@ -1300,34 +1321,76 @@ contains
       call overflow_drop(dst)
    end subroutine overflow_copy
 
+   ! Swap the descriptor of msg%overflow_spare with the descriptor of seg%loose.
+   ! before is the image of msg taken before overflow_spare was allocated.
+   ! The bytes that changed are the spare descriptor.
+   subroutine loose_swap(msg, seg, before, ok)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_segment_t), intent(inout), target :: seg
+      integer(int8), intent(in), target :: before(0:)
+      logical, intent(out) :: ok
+      integer(c_int64_t) :: msg_n, spare_at, seg_at
+      integer(c_int64_t), target :: span
+      integer(c_int64_t) :: n
+      integer(c_intptr_t) :: msg_addr, spare_tail_addr, seg_addr_i, loose_tail_addr
+      type(c_ptr) :: a, b
+      ok = .false.
+      msg_n = int(storage_size(msg)/8, c_int64_t)
+      if (msg_n > int(size(before), c_int64_t)) return
+      a = c_loc(msg)
+      b = c_loc(msg%spare_tail)
+      msg_addr = transfer(a, msg_addr)
+      spare_tail_addr = transfer(b, spare_tail_addr)
+      a = c_loc(seg)
+      b = c_loc(seg%loose_tail)
+      seg_addr_i = transfer(a, seg_addr_i)
+      loose_tail_addr = transfer(b, loose_tail_addr)
+      span = 0_c_int64_t
+      spare_at = capnp_image_diff(c_loc(before), c_loc(msg), msg_n, c_loc(span))
+      if (spare_at < 0_c_int64_t) return
+      n = int(spare_tail_addr - msg_addr, c_int64_t) - spare_at
+      if (n <= 0_c_int64_t) return
+      seg_at = int(loose_tail_addr - seg_addr_i, c_int64_t) - n
+      if (seg_at < 0_c_int64_t) return
+      call capnp_desc_span(c_loc(msg), spare_at, c_loc(seg), seg_at, n)
+      ok = .true.
+   end subroutine loose_swap
+
    subroutine overflow_place(msg, seg, cap_bytes, need, view, view_len, err)
       type(capnp_message_t), intent(inout), target :: msg
       type(capnp_segment_t), intent(inout), target :: seg
       integer(int64), intent(in) :: cap_bytes, need, view_len
       logical, intent(in) :: view
       integer, intent(out) :: err
-      type(c_ptr) :: base, grown
+      type(c_ptr) :: grown
       integer(int8), pointer :: srcb(:)
+      integer(int8), target :: before(0:1023)
       integer(int64) :: extent_old(1)
       integer(int64) :: nw, copy_n, k, nbytes
       integer :: stat
+      logical :: ok
       err = CAPNP_OK
       nw = round_words(need)
       if (nw < 1_int64) nw = 1_int64
       call overflow_drop(msg)
-      allocate (msg%overflow_hold%loose(0:8_int64*nw - 1_int64), stat=stat)
-      if (stat /= 0 .or. .not. allocated(msg%overflow_hold%loose)) then
+      if (storage_size(msg)/8 > 1024) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      call capnp_image_copy(c_loc(before), c_loc(msg), int(storage_size(msg)/8, c_int64_t))
+      allocate (msg%overflow_spare(0:8_int64*nw - 1_int64), stat=stat)
+      if (stat /= 0 .or. .not. allocated(msg%overflow_spare)) then
          call overflow_drop(msg)
          err = CAPNP_ERR_ALLOC
          return
       end if
-      msg%overflow_hold%loose = 0_int8
+      msg%overflow_spare = 0_int8
       copy_n = 0_int64
       if (seg%owned .and. seg%pool_at >= 0_int64) then
          copy_n = min(seg%cap, 8_int64*nw)
       else if (view) then
          copy_n = min(view_len, 8_int64*nw)
-      else if (seg%owned .and. allocated(seg%loose)) then
+      else if (seg%owned .and. seg%pool_at < 0_int64 .and. allocated(seg%loose)) then
          copy_n = min(size(seg%loose, kind=int64), 8_int64*nw)
          if (seg%cap >= 0_int64) copy_n = min(copy_n, seg%cap)
       else if (seg%owned .and. c_associated(seg%raw)) then
@@ -1340,33 +1403,31 @@ contains
                extent_old(1) = nbytes
                call c_f_pointer(grown, srcb, extent_old)
                do k = 1_int64, copy_n
-                  msg%overflow_hold%loose(k - 1_int64) = srcb(seg%pool_at + k)
+                  msg%overflow_spare(k - 1_int64) = srcb(seg%pool_at + k)
                end do
             end if
          else if (allocated(seg%loose)) then
             do k = 0_int64, copy_n - 1_int64
-               msg%overflow_hold%loose(k) = seg%loose(k)
+               msg%overflow_spare(k) = seg%loose(k)
             end do
          else if (c_associated(seg%raw)) then
             extent_old(1) = max(seg%cap, 1_int64)
             call c_f_pointer(seg%raw, srcb, extent_old)
             do k = 1_int64, copy_n
-               msg%overflow_hold%loose(k - 1_int64) = srcb(k)
+               msg%overflow_spare(k - 1_int64) = srcb(k)
             end do
          end if
       end if
       grown = c_null_ptr
-      if (seg%owned .and. seg%pool_at < 0_int64 .and. seg%pool_chunk == 0 .and. c_associated(seg%raw)) grown = seg%raw
-      msg%overflow_hold%len = seg%len
-      msg%overflow_hold%far_pad = seg%far_pad
-      msg%overflow_hold%cap = seg%cap
-      msg%overflow_hold%raw = c_null_ptr
-      msg%overflow_hold%pool_at = -1_int64
-      msg%overflow_hold%pool_chunk = 0
-      msg%overflow_hold%owned = .true.
-      call desc_move(seg, msg%overflow_hold)
+      if (seg%owned .and. seg%pool_at < 0_int64 .and. c_associated(seg%raw)) grown = seg%raw
+      call loose_swap(msg, seg, before, ok)
+      if (.not. ok) then
+         call overflow_drop(msg)
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
       seg%raw = c_null_ptr
-      seg%pool_chunk = 0
+      seg%pool_chunk = 1
       seg%pool_at = -1_int64
       if (seg%cap < cap_bytes) seg%cap = cap_bytes
       seg%owned = .true.

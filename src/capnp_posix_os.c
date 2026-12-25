@@ -5,6 +5,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stddef.h>
+#include <string.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <sys/resource.h>
@@ -100,6 +101,54 @@ int capnp_empty_count(void)
 /* Swap one segment descriptor with another without copying the bytes its
    allocatable loose component owns. The source receives the destination's
    descriptor, so releasing the old descriptor table does not free those bytes. */
+/* Swap n bytes that begin a_off bytes into a and b_off bytes into b.
+   Those bytes are the descriptor of a rank-1 allocatable byte array. */
+void capnp_desc_span(void *a, int64_t a_off, void *b, int64_t b_off, int64_t n)
+{
+    unsigned char *da = (unsigned char *)a + a_off;
+    unsigned char *db = (unsigned char *)b + b_off;
+    int64_t i;
+    if (n <= 0 || a_off < 0 || b_off < 0)
+        return;
+    for (i = 0; i < n; i++) {
+        unsigned char t = da[i];
+        da[i] = db[i];
+        db[i] = t;
+    }
+}
+
+/* Copy n bytes from src into dst. */
+void capnp_image_copy(void *dst, const void *src, int64_t n)
+{
+    if (n <= 0)
+        return;
+    memcpy(dst, src, (size_t)n);
+}
+
+/* Offset of the first byte that differs between before and after.
+   *span receives the number of bytes from that first difference through
+   the last difference. Returns -1 when the images are equal. */
+int64_t capnp_image_diff(const void *before, const void *after, int64_t n, int64_t *span)
+{
+    const unsigned char *a = before;
+    const unsigned char *b = after;
+    int64_t i, lo = -1, hi = -1;
+    *span = 0;
+    if (n <= 0)
+        return -1;
+    for (i = 0; i < n; i++) {
+        if (a[i] != b[i]) {
+            if (lo < 0)
+                lo = i;
+            hi = i;
+        }
+    }
+    if (lo < 0)
+        return -1;
+    *span = hi - lo + 1;
+    return lo;
+}
+
 void capnp_desc_move(void *dst, void *src, int64_t n)
 {
     unsigned char *d = dst;

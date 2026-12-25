@@ -410,7 +410,7 @@ contains
       msg%table_slot = 0
       if (allocated(msg%arena_a)) deallocate (msg%arena_a)
       if (allocated(msg%arena_b)) deallocate (msg%arena_b)
-      if (allocated(msg%overflow_hold%loose)) deallocate (msg%overflow_hold%loose)
+      if (allocated(msg%overflow_spare)) deallocate (msg%overflow_spare)
       msg%arena_slot = 0
       msg%arena_end = 0_int64
       msg%nsegs = 0
