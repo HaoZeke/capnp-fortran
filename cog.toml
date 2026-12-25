@@ -1,10 +1,6 @@
-## Cocogitto config. Towncrier writes CHANGELOG.md.
-## See CONVENTIONS.md for the release procedure and tag checks.
-## The wrapper refuses a recorded version before cog starts. Hooks then update the version files, build the changelog, and check the tag.
-## The post-bump hook annotates the tag when the bump command omits -A.
+# `cog bump --auto` sets the version, writes the changelog, commits and tags.
 from_latest_tag = true
 ignore_merge_commits = true
-# Towncrier owns CHANGELOG.md. Cog creates the bump commit and the tag.
 disable_changelog = true
 generate_mono_repository_global_tag = true
 tag_prefix = "v"
@@ -12,14 +8,7 @@ skip_ci = "[skip ci]"
 branch_whitelist = ["main", "master"]
 
 pre_bump_hooks = [
-  "python3 scripts/bump_versions.py {{version}}",
-  "python3 scripts/changelog_build.py --version {{version}}",
-  "python3 scripts/check_version.py v{{version}}",
-  "python3 scripts/release_notes.py {{version}} > /dev/null",
-]
-
-post_bump_hooks = [
-  "python3 scripts/bump_versions.py --annotate-tag {{version}}",
+  "uv run -q https://raw.githubusercontent.com/stackhands/.github/5f32bbaf32c05f02b53ee0672ddd13ac9c021e3d/tools/release/prepare.py {{version}}",
 ]
 
 [commit_types]
@@ -33,3 +22,11 @@ test = { changelog_title = "Tests" }
 build = { changelog_title = "Build" }
 ci = { changelog_title = "CI" }
 chore = { changelog_title = "Chores" }
+
+[changelog]
+path = "CHANGELOG.md"
+template = "remote"
+remote = "github.com"
+repository = "capnp-fortran"
+owner = "HaoZeke"
+authors = [{ signature = "Rohit Goswami", username = "HaoZeke" }]

@@ -7,6 +7,8 @@ docs_url = "https://capnp-fortran.rgoswami.me"
 repo = "HaoZeke/capnp-fortran"
 
 [antics]
+site_token = "0bff229d36a5465ba39a8165e8f7f213"
+share_token = "65b26def-c78a-49bd-9003-50da4f121837"
 mode = "dashboard"
 domain = "capnp-fortran.rgoswami.me"
 embed = false
@@ -17,3 +19,11 @@ json = "docs/source/_static/stats.json"
 svg = "docs/build/meerkat/adoption_summary.svg"
 page = "docs/build/meerkat/stats.org"
 stats_json_url = "https://capnp-fortran.rgoswami.me/_static/stats.json"
+
+[version]
+files = [
+  "README.md",
+  "app/capnpf.f90",
+  "docs/orgmode/install.org",
+  { path = "CMakeLists.txt", text = "GIT_TAG        v{version}" },
+]
