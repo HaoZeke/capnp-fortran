@@ -282,7 +282,8 @@ A negative =num=, a =width= outside 1 to 20, and a text longer than 256 bytes re
 The lead length, the digit count, and the trail length are added as 64-bit integers before the 256 byte check.
 =capnp_list_get_texts= copies every element into =texts=.
 =size(texts)= equals the list length, and the element at =lbound(texts, 1)= receives list element 0.
-An element longer than =len(texts)= returns =CAPNP_ERR_ARG=.
+An element inside the segment that is longer than =len(texts)= returns =CAPNP_ERR_ARG=.
+A blob outside the segment returns =CAPNP_ERR_BOUNDS=.
 
 * Unions (=capnp_union=)
 
