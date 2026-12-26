@@ -15,6 +15,7 @@ program test_text_bulk
    call check_pair(8, 20, 4_int64, 'smallseg')
    call check_occupied()
    call check_composite()
+   call check_dec()
    if (fails /= 0) then
       write (*, *) fails, 'text bulk checks failed'
       stop 1
@@ -156,6 +157,37 @@ contains
       end do
       call capnp_message_free(msg)
    end subroutine check_composite
+
+   subroutine check_dec()
+      character(len=20), allocatable, target :: texts(:)
+      character(len=:), allocatable :: got
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: bag, lst
+      integer(int8), allocatable :: a(:), b(:)
+      integer :: e, i
+      allocate (texts(0:511))
+      do i = 0, 511
+         call note_at(texts(i), i)
+      end do
+      call build_elem(texts, 1024_int64, a, .true.)
+      call capnp_message_init_builder(msg, e)
+      bag = capnp_new_struct(msg, 0, 1, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 512_int64, e)
+      do i = 0, 511
+         call capnp_list_set_text_dec(lst, i, 'note-', int(i, int64), 6, &
+                                      '-xxxxxxxx', e)
+         if (e /= CAPNP_OK) call boom('dec set')
+      end do
+      call capnp_list_get_text(lst, 0, got, e)
+      if (e /= CAPNP_OK .or. got /= 'note-000000-xxxxxxxx') call boom('dec zero')
+      call capnp_list_get_text(lst, 511, got, e)
+      if (e /= CAPNP_OK .or. got /= 'note-000511-xxxxxxxx') call boom('dec 511')
+      call capnp_setp(bag, 0, lst, e)
+      call capnp_set_root(msg, bag, e)
+      call capnp_canonicalize(msg, b, e)
+      call capnp_message_free(msg)
+      call same(a, b, 'dec-canon')
+   end subroutine check_dec
 
    subroutine same(a, b, tag)
       integer(int8), intent(in) :: a(:), b(:)
