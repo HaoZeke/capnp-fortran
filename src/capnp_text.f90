@@ -4702,15 +4702,19 @@ contains
       do
          call skip_ws(sc)
          if (peek(sc) == '.') then
-            ! `.5.e2` is a parse error. `.5.foo` is still a member.
-            if (kind == 5) then
-               saved = sc%i
-               sc%i = base_at
-               member = float_dot_member(sc)
-               sc%i = saved
-               if (.not. member) then
-                  ok = .false.
-                  return
+            ! `.5.e2` and `-.5.e2` are parse errors. `.5.foo` is a member.
+            ! `(.5).e2` already closed the float, so that dot is a member.
+            if (kind == 5 .and. base_at >= 1 .and. base_at <= sc%n) then
+               if (sc%s(base_at:base_at) == '.' .or. &
+                   sc%s(base_at:base_at) == '-') then
+                  saved = sc%i
+                  sc%i = base_at
+                  member = float_dot_member(sc)
+                  sc%i = saved
+                  if (.not. member) then
+                     ok = .false.
+                     return
+                  end if
                end if
             end if
             sc%i = sc%i + 1
@@ -4791,8 +4795,9 @@ contains
              capnp_dec_digit(sc%s(sc%i + 1:sc%i + 1)) >= 0) then
             sc%i = sc%i + 1
             ok = consume_frac(sc)
-            ! `-.5(x)` is a parse error. `-.5.foo` is still a member.
+            ! `-.5(x)` is a parse error. `-.5.e2` is too. `-.5.foo` is a member.
             if (ok) then
+               kind = 5
                call skip_ws(sc)
                if (peek(sc) == '(') ok = .false.
             end if
@@ -5939,6 +5944,16 @@ contains
       character(len=1) :: c
       y = .false.
       j = sc%i
+      ! `-.5.foo` is a member. `-.5.e2` is the exponent of that float.
+      if (j <= sc%n .and. sc%s(j:j) == '-') then
+         j = j + 1
+         do while (j <= sc%n)
+            c = sc%s(j:j)
+            if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+                c /= achar(13)) exit
+            j = j + 1
+         end do
+      end if
       if (j > sc%n .or. sc%s(j:j) /= '.') return
       j = j + 1
       if (j > sc%n .or. sc%s(j:j) < '0' .or. sc%s(j:j) > '9') return
