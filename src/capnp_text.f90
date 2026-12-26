@@ -1994,10 +1994,19 @@ contains
          if (c == '#') then
             in_cmt = .true.
          else if (c == '"' .or. c == '`') then
+            ! A string is a token. Depth 64 is the 1.6.1 lexer cap.
+            if (depth >= MAX_DEPTH) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
             in_str = .true.
             in_raw = c == '`'
             if (depth > 0) item(depth) = .true.
          else if (c == '(' .or. c == '[') then
+            if (depth >= MAX_DEPTH) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
             if (depth > 0) item(depth) = .true.
             if (depth >= cap) then
                call grow_list_stacks(stk, counts, slots, item, cap, err)
@@ -2037,9 +2046,13 @@ contains
                counts(depth) = counts(depth) + 1
                item(depth) = .false.
             end if
-         else if (depth > 0 .and. c /= ' ' .and. c /= achar(9) .and. &
+         else if (c /= ' ' .and. c /= achar(9) .and. &
                   c /= achar(10) .and. c /= achar(13)) then
-            item(depth) = .true.
+            if (depth >= MAX_DEPTH) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+            if (depth > 0) item(depth) = .true.
          end if
          i = i + 1
       end do

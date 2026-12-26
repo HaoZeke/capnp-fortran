@@ -1,0 +1,528 @@
+!> C++ 1.6.1 text-lexer and SchemaLoader cases, measured independently.
+module test_parity161
+   use testdrive, only: unittest_type, error_type, check, test_failed
+   use, intrinsic :: iso_fortran_env, only: int8, int32, int64
+   use capnp
+   use capnp_schema
+   use capnp_dynamic
+   use capnp_text
+   use capnp_json
+   use cli_path, only: have_capnp, schema_skip
+   implicit none
+   private
+   public :: collect_parity161
+
+   integer(int64), parameter :: ID_ROOT = 1001_int64
+   integer(int64), parameter :: ID_GROUP = 1002_int64
+   integer(int64), parameter :: ID_INNER = 1003_int64
+   integer(int64), parameter :: ID_DECOY = 1004_int64
+   integer(int64), parameter :: ID_OTHER = 1005_int64
+
+contains
+
+   subroutine collect_parity161(testsuite)
+      type(unittest_type), allocatable, intent(out) :: testsuite(:)
+      allocate (testsuite(2))
+      testsuite(1)%name = "text-nest-161"
+      testsuite(1)%test => run_text_nest
+      testsuite(2)%name = "schema-161"
+      testsuite(2)%test => run_schema
+   end subroutine collect_parity161
+
+   subroutine check_(error, cond, name)
+      type(error_type), allocatable, intent(inout) :: error
+      logical, intent(in) :: cond
+      character(len=*), intent(in) :: name
+      if (allocated(error)) return
+      call check(error, cond, name)
+   end subroutine check_
+
+   subroutine run_text_nest(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_dyn_schema_t) :: schema
+      type(capnp_message_t) :: msg
+      type(capnp_ptr_t) :: root
+      character(len=:), allocatable :: src, text
+      integer(int8), allocatable :: bytes(:)
+      integer :: err, sink, box, nest
+      integer(int64) :: got
+      if (.not. have_capnp()) then
+         call schema_skip(error)
+         return
+      end if
+      src = '@0x8a11b1c2d3e4f506;'//achar(10)// &
+            'struct Sink { count @0 :UInt32; scores @1 :List(Int32);'// &
+            ' label @2 :Text; }'//achar(10)// &
+            'struct Box { kid @0 :Box; }'//achar(10)// &
+            'struct Nest { sub @0 :List(Nest); }'//achar(10)
+      call compile_src(error, schema, src)
+      if (allocated(error)) return
+      sink = capnp_dyn_find(schema, 'Sink', err)
+      box = capnp_dyn_find(schema, 'Box', err)
+      nest = capnp_dyn_find(schema, 'Nest', err)
+      call check_(error, sink > 0 .and. box > 0 .and. nest > 0, 'schema')
+      if (allocated(error)) then
+         call capnp_dyn_free(schema)
+         return
+      end if
+      text = repeat('(', 63)//'count = 1'//repeat(')', 63)
+      call capnp_text_decode(schema, sink, text, msg, err)
+      root = capnp_root(msg, err)
+      got = -1_int64
+      if (err == CAPNP_OK) got = capnp_dyn_get_int(schema, sink, root, 'count', err)
+      call check_(error, err == CAPNP_OK .and. got == 1_int64, 'paren-63-value')
+      call capnp_message_free(msg)
+      call expect_arg(error, schema, sink, &
+                      repeat('(', 64)//'count = 1'//repeat(')', 64), 'paren-64-value')
+      call expect_arg(error, schema, sink, &
+                      repeat('(', 4000)//'count = 1'//repeat(')', 4000), 'paren-4000')
+      call expect_ok(error, schema, box, kid_text(64), 'kid-64')
+      call expect_arg(error, schema, box, kid_text(65), 'kid-65')
+      call expect_ok(error, schema, box, repeat('(', 64)//repeat(')', 64), 'empty-64')
+      call expect_ok(error, schema, box, &
+                     repeat('(', 64)//'# c'//achar(10)//repeat(')', 64), 'comment-in-64')
+      call expect_bad(error, schema, box, repeat('(', 64)//','//repeat(')', 64), &
+                      'comma-in-64')
+      call expect_ok(error, schema, sink, &
+                     repeat('(', 63)//'label = "a"'//repeat(')', 63), 'string-in-63')
+      call expect_arg(error, schema, sink, &
+                      repeat('(', 64)//'label = "a"'//repeat(')', 64), 'string-in-64')
+      call expect_bad(error, schema, sink, &
+                      '(scores = '//repeat('[', 62)//'1'//repeat(']', 62)//')', 'bracket-62')
+      call expect_arg(error, schema, sink, &
+                      '(scores = '//repeat('[', 63)//'1'//repeat(']', 63)//')', 'bracket-63')
+      call expect_ok(error, schema, nest, &
+                     repeat('(sub = [', 31)//'()'//repeat('])', 31), 'list-31')
+      call expect_arg(error, schema, nest, &
+                      repeat('(sub = [', 32)//'()'//repeat('])', 32), 'list-32')
+      text = repeat('{"a":', 64)//'1'//repeat('}', 64)
+      call capnp_json_decode(schema, sink, text, msg, err)
+      call check_(error, err /= CAPNP_ERR_DEPTH, 'json-64')
+      call capnp_message_free(msg)
+      text = repeat('{"a":', 65)//'1'//repeat('}', 65)
+      call capnp_json_decode(schema, sink, text, msg, err)
+      call check_(error, err == CAPNP_ERR_DEPTH, 'json-65')
+      call capnp_message_free(msg)
+      call capnp_dyn_free(schema)
+   end subroutine run_text_nest
+
+   subroutine expect_ok(error, schema, idx, text, label)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      character(len=*), intent(in) :: text, label
+      type(capnp_message_t) :: msg
+      integer :: err
+      if (allocated(error)) return
+      call capnp_text_decode(schema, idx, text, msg, err)
+      call check_(error, err == CAPNP_OK, label)
+      call capnp_message_free(msg)
+   end subroutine expect_ok
+
+   subroutine expect_arg(error, schema, idx, text, label)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      character(len=*), intent(in) :: text, label
+      type(capnp_message_t) :: msg
+      integer :: err
+      if (allocated(error)) return
+      call capnp_text_decode(schema, idx, text, msg, err)
+      call check_(error, err == CAPNP_ERR_ARG, label)
+      call capnp_message_free(msg)
+   end subroutine expect_arg
+
+   subroutine expect_bad(error, schema, idx, text, label)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      character(len=*), intent(in) :: text, label
+      type(capnp_message_t) :: msg
+      integer :: err
+      if (allocated(error)) return
+      call capnp_text_decode(schema, idx, text, msg, err)
+      call check_(error, err /= CAPNP_OK, label)
+      call capnp_message_free(msg)
+   end subroutine expect_bad
+
+   function kid_text(n) result(text)
+      integer, intent(in) :: n
+      character(len=:), allocatable :: text
+      integer :: i
+      text = ''
+      do i = 1, n - 1
+         text = text//'(kid = '
+      end do
+      text = text//'('//repeat(')', n)
+   end function kid_text
+
+   subroutine compile_src(error, schema, src)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_dyn_schema_t), intent(out) :: schema
+      character(len=*), intent(in) :: src
+      integer(int8), allocatable :: bytes(:)
+      integer :: err, u, st, cs
+      if (allocated(error)) return
+      open (newunit=u, file='/tmp/parity161.capnp', status='replace', action='write', &
+            iostat=err)
+      if (err /= 0) then
+         call test_failed(error, 'write schema')
+         return
+      end if
+      write (u, '(a)', iostat=err) src
+      close (u)
+      if (err /= 0) then
+         call test_failed(error, 'write schema')
+         return
+      end if
+      call execute_command_line('capnp compile -o- /tmp/parity161.capnp > /tmp/parity161.cgr', &
+                                exitstat=st, cmdstat=cs, wait=.true.)
+      if (cs /= 0 .or. st /= 0) then
+         call test_failed(error, 'compile schema')
+         return
+      end if
+      call capnp_read_file('/tmp/parity161.cgr', bytes, err)
+      call capnp_dyn_load(schema, bytes, err)
+      if (err /= CAPNP_OK) call test_failed(error, 'load schema')
+   end subroutine compile_src
+
+   subroutine run_schema(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_dyn_schema_t) :: schema
+      integer :: err, words, ptrs
+      call load_offset(schema, 4294967295_int64, err)
+      call check_(error, err == CAPNP_ERR_ARG .and. .not. schema%loaded, 'offset-wrap')
+      call capnp_dyn_free(schema)
+      call load_offset(schema, 0_int64, err)
+      words = size_of(schema, ID_ROOT, .true.)
+      call check_(error, err == CAPNP_OK .and. schema%loaded .and. words == 1, 'offset-zero')
+      call capnp_dyn_free(schema)
+      call load_disc(schema, 268435455_int64, err)
+      call check_(error, err == CAPNP_ERR_ARG .and. .not. schema%loaded, 'disc-wrap')
+      call capnp_dyn_free(schema)
+      call load_disc(schema, 0_int64, err)
+      call check_(error, err == CAPNP_OK .and. schema%loaded, 'disc-zero')
+      call capnp_dyn_free(schema)
+      call load_mismatch(schema, err)
+      call check_(error, err == CAPNP_ERR_ARG .and. .not. schema%loaded, 'scope-mismatch')
+      call capnp_dyn_free(schema)
+      call load_grow(schema, err)
+      words = size_of(schema, ID_ROOT, .true.)
+      call check_(error, err == CAPNP_OK .and. words == 3, 'scope-grow')
+      call capnp_dyn_free(schema)
+      call load_nested(schema, err)
+      words = size_of(schema, ID_ROOT, .true.)
+      call check_(error, err == CAPNP_OK .and. words == 3, 'scope-nested-root')
+      words = size_of(schema, ID_GROUP, .true.)
+      call check_(error, err == CAPNP_OK .and. words == 3, 'scope-nested-group')
+      call capnp_dyn_free(schema)
+      call load_two(schema, err)
+      call check_(error, err == CAPNP_ERR_ARG .and. .not. schema%loaded, 'scope-two-parents')
+      call capnp_dyn_free(schema)
+      call load_self(schema, err)
+      call check_(error, err == CAPNP_ERR_ARG .and. .not. schema%loaded, 'scope-self')
+      call capnp_dyn_free(schema)
+      call load_nested_ptr(schema, err)
+      ptrs = size_of(schema, ID_ROOT, .false.)
+      call check_(error, err == CAPNP_OK .and. ptrs == 1, 'scope-nested-ptr-root')
+      ptrs = size_of(schema, ID_GROUP, .false.)
+      call check_(error, err == CAPNP_OK .and. ptrs == 1, 'scope-nested-ptr-group')
+      call capnp_dyn_free(schema)
+   end subroutine run_schema
+
+   function size_of(schema, id, data_words) result(n)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer(int64), intent(in) :: id
+      logical, intent(in) :: data_words
+      integer :: n, i
+      n = -1
+      if (.not. allocated(schema%nodes)) return
+      do i = 1, size(schema%nodes)
+         if (node_id(schema%nodes(i)) /= id) cycle
+         if (data_words) then
+            n = node_struct_data_words(schema%nodes(i))
+         else
+            n = node_struct_pointer_count(schema%nodes(i))
+         end if
+         return
+      end do
+   end function size_of
+
+   subroutine load_offset(schema, offset, err)
+      type(capnp_dyn_schema_t), intent(out) :: schema
+      integer(int64), intent(in) :: offset
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: nodes, node
+      call new_cgr(msg, nodes, 1, err)
+      if (err /= CAPNP_OK) return
+      call fill_node(nodes, 0, ID_ROOT, 'S', 1, 0, err)
+      if (err /= CAPNP_OK) return
+      node = capnp_list_get_struct(nodes, 0, err)
+      if (err /= CAPNP_OK) return
+      call add_u64(msg, node, 'x', offset, err)
+      if (err /= CAPNP_OK) return
+      call finish(msg, schema, err)
+   end subroutine load_offset
+
+   subroutine load_disc(schema, offset, err)
+      type(capnp_dyn_schema_t), intent(out) :: schema
+      integer(int64), intent(in) :: offset
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: nodes, node, fields, f, typ, val
+      integer :: i
+      character(len=1) :: nm
+      call new_cgr(msg, nodes, 1, err)
+      if (err /= CAPNP_OK) return
+      call fill_node(nodes, 0, ID_ROOT, 'U', 1, 0, err)
+      if (err /= CAPNP_OK) return
+      node = capnp_list_get_struct(nodes, 0, err)
+      if (err == CAPNP_OK) call capnp_set_u16(node, 30_int64, 2_int32, err)
+      if (err == CAPNP_OK) call capnp_set_u32(node, 32_int64, offset, err)
+      if (err == CAPNP_OK) fields = capnp_new_composite_list(msg, 2_int64, 3, 4, err)
+      if (err == CAPNP_OK) call capnp_setp(node, 3, fields, err)
+      do i = 0, 1
+         if (err /= CAPNP_OK) exit
+         f = capnp_list_get_struct(fields, i, err)
+         if (err /= CAPNP_OK) exit
+         nm = achar(iachar('a') + i)
+         call capnp_set_text(f, 0, nm, err)
+         if (err == CAPNP_OK) call capnp_set_u16(f, 0_int64, int(i, int32), err)
+         if (err == CAPNP_OK) call capnp_set_u16(f, 2_int64, int(i, int32), err, &
+                                                 default=65535_int32)
+         if (err == CAPNP_OK) typ = capnp_new_struct(msg, 3, 1, err)
+         if (err == CAPNP_OK) call capnp_setp(f, 2, typ, err)
+         if (err == CAPNP_OK) val = capnp_new_struct(msg, 2, 1, err)
+         if (err == CAPNP_OK) call capnp_setp(f, 3, val, err)
+      end do
+      if (err /= CAPNP_OK) return
+      call finish(msg, schema, err)
+   end subroutine load_disc
+
+   subroutine load_mismatch(schema, err)
+      type(capnp_dyn_schema_t), intent(out) :: schema
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: nodes, node
+      call new_cgr(msg, nodes, 3, err)
+      if (err /= CAPNP_OK) return
+      call fill_node(nodes, 0, ID_DECOY, 'Decoy', 1, 0, err)
+      if (err == CAPNP_OK) call fill_node(nodes, 1, ID_GROUP, 'Root.g', 3, 0, err)
+      if (err == CAPNP_OK) call mark_group(nodes, 1, ID_DECOY, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 1, err)
+      if (err == CAPNP_OK) call add_u64(msg, node, 'x', 2_int64, err)
+      if (err == CAPNP_OK) call fill_node(nodes, 2, ID_ROOT, 'Root', 1, 0, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 2, err)
+      if (err == CAPNP_OK) call add_group_field(msg, node, ID_GROUP, err)
+      if (err /= CAPNP_OK) return
+      call finish(msg, schema, err)
+   end subroutine load_mismatch
+
+   subroutine load_grow(schema, err)
+      type(capnp_dyn_schema_t), intent(out) :: schema
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: nodes, node
+      call new_cgr(msg, nodes, 2, err)
+      if (err /= CAPNP_OK) return
+      call fill_node(nodes, 0, ID_GROUP, 'Root.g', 3, 0, err)
+      if (err == CAPNP_OK) call mark_group(nodes, 0, ID_ROOT, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 0, err)
+      if (err == CAPNP_OK) call add_u64(msg, node, 'x', 2_int64, err)
+      if (err == CAPNP_OK) call fill_node(nodes, 1, ID_ROOT, 'Root', 1, 0, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 1, err)
+      if (err == CAPNP_OK) call add_group_field(msg, node, ID_GROUP, err)
+      if (err /= CAPNP_OK) return
+      call finish(msg, schema, err)
+   end subroutine load_grow
+
+   subroutine load_nested(schema, err)
+      type(capnp_dyn_schema_t), intent(out) :: schema
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: nodes, node
+      call new_cgr(msg, nodes, 3, err)
+      if (err /= CAPNP_OK) return
+      call fill_node(nodes, 0, ID_ROOT, 'Root', 1, 0, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 0, err)
+      if (err == CAPNP_OK) call add_group_field(msg, node, ID_GROUP, err)
+      if (err == CAPNP_OK) call fill_node(nodes, 1, ID_GROUP, 'Root.g', 1, 0, err)
+      if (err == CAPNP_OK) call mark_group(nodes, 1, ID_ROOT, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 1, err)
+      if (err == CAPNP_OK) call add_group_field(msg, node, ID_INNER, err)
+      if (err == CAPNP_OK) call fill_node(nodes, 2, ID_INNER, 'Root.g.inner', 3, 0, err)
+      if (err == CAPNP_OK) call mark_group(nodes, 2, ID_GROUP, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 2, err)
+      if (err == CAPNP_OK) call add_u64(msg, node, 'x', 2_int64, err)
+      if (err /= CAPNP_OK) return
+      call finish(msg, schema, err)
+   end subroutine load_nested
+
+   subroutine load_two(schema, err)
+      type(capnp_dyn_schema_t), intent(out) :: schema
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: nodes, node
+      call new_cgr(msg, nodes, 3, err)
+      if (err /= CAPNP_OK) return
+      call fill_node(nodes, 0, ID_GROUP, 'Root.g', 1, 0, err)
+      if (err == CAPNP_OK) call mark_group(nodes, 0, ID_ROOT, err)
+      if (err == CAPNP_OK) call fill_node(nodes, 1, ID_ROOT, 'Root', 1, 0, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 1, err)
+      if (err == CAPNP_OK) call add_group_field(msg, node, ID_GROUP, err)
+      if (err == CAPNP_OK) call fill_node(nodes, 2, ID_OTHER, 'Other', 1, 0, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 2, err)
+      if (err == CAPNP_OK) call add_group_field(msg, node, ID_GROUP, err)
+      if (err /= CAPNP_OK) return
+      call finish(msg, schema, err)
+   end subroutine load_two
+
+   subroutine load_self(schema, err)
+      type(capnp_dyn_schema_t), intent(out) :: schema
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: nodes, node
+      call new_cgr(msg, nodes, 1, err)
+      if (err /= CAPNP_OK) return
+      call fill_node(nodes, 0, ID_ROOT, 'Self', 1, 0, err)
+      if (err == CAPNP_OK) call mark_group(nodes, 0, ID_ROOT, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 0, err)
+      if (err == CAPNP_OK) call add_group_field(msg, node, ID_ROOT, err)
+      if (err /= CAPNP_OK) return
+      call finish(msg, schema, err)
+   end subroutine load_self
+
+   subroutine load_nested_ptr(schema, err)
+      type(capnp_dyn_schema_t), intent(out) :: schema
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: nodes, node
+      call new_cgr(msg, nodes, 3, err)
+      if (err /= CAPNP_OK) return
+      call fill_node(nodes, 0, ID_ROOT, 'Root', 0, 0, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 0, err)
+      if (err == CAPNP_OK) call add_group_field(msg, node, ID_GROUP, err)
+      if (err == CAPNP_OK) call fill_node(nodes, 1, ID_GROUP, 'Root.g', 0, 0, err)
+      if (err == CAPNP_OK) call mark_group(nodes, 1, ID_ROOT, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 1, err)
+      if (err == CAPNP_OK) call add_group_field(msg, node, ID_INNER, err)
+      if (err == CAPNP_OK) call fill_node(nodes, 2, ID_INNER, 'Root.g.inner', 0, 1, err)
+      if (err == CAPNP_OK) call mark_group(nodes, 2, ID_GROUP, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 2, err)
+      if (err == CAPNP_OK) call add_text(msg, node, err)
+      if (err /= CAPNP_OK) return
+      call finish(msg, schema, err)
+   end subroutine load_nested_ptr
+
+   subroutine new_cgr(msg, nodes, n, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_ptr_t), intent(out) :: nodes
+      integer, intent(in) :: n
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: root
+      call capnp_message_init_builder(msg, err)
+      if (err /= CAPNP_OK) return
+      root = capnp_new_struct(msg, 0, 4, err)
+      if (err == CAPNP_OK) call capnp_set_root(msg, root, err)
+      if (err == CAPNP_OK) nodes = capnp_new_composite_list(msg, int(n, int64), 6, 6, err)
+      if (err == CAPNP_OK) call capnp_setp(root, 0, nodes, err)
+   end subroutine new_cgr
+
+   subroutine fill_node(nodes, i, id, name, words, ptrs, err)
+      type(capnp_ptr_t), intent(in) :: nodes
+      integer, intent(in) :: i, words, ptrs
+      integer(int64), intent(in) :: id
+      character(len=*), intent(in) :: name
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: node
+      node = capnp_list_get_struct(nodes, i, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_i64(node, 0_int64, id, err)
+      if (err == CAPNP_OK) call capnp_set_text(node, 0, name, err)
+      if (err == CAPNP_OK) call capnp_set_u16(node, 12_int64, int(NODE_STRUCT, int32), err)
+      if (err == CAPNP_OK) call capnp_set_u16(node, 14_int64, int(words, int32), err)
+      if (err == CAPNP_OK) call capnp_set_u16(node, 24_int64, int(ptrs, int32), err)
+   end subroutine fill_node
+
+   subroutine mark_group(nodes, i, scope, err)
+      type(capnp_ptr_t), intent(in) :: nodes
+      integer, intent(in) :: i
+      integer(int64), intent(in) :: scope
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: node
+      node = capnp_list_get_struct(nodes, i, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_i64(node, 16_int64, scope, err)
+      if (err == CAPNP_OK) call capnp_set_bool(node, 224_int64, .true., err)
+   end subroutine mark_group
+
+   subroutine add_group_field(msg, node, gid, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_ptr_t), intent(in) :: node
+      integer(int64), intent(in) :: gid
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: fields, f
+      fields = capnp_new_composite_list(msg, 1_int64, 3, 4, err)
+      if (err == CAPNP_OK) call capnp_setp(node, 3, fields, err)
+      if (err /= CAPNP_OK) return
+      f = capnp_list_get_struct(fields, 0, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_text(f, 0, 'g', err)
+      if (err == CAPNP_OK) call capnp_set_u16(f, 8_int64, int(FIELD_GROUP, int32), err)
+      if (err == CAPNP_OK) call capnp_set_i64(f, 16_int64, gid, err)
+   end subroutine add_group_field
+
+   subroutine add_u64(msg, node, name, offset, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_ptr_t), intent(in) :: node
+      character(len=*), intent(in) :: name
+      integer(int64), intent(in) :: offset
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: fields, f, typ, val
+      fields = capnp_new_composite_list(msg, 1_int64, 3, 4, err)
+      if (err == CAPNP_OK) call capnp_setp(node, 3, fields, err)
+      if (err /= CAPNP_OK) return
+      f = capnp_list_get_struct(fields, 0, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_text(f, 0, name, err)
+      if (err == CAPNP_OK) call capnp_set_u32(f, 4_int64, offset, err)
+      if (err == CAPNP_OK) typ = capnp_new_struct(msg, 3, 1, err)
+      if (err == CAPNP_OK) call capnp_set_u16(typ, 0_int64, int(TYPE_UINT64, int32), err)
+      if (err == CAPNP_OK) call capnp_setp(f, 2, typ, err)
+      if (err == CAPNP_OK) val = capnp_new_struct(msg, 2, 1, err)
+      if (err == CAPNP_OK) call capnp_set_u16(val, 0_int64, int(TYPE_UINT64, int32), err)
+      if (err == CAPNP_OK) call capnp_setp(f, 3, val, err)
+   end subroutine add_u64
+
+   subroutine add_text(msg, node, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_ptr_t), intent(in) :: node
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: fields, f, typ, val
+      fields = capnp_new_composite_list(msg, 1_int64, 3, 4, err)
+      if (err == CAPNP_OK) call capnp_setp(node, 3, fields, err)
+      if (err /= CAPNP_OK) return
+      f = capnp_list_get_struct(fields, 0, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_text(f, 0, 't', err)
+      if (err == CAPNP_OK) typ = capnp_new_struct(msg, 3, 1, err)
+      if (err == CAPNP_OK) call capnp_set_u16(typ, 0_int64, int(TYPE_TEXT, int32), err)
+      if (err == CAPNP_OK) call capnp_setp(f, 2, typ, err)
+      if (err == CAPNP_OK) val = capnp_new_struct(msg, 2, 1, err)
+      if (err == CAPNP_OK) call capnp_set_u16(val, 0_int64, int(TYPE_TEXT, int32), err)
+      if (err == CAPNP_OK) call capnp_setp(f, 3, val, err)
+   end subroutine add_text
+
+   subroutine finish(msg, schema, err)
+      type(capnp_message_t), intent(inout) :: msg
+      type(capnp_dyn_schema_t), intent(out) :: schema
+      integer, intent(out) :: err
+      integer(int8), allocatable :: bytes(:)
+      call capnp_serialize_bytes(msg, bytes, err)
+      call capnp_message_free(msg)
+      if (err /= CAPNP_OK) return
+      call capnp_dyn_load(schema, bytes, err)
+   end subroutine finish
+
+end module test_parity161

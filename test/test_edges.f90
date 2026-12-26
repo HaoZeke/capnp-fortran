@@ -344,8 +344,8 @@ contains
       call check_(error, sh(cmd), 'edges: json depth '//trim(buf))
    end subroutine json_depth
 
-   !> Check a shallow value and a deeper value without pinning a
-   !> stack-size-dependent capnp implementation detail.
+   !> 63 nested structs still match capnp 1.4.0. One more level is a
+   !> 1.6.1 parse error, while 1.4.0 still decodes it.
    subroutine run_text_depth(error)
       type(error_type), allocatable, intent(out) :: error
       character(len=*), parameter :: sch = &
@@ -362,13 +362,14 @@ contains
       end if
       call spit(tmp//'/node.capnp', sch, err)
       call check_(error, err == 0, 'text-depth: schema')
-      call text_depth(error, 101)
-      call text_depth(error, 1000)
+      call text_depth(error, 63, .true.)
+      call text_depth(error, 101, .false.)
    end subroutine run_text_depth
 
-   subroutine text_depth(error, depth)
+   subroutine text_depth(error, depth, agree)
       type(error_type), allocatable, intent(inout) :: error
       integer, intent(in) :: depth
+      logical, intent(in) :: agree
       character(len=:), allocatable :: text
       character(len=16) :: buf, dbuf
       integer :: err, i
@@ -384,17 +385,30 @@ contains
          return
       end if
       write (dbuf, '(i0)') depth
-      call check_(error, sh(capnpf_setup() &
-         //' && capnp convert text:binary '//tmp//'/node.capnp Node < ' &
-         //tmp//'/nest.txt > '//tmp//'/td.ref 2>'//tmp//'/td.ref.err; echo $? > ' &
-         //tmp//'/td.ref.rc' &
-         //' && "$CAP" convert text:binary '//tmp//'/node.capnp Node < ' &
-         //tmp//'/nest.txt > '//tmp//'/td.ours 2>'//tmp//'/td.ours.err; echo $? > ' &
-         //tmp//'/td.ours.rc' &
-         //' && cmp -s '//tmp//'/td.ref.rc '//tmp//'/td.ours.rc' &
-         //' && grep -qx 0 '//tmp//'/td.ref.rc' &
-         //' && cmp -s '//tmp//'/td.ref '//tmp//'/td.ours'), &
-         'edges: text depth '//trim(dbuf))
+      if (agree) then
+         call check_(error, sh(capnpf_setup() &
+            //' && capnp convert text:binary '//tmp//'/node.capnp Node < ' &
+            //tmp//'/nest.txt > '//tmp//'/td.ref 2>'//tmp//'/td.ref.err; echo $? > ' &
+            //tmp//'/td.ref.rc' &
+            //' && "$CAP" convert text:binary '//tmp//'/node.capnp Node < ' &
+            //tmp//'/nest.txt > '//tmp//'/td.ours 2>'//tmp//'/td.ours.err; echo $? > ' &
+            //tmp//'/td.ours.rc' &
+            //' && cmp -s '//tmp//'/td.ref.rc '//tmp//'/td.ours.rc' &
+            //' && grep -qx 0 '//tmp//'/td.ref.rc' &
+            //' && cmp -s '//tmp//'/td.ref '//tmp//'/td.ours'), &
+            'edges: text depth '//trim(dbuf))
+      else
+         call check_(error, sh(capnpf_setup() &
+            //' && capnp convert text:binary '//tmp//'/node.capnp Node < ' &
+            //tmp//'/nest.txt > /dev/null 2>'//tmp//'/td.ref.err; echo $? > ' &
+            //tmp//'/td.ref.rc' &
+            //' && "$CAP" convert text:binary '//tmp//'/node.capnp Node < ' &
+            //tmp//'/nest.txt > /dev/null 2>'//tmp//'/td.ours.err; echo $? > ' &
+            //tmp//'/td.ours.rc' &
+            //' && grep -qx 0 '//tmp//'/td.ref.rc' &
+            //' && ! grep -qx 0 '//tmp//'/td.ours.rc'), &
+            'edges: text depth '//trim(dbuf))
+      end if
    end subroutine text_depth
 
    subroutine run_corrupt_input(error)
