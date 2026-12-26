@@ -13,7 +13,12 @@ Local docs: `pixi run -e docs docs`. Install detail: [docs/orgmode/install.org](
 
 ## Install
 
-You need a Fortran 2018 compiler and [fpm](https://fpm.fortran-lang.org) 0.13 or newer. This tree builds with gfortran, LLVM flang, and LFortran. fpm's default compiler is gfortran. `--compiler` selects another one, and `FPM_FC` sets the same choice.
+You need a Fortran 2018 compiler and [fpm](https://fpm.fortran-lang.org) 0.13 or newer.
+gfortran builds this tree and runs the tests.
+LLVM flang 18.1.3 and LFortran 0.71.0 each stop in `src/`.
+The sections below name the driver and the stop.
+fpm's default compiler is gfortran.
+`--compiler` selects another one, and `FPM_FC` sets the same choice.
 
 `pixi.toml` pins gfortran 13 or newer, fpm, fypp, and the `capnp` tool on linux-64. Install [Pixi](https://pixi.sh/latest/installation/) when it is not on `PATH`:
 
@@ -34,11 +39,18 @@ $ fpm build
 $ fpm test
 ```
 
-LLVM flang, which fpm 0.13 selects when the compiler name is `flang`:
+LLVM flang. Ubuntu 24.04 installs flang 18.1.3 as `flang-new`.
+The package named `flang` does not put a program named `flang` on `PATH`.
+fpm 0.13.0 classifies `flang` and `flang-new` as LLVM flang, then executes the name you pass.
 
 ```console
-$ fpm test --compiler flang
+$ fpm test --compiler flang-new
 ```
+
+That test stops in `src/capnp_rpc_transport.f90` on 1 polymorphic type,
+so it does not finish on this compiler.
+`fpm build --compiler flang-new` does finish.
+That build leaves the RPC sources out of the library.
 
 LFortran. The 3 flags are required. Redirect standard input from `/dev/null`.
 
@@ -59,7 +71,11 @@ $ sudo apt install gfortran g++ pkg-config python3 capnproto libcapnp-dev
 
 Without the schemas, comparisons that import them are skipped and `fpm test` exits 0.
 
-To depend on this package, name the git source and the tag `v0.4.5` in your `fpm.toml`. The package name is `capnp`. `fortran-lang/fpm-registry` has merged nothing since December 2021, so a registry name is not available to depend on.
+To depend on this package, name the git source and the tag `v0.4.5` in your `fpm.toml`.
+The package name is `capnp`.
+`fortran-lang/fpm-registry` has merges through 20 December 2026.
+The default branch tip `a7188fe4809167f9db01e8b2e79b7557233d4710` adds dseams releases through 2.19.0.
+`registry.toml` has no `capnp` table, so a registry name is not available to depend on.
 
 ```toml
 [dependencies]
@@ -108,12 +124,12 @@ Standalone, with the compiler you want:
 ```console
 $ cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=gfortran
 $ cmake --build build-cmake
-$ cmake -S . -B build-flang -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=flang
+$ cmake -S . -B build-flang -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=flang-new
 $ cmake --build build-flang
 ```
 
-flang 18.1.3 stops on 1 polymorphic type in `src/capnp_rpc_transport.f90`,
-so that flang build does not finish on that compiler.
+`flang-new` 18.1.3, identified as LLVMFlang, stops on 1 polymorphic type
+in `src/capnp_rpc_transport.f90`, so that build does not finish on that compiler.
 CMake passes `-ffree-line-length-none` only when the compiler id is GNU.
 
 `CAPNP_FORTRAN_BUILD_PLUGIN` defaults to ON for a top-level build and OFF under FetchContent. `CAPNP_FORTRAN_BUILD_SHARED` and `CAPNP_FORTRAN_INSTALL` are the other two options. CMake installs `.mod` files under `include/capnp_fortran` (underscore). That directory name is not the Meson one.

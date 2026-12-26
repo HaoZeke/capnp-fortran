@@ -44,7 +44,9 @@ $ test -f "$moddir/capnp.mod"
 $ test -f "$lib"
 $ work=$(mktemp -d)
 $ pixi run capnp compile -o"$plugin:$work" --src-prefix=schema schema/addressbook.capnp
-$ pixi run gfortran -I"$moddir" "$work/addressbook_capnp.f90" example/write_read/write_read.f90 "$lib" -lpthread -o "$work/write_read"
+$ pixi run gfortran -I"$moddir" -J"$work" \
+    "$work/addressbook_capnp.f90" example/write_read/write_read.f90 \
+    "$lib" -lpthread -o "$work/write_read"
 $ "$work/write_read"
 #+end_src
 
@@ -54,6 +56,11 @@ The program prints:
 Alice
 123
 #+end_src
+
+=-J"$work"= writes =addressbook_capnp.mod= under =$work=.
+The same compile without =-J= writes that file in the repository root.
+With that file present, a later =fpm test= can link =tester= against
+that module and exit 1.
 
 * The program
 
