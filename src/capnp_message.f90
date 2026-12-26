@@ -7367,6 +7367,18 @@ contains
       end if
    end function is_plain_list
 
+   !> True when seg names an element of the live segment table.
+   function seg_in_table(msg, seg) result(ok)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_message_t), intent(in), target :: msg
+      integer, intent(in) :: seg
+      logical :: ok
+      call capnp_message_table(msg, capnp__s1)
+      ok = associated(capnp__s1)
+      if (.not. ok) return
+      ok = seg >= 1 .and. seg <= size(capnp__s1)
+   end function seg_in_table
+
    !> Copy the bytes of a plain list. One span when the elements are packed.
    function copy_plain_list(msg, src, from_seg, err) result(q)
       type(capnp_segment_t), pointer :: capnp__s1(:)
@@ -7381,10 +7393,16 @@ contains
       err = CAPNP_OK
       q = capnp_ptr_t()
       if (src%esize == CAPNP_SZ_COMPOSITE) then
+         nb = min(int(src%dwords, int64)*8_int64, (data_bits(src) + 7_int64)/8_int64)
+         stride = int(src%dwords + src%pwords, int64)*8_int64
+         if (nb > 0_int64 .and. src%nelem > 0_int64 .and. associated(src%msg)) then
+            if (.not. seg_in_table(src%msg, src%seg)) then
+               err = CAPNP_ERR_BOUNDS
+               return
+            end if
+         end if
          q = capnp_new_composite_list(msg, src%nelem, src%dwords, src%pwords, err, from_seg)
          if (err /= CAPNP_OK) return
-         nb = min(int(q%dwords, int64)*8_int64, (data_bits(src) + 7_int64)/8_int64)
-         stride = int(src%dwords + src%pwords, int64)*8_int64
          if (nb <= 0_int64 .or. src%nelem <= 0_int64 .or. .not. associated(src%msg)) return
          if (src%pwords == 0 .and. nb == stride) then
             call capnp_message_table(q%msg, capnp__s1)
@@ -7410,9 +7428,15 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
+      nb = (int(sb, int64)*src%nelem + 7_int64)/8_int64
+      if (nb > 0_int64 .and. associated(src%msg)) then
+         if (.not. seg_in_table(src%msg, src%seg)) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      end if
       q = capnp_new_list(msg, src%esize, src%nelem, err, from_seg)
       if (err /= CAPNP_OK) return
-      nb = (int(sb, int64)*src%nelem + 7_int64)/8_int64
       if (nb > 0_int64 .and. associated(src%msg)) then
          call capnp_message_table(q%msg, capnp__s1)
          call capnp_seg_view(capnp__s1(q%seg), capnp__sb1, q%msg)
@@ -7488,9 +7512,15 @@ contains
          end if
       end if
       if (cur%kind == CAPNP_PK_STRUCT .and. cur%pwords <= 0) then
+         nbytes = min(int(cur%dwords, int64)*8_int64, (data_bits(cur) + 7_int64)/8_int64)
+         if (nbytes > 0_int64 .and. associated(cur%msg)) then
+            if (.not. seg_in_table(cur%msg, cur%seg)) then
+               err = CAPNP_ERR_BOUNDS
+               return
+            end if
+         end if
          q = capnp_new_struct(msg, cur%dwords, cur%pwords, err, from_seg)
          if (err /= CAPNP_OK) return
-         nbytes = min(int(q%dwords, int64)*8_int64, (data_bits(cur) + 7_int64)/8_int64)
          if (nbytes > 0_int64 .and. associated(cur%msg)) then
             call capnp_message_table(q%msg, capnp__s1)
             call capnp_seg_view(capnp__s1(q%seg), capnp__sb1, q%msg)
@@ -7569,9 +7599,15 @@ contains
          end if
       end if
       if (src%kind == CAPNP_PK_STRUCT) then
+         nbytes = min(int(src%dwords, int64)*8_int64, (data_bits(src) + 7_int64)/8_int64)
+         if (nbytes > 0_int64 .and. associated(src%msg)) then
+            if (.not. seg_in_table(src%msg, src%seg)) then
+               err = CAPNP_ERR_BOUNDS
+               return
+            end if
+         end if
          q = capnp_new_struct(msg, src%dwords, src%pwords, err, from_seg)
          if (err /= CAPNP_OK) return
-         nbytes = min(int(q%dwords, int64)*8_int64, (data_bits(src) + 7_int64)/8_int64)
          if (nbytes > 0_int64 .and. associated(src%msg)) then
             call capnp_message_table(q%msg, capnp__s1)
             call capnp_seg_view(capnp__s1(q%seg), capnp__sb1, q%msg)
@@ -7600,10 +7636,16 @@ contains
                if (err /= CAPNP_OK) return
             end do
          else if (src%esize == CAPNP_SZ_COMPOSITE) then
+            nbytes = min(int(src%dwords, int64)*8_int64, (data_bits(src) + 7_int64)/8_int64)
+            if (nbytes > 0_int64 .and. src%nelem > 0_int64 .and. associated(src%msg)) then
+               if (.not. seg_in_table(src%msg, src%seg)) then
+                  err = CAPNP_ERR_BOUNDS
+                  return
+               end if
+            end if
             q = capnp_new_composite_list(msg, src%nelem, src%dwords, src%pwords, &
                                          err, from_seg)
             if (err /= CAPNP_OK) return
-            nbytes = min(int(src%dwords, int64)*8_int64, (data_bits(src) + 7_int64)/8_int64)
             if (nbytes > 0_int64 .and. src%nelem > 0_int64 .and. associated(src%msg)) then
                do i = 0_int64, src%nelem - 1_int64
                   call capnp_message_table(q%msg, capnp__s1)
@@ -8134,6 +8176,11 @@ contains
                   do jj = 0, cur%pwords - 1
                      slotw = cur%off + int(cur%dwords, int64)*8_int64 + int(jj, int64)*8_int64
                      call capnp_message_table(cur%msg, capnp__s1)
+                     if (.not. associated(capnp__s1) .or. cur%seg < 1 .or. &
+                         cur%seg > size(capnp__s1)) then
+                        err = CAPNP_ERR_BOUNDS
+                        exit copy_scan
+                     end if
                      if (slotw < 0_int64 .or. slotw + 8_int64 > capnp__s1(cur%seg)%len) then
                         nlive = 2; exit
                      end if
@@ -8216,6 +8263,10 @@ contains
                if (finished .or. err /= CAPNP_OK) exit copy_scan
                nb = (int(sb, int64)*cur%nelem + 7_int64)/8_int64
                if (nb > 0_int64 .and. associated(cur%msg)) then
+                  if (.not. seg_in_table(cur%msg, cur%seg)) then
+                     err = CAPNP_ERR_BOUNDS
+                     exit copy_scan
+                  end if
                   call capnp_message_table(newp%msg, capnp__s1)
                   call capnp_seg_view(capnp__s1(newp%seg), capnp__sb2, newp%msg)
                   call capnp_message_table(cur%msg, capnp__s1)
@@ -8334,6 +8385,10 @@ contains
          integer(int64) :: nbytes
          nbytes = min(int(dst%dwords, int64)*8_int64, (data_bits(from) + 7_int64)/8_int64)
          if (nbytes > 0_int64 .and. associated(from%msg)) then
+            if (.not. seg_in_table(from%msg, from%seg)) then
+               err = CAPNP_ERR_BOUNDS
+               return
+            end if
             call capnp_message_table(dst%msg, capnp__s1)
             call capnp_seg_view(capnp__s1(dst%seg), capnp__sb3, dst%msg)
             call capnp_message_table(from%msg, capnp__s1)
@@ -8350,6 +8405,10 @@ contains
          nbytes = min(int(dst%dwords, int64)*8_int64, (data_bits(from) + 7_int64)/8_int64)
          stride = int(from%dwords + from%pwords, int64)*8_int64
          if (nbytes <= 0_int64 .or. from%nelem <= 0_int64 .or. .not. associated(from%msg)) return
+         if (.not. seg_in_table(from%msg, from%seg)) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
          do i = 0_int64, from%nelem - 1_int64
             call capnp_message_table(dst%msg, capnp__s1)
             call capnp_seg_view(capnp__s1(dst%seg), capnp__sb3, dst%msg)
