@@ -753,7 +753,7 @@ contains
       type(capnp_ptr_t) :: et
       type(jval) :: one
       integer(int64) :: i, nlen
-      integer :: n
+      integer :: n, stat
       err = CAPNP_OK
       jv%k = JK_ARR
       if (depth > depth_cap(lst)) then
@@ -775,6 +775,23 @@ contains
       if (type_which(et) == TYPE_VOID) then
          if (nlen > 0_int64) jv%nrepeat = nlen
          return
+      end if
+      if (cx%compact .and. type_which(et) == TYPE_INT32 .and. nlen > 0_int64 .and. &
+          nlen <= int(huge(n), int64)) then
+         block
+            integer(int32), allocatable :: vals(:)
+            allocate (vals(0:int(nlen) - 1), stat=stat)
+            if (stat == 0) then
+               call capnp_list_get_items_i32(lst, vals, err)
+               if (err == CAPNP_OK) then
+                  jv%k = JK_RAW
+                  call capnp_bracket_i32(vals, int(nlen), ',', jv%str, err)
+                  return
+               end if
+               if (err /= CAPNP_ERR_KIND) return
+               err = CAPNP_OK
+            end if
+         end block
       end if
       if (cx%compact) then
          if (capnp_plain_int_list(et, lst, ',', .true., jv%str, err)) then

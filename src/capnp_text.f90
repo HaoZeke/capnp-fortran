@@ -1287,7 +1287,7 @@ contains
       type(capnp_ptr_t) :: et
       character(len=:), allocatable :: el, body
       integer(int64) :: i, nlen
-      integer :: n
+      integer :: n, stat
       err = CAPNP_OK
       out = ''
       if (depth > depth_cap(lst)) then
@@ -1306,6 +1306,22 @@ contains
          return
       end if
       nlen = capnp_list_len(lst)
+      if (indent == 0 .and. type_which(et) == TYPE_INT32 .and. nlen > 0_int64 .and. &
+          nlen <= int(huge(n), int64)) then
+         block
+            integer(int32), allocatable :: vals(:)
+            allocate (vals(0:int(nlen) - 1), stat=stat)
+            if (stat == 0) then
+               call capnp_list_get_items_i32(lst, vals, err)
+               if (err == CAPNP_OK) then
+                  call capnp_bracket_i32(vals, int(nlen), ', ', out, err)
+                  return
+               end if
+               if (err /= CAPNP_ERR_KIND) return
+               err = CAPNP_OK
+            end if
+         end block
+      end if
       if (indent == 0) then
          if (capnp_plain_int_list(et, lst, ', ', .false., out, err)) return
          if (err /= CAPNP_OK) return

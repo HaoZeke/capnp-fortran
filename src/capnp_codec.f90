@@ -18,7 +18,7 @@ module capnp_codec
 
    public :: capnp_fmt_f64, capnp_fmt_f32
    public :: capnp_fmt_i64, capnp_fmt_u64
-   public :: capnp_plain_int_list
+   public :: capnp_plain_int_list, capnp_bracket_i32
    public :: capnp_parse_f64, capnp_parse_f32, capnp_parse_i64, capnp_parse_u64
    public :: capnp_cescape_text, capnp_cescape_data, capnp_cunescape
    public :: capnp_as_i8, capnp_as_i16, capnp_as_i32u
@@ -192,6 +192,88 @@ contains
       if (buf(n + 1:n + 1) == '0') n = n + 1
       s = buf(n + 1:20)
    end subroutine capnp_fmt_u64
+
+   subroutine append_i32(buf, pos, v)
+      character(len=*), intent(inout) :: buf
+      integer, intent(inout) :: pos
+      integer(int32), intent(in) :: v
+      integer(int64) :: mag
+      character(len=16) :: tmp
+      integer :: k, d, nch
+      if (v < 0_int32) then
+         buf(pos:pos) = '-'
+         pos = pos + 1
+         mag = -int(v, int64)
+      else
+         mag = int(v, int64)
+      end if
+      if (mag < 10_int64) then
+         buf(pos:pos) = achar(iachar('0') + int(mag))
+         pos = pos + 1
+         return
+      end if
+      k = 16
+      do while (mag >= 100_int64)
+         d = int(mod(mag, 100_int64))
+         tmp(k - 1:k) = dig2s(2*d + 1:2*d + 2)
+         k = k - 2
+         mag = mag/100_int64
+      end do
+      if (mag >= 10_int64) then
+         tmp(k - 1:k) = dig2s(2*int(mag) + 1:2*int(mag) + 2)
+         k = k - 2
+      else
+         tmp(k:k) = achar(iachar('0') + int(mag))
+         k = k - 1
+      end if
+      nch = 16 - k
+      buf(pos:pos + nch - 1) = tmp(k + 1:16)
+      pos = pos + nch
+   end subroutine append_i32
+
+   !> Join n int32 values inside brackets. sep sits between elements.
+   subroutine capnp_bracket_i32(vals, n, sep, out, err)
+      integer(int32), intent(in) :: vals(0:)
+      integer, intent(in) :: n
+      character(len=*), intent(in) :: sep
+      character(len=:), allocatable, intent(out) :: out
+      integer, intent(out) :: err
+      character(len=:), allocatable :: buf
+      integer :: i, pos, cap, stat, seplen
+      integer(int64) :: need
+      err = CAPNP_OK
+      out = ''
+      if (n < 0) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (n == 0) then
+         out = '[]'
+         return
+      end if
+      seplen = len(sep)
+      need = int(n, int64)*(11_int64 + int(seplen, int64)) + 2_int64
+      if (need > int(huge(cap), int64)) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      cap = int(need)
+      allocate (character(len=cap) :: buf, stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      buf(1:1) = '['
+      pos = 2
+      call append_i32(buf, pos, vals(0))
+      do i = 1, n - 1
+         buf(pos:pos + seplen - 1) = sep
+         pos = pos + seplen
+         call append_i32(buf, pos, vals(i))
+      end do
+      buf(pos:pos) = ']'
+      out = buf(1:pos)
+   end subroutine capnp_bracket_i32
 
    subroutine capnp_put_i64(v, dst, n)
       integer(int64), intent(in) :: v
