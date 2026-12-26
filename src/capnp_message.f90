@@ -4243,18 +4243,115 @@ contains
       w = ior(w, shiftl(iand(seg0, 4294967295_int64), 32))
    end function far_ptr_word
 
+   subroutine place_text20(bytes, off, str)
+      integer(int8), intent(inout), target :: bytes(0:)
+      integer(int64), intent(in) :: off
+      character(len=*), intent(in), target :: str
+      integer(int8), pointer :: sb(:)
+      integer(int64), pointer :: sw, dw
+      integer(int32), pointer :: p32
+      integer(int64) :: a, b, c
+      call c_f_pointer(c_loc(str), sb, [20])
+      call c_f_pointer(c_loc(sb(1)), sw)
+      a = sw
+      call c_f_pointer(c_loc(sb(9)), sw)
+      b = sw
+      call c_f_pointer(c_loc(sb(13)), sw)
+      c = sw
+      call c_f_pointer(c_loc(bytes(off)), dw)
+      dw = a
+      call c_f_pointer(c_loc(bytes(off + 8_int64)), dw)
+      dw = b
+      call c_f_pointer(c_loc(bytes(off + 12_int64)), dw)
+      dw = c
+      call c_f_pointer(c_loc(bytes(off + 20_int64)), p32)
+      p32 = 0_int32
+   end subroutine place_text20
+
+   !> Overlapping 8-byte copy of 1 to 32 bytes. The loads stay inside str.
+   subroutine place_text_le32(bytes, off, str, n)
+      integer(int8), intent(inout), target :: bytes(0:)
+      integer(int64), intent(in) :: off, n
+      character(len=*), intent(in), target :: str
+      integer(int8), pointer :: sb(:)
+      integer(int64), pointer :: sw, dw
+      integer(int64) :: a
+      integer :: k
+      if (n < 8_int64) then
+         call c_f_pointer(c_loc(str), sb, [int(n)])
+         do k = 1, int(n)
+            bytes(off + k - 1) = sb(k)
+         end do
+         return
+      end if
+      call c_f_pointer(c_loc(str), sb, [int(n)])
+      call c_f_pointer(c_loc(sb(1)), sw)
+      a = sw
+      call c_f_pointer(c_loc(bytes(off)), dw)
+      dw = a
+      if (n > 16_int64) then
+         call c_f_pointer(c_loc(sb(9)), sw)
+         a = sw
+         call c_f_pointer(c_loc(bytes(off + 8_int64)), dw)
+         dw = a
+      end if
+      if (n > 24_int64) then
+         call c_f_pointer(c_loc(sb(17)), sw)
+         a = sw
+         call c_f_pointer(c_loc(bytes(off + 16_int64)), dw)
+         dw = a
+      end if
+      if (n > 8_int64) then
+         call c_f_pointer(c_loc(sb(int(n) - 7)), sw)
+         a = sw
+         call c_f_pointer(c_loc(bytes(off + n - 8_int64)), dw)
+         dw = a
+      end if
+   end subroutine place_text_le32
+
+   !> Zero n bytes at off. 1, 2, 4, and 8 bytes are one integer store.
+   subroutine zero_text_tail(bytes, off, n)
+      integer(int8), intent(inout), target :: bytes(0:)
+      integer(int64), intent(in) :: off, n
+      integer(int64), pointer :: p64
+      integer(int32), pointer :: p32
+      integer(int16), pointer :: p16
+      integer(int64) :: k
+      if (n == 8_int64) then
+         call c_f_pointer(c_loc(bytes(off)), p64)
+         p64 = 0_int64
+      else if (n == 4_int64) then
+         call c_f_pointer(c_loc(bytes(off)), p32)
+         p32 = 0_int32
+      else if (n == 2_int64) then
+         call c_f_pointer(c_loc(bytes(off)), p16)
+         p16 = 0_int16
+      else if (n == 1_int64) then
+         bytes(off) = 0_int8
+      else if (n > 0_int64) then
+         do k = 0_int64, n - 1_int64
+            bytes(off + k) = 0_int8
+         end do
+      end if
+   end subroutine zero_text_tail
+
    !> Copy n bytes and zero the word tail, including the trailing NUL.
+   !> 32 bytes or fewer use overlapping 8-byte loads. Longer text uses memcpy.
    subroutine place_text_bytes(bytes, off, str, n, need)
       integer(int8), intent(inout), target :: bytes(0:)
       integer(int64), intent(in) :: off, n, need
       character(len=*), intent(in), target :: str
-      integer(int64) :: k
-      if (n > 0_int64) then
-         call capnp_memcpy(c_loc(bytes(off)), c_loc(str), int(n, c_size_t))
+      if (cp_host_le .and. n == 20_int64 .and. need >= 24_int64) then
+         call place_text20(bytes, off, str)
+         if (need > 24_int64) call zero_text_tail(bytes, off + 24_int64, need - 24_int64)
+         return
       end if
-      do k = n, need - 1_int64
-         bytes(off + k) = 0_int8
-      end do
+      if (n > 32_int64 .or. .not. cp_host_le) then
+         if (n > 0_int64) call capnp_memcpy(c_loc(bytes(off)), c_loc(str), int(n, c_size_t))
+      else if (n > 0_int64) then
+         call place_text_le32(bytes, off, str, n)
+      end if
+      if (need > n) call zero_text_tail(bytes, off + n, need - n)
    end subroutine place_text_bytes
 
 
