@@ -1268,7 +1268,7 @@ contains
             err = CAPNP_OK
          end if
          if (.not. named_ok) then
-            ! 1 unnamed value sets the first field. A later item does not.
+            ! 1 unnamed value sets the first field only when that value is the sole item.
             if (allow_short .and. .not. saw_named .and. n_items == 1 .and. sole_item(sc)) then
                sc%syntax = .false.
                call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
