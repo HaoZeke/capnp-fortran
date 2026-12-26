@@ -1,6 +1,8 @@
 !> Bulk List(Text) keeps the bytes of one capnp_list_set_text per element.
 !> Empty text, text past 1 word, an occupied slot, a far landing pad, and
 !> the composite upgrade view are included.
+!> A lower bound other than 0, a strided array, a short array, a frozen
+!> handle, zero padding, and the decimal limits are included.
 program test_text_bulk
    use capnp
    implicit none
@@ -16,6 +18,11 @@ program test_text_bulk
    call check_occupied()
    call check_composite()
    call check_dec()
+   call check_bounds()
+   call check_stride()
+   call check_reject()
+   call check_zeros()
+   call check_dec_limits()
    if (fails /= 0) then
       write (*, *) fails, 'text bulk checks failed'
       stop 1
@@ -188,6 +195,249 @@ contains
       call capnp_message_free(msg)
       call same(a, b, 'dec-canon')
    end subroutine check_dec
+
+   subroutine check_bounds()
+      character(len=4), target :: one(1:3), five(5:7), neg(-1:1)
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst
+      character(len=:), allocatable :: got
+      integer :: e
+      one = ['aa11', 'bb22', 'cc33']
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 3_int64, e)
+      call capnp_list_set_texts(lst, one, e)
+      call capnp_list_get_text(lst, 0, got, e)
+      if (e /= CAPNP_OK .or. got /= 'aa11') call boom('lbound 1 element 0')
+      call capnp_list_get_text(lst, 2, got, e)
+      if (e /= CAPNP_OK .or. got /= 'cc33') call boom('lbound 1 element 2')
+      call capnp_message_free(msg)
+      five = ['dd44', 'ee55', 'ff66']
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 3_int64, e)
+      call capnp_list_set_texts(lst, five, e)
+      call capnp_list_get_text(lst, 0, got, e)
+      if (e /= CAPNP_OK .or. got /= 'dd44') call boom('lbound 5 element 0')
+      call capnp_list_get_text(lst, 1, got, e)
+      if (e /= CAPNP_OK .or. got /= 'ee55') call boom('lbound 5 element 1')
+      call capnp_message_free(msg)
+      neg = ['gg77', 'hh88', 'ii99']
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 3_int64, e)
+      call capnp_list_set_texts(lst, neg, e)
+      call capnp_list_get_text(lst, 0, got, e)
+      if (e /= CAPNP_OK .or. got /= 'gg77') call boom('lbound -1 element 0')
+      call capnp_list_get_text(lst, 2, got, e)
+      if (e /= CAPNP_OK .or. got /= 'ii99') call boom('lbound -1 element 2')
+      call capnp_message_free(msg)
+   end subroutine check_bounds
+
+   subroutine check_stride()
+      character(len=4), target :: raw(1:8)
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst
+      character(len=:), allocatable :: got
+      integer :: e, i
+      raw = 'xxxx'
+      raw(1) = 'aaaa'
+      raw(3) = 'bbbb'
+      raw(5) = 'cccc'
+      raw(7) = 'dddd'
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 4_int64, e)
+      call capnp_list_set_texts(lst, raw(1:7:2), e)
+      if (e /= CAPNP_OK) call boom('stride status')
+      do i = 0, 3
+         call capnp_list_get_text(lst, i, got, e)
+         if (e /= CAPNP_OK .or. got /= raw(1 + 2*i)) call boom('stride read')
+      end do
+      call capnp_message_free(msg)
+   end subroutine check_stride
+
+   subroutine check_reject()
+      character(len=3), target :: two(1:2), three(1:3), none(1:0)
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst, st
+      character(len=:), allocatable :: got
+      integer(int8), allocatable :: before(:), after(:)
+      integer :: e, es
+      two = ['ab1', 'cd2']
+      three = ['ab1', 'cd2', 'ef3']
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 3_int64, e)
+      call capnp_serialize_bytes(msg, before, e)
+      call capnp_list_set_texts(lst, two, es)
+      call capnp_serialize_bytes(msg, after, e)
+      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) call boom('short array status')
+      if (size(before) /= size(after) .or. any(before /= after)) &
+         call boom('short array bytes')
+      call capnp_list_set_texts(lst, three, e)
+      call capnp_list_get_text(lst, 0, got, e)
+      if (e /= CAPNP_OK .or. got /= 'ab1') call boom('refill after short')
+      lst%frozen = .true.
+      call capnp_serialize_bytes(msg, before, e)
+      call capnp_list_set_texts(lst, three, es)
+      call capnp_serialize_bytes(msg, after, e)
+      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) call boom('frozen status')
+      if (size(before) /= size(after) .or. any(before /= after)) &
+         call boom('frozen bytes')
+      call capnp_list_get_text(lst, 2, got, e)
+      if (e /= CAPNP_OK .or. got /= 'ef3') call boom('frozen read')
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 2_int64, e)
+      call capnp_list_set_texts(lst, two, e)
+      if (e /= CAPNP_ERR_KIND) call boom('int list kind')
+      st = capnp_new_struct(msg, 0, 1, e)
+      call capnp_list_set_texts(st, two, e)
+      if (e /= CAPNP_ERR_KIND) call boom('struct kind')
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 0_int64, e)
+      call capnp_list_set_texts(lst, none, e)
+      if (e /= CAPNP_OK) call boom('empty list')
+      call capnp_message_free(msg)
+   end subroutine check_reject
+
+   subroutine check_zeros()
+      character(len=2), target :: short1(0:0)
+      character(len=20), target :: long1(0:0)
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst
+      integer :: e
+      integer(int64) :: len0, cap
+      short1(0) = 'xy'
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 1_int64, e)
+      len0 = msg%segs(lst%seg)%len
+      cap = size(msg%segs(lst%seg)%bytes, kind=int64)
+      msg%segs(lst%seg)%bytes(len0:cap - 1) = 90_int8
+      call capnp_list_set_texts(lst, short1, e)
+      if (e /= CAPNP_OK) call boom('zero short status')
+      call expect_pad(lst, 0, 'xy')
+      call capnp_message_free(msg)
+      long1(0) = 'bbbbbbbbbbbbbbbbbbbb'
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 1_int64, e)
+      len0 = msg%segs(lst%seg)%len
+      cap = size(msg%segs(lst%seg)%bytes, kind=int64)
+      msg%segs(lst%seg)%bytes(len0:cap - 1) = 90_int8
+      call capnp_list_set_texts(lst, long1, e)
+      if (e /= CAPNP_OK) call boom('zero long status')
+      call expect_pad(lst, 0, long1(0))
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, e, first_words=1_int64)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 1_int64, e)
+      block
+         type(capnp_ptr_t) :: spill
+         spill = capnp_new_list(msg, CAPNP_SZ_BYTE, 8_int64, e)
+      end block
+      if (msg%nsegs < 2 .or. lst%seg == msg%nsegs) then
+         call boom('zero far layout')
+      else
+         len0 = msg%segs(msg%nsegs)%len
+         cap = size(msg%segs(msg%nsegs)%bytes, kind=int64)
+         if (len0 < cap) msg%segs(msg%nsegs)%bytes(len0:cap - 1) = 90_int8
+         call capnp_list_set_texts(lst, long1, e)
+         if (e /= CAPNP_OK) call boom('zero far status')
+         call expect_pad(lst, 0, long1(0))
+      end if
+      call capnp_message_free(msg)
+   end subroutine check_zeros
+
+   subroutine expect_pad(lst, i, text)
+      type(capnp_ptr_t), intent(in) :: lst
+      integer, intent(in) :: i
+      character(len=*), intent(in) :: text
+      integer(int64) :: w, off, count, body, span, k
+      integer :: seg, e
+      character(len=:), allocatable :: got
+      call capnp_list_get_text(lst, i, got, e)
+      if (e /= CAPNP_OK .or. got /= text) then
+         call boom('pad read')
+         return
+      end if
+      seg = lst%seg
+      w = load_word(lst%msg%segs(seg)%bytes, lst%off + int(i, int64)*8_int64)
+      if (iand(w, 3_int64) == 2_int64) then
+         seg = int(ibits(w, 32, 32)) + 1
+         off = ibits(w, 3, 29)*8_int64
+         w = load_word(lst%msg%segs(seg)%bytes, off)
+      else
+         off = lst%off + int(i, int64)*8_int64
+      end if
+      if (iand(w, 3_int64) /= 1_int64) then
+         call boom('pad pointer')
+         return
+      end if
+      count = ibits(w, 35, 29)
+      body = off + 8_int64 + int(ibits(w, 2, 30), int64)*8_int64
+      if (count /= len(text) + 1) call boom('pad count')
+      span = ((count + 7_int64)/8_int64)*8_int64
+      do k = 0_int64, len(text, kind=int64) - 1_int64
+         if (lst%msg%segs(seg)%bytes(body + k) /= iachar(text(k + 1:k + 1))) &
+            call boom('pad char')
+      end do
+      do k = len(text, kind=int64), span - 1_int64
+         if (lst%msg%segs(seg)%bytes(body + k) /= 0_int8) call boom('pad zero')
+      end do
+   end subroutine expect_pad
+
+   integer(int64) function load_word(bytes, off)
+      integer(int8), intent(in) :: bytes(0:)
+      integer(int64), intent(in) :: off
+      load_word = transfer(bytes(off:off + 7), 0_int64)
+   end function load_word
+
+   subroutine check_dec_limits()
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst
+      character(len=:), allocatable :: got, lead, trail
+      character(len=250) :: big
+      integer(int8), allocatable :: before(:), after(:)
+      integer :: e, es
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 8_int64, e)
+      call capnp_list_set_text_dec(lst, 0, '', 0_int64, 6, '', e)
+      call capnp_list_get_text(lst, 0, got, e)
+      if (e /= CAPNP_OK .or. got /= '000000') call boom('dec digits zero')
+      call capnp_list_set_text_dec(lst, 1, '', 12345_int64, 3, '', e)
+      call capnp_list_get_text(lst, 1, got, e)
+      if (e /= CAPNP_OK .or. got /= '12345') call boom('dec wider')
+      call capnp_list_set_text_dec(lst, 2, 'n', 7_int64, 4, 't', e)
+      call capnp_list_get_text(lst, 2, got, e)
+      if (e /= CAPNP_OK .or. got /= 'n0007t') call boom('dec pad')
+      call capnp_list_set_text_dec(lst, 3, '', -1_int64, 4, '', e)
+      if (e /= CAPNP_ERR_ARG) call boom('dec negative')
+      call capnp_list_set_text_dec(lst, 3, '', 1_int64, 0, '', e)
+      if (e /= CAPNP_ERR_ARG) call boom('dec width 0')
+      call capnp_list_set_text_dec(lst, 3, '', 1_int64, 21, '', e)
+      if (e /= CAPNP_ERR_ARG) call boom('dec width 21')
+      call capnp_list_set_text_dec(lst, 3, '', 1_int64, -3, '', e)
+      if (e /= CAPNP_ERR_ARG) call boom('dec width negative')
+      big = 'L'
+      lead = big
+      trail = repeat('T', 6)
+      call capnp_list_set_text_dec(lst, 3, lead, 4_int64, 1, trail, e)
+      if (e /= CAPNP_ERR_ARG) call boom('dec 257')
+      trail = repeat('T', 5)
+      call capnp_list_set_text_dec(lst, 3, lead, 4_int64, 1, trail, e)
+      call capnp_list_get_text(lst, 3, got, e)
+      if (e /= CAPNP_OK .or. len(got) /= 256) then
+         call boom('dec 256 len')
+      else if (got(1:250) /= lead .or. got(251:251) /= '4' .or. &
+               got(252:256) /= trail) then
+         call boom('dec 256 text')
+      end if
+      call capnp_list_set_text_dec(lst, 4, '', 0_int64, 20, '', e)
+      call capnp_list_get_text(lst, 4, got, e)
+      if (e /= CAPNP_OK .or. got /= repeat('0', 20)) call boom('dec width 20')
+      lst%frozen = .true.
+      call capnp_serialize_bytes(msg, before, e)
+      call capnp_list_set_text_dec(lst, 5, 'z', 3_int64, 2, '', es)
+      call capnp_serialize_bytes(msg, after, e)
+      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) call boom('dec frozen')
+      if (size(before) /= size(after) .or. any(before /= after)) &
+         call boom('dec frozen bytes')
+      call capnp_message_free(msg)
+   end subroutine check_dec_limits
 
    subroutine same(a, b, tag)
       integer(int8), intent(in) :: a(:), b(:)
