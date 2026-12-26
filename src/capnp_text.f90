@@ -4031,7 +4031,8 @@ contains
       end if
    end subroutine consume_primary
 
-   !> True when the next character closes a value: comma, parenthesis, bracket.
+   !> True when a comma, a closing parenthesis, or a closing bracket follows.
+   !> Whitespace is skipped when the next character is not already one of those.
    function value_closed(sc) result(y)
       type(scan_t), intent(inout) :: sc
       logical :: y
