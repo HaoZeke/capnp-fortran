@@ -765,6 +765,32 @@ contains
                  'open paren in a list string writes the default', .true.)
       call match(error, '(txt = `a(b'//achar(10)//') (i32 = 3)', 'text:binary', &
                  'open paren in a raw line writes the default', .true.)
+      call match(error, '(txt = "a)(b")', 'text:binary', &
+                 'close then open paren in a string writes nothing', .true.)
+      call match(error, '(txt = "a)(b") (i32 = 3)', 'text:binary', &
+                 'cut string drops the later message', .true.)
+      call match(error, '(i32 = 1) (txt = "a)(b")', 'text:binary', &
+                 'cut string keeps the earlier message', .true.)
+      call match(error, '(dat = "a)(b")', 'text:binary', &
+                 'close then open paren in data writes nothing', .true.)
+      call match(error, '(lt = ["a)(b"])', 'text:binary', &
+                 'close then open paren in a list writes nothing', .true.)
+      call match(error, '(txt = `a)(b'//achar(10)//')', 'text:binary', &
+                 'close then open paren in a raw line writes nothing', .true.)
+      call match(error, '(txt = "a)", (i32 = 3))', 'text:binary', &
+                 'open paren after a string close paren writes nothing', .true.)
+      call match(error, '(txt = "a)", i32 = (3))', 'text:binary', &
+                 'paren value after a string close paren writes nothing', .true.)
+      call match(error, '(txt = "a)", i32 = 3)', 'text:binary', &
+                 'close paren in a string keeps the later field')
+      call match(error, '(i32 = (3), txt = "a)")', 'text:binary', &
+                 'paren value before a string close paren is kept')
+      call match(error, '(txt = ")(")', 'text:binary', &
+                 'close then open paren as the whole text writes nothing', .true.)
+      call match(error, '(txt = "a\" )(b")', 'text:binary', &
+                 'escaped quote does not hide a later open paren', .true.)
+      call match(error, '(i32 = 1) (txt = "a)", (i32 = 2))', 'text:binary', &
+                 'nested open paren after a string drops that message', .true.)
       call match(error, '(i32 = 08).foo', 'text:binary', &
                  'member suffix skips the value', .true.)
       call match(error, '(count = 1). # c'//achar(10)//'foo', 'text:binary', &

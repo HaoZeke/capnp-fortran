@@ -1330,7 +1330,14 @@ contains
          ! 1.4.0 counts '(' and starts a comment at '#' inside a string.
          ! The glued groups are 1 expression, so the default struct is written.
          ! A token after those groups writes 0 bytes.
+         ! 1 ')' inside a string returns the depth to 0. 1 later '(' inside
+         ! that string starts the next message. The cut string does not lex,
+         ! so this message and every later message write 0 bytes.
          call capnp_text_blind_end(text, from, frame)
+         if (frame <= topos) then
+            call fail('text decode failed', rc)
+            return
+         end if
          if (frame > resume .and. resume <= len(text)) then
             if (frame - 1 >= from) then
                if (.not. nul_lexes(text(from:frame - 1))) then
