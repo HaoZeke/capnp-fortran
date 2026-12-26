@@ -1,3 +1,3 @@
 (void,) is one positional value.
-A nested union inside a group arm clears when that arm is left.
+A nested arm stays when its group is left. The non-union fields clear.
 The text pointer on a later value of the same union stays.

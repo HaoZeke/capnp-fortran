@@ -1547,9 +1547,9 @@ contains
 
    !> Zero the storage of one field. A known union tag does this after
    !> selecting the arm, which drops a member written earlier in the
-   !> object. A void arm has no storage. A group clears its first union
-   !> member and then its other fields. all_arms is the arm being left:
-   !> a nested union clears every arm, not only discriminant 0.
+   !> object. A void arm has no storage. Assigning a group again clears
+   !> discriminant 0 and the non-union fields. A nested arm stays when
+   !> that group is left.
    recursive subroutine clear_field(schema, f, p, env, err, all_arms)
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_ptr_t), intent(in) :: f, p
@@ -1574,7 +1574,7 @@ contains
          nf = int(capnp_list_len(fl))
          ! Discriminant 0 and the non-union fields clear. Another arm stays,
          ! so a later value of this same group keeps its text pointer.
-         ! The arm being left clears every nested arm.
+         ! Leaving the group keeps a nested arm. The non-union fields clear.
          if (node_struct_discriminant_count(schema%nodes(gidx)) > 0) then
             if (every) then
                call capnp_set_which(p, &
