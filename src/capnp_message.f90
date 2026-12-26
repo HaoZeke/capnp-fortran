@@ -1875,11 +1875,12 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (off < 0_int64 .or. off > huge(0_int64)/8_int64) then
+      if (off < 0_int64) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      if ((off + 4_int64)*8_int64 > limit) then
+      ! (off + 4)*8 overflows a signed int64 when off > huge(0)/8 - 4.
+      if (limit < 32_int64 .or. off > (limit - 32_int64)/8_int64) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
