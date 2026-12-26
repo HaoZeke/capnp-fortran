@@ -3279,7 +3279,17 @@ contains
             'struct Tail { u8 @0 :UInt8; scores @1 :List(Int32);' &
             //' tag @2 :Int32; u8s @3 :List(UInt8); }'//achar(10)// &
             'struct Hold2 { u :union { a @0 :UInt8; b @1 :Int32;' &
-            //' c @2 :Text; } tag @3 :Int32; }'//achar(10)
+            //' c @2 :Text; } tag @3 :Int32; }'//achar(10)// &
+            'struct Flag { b @0 :Bool; tag @1 :Int32;' &
+            //' bs @2 :List(Bool); }'//achar(10)// &
+            'struct Txt { t @0 :Text; tag @1 :Int32; }'//achar(10)// &
+            'struct En { e @0 :Hue; tag @1 :Int32; es @2 :List(Hue); }' &
+            //achar(10)// &
+            'struct Dat { d @0 :Data; tag @1 :Int32; }'//achar(10)// &
+            'struct Grid { grid @0 :List(List(Int32)); tag @1 :Int32; }' &
+            //achar(10)// &
+            'struct G { union { box :group { x @0 :Int32; y @1 :Int32; }' &
+            //' s @2 :Text; n @3 :Int32; } tag @4 :Int32; }'//achar(10)
       call spit(tmp//'/parity.capnp', src, err)
       if (err /= CAPNP_OK) then
          call test_failed(error, 'parity schema')
@@ -3446,6 +3456,41 @@ contains
          'cmp_in text:canonical Wide "(f64 = NaN)"'//achar(10)// &
          'cmp_in text:text Wide "(f64 = inf)"'//achar(10)// &
          'cmp_in text:text Num "(i8 = inf)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = true, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = true)"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = void)"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = (-9223372036854775809))"'//achar(10)// &
+         'cmp_in text:canonical Num "(i8 = (-9223372036854775809), u8 = 4)"' &
+         //achar(10)// &
+         'cmp_in text:canonical Nest "(inner = true, tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = 1) junk, tag = 9)"' &
+         //achar(10)// &
+         'cmp_in text:canonical Hold2 "(u = (b = 4), u = (c = \"a\"), tag = 7)"' &
+         //achar(10)// &
+         'cmp_in text:canonical Hold2 "(u = (c = \"a\"), u = (b = 4), tag = 7)"' &
+         //achar(10)// &
+         'cmp_in text:canonical Tail "(scores = [1, 2] junk, tag = 3)"' &
+         //achar(10)// &
+         'cmp_in text:canonical Tail "(scores = [1, 2].junk, tag = 3)"' &
+         //achar(10)// &
+         'cmp_in text:text Lst "(u8s = [true, 1])"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = void, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(bs = [void, true], tag = 3)"'//achar(10)// &
+         'cmp_in text:canonical Txt "(t = true, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Txt "(t = ''a'', tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Txt "(t = \"\\q\", tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical En "(e = \"red\", tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical En "(es = [red,,blue])"'//achar(10)// &
+         'cmp_in text:canonical En "(e = true, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Dat "(d = 0x\"ab'//achar(10)// &
+         'cd\", tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = [(1), 2], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = [foo, 1], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = [0x, 1], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = [1 (x), 2], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = [1.5, 2], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical G "(s = \"a\", box = (x = 1, y = 2), tag = 3)"' &
+         //achar(10)// &
          'cmp_in json:text Num "{\"scores\":null}"'//achar(10)// &
          'cmp_in json:text Num "{\"people\":{}}"'//achar(10)// &
          'cmp_in json:text Num "{\"big\":{}}"'//achar(10)// &
