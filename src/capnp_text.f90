@@ -5,7 +5,7 @@ module capnp_text
    use capnp
    use capnp_schema
    use capnp_codec
-   use capnp_dynamic, only: capnp_dyn_schema_t
+   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_dyn_select
    implicit none
    private
 
@@ -49,6 +49,8 @@ module capnp_text
       integer :: list_next = 1
       !> An unresolved name throws in capnp before a message is printed.
       logical :: hard = .false.
+      !> True after a scalar value is stored. A union arm moves only then.
+      logical :: wrote = .false.
       !> True when this finished struct is not 1 failed item.
       logical :: struct_ok = .false.
    end type scan_t
@@ -834,23 +836,45 @@ contains
       end do
    end subroutine clear_inline_group
 
-   !> Set a union discriminant and leave the other arm's bytes.
-   !> capnp 1.4.0 text keeps a pointer from the arm that is not selected.
-   subroutine select_text_arm(schema, idx, p, f, err)
+   !> Parse a field. A stored scalar union value sets the discriminant
+   !> and leaves the previous arm's bits. A group arm is initialized
+   !> first, which clears the previous arm. An unstored scalar leaves it.
+   subroutine parse_assigned(schema, idx, f, p, env, sc, depth, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
-      integer, intent(in) :: idx
-      type(capnp_ptr_t), intent(in) :: p, f
+      integer, intent(in) :: idx, depth
+      type(capnp_ptr_t), intent(in) :: f, p
+      type(capnp_brand_env_t), intent(in) :: env
+      type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err
-      integer :: disc
+      character(len=:), allocatable :: name
+      integer :: fd, perr
+      logical :: saved, mine, group_arm
       err = CAPNP_OK
-      disc = field_discriminant(f)
-      if (disc == NO_DISCRIMINANT) return
-      if (node_struct_discriminant_count(schema%nodes(idx)) <= 0) then
-         err = CAPNP_ERR_KIND
-         return
+      saved = sc%wrote
+      sc%wrote = .false.
+      fd = field_discriminant(f)
+      group_arm = fd /= NO_DISCRIMINANT .and. field_which(f) == FIELD_GROUP
+      if (group_arm) then
+         call field_name(f, name, err)
+         if (err /= CAPNP_OK) then
+            sc%wrote = saved
+            return
+         end if
+         call capnp_dyn_select(schema, idx, p, name, err)
+         if (err /= CAPNP_OK) then
+            sc%wrote = saved
+            return
+         end if
       end if
-      call capnp_set_which(p, int(node_struct_discriminant_offset(schema%nodes(idx))), disc, err)
-   end subroutine select_text_arm
+      call parse_field_value(schema, f, p, env, sc, depth, err)
+      mine = sc%wrote
+      perr = err
+      sc%wrote = saved
+      if (group_arm .or. fd == NO_DISCRIMINANT .or. .not. mine) return
+      if (node_struct_discriminant_count(schema%nodes(idx)) <= 0) return
+      call capnp_set_which(p, int(node_struct_discriminant_offset(schema%nodes(idx))), fd, err)
+      if (err == CAPNP_OK) err = perr
+   end subroutine parse_assigned
 
    !> Assign the struct or group's first field from one un-named value.
    recursive subroutine parse_first_field(schema, idx, p, env, sc, depth, err)
@@ -861,7 +885,7 @@ contains
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err
       type(capnp_ptr_t) :: fl, f, slot
-      integer :: fd, tw
+      integer :: tw
       err = CAPNP_OK
       fl = node_struct_fields(schema%nodes(idx), err)
       if (err /= CAPNP_OK) return
@@ -894,12 +918,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end select
-      fd = field_discriminant(f)
-      if (fd /= NO_DISCRIMINANT) then
-         call select_text_arm(schema, idx, p, f, err)
-         if (err /= CAPNP_OK) return
-      end if
-      call parse_field_value(schema, f, p, env, sc, depth, err)
+      call parse_assigned(schema, idx, f, p, env, sc, depth, err)
    end subroutine parse_first_field
 
    recursive subroutine parse_struct(schema, idx, p, env, sc, depth, err, allow_short)
@@ -912,7 +931,7 @@ contains
       logical, intent(in) :: allow_short
       type(capnp_ptr_t) :: f
       character(len=:), allocatable :: name
-      integer :: fd, parens, mark, slots, parsed
+      integer :: parens, mark, slots, parsed
       logical :: saw_named, held, dirty, slot_ok
       err = CAPNP_OK
       held = .false.
@@ -1017,15 +1036,7 @@ contains
                   return
                end if
             else
-               fd = field_discriminant(f)
-               if (fd /= NO_DISCRIMINANT) then
-                  call select_text_arm(schema, idx, p, f, err)
-                  if (err /= CAPNP_OK) then
-                     sc%struct_ok = .false.
-                     return
-                  end if
-               end if
-               call parse_field_value(schema, f, p, env, sc, depth + 1, err)
+               call parse_assigned(schema, idx, f, p, env, sc, depth + 1, err)
                if (err /= CAPNP_OK) then
                   ! A recovered value still leaves the comma or the close paren.
                   ! Trailing junk leaves that field unset. A member suffix throws.
@@ -1153,6 +1164,7 @@ contains
             soft = .true.
          end if
          call capnp_setp(p, int(off), q, err)
+         if (err == CAPNP_OK) sc%wrote = .true.
          if (soft .and. err == CAPNP_OK) err = CAPNP_ERR_ARG
       case default
          dv = field_slot_default(f, err)
@@ -1195,6 +1207,7 @@ contains
       if (err /= CAPNP_OK) return
       call capnp_setp(parent, slot, lst, err)
       if (err /= CAPNP_OK) return
+      sc%wrote = .true.
       sc%i = sc%i + 1
       if (n == 0) then
          call expect_ch(sc, ']', err)
@@ -1375,10 +1388,12 @@ contains
             end if
             iv = 9223372036854775807_int64
             call capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)
+            if (err == CAPNP_OK .or. err == CAPNP_ERR_ARG) sc%wrote = .true.
             if (err == CAPNP_OK) err = CAPNP_ERR_ARG
             return
          end if
          call capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)
+         if (err == CAPNP_OK .or. err == CAPNP_ERR_ARG) sc%wrote = .true.
       case (TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
@@ -1408,6 +1423,7 @@ contains
             err = CAPNP_OK
          end if
          call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
+         if (err == CAPNP_OK .or. err == CAPNP_ERR_ARG) sc%wrote = .true.
          if (err == CAPNP_OK .and. neg_min) err = CAPNP_ERR_ARG
       case (TYPE_FLOAT32)
          call read_numeric(sc, tok, err)
@@ -1491,6 +1507,7 @@ contains
       case default
          err = CAPNP_ERR_KIND
       end select
+      if (err == CAPNP_OK) sc%wrote = .true.
       if (parens > 0 .and. .not. sc%hard) then
          call close_parens(sc, parens, perr)
          if (err == CAPNP_OK) err = perr
