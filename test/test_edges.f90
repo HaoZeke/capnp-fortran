@@ -345,6 +345,8 @@ contains
                  'second token leaves the struct and keeps i32', .true.)
       call match(error, '(txt = "a" junk, i32 = 4)', 'text:binary', &
                  'second token leaves the text and keeps i32', .true.)
+      call match(error, '(col = (true))', 'text:binary', &
+                 'parenthesized literal on an enum writes nothing', .true.)
       call match(error, '(i32 = 1) junk', 'text:binary', &
                  'trailing name writes nothing', .true.)
       call match(error, '(i32 = 1) (i32 = 2) junk', 'text:binary', &

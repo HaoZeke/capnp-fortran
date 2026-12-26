@@ -1964,8 +1964,9 @@ contains
             end if
             ord = enum_by_name(schema, type_type_id(t), tok, err)
             if (err /= CAPNP_OK) then
+               ! An enum does not treat true, false, void, nan, or inf as
+               ! literals, so a parenthesized one stays an external constant.
                call name_or_tuple(sc, parens, mark, err)
-               if (sc%hard .and. literal_name(tok)) sc%hard = .false.
                return
             end if
          else
