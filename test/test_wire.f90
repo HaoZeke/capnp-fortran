@@ -12,7 +12,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(67))
+      allocate (testsuite(68))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -147,6 +147,8 @@ contains
       testsuite(66)%test => test_clear_assign_id
       testsuite(67)%name = "reinit-stale-segment"
       testsuite(67)%test => test_reinit_stale_segment
+      testsuite(68)%name = "parent-view-assign"
+      testsuite(68)%test => test_parent_view_assign
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -3896,6 +3898,52 @@ contains
       call capnp_message_free(missing)
       call capnp_message_free(pkempty)
    end subroutine test_clear_assign_id
+
+   !> A parent copy shares assign_id. Two views of equal length then
+   !> differ only in the caller buffer they address.
+   subroutine test_parent_view_assign(error)
+      type(error_type), allocatable, intent(out) :: error
+      type :: holder_t
+         type(capnp_message_t) :: m
+      end type holder_t
+      type(holder_t), target :: h1, h2
+      type(capnp_message_t), target :: b
+      type(capnp_ptr_t) :: r
+      integer(int8), allocatable :: frame(:)
+      integer(int8), allocatable, target :: buf42(:), buf7(:)
+      integer :: err
+      call capnp_message_init_builder(b, err)
+      r = capnp_new_struct(b, 1, 0, err)
+      call capnp_set_i64(r, 0_int64, 42_int64, err)
+      call capnp_set_root(b, r, err)
+      call capnp_serialize_bytes(b, frame, err)
+      buf42 = frame
+      call capnp_message_init_builder(b, err)
+      r = capnp_new_struct(b, 1, 0, err)
+      call capnp_set_i64(r, 0_int64, 7_int64, err)
+      call capnp_set_root(b, r, err)
+      call capnp_serialize_bytes(b, frame, err)
+      buf7 = frame
+      call check(error, err == CAPNP_OK .and. size(buf42) == size(buf7), 'view assign: frames')
+      if (allocated(error)) return
+      call capnp_deserialize_view(buf42, h1%m, err)
+      h2 = h1
+      call capnp_deserialize_view(buf7, h2%m, err)
+      call check(error, err == CAPNP_OK .and. h1%m%assign_id == h2%m%assign_id, &
+                 'view assign: parent copy shares the id')
+      if (allocated(error)) return
+      h1%m = h2%m
+      r = capnp_root(h1%m, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(r, 0_int64) == 7_int64, &
+                 'view assign: destination views the source buffer')
+      if (allocated(error)) return
+      r = capnp_root(h2%m, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(r, 0_int64) == 7_int64, &
+                 'view assign: source stays')
+      call capnp_message_free(h1%m)
+      call capnp_message_free(h2%m)
+      call capnp_message_free(b)
+   end subroutine test_parent_view_assign
 
    subroutine put_clear_i64(msg, err)
       type(capnp_message_t), intent(inout), target :: msg

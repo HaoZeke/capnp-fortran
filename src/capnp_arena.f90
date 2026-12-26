@@ -503,6 +503,12 @@ contains
             (a%owned .eqv. b%owned) .and. a%pool_at == b%pool_at .and. &
             a%pool_chunk == b%pool_chunk .and. a%bump_at == b%bump_at .and. &
             (a%far_pad .eqv. b%far_pad) .and. bytes_same(a%loose, b%loose)
+      if (.not. yes .or. a%pool_at >= 0_int64) return
+      if (c_associated(a%raw)) then
+         yes = c_associated(a%raw, b%raw)
+      else
+         yes = .not. c_associated(b%raw)
+      end if
    end function seg_same
 
    function table_same(dst, src) result(yes)
