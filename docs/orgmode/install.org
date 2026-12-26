@@ -35,14 +35,19 @@ Optional interop tier:
 
 ** gfortran
 
-=fpm build= and =fpm test= use gfortran when you do not pass
-=--compiler=. =pixi run build= and =pixi run test= run those commands
-in the pinned environment.
+=fpm build= and =fpm test < /dev/null= use gfortran when you do not
+pass =--compiler=. =pixi run build= and =pixi run test < /dev/null=
+run those commands in the pinned environment.
 
 #+begin_src console
 $ fpm build
-$ fpm test
+$ fpm test < /dev/null
 #+end_src
+
+Redirect standard input from =/dev/null= on that test. =test_gate2=
+runs =capnpc-fortran= with 1 argument that is not an existing file.
+The plugin then reads =/dev/stdin=. An open terminal keeps that read
+waiting.
 
 CMake adds =-std=f2018= when =CMAKE_Fortran_COMPILER_ID= matches
 =GNU=, =LLVMFlang=, or =Flang=. It adds =-ffree-line-length-none=
@@ -105,8 +110,10 @@ option. CMake passes it only when the id matches =GNU=.
 $ git clone https://github.com/HaoZeke/capnp-fortran.git
 $ cd capnp-fortran
 $ fpm build
-$ fpm test
+$ fpm test < /dev/null
 #+end_src
+
+The =< /dev/null= is the redirect from the gfortran section.
 
 =fpm.toml= links =pthread= for an fpm build of this package. A program
 that only calls the serialization routines also links when you pass
@@ -136,7 +143,7 @@ $ export PATH="$HOME/.pixi/bin:$PATH"
 $ pixi install
 $ pixi run gen
 $ pixi run build
-$ pixi run test
+$ pixi run test < /dev/null
 #+end_src
 
 =pixi shell= puts =gfortran=, =fpm=, and =capnp= on =PATH= in the shell
@@ -304,10 +311,11 @@ Documentation workflow).
 * Coverage
 
 #+begin_src console
-$ pixi run -e coverage coverage
+$ pixi run -e coverage coverage < /dev/null
 #+end_src
 
 That runs the fpm tests with gfortran =--coverage= and writes
-=coverage-report/=. CI uploads the same report as a GitHub Actions
+=coverage-report/=. The =< /dev/null= is the same redirect as on
+=fpm test=. CI uploads the same report as a GitHub Actions
 artifact. A Codecov upload runs when the repository secret
 =CODECOV_TOKEN= is set.

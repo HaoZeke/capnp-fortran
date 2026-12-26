@@ -27,8 +27,13 @@ $ curl -fsSL https://pixi.sh/install.sh | bash
 $ export PATH="$HOME/.pixi/bin:$PATH"
 $ pixi install
 $ pixi run build
-$ pixi run test
+$ pixi run test < /dev/null
 ```
+
+Redirect standard input from `/dev/null` on that test.
+`test_gate2` runs `capnpc-fortran` with 1 argument that is not an existing file.
+The plugin then reads `/dev/stdin`.
+An open terminal keeps that read waiting.
 
 `pixi shell` puts `gfortran`, `fpm`, and `capnp` on `PATH` for the example below.
 
@@ -36,8 +41,10 @@ gfortran, with the tools already on `PATH`:
 
 ```console
 $ fpm build
-$ fpm test
+$ fpm test < /dev/null
 ```
+
+The `< /dev/null` is the same redirect as above.
 
 LLVM flang. Ubuntu 24.04 installs flang 18.1.3 as `flang-new`.
 The package named `flang` does not put a program named `flang` on `PATH`.

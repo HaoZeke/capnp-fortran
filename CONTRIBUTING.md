@@ -24,10 +24,14 @@ git clone https://github.com/HaoZeke/capnp-fortran.git
 cd capnp-fortran
 # pixi (preferred for full matrix):
 pixi install
-pixi run test
+pixi run test < /dev/null
 # or fpm only:
-fpm test
+fpm test < /dev/null
 ```
+
+Redirect standard input on that test.
+`test_gate2` runs `capnpc-fortran` with 1 argument that is not an existing file, and the plugin reads `/dev/stdin`.
+An open terminal keeps that read waiting.
 
 Docs: `pixi run -e docs docs`. Hooks: `prek install` then `prek run -a`
 (config in `prek.toml`). Release steps, fragments, and labels are in
