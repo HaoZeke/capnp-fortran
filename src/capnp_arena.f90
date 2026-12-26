@@ -125,9 +125,18 @@ module capnp_arena
       integer :: arena_slot = 0
       integer(int64) :: arena_end = 0_int64
       ! bump_len is the byte length and bump_cap is the byte capacity of
-      ! segment 1 while that segment is arena_a at byte 0. A bump_cap
-      ! below 0 skips that direct path. Allocation, loads, stores,
-      ! capnp_seg_len, and capnp_message_free then use the segment table.
+      ! segment 1 while that segment is arena_a at byte 0.
+      ! Direct allocation requires bump_live, and capnp_seg_len returns
+      ! bump_len for segment 1 only when bump_live is true.
+      ! When bump_live is false, both use the segment table.
+      ! capnp_set_root writes byte 0 of arena_a when bump_live is true,
+      ! the pointer is a struct in segment 1 of this message, and that
+      ! word is 0. Any other root write goes through write_ptr_slot.
+      ! capnp_message_free takes the short path when bump_live is true,
+      ! npad is 0, and nsegs is at most 1.
+      ! A segment 1 load or store uses arena_a when bump_cap is at least 0,
+      ! table_slot is 1, and slot_a(1) is owned with pool_at 0 and
+      ! pool_chunk 0. Otherwise that load or store uses the segment table.
       integer(int64) :: bump_len = -1_int64
       integer(int64) :: bump_cap = -1_int64
       ! Flat spare for an overflow loose array. The new bytes are allocated
