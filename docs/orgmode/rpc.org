@@ -1,225 +1,570 @@
 #+title: RPC
 #+options: toc:2 num:t
 
-#+begin_export rst
-Two-party Cap'n Proto RPC, level 1: bootstrap, calls on imported and
-promised (pipelined) capabilities, returns with capability tables,
-finish/release bookkeeping, disembargo echo, abort, and the
-spec-mandated ``unimplemented`` reply for level 3+ messages. The vat
-is single-threaded and message-driven -- see :doc:`architecture`
-section 4 for how ``rpc_pump_once`` dispatches one message at a time
-and what state it updates.
-#+end_export
+You use =capnp_rpc= to speak Cap'n Proto RPC on a byte stream.
+=capnp_posix= opens the socket. =capnp_rpc_transport= frames each
+message with the same segment table as =capnp_serialize_bytes=.
+Generated client helpers are in the module =capnpc-fortran= writes
+for your schema. The typed walk-through is in the tutorial. This
+page is the call order and the procedures behind it.
 
-* Call sequence
+The same connection handles 4 levels:
+
+- Level 1. Bootstrap, calls, promise pipelining, capability tables,
+  =Finish=, =Release=, disembargo echo, and =Abort=.
+- Level 2. =Persistent.save=. The SturdyRef and the owner are values
+  your application defines. This runtime does not restore a SturdyRef.
+- Level 3. =Provide=, =Accept=, and =thirdPartyHosted= introductions,
+  using =schema/rpc-threeparty.capnp=. Cap'n Proto C++ 1.4.0 answers
+  =Provide= and =Accept= with =Unimplemented=, so a handoff test
+  against that release does not complete.
+- Level 4. =rpc_join_send= emits a Join set. A Join you receive is
+  answered with =Unimplemented=, as in Cap'n Proto 1.4.0, and the
+  connection keeps serving.
+
+The vat is 1 thread. =rpc_pump_once= handles 1 incoming message.
+=rpc_serve= repeats that until the peer closes the stream.
+
+Run the typed socketpair case:
+
+#+begin_src console
+$ fpm test tester -- rpc_typed rpc-typed
+#+end_src
+
+That case is =test/test_rpc_typed.f90=. It bootstraps an =Adder=,
+calls =add(19, 23)= on the pipeline capability, then calls =add(-1, 1)=
+on the settled import. The schema is =schema/adder.capnp=:
+
+#+begin_src capnp
+interface Adder @0xea01e10cbc414411 {
+  add @0 (a :Int64, b :Int64) -> (sum :Int64);
+}
+#+end_src
+
+* Open a connection
+
+=rpc_conn_init= takes a connected descriptor and a bootstrap server.
+The connection owns that descriptor and closes it in =rpc_conn_close=.
+Pass a null server pointer on a client that does not export a bootstrap.
+
+A socketpair connects the client and the server in 1 process:
+
+#+begin_src fortran
+type(rpc_conn_t), target :: cli, srv
+type(my_adder_t), target :: impl
+class(rpc_server_t), pointer :: boot
+integer :: fda, fdb, err
+
+call px_socketpair(fda, fdb, err)
+boot => impl
+call rpc_conn_init(srv, fdb, boot)
+boot => null()
+call rpc_conn_init(cli, fda, boot)
+#+end_src
+
+=rpc_socketpair_streams= builds the same pair as 2 =rpc_fd_stream_t=
+values that own their descriptors. Pass either stream to
+=rpc_conn_init_stream=. The stream must outlive the connection. Its
+=close= binding decides whether the descriptor is closed.
+
+=px_tcp_listen= binds =127.0.0.1=. Port 0 asks the kernel for a free
+port, and =px_tcp_bound_port= reads that port back. =px_tcp_connect=
+connects to =127.0.0.1=. =px_tcp_connect_host= takes a numeric IPv4
+address and does not look up a name. =px_tcp_accept= takes the next
+connection.
+
+#+begin_src fortran
+integer :: lfd, port, cfd, sfd, err
+class(rpc_server_t), pointer :: boot
+
+call px_tcp_listen(0, lfd, err)
+call px_tcp_bound_port(lfd, port, err)
+call px_tcp_connect(port, cfd, err)
+call px_tcp_accept(lfd, sfd, err)
+boot => impl
+call rpc_conn_init(srv, sfd, boot)
+boot => null()
+call rpc_conn_init(cli, cfd, boot)
+#+end_src
+
+When the peer runs in another process, the server side is 1 call:
+
+#+begin_src fortran
+call rpc_serve(srv, err)
+if (err /= CAPNP_OK) print '(a)', rpc_conn_reason(srv)
+#+end_src
+
+=rpc_serve= returns =CAPNP_OK= when the peer closes the stream and
+the connection has no abort reason. Any other failure leaves the
+reason text in =rpc_conn_reason=. =rpc_conn_alive= is false after
+=rpc_conn_close= or after an abort.
+
+In 1 process you pump the server yourself, because =rpc_wait= reads
+only the connection you pass it. =rpc_pump_poll= handles at most 1
+message when the stream is readable within =timeout_ms= milliseconds.
+A timeout of 0 returns at once. =handled= is false when nothing was
+read.
+
+To use your own transport, extend =rpc_byte_stream_t= and implement
+=send_all=, =recv_all=, =poll_in=, and =close=, then call
+=rpc_conn_init_stream=. A TLS stack belongs in that stream. This
+library does not link one.
+
+* Call a capability
+
+=rpc_bootstrap_send= returns before any reply arrives. The capability
+it writes has kind =RPC_CAP_PIPELINE= and names the bootstrap question.
+You can call it immediately.
 
 #+begin_export rst
 .. mermaid::
 
    sequenceDiagram
-      participant C as Client vat
-      participant S as Server vat
+      participant C as Client
+      participant S as Server
       C->>S: Bootstrap
-      Note over C: rpc_bootstrap_send returns a pipeline cap<br/>immediately, before any reply arrives
-      S->>S: rpc_pump_once - export bootstrap_srv
-      S-->>C: Return (capability descriptor)
-      C->>S: Call add(19, 23) on the pipeline cap
-      Note over C: sent right after bootstrap_send<br/>does not wait for the Bootstrap Return
-      S->>S: rpc_pump_once - dispatch routes to adder_server_t%add
-      S-->>C: Return (sum = 42)
-      C->>C: rpc_wait / rpc_result_content settle the answer
-      Note over C: rpc_result_cap later turns the pipeline<br/>reference into a settled RPC_CAP_IMPORT
+      Note over C: rpc_bootstrap_send returns RPC_CAP_PIPELINE
+      S->>S: rpc_pump_once exports the bootstrap server
+      S-->>C: Return with a capability descriptor
+      C->>S: add(19, 23) on the pipeline capability
+      S->>S: rpc_pump_once dispatches adder_server_t%add
+      S-->>C: Return sum = 42
+      C->>C: adder_add_wait settles the answer
 #+end_export
 
-#+begin_export rst
-A *pipeline* capability (``RPC_CAP_PIPELINE``) references a
-question that has not returned yet, plus a chain of pointer-field
-hops into its eventual results (``rpc_pipeline_cap``). Calls on it go
-out immediately; the peer resolves the hop chain against its own
-in-flight answer when the dependency completes. Generated client code
-(:doc:`tutorial`, part 2) always returns a pipeline-capable cap from
-a bootstrap or a call that yields a capability result, so pipelining
-needs no separate opt-in.
-#+end_export
-
-* Writing a server
-
-#+begin_export rst
-Extend ``rpc_server_t`` and implement ``dispatch``, or -- for
-schema-generated interfaces -- extend the generated
-``<interface>_server_t`` base and implement its one deferred
-per-method procedure (:doc:`tutorial`, part 2.1). A capability object
-stays alive as long as it has a nonzero refcount in some vat's export
-table; ``rpc_ctx_export_cap`` stages a freshly minted capability
-(e.g. one method's result is itself a capability) into the current
-call's results. Pass ``owned=.true.`` when this vat allocated the
-server: the table frees it once the refcount reaches zero, and
-``rpc_conn_close`` drops every export because the peer will not
-Release it. A server whose ``dispatch`` is running is freed after
-that call returns, not during it. A results cap table that cannot
-be written is answered with an exception Return. The flush drops the
-exports it added and frees the owned servers those exports introduced,
-and it frees owned servers that stayed unexported. An export from
-before the flush keeps its refcount.
-
-To opt a capability into level 2 persistence, recognize
-``ctx%interface_id == RPC_PERSISTENT_IFACE`` in ``dispatch`` and
-answer ``RPC_PERSISTENT_SAVE`` with an application-defined SturdyRef
-in pointer field 0 of the results. The request is the generic
-``Persistent<AnyPointer, AnyPointer>.SaveParams`` shape, so pointer
-field 0 contains the optional ``sealFor`` owner. Clients use
-``rpc_persistent_save_begin`` and ``rpc_persistent_save_wait``.
-SturdyRef and Owner are realm-defined. Capnp-C++ does not define a
-universal restore operation or token format, so restoration remains an
-application service in both implementations.
-#+end_export
-
-* Writing a client
+With the generated =adder_capnp= module the client side is:
 
 #+begin_src fortran
-call rpc_bootstrap_send(conn, cap, err)     ! pipeline cap, usable now
-call rpc_call_begin(conn, target, iface_id, method_id, m, params, qid, err)
-! ... fill params content ...
-call rpc_call_send(conn, m, err)
-call rpc_wait(conn, qid, err)                ! pumps until qid returns
-call rpc_result_content(conn, qid, content, err)
+type(adder_client_t) :: client
+type(capnp_message_t), target :: m
+type(adder_add_params_t) :: params
+type(adder_add_results_t) :: results
+integer(int64) :: qid
+integer :: err
+
+call rpc_bootstrap_send(cli, client%cap, err)
+call rpc_pump_once(srv, err)
+
+call adder_add_begin(cli, client, m, params, qid, err)
+call adder_add_params_a_set(params, 19_int64, err)
+call adder_add_params_b_set(params, 23_int64, err)
+call rpc_call_send(cli, m, err)
+call rpc_pump_once(srv, err)
+
+call adder_add_wait(cli, qid, results, err)
+! adder_add_results_sum_get(results) is 42
 #+end_src
 
+=adder_add_begin= calls =rpc_call_begin= with =ADDER_INTERFACE_ID= and
+method 0, builds the parameter struct, and stores it in the call
+payload. =adder_add_wait= calls =rpc_wait= and then
+=rpc_result_content=. Declare =m= with =target=. Check =err= after
+each call. =CAPNP_OK= is 0.
+
+To settle the bootstrap into an import:
+
+#+begin_src fortran
+call rpc_wait(cli, client%cap%id, err)
+call rpc_result_cap(cli, client%cap%id, [integer ::], client%cap, err)
+! client%cap%kind == RPC_CAP_IMPORT
+#+end_src
+
+=rpc_cap_is_settled= is true only for =RPC_CAP_IMPORT=. An empty
+field-index array means the capability is the content root, not a
+field inside it. =rpc_pipeline_cap= builds a pipeline capability from
+a question id and a list of pointer-field indexes. It keeps at most
+8 indexes (=MAXOPS=).
+
+When the question is done, release it. =retain_caps=.true.= keeps
+capabilities imported from the results. =.false.= drops them.
+
+#+begin_src fortran
+call rpc_finish_send(cli, qid, .false., err)
+call rpc_release_send(cli, client%cap, err)
+call rpc_conn_close(cli)
+call rpc_conn_close(srv)
+#+end_src
+
+Without a generated module you fill the parameter struct yourself.
+=payload_t= and =payload_content_set= are in =rpc_capnp=.
+=use capnp= and =use capnp_rpc= do not export them.
+The signed form of interface id =0xea01e10cbc414411= is
+=-1584738149043452911_int64=, which is the value in
+=interop/rpc_client.f90=:
+
+#+begin_src fortran
+integer(int64), parameter :: ADDER_IFACE = -1584738149043452911_int64
+type(payload_t) :: params
+type(capnp_ptr_t) :: s, content
+
+call rpc_call_begin(cli, cap, ADDER_IFACE, 0, m, params, qid, err)
+s = capnp_new_struct(m, 2, 0, err)
+call capnp_set_i64(s, 0_int64, 19_int64, err)
+call capnp_set_i64(s, 8_int64, 23_int64, err)
+call payload_content_set(params, s, err)
+call rpc_call_send(cli, m, err)
+call rpc_wait(cli, qid, err)
+call rpc_result_content(cli, qid, content, err)
+! capnp_get_i64(content, 0_int64) is 42
+#+end_src
+
+=rpc_call_begin= accepts =RPC_CAP_IMPORT=, =RPC_CAP_PIPELINE=, and
+=RPC_CAP_LOCAL=. A local capability runs in this vat and is not sent.
+=rpc_result_content= returns =RPC_ERR_EXCEPTION= (100) for an
+exception Return. The text is =rpc_conn_reason(conn)=. Pass the
+optional =exc_type= argument when you need the exception type. A
+canceled Return that this vat did not request aborts the connection.
+The reason is =Return message falsely claims call was canceled.=
+After =rpc_request_cancellation=, =rpc_wait= returns
+=RPC_ERR_EXCEPTION= and the reason is =call canceled=. A
+=resultsSentElsewhere= Return aborts the connection unless the call
+is a tail call.
+The abort reason is =`Return` had `resultsSentElsewhere` but this was not a tail call.=
+On a tail call, =rpc_result_content= returns =RPC_ERR_EXCEPTION= and
+the reason is =results sent elsewhere (unrequested tail call)=.
+=RPC_ERR_DEAD= is 101 and means the connection is closed or aborted.
+
+=rpc_request_cancellation= abandons a question that has not returned.
+It sends =Finish= with =releaseResultCaps= true and
+=requireEarlyCancellationWorkaround= false, which is the Cap'n Proto
+1.0 behavior. The question id stays reserved until the Return arrives.
+A method without =$Cxx.allowCancellation= can still run to
+completion. =schema/adder.capnp= marks =waitForever= with
+=$Cxx.allowCancellation=. The C++ peer test in
+=interop/rpc_client.f90= cancels that method and then checks
+=cancellationCount=.
+
+* Write a server
+
+Extend the generated =adder_server_t= and implement =add=. The
+generated =dispatch= matches the interface id and the method id and
+calls =add=. You do not read ordinals in that method.
+=test/rpc_adder_impl.f90= is the implementation the typed test uses.
+
+To serve an interface that has no generated base, extend
+=rpc_server_t= and implement =dispatch=. =ctx%interface_id= and
+=ctx%method_id= name the call. =ctx%params= is the parameter content.
+Build the result struct in =ctx%rmsg= and store it with
+=payload_content_set= from =rpc_capnp= on =ctx%results=.
+
+Return a capability by staging the server and writing a capability
+pointer:
+
+#+begin_src fortran
+class(rpc_server_t), pointer :: spawned
+integer :: idx, err
+type(capnp_ptr_t) :: s
+
+idx = rpc_ctx_export_cap(ctx, spawned, err, owned=.true.)
+s = capnp_new_struct(ctx%rmsg, 0, 1, err)
+call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), err)
+call payload_content_set(ctx%results, s, err)
+#+end_src
+
+Pass =owned=.true.= when this vat allocated the server. The export
+table frees it when the refcount reaches 0. =rpc_conn_close= drops
+every export, because the peer will not send =Release=. A server
+whose =dispatch= is running is freed after that call returns.
+=rpc_call_export_cap= puts 1 capability into a call's parameter cap
+table, at index 0. You keep that server alive. The export does not
+own it. A call that already has a cap table returns =CAPNP_ERR_ARG=.
+
+Fail a call with =rpc_ctx_fail=. The default exception type is
+failed. =rpc_ctx_unimplemented_method= and
+=rpc_ctx_unimplemented_interface= use type unimplemented and the
+reason text Cap'n Proto C++ 1.4.0 sends. The second typed test checks
+that text for method 99 and for interface id -1.
+
+To answer after =dispatch= returns, call =rpc_ctx_defer= before you
+return. Read the parameters first. They are gone when =dispatch=
+returns. Keep =ctx%answer_id=. Fill the results through the pointer
+from =rpc_deferred_ctx=, then call =rpc_deferred_return=. A =Finish=
+that arrives first does not stop the call. The Return you send is
+then canceled.
+
+For level 2, recognize =ctx%interface_id == RPC_PERSISTENT_IFACE=
+(=-3978049356654750063_int64=) and method =RPC_PERSISTENT_SAVE= (0).
+Pointer field 0 of the parameters is the optional =sealFor= owner.
+Write your SturdyRef in pointer field 0 of the results. The client
+side is:
+
+#+begin_src fortran
+call rpc_persistent_save_begin(conn, target, m, owner, qid, err)
+call rpc_call_send(conn, m, err)
+call rpc_persistent_save_wait(conn, qid, sturdy_ref, err)
+call rpc_finish_send(conn, qid, .false., err)
+#+end_src
+
+Omit =owner= to request an unsealed reference. =sturdy_ref= stays
+owned by the question until =rpc_finish_send=. =test/test_rpc.f90=
+covers this in =rpc-persistent-save=, which expects the text
+=sturdy:echo-main:alice=. Run that case with:
+
+#+begin_src console
+$ fpm test tester -- rpc rpc-persistent-save
+#+end_src
+
+* Stream calls
+
+A method declared =-> stream=, such as =Writer.write= in
+=schema/streamer.capnp=, still begins like any other call. You send
+it with =rpc_stream_send= instead of =rpc_call_send=, and you do not
+wait for each Return.
+
+#+begin_src fortran
+type(rpc_stream_t) :: stream
+call rpc_stream_init(stream, window=2)
+call writer_write_begin(cli, client, m, wparams, qid, err)
+call writer_write_params_chunk_set(wparams, chunk, err)
+call rpc_stream_send(cli, stream, m, qid, err)
+call rpc_stream_finish(cli, stream, err)
+#+end_src
+
+The window counts message body bytes, with no framing. If you pass
+=window=, that size stays fixed and is at least 1. If you do not, the
+window is =SO_SNDBUF= from =px_sndbuf= when the connection has a
+descriptor, and 65536 otherwise. =rpc_stream_send= sends while the
+bytes sent and not yet answered are at most the largest body sent on
+this stream, or are below the window plus that size. Past that point
+it retires the oldest outstanding call and checks again. It sends
+once the rule holds. A body larger than the window still goes out,
+and 1 more body of that size can follow it before the next send
+waits. =rpc_stream_finish= waits for every outstanding
+call. The first call
+error is the error it returns. A later =rpc_stream_send= on a failed
+stream returns =RPC_ERR_EXCEPTION= and does not send.
+=rpc_stream_cancel= requests cancellation of every call still in the
+window. =test/test_stream.f90= sends 5 chunks through a window of 2
+bytes. After 2 sends, 2 calls are sent and not yet answered. A later
+send retires the oldest call. Run it with:
+
+#+begin_src console
+$ fpm test tester -- stream
+#+end_src
+
+* Three-party introduction
+
+=schema/rpc-threeparty.capnp= names a vat by host and port and a
+handoff by a nonce. =rpc-twoparty.capnp= leaves those ids empty.
+This vat is built against the three-party schema.
+
+A handoff is arranged on one connection and claimed on another, so
+the arrangement belongs to a =rpc_vat_t=, not to one connection.
+After =rpc_conn_init=, and before any =Provide=, point each of that
+vat's connections at the same vat. The vat must outlive the
+connections. A null pointer restores the connection's private vat.
+
+#+begin_src fortran
+type(rpc_vat_t), target :: vat
+type(rpc_vat_t), pointer :: vp
+vp => vat
+call rpc_conn_set_vat(conn, vp)
+#+end_src
+
+The introducer sends =Provide= with the import id, the recipient
+host, the port, and the nonce:
+
+#+begin_src fortran
+call rpc_provide_send(conn, imported_cap, '127.0.0.1', port, nonce, qid, err)
+#+end_src
+
+=imported_cap= is the dummy name. It is an =integer(int64)= import id,
+the =id= component of an =rpc_cap_t=, not the capability value. =qid=
+is the question a later =Disembargo.provide= names.
+
+The recipient reads pending introductions with
+=rpc_pending_introductions=. =rpc_introduction_dial= opens the
+recorded host only when =conn%dial_allow= allows it. A null
+=dial_allow= refuses every address, so a peer cannot choose where
+you connect. =dial_allow= is a procedure pointer with arguments
+=(host, port, allow)=:
+
+#+begin_src fortran
+subroutine allow_local(host, port, allow)
+   character(len=*), intent(in) :: host
+   integer, intent(in) :: port
+   logical, intent(out) :: allow
+   allow = host == '127.0.0.1'
+end subroutine allow_local
+
+conn%dial_allow => allow_local
+call rpc_introduction_dial(conn, nonce, introduced, boot, err)
+call rpc_accept_send(introduced, nonce, .false., qid, err)
+call rpc_introduction_done(conn, nonce, err)
+#+end_src
+
+The dial uses =px_tcp_connect_host=, so the host must be numeric
+IPv4. The timeout is =conn%dial_timeout_ms=, which starts at 10000
+milliseconds. =rpc_introduction_done= releases the vine, the import
+through the introducer that carries calls until =Accept= returns the capability.
+Call it only after =Accept= has returned the capability.
+
+=rpc_accept_send= with =embargo=.true.= sets that flag and returns
+the question id. The vat that receives the Accept exports the
+capability and holds the successful Return until =Disembargo=
+arrives with =context.provide= set to the Provide question id.
+=rpc_disembargo_provide_send= sends that message on the introducer's
+connection to that vat.
+
+A connection keeps at most =MAXINTRO_HELD= (256) introductions. Past
+that, a descriptor is only its vine. A host longer than =MAXHOST=
+(64) characters is refused. =test/test_rpc_handoff.f90= runs the
+flow across 3 vats:
+
+#+begin_src console
+$ fpm test tester -- rpc_handoff
+#+end_src
+
+* Join
+
+=rpc_join_send= sends 1 Join message per capability, from 1 to
+=MAXJOINPARTS= (16), and writes 1 question id per part. Send the
+whole set before you wait. =rpc_join_wait= collects the answers.
+On success, =joined= is the single capability and =succeeded= is
+true. On failure, =succeeded= is false and =joined= is
+=RPC_CAP_NONE=. The wait finishes each question for you.
+
+A Join this vat receives is answered with =Unimplemented=. The
+connection stays up. =rpc_join_send= is still how you ask a peer
+that implements Join.
+
+* Membranes
+
+A membrane is a local wrapper. Nothing about it is written on the
+wire. Every wrapper that points at one =rpc_membrane_policy_t= object
+shares that object's revoked flag.
+
+You implement =inbound_call= and =outbound_call=. Each is a subroutine
+with arguments =self=, =interface_id=, =method_id=, and =err=. A
+non-zero =err= rejects the call. =CAPNP_OK= lets the call through.
+=inbound_redirect= and =outbound_redirect= are optional.
+The default leaves the call on its original target. To redirect,
+assign the =server= argument or the =cap= argument. The server
+pointer is borrowed: that server must outlive the call. When both
+are set, the server is the target. Result capabilities of a redirect
+stay as that capability returned them.
+
+#+begin_src fortran
+wrapped = rpc_membrane_cap(imported, policy)
+call rpc_membrane_server_init(wrapper, inner, policy)
+call rpc_membrane_revoke(policy, 'revoked')
+#+end_src
+
+=rpc_membrane_cap= wraps an =rpc_cap_t=. Pass =reverse=.true.= when
+the capability is outside the membrane and the result is for use
+inside. Wrapping again with the same policy in the opposite
+direction removes the wrapper. =rpc_membrane_server_init= wraps a
+local server. =inner= and =policy= must outlive the wrapper. Pass
+=inner_owned=.true.= when the wrapper should release =inner=.
+=rpc_membrane_revoke= marks the policy revoked. The default reason,
+when you omit it, is =membrane revoked=.
+
+A call that is allowed through wraps result capabilities in the same
+policy. A revoked policy with no redirect fails the call with the
+revoke reason. A client rejection copies =reject_reason= when the
+policy extends =rpc_membrane_reason_policy_t=. A policy that extends
+only =rpc_membrane_policy_t= leaves that reason unset.
+
+The counted redirect walk stops after 8 hops. The policy on that hop
+is still asked, and a redirect it returns is forwarded. When that
+redirect has a membrane, the walk continues past those 8 hops. A
+repeated policy object on that continuation fails the call.
+
+On a server =dispatch=, name the local server in the redirect. A
+redirect that names an import, a local export, or a pipeline
+capability returns =CAPNP_ERR_ARG= from that dispatch, because the
+dispatch has no connection to send on. =rpc_call_begin= accepts those
+3 kinds, and a client redirect applies there. The membrane tests are:
+
+#+begin_src console
+$ fpm test tester -- membrane_redirect
+#+end_src
+
+* Slot limits
+
+Outgoing =questions= start at 64 entries and double when every slot
+is in use. =exports= start at 64 entries and grow. =conn%max_exports=
+of 0, the default, leaves exports unbounded. A positive value fails
+the export that would pass it.
+
+Incoming answers with a question id below 64 are stored in =answers(0:63)=
+until =Finish=. A question id of 64 or higher is stored in an
+overflow map and is still answered. A question id already in use
+aborts the connection. A second Return for a question that already
+has one aborts with =Duplicate Return.=.
+
+The dispatch diagram is in the architecture page, under "RPC vat:
+message-driven dispatch".
+
+* Procedures
+
+Optional arguments are in brackets. A pointer argument is a Fortran
+pointer, and a null pointer is a legal bootstrap server.
+
+| Procedure | Arguments | What you get |
+|---|---|---|
+| =rpc_conn_init= | =conn, fd, bootstrap= | owns =fd= and closes it on =rpc_conn_close= |
+| =rpc_conn_init_stream= | =conn, stream, bootstrap= | =stream= outlives =conn= |
+| =rpc_conn_close= | =conn= | drops exports and closes the transport |
+| =rpc_conn_alive= | =conn= | false after close or abort |
+| =rpc_conn_reason= | =conn= | abort or exception text, or '' |
+| =rpc_conn_set_vat= | =conn, vat= | share level 3 state; null restores the private vat |
+| =rpc_bootstrap_send= | =conn, cap, err= | =cap= is =RPC_CAP_PIPELINE= |
+| =rpc_call_begin= | =conn, target, interface_id, method_id, m, params, qid, err= | fill =params=, then send |
+| =rpc_call_send= | =conn, m, err= | send the call from =rpc_call_begin= |
+| =rpc_call_export_cap= | =conn, m, srv, err= | 1 parameter capability, index 0, not owned |
+| =rpc_pipeline_cap= | =conn, qid, field_indices= | pipeline cap, at most 8 field indexes |
+| =rpc_wait= | =conn, qid, err= | pump until that question returns |
+| =rpc_pump_once= | =conn, err= | handle 1 incoming message |
+| =rpc_pump_poll= | =conn, timeout_ms, handled, err= | at most 1 message if readable |
+| =rpc_serve= | =conn, err= | pump until the peer closes |
+| =rpc_result_content= | =conn, qid, content, err [, exc_type]= | =RPC_ERR_EXCEPTION= on an exception Return |
+| =rpc_result_cap= | =conn, qid, field_indices, cap, err= | settle a result capability into an import |
+| =rpc_cap_is_settled= | =cap= | true when =kind= is =RPC_CAP_IMPORT= |
+| =rpc_question_returned= | =conn, qid= | true when that question has a Return |
+| =rpc_finish_send= | =conn, qid, retain_caps, err= | =retain_caps= keeps result capabilities |
+| =rpc_release_send= | =conn, cap, err= | drop 1 import |
+| =rpc_request_cancellation= | =conn, qid, err= | =Finish= with =releaseResultCaps= true |
+| =rpc_stream_init= | =stream [, window]= | fixed window, or =SO_SNDBUF= / 65536 |
+| =rpc_stream_send= | =conn, stream, m, qid, err= | send without waiting for the Return |
+| =rpc_stream_finish= | =conn, stream, err= | wait for the window |
+| =rpc_stream_cancel= | =conn, stream, err= | cancel outstanding stream calls |
+| =rpc_ctx_export_cap= | =ctx, srv, err [, owned]= | cap-table index; =owned= frees the server at refcount 0 |
+| =rpc_ctx_keep_param_cap= | =conn, ctx, capidx, cap, err= | keep a parameter capability |
+| =rpc_ctx_fail= | =ctx, reason, err [, exc_type]= | exception Return; default type is failed |
+| =rpc_ctx_unimplemented_method= | =ctx, iface_name, iface_id, err= | unimplemented, C++ 1.4.0 reason text |
+| =rpc_ctx_unimplemented_interface= | =ctx, iface_name, err= | unimplemented, C++ 1.4.0 reason text |
+| =rpc_make_cap_ptr= | =m, idx= | capability pointer for content slot =idx= |
+| =rpc_ctx_defer= | =ctx= | answer after =dispatch= returns |
+| =rpc_deferred_ctx= | =conn, qid= | context pointer, or null |
+| =rpc_deferred_return= | =conn, qid, err [, failed] [, reason] [, exc_type]= | send the deferred Return |
+| =rpc_persistent_save_begin= | =conn, target, m [, owner], qid, err= | =Persistent.save=; =owner= is =sealFor= |
+| =rpc_persistent_save_wait= | =conn, qid, sturdy_ref, err= | pointer field 0 of the results |
+| =rpc_provide_send= | =conn, imported_cap, host, port, nonce, qid, err= | =imported_cap= is an integer import id |
+| =rpc_accept_send= | =conn, nonce, embargo, qid, err= | claim a provided capability |
+| =rpc_disembargo_provide_send= | =conn, provide_qid, err= | send Disembargo for an embargoed Accept |
+| =rpc_pending_introductions= | =conn [, out]= | count, and optionally the records |
+| =rpc_introduction_dial= | =conn, nonce, introduced, bootstrap, err= | connect when =dial_allow= says so |
+| =rpc_introduction_done= | =conn, nonce, err= | release the vine |
+| =rpc_write_third_party_cap= | =cd, host, port, nonce, vine_id, err= | fill a =thirdPartyHosted= descriptor |
+| =rpc_pending_provisions= | =conn= | capabilities held for a third vat |
+| =rpc_embargoed_accepts= | =conn= | Accepts waiting for Disembargo |
+| =rpc_join_send= | =conn, caps, join_id, qids, err= | 1 message per capability, at most 16 |
+| =rpc_join_wait= | =conn, qids, joined, succeeded, err= | 1 capability, or =RPC_CAP_NONE= |
+| =rpc_membrane_cap= | =cap, policy [, reverse]= | wrap a client capability |
+| =rpc_membrane_server_init= | =wrapper, inner, policy [, reverse] [, inner_owned]= | wrap a local server |
+| =rpc_membrane_revoke= | =policy [, reason]= | default reason is =membrane revoked= |
+| =inbound_call= | =self, interface_id, method_id, err= | non-zero =err= rejects the call |
+| =outbound_call= | =self, interface_id, method_id, err= | non-zero =err= rejects the call |
+| =inbound_redirect= | =self, interface_id, method_id, server, cap= | borrowed =server=; it must outlive the call |
+| =outbound_redirect= | =self, interface_id, method_id, server, cap= | borrowed =server=; it must outlive the call |
+
+=rpc_membrane_owned_live= and =rpc_shared_owners_live= return counts
+the membrane tests use. They are not part of the call path.
+
 #+begin_export rst
-Schema-generated client procedures (``<method>_begin`` /
-``<method>_wait``) wrap exactly this sequence with typed parameter
-and result handles; use them instead of the untyped calls above
-whenever a schema is available (:doc:`tutorial`, part 2.2).
-#+end_export
-
-* Transport
-
-#+begin_export rst
-``capnp_rpc_transport`` frames each RPC message with the same
-segment-table framing plain serialization uses
-(:doc:`reference`, "Serialization"). ``rpc_byte_stream_t`` is its
-pluggable exact-read, exact-write, readiness, and close interface.
-``rpc_fd_stream_t`` adapts a descriptor and
-``rpc_socketpair_streams`` creates an owned loopback pair.
-``capnp_posix`` remains a thin ``bind(c)`` surface over POSIX sockets.
-The three flags a non-blocking connect has to recognise come from a
-small C file, because their numeric values are not the same on every
-Unix. TCP, Unix-domain sockets, and socketpairs are
-adapters rather than requirements of the RPC core. A TLS implementation
-can provide ``rpc_byte_stream_t`` without coupling this library to a TLS
-stack or certificate policy.
-
-The three-party network layer records ``VatId{host, port}`` values from
-``thirdPartyHosted`` descriptors. ``rpc_introduction_dial`` opens a
-numeric IPv4 address from one of those pending introductions and
-initializes a connection ready for ``rpc_accept_send``. A null dial
-hook refuses every address. After the
-Accept succeeds, ``rpc_introduction_done`` releases the vine.
-Applications can perform DNS or directory lookup before using a custom
-connection adapter.
-
-Capnp-C++ 1.4.0 offers ``TwoPartyVatNetwork`` over an arbitrary byte
-stream. Its two-party IDs deliberately cannot name a third vat, and
-that release has no Provide or Accept implementation. The
-``rpc-threeparty.capnp`` layer and its live TCP handoff test therefore
-exercise this project's network parameterization, not C++ 1.4.0 level
-3 interoperability.
-
-A received Join is answered with ``Message.unimplemented``, as in
-Cap'n Proto 1.4.0. The reply walks the message the way totalSize does,
-then copies it with an empty cap table, and the connection keeps serving.
-When either step fails, the vat sends Abort with type failed and that
-step's reason, then stops the connection. When the walk fails, nothing
-is added back before the Abort; when the copy fails, only the totalSize
-word count is added back. A message already complete in the 8192-word
-read buffer is read once before that walk. Call and Return put that
-read back. A message still short of its end, whose size from the bytes
-in hand is already above 4096 words, is read into its own buffer and
-that first read is dropped. A Call's content is charged when the
-application reads it, including through ``capnp_list_len`` and
-``capnp_ptr_list_len``. A failed charge leaves a null list and a length
-of zero, and the call replies with the exception Return.
-``rpc_join_send`` still emits
-a Join set. ``rpc_join_wait``
-collects the answers the peer sends back.
-
-``rpc_request_cancellation`` abandons an outstanding question by sending
-Finish with ``requireEarlyCancellationWorkaround = false``. This is the
-behavior of Cap'n Proto 1.0 and newer. A stream window counts message bodies. On a socket it is
-``SO_SNDBUF``; otherwise it is 65536. ``rpc_stream_cancel`` sends the
-same request for every call still in a stream window. Cancellation is
-cooperative after application delivery: methods that do not opt in may
-continue to completion, matching capnp-C++ ``allowCancellation``. The
-live C++ interop test cancels an opted-in never-ending method and then
-checks that the C++ promise was dropped.
-
-Membranes are local wrappers.
-``rpc_membrane_policy_t`` defines inbound and outbound call checks.
-``inbound_redirect`` and ``outbound_redirect`` may hand back a local
-server or a vat client; the call goes to that capability. A redirect
-is outside the membrane: capabilities in its results stay as that
-capability returned them, matching ``MembraneHook::newCall`` and
-``MembraneHook::call`` (``membrane.c++`` lines 413-428 and 445-459,
-``membrane.h`` lines 69-71). A call allowed through still wraps result
-capabilities in the same policy. ``rpc_membrane_cap`` applies a policy
-to an imported client capability, while ``rpc_membrane_server_t``
-applies it to a local server capability. If a wrapper crosses back
-through that policy in the opposite direction it is unwrapped,
-preserving object identity by removing the wrapper.
-``rpc_membrane_revoke`` marks every wrapper that shares the policy.
-A later call with no redirect fails with the revoke reason.
-When the policy returns a redirect, the call goes to that capability.
-The server pointer from ``inbound_redirect`` or ``outbound_redirect``
-is borrowed: that server must outlive the call.
-A redirect chain walks at most eight hops. The policy on the last hop
-is asked, and a redirect it returns is forwarded. A membrane on that
-redirect is asked before the call proceeds. A repeated policy fails
-the call.
-On a server dispatch, name the local server. A redirect that names an
-import, a local export, or a pipeline capability returns
-``CAPNP_ERR_ARG`` from that dispatch. ``rpc_call_begin`` accepts those
-three kinds. A client deny copies ``reject_reason`` when the policy
-extends ``rpc_membrane_reason_policy_t``. A policy extending only
-``rpc_membrane_policy_t`` leaves that abort reason unset. A vat client
-redirect applies to ``rpc_call_begin``.
-These are the applicable ``capnp/membrane.h`` semantics for the
-runtime's current capability surface. No membrane state appears
-on the wire.
-#+end_export
-
-* Procedure reference
-
-| Procedure              | Signature                                                            | Notes                                              |
-|-------------------------+-----------------------------------------------------------------------+-----------------------------------------------------|
-| ~rpc_conn_init~         | ~(conn, fd, bootstrap)~                                              | ~bootstrap~ is a ~class(rpc_server_t), pointer~ (may be null) |
-| ~rpc_conn_init_stream~  | ~(conn, stream, bootstrap)~                                          | use an application-defined ~rpc_byte_stream_t~         |
-| ~rpc_conn_close~        | ~(conn)~                                                             | half-closes and frees tables; an in-call owned server is freed when dispatch returns |
-| ~rpc_bootstrap_send~    | ~(conn, cap, err)~                                                   | returns a pipeline cap, usable immediately          |
-| ~rpc_call_begin~        | ~(conn, target, interface_id, method_id, m, params, qid, err)~        | fill ~params~ content, then send                    |
-| ~rpc_call_send~         | ~(conn, m, err)~                                                     |                                                      |
-| ~rpc_persistent_save_begin~ | ~(conn, target, m, owner, qid, err)~                           | begin generic ~Persistent.save~; ~owner~ is optional |
-| ~rpc_persistent_save_wait~ | ~(conn, qid, sturdy_ref, err)~                                   | return the realm-defined SturdyRef                    |
-| ~rpc_introduction_dial~ | ~(conn, nonce, introduced, bootstrap, err)~                           | dial a pending three-party VatId                      |
-| ~rpc_join_send~         | ~(conn, caps, join_id, qids, err)~                                    | send a complete two-party Join set                    |
-| ~rpc_join_wait~         | ~(conn, qids, joined, succeeded, err)~                                | collect the answers a peer sends for a Join set       |
-| ~rpc_request_cancellation~ | ~(conn, qid, err)~                                                | abandon a question with modern Finish semantics       |
-| ~rpc_stream_cancel~     | ~(conn, stream, err)~                                                | cancel all outstanding calls in a stream window       |
-| ~rpc_membrane_cap~      | ~(cap, policy, reverse) result(wrapped)~                              | wrap an imported client capability                    |
-| ~rpc_membrane_server_init~ | ~(wrapper, inner, policy, reverse)~                              | wrap a local server capability                        |
-| ~rpc_membrane_revoke~   | ~(policy, reason)~                                                   | revoke every wrapper sharing the policy               |
-| ~inbound_redirect~      | ~(self, interface_id, method_id, server, cap)~                       | borrowed server pointer; it must outlive the call     |
-| ~outbound_redirect~     | ~(self, interface_id, method_id, server, cap)~                       | borrowed server pointer; it must outlive the call     |
-| ~rpc_pipeline_cap~      | ~(conn, qid, field_indices) result(cap)~                             | promise pipelining into unreturned results          |
-| ~rpc_wait~              | ~(conn, qid, err)~                                                   | pumps until the question returns                    |
-| ~rpc_result_content~    | ~(conn, qid, content, err)~                                          | ~RPC_ERR_EXCEPTION~ on exception returns             |
-| ~rpc_result_cap~        | ~(conn, qid, field_indices, cap, err)~                               | settles a result capability into an import          |
-| ~rpc_finish_send~       | ~(conn, qid, retain_caps, err)~                                      |                                                      |
-| ~rpc_release_send~      | ~(conn, cap, err)~                                                   |                                                      |
-| ~rpc_pump_once~         | ~(conn, err)~                                                        | handle exactly one incoming message (servers loop on this) |
-| ~rpc_ctx_export_cap~    | ~(ctx, srv, err [, owned]) result(idx)~                              | stage a capability; ~owned=.true.~ frees it at refcount zero |
-| ~rpc_make_cap_ptr~      | ~(m, idx) result(p)~                                                 | capability pointer for content slots                |
-
-#+begin_export rst
-The full public surface, including the umbrella serialization API and
-the C ABI shim, is in :doc:`reference`.
+The serialization procedures and the C ABI are in :doc:`reference`.
+The typed socketpair program is in :doc:`tutorial`.
+The dispatch diagram is in :doc:`architecture`.
+The C++ peer programs are in :doc:`interop`.
 #+end_export

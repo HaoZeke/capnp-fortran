@@ -1,6 +1,10 @@
 # capnp-fortran
 
-> Native modern-Fortran Cap'n Proto: wire runtime, packed and canonical codecs, `capnpc-fortran`, optional C ABI, two-party RPC. No C library underneath.
+> Native Fortran Cap'n Proto library: wire runtime, packed and canonical codecs, and `capnpc-fortran`.
+> The C ABI is optional.
+> Level 3 Provide and Accept are implemented.
+> A received Join is answered with Unimplemented.
+> No C library implements the wire format.
 
 Docs: https://capnp-fortran.rgoswami.me/
 Repo: https://github.com/HaoZeke/capnp-fortran
@@ -11,10 +15,13 @@ Declare `type(capnp_message_t), target :: msg`. Check `err` after every call.
 ## Docs
 
 - [Install](https://capnp-fortran.rgoswami.me/install.html): fpm, pixi, plugin path
-- [Tutorial](https://capnp-fortran.rgoswami.me/tutorial.html): first message and RPC
+- [Tutorial](https://capnp-fortran.rgoswami.me/tutorial.html): write 1 AddressBook and read it back (`example/write_read/write_read.f90`)
 - [Codegen](https://capnp-fortran.rgoswami.me/codegen.html): capnpc-fortran
+- [Performance](https://capnp-fortran.rgoswami.me/performance.html): `capnp_list_set_items_*` and `capnp_list_get_all_*`
 - [Interop](https://capnp-fortran.rgoswami.me/interop.html): c-capnproto / C++ bytes
-- [RPC](https://capnp-fortran.rgoswami.me/rpc.html): two-party vat
+- [RPC](https://capnp-fortran.rgoswami.me/rpc.html): levels 1 to 3, and a received Join
+- [Parity](https://capnp-fortran.rgoswami.me/parity.html): implemented operations and partial features
+- [Limits](https://capnp-fortran.rgoswami.me/security.html): traversal, depth, and RPC bounds
 - [Reference](https://capnp-fortran.rgoswami.me/reference.html): procedure list
 
 ## Siblings
@@ -27,37 +34,26 @@ Declare `type(capnp_message_t), target :: msg`. Check `err` after every call.
 ```sh
 git clone https://github.com/HaoZeke/capnp-fortran.git
 cd capnp-fortran
-fpm build && fpm test
+fpm build && fpm test < /dev/null
 ```
+
+Redirect standard input from `/dev/null`.
+`test_gate2` runs `capnpc-fortran` with 1 argument that is not an existing file, and the plugin reads `/dev/stdin`.
 
 ## First message
 
-```fortran
-program tutorial
-   use capnp
-   use addressbook_capnp
-   implicit none
-   type(capnp_message_t), target :: msg, rmsg
-   type(address_book_t) :: book
-   type(person_t) :: alice
-   type(capnp_ptr_t) :: people
-   integer(int8), allocatable :: bytes(:)
-   character(len=:), allocatable :: name
-   integer :: err
+The program is `example/write_read/write_read.f90`. It prints:
 
-   call capnp_message_init_builder(msg, err)
-   book = address_book_new_root(msg, err)
-   people = address_book_people_init(book, 1_int64, err)
-   alice%p = capnp_list_get_struct(people, 0, err)
-   call person_id_set(alice, 123_int64, err)
-   call person_name_set(alice, 'Alice', err)
-   call capnp_serialize_bytes(msg, bytes, err)
-
-   call capnp_deserialize_bytes(bytes, rmsg, err)
-   book = address_book_read_root(rmsg, err)
-   people = address_book_people_get(book, err)
-   alice%p = capnp_list_get_struct(people, 0, err)
-   call person_name_get(alice, name, err)
-   print '(a)', name
-end program tutorial
 ```
+Alice
+123
+```
+
+`msg` and `rmsg` are `target`. Check `err` after every fallible call.
+`person_id_get` returns `integer(int64)` and takes no `err` argument.
+`address_book_people_get_elem` takes a default integer index. The first
+element is 0.
+
+Copy a primitive list with `capnp_list_set_items_i32` and
+`capnp_list_get_all_i32` (`example/bulk_list/bulk_list.f90`), not a
+per-element loop. The program prints `11`.

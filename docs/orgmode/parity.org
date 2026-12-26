@@ -1,0 +1,182 @@
+#+title: Parity
+#+options: toc:2 num:t
+
+This page is the status of this tree against capnp-c
+([[https://github.com/HaoZeke/c-capnproto][c-capnproto]]) and capnp-C++.
+The short table is in the project README. Level 3 is implemented here.
+A received level 4 Join is answered with =Message.unimplemented=.
+
+A cell marked partial names the operations that exist and the operations
+that do not. The wire format does not carry brands or membrane
+state, so a message from a C++ user of those features still decodes
+with the struct, list, and capability readers.
+
+* Membranes
+
+=rpc_membrane_policy_t= in =src/capnp_rpc.f90= is a local wrapper.
+=inbound_call= and =outbound_call= allow or reject one call.
+=inbound_redirect= and =outbound_redirect= may name another capability,
+and the call goes there. The server pointer is borrowed: that server
+must outlive the call. Result capabilities of a redirect stay as that
+capability returned them.
+
+A call that is allowed through wraps result capabilities in the same
+policy. A wrapper that crosses back through that policy is unwrapped.
+Wrappers that share one policy object share one =revoked= flag.
+=rpc_membrane_revoke= sets that flag. The next call with no redirect
+fails with =revoke_reason=. The counted redirect walk stops after 8
+hops. The policy on that hop is still asked, and a redirect it
+returns is forwarded. When that redirect has a membrane, the walk
+continues past those 8 hops. A repeated policy object on that
+continuation fails the call.
+
+On a server dispatch, name a local server. A redirect that names an
+import, a local export, or a pipeline capability returns
+=CAPNP_ERR_ARG= from =membrane_dispatch=. =rpc_call_begin= accepts
+those 3 kinds. =rpc_membrane_reason_policy_t= adds =reject_reason=.
+A client deny copies that text only when the policy extends this
+type. A policy that extends only =rpc_membrane_policy_t= leaves the
+abort reason unset.
+
+=rpc_membrane_cap= wraps an imported client. =rpc_membrane_server_init=
+wraps a local server.
+
+These 4 capnp-C++ membrane behaviours are absent:
+
+- an onRevoked promise that cancels a call already inside =dispatch=
+- =addRef= ownership of the policy (you keep the policy object alive)
+- wrapping of parameter capabilities (result capabilities are wrapped)
+- =shouldResolveBeforeRedirecting=
+
+=test/test_membrane_redirect.f90= runs the checks, redirects, shared
+revocation, and unwrap between Fortran vats. No membrane field is
+written into an RPC frame.
+
+* Typed interface stubs
+
+=capnpc-fortran= emits, for each interface, an =INTERFACE_ID=
+parameter, an =<iface>_client_t=, an =<iface>_<method>_begin= /
+=<iface>_<method>_wait= pair, and an abstract =<iface>_server_t=.
+The generated =dispatch= routes method ordinals to one deferred
+procedure per method. You fill parameters in =_begin=, then you call
+=rpc_call_send=, then =_wait=. =test/generated/adder_capnp.f90= is
+that shape, and =test/test_rpc_typed.f90= calls it.
+
+A =-> stream= method pairs the generated =_begin= with
+=rpc_stream_send= and =rpc_stream_finish=. The generator does not
+emit a pipeline client type. You build one with =rpc_pipeline_cap=.
+
+The client type extends the client of the first superclass.
+=emit_client_as_supers= in =app/capnpc_emit.f90= writes
+=<iface>_as_<S>= for each further superclass, transitive parents
+included. Checked-in =.capnp= files do not use =extends=.
+=test/codegen_parity.sh= writes schemas that do. 2 fpm cases call
+the conversion. =g54= calls =child_as_beta=. =g58= calls
+=child_as_beta_begin_2= and =d_as_c=.
+
+* Generics
+
+The generator emits one concrete Fortran type for each brand use that
+appears in the compiled schema. =Box(Text)= becomes =box_text_t=, and
+=box_text_value_get= takes text. Substitution covers a direct use, a
+list element, a list binding, a brand nested inside another generic,
+and a 5th binding. An unbound parameter keeps AnyPointer accessors.
+A method implicit parameter keeps those accessors and adds the kind
+accessors (=_get_text=, =_set_text=, =_get_data=, =_set_data=,
+=_get_struct=, =_set_struct=, =_init_struct=, =_get_list=,
+=_set_list=, =_init_list=, =_init_composite=, =_get_iface=,
+=_set_iface=).
+
+There is no open template. A brand that does not appear in the
+schema is not emitted. =test/test_generic.f90= covers the
+instantiations above. capnpc-c emits neither brands nor these
+concrete instantiations.
+
+Generated reflection metadata is annotation constants only
+(=<MODULE>_<NAME>_ID= and a value constant
+=<MODULE>_<OWNER>_<NAME>=). That is a separate row from the dynamic
+API below.
+
+* Dynamic reflection
+
+=capnp_dynamic= loads a framed CodeGeneratorRequest, the bytes
+=capnp compile -o-= writes, and reads or writes fields by name.
+=test/test_dynamic.f90= has 54 cases.
+
+The public operations are:
+
+- =capnp_dyn_load=, =capnp_dyn_free=, =capnp_dyn_find=, =capnp_dyn_new_root=
+- integers, bool, float64, text, and data, get and set
+- =capnp_dyn_getp=, =capnp_dyn_setp=, =capnp_dyn_init_struct=, =capnp_dyn_init_list=
+- capability indexes (=capnp_dyn_get_capability=, =capnp_dyn_set_capability=)
+- =capnp_dyn_get_any_struct=, =capnp_dyn_get_any_list=
+- unions (=capnp_dyn_which=, =capnp_dyn_select=, =capnp_dyn_has=) and =capnp_dyn_field_type=
+- brands (=capnp_dyn_field_schema=, =capnp_dyn_load_brand=)
+- annotations on a node, a field, an enumerant, and a method
+
+=capnp_dyn_load= returns =CAPNP_ERR_ARG= when a node fails a structural
+check from Cap'n Proto C++ 1.4.0 =SchemaLoader= for a kind this library
+reads. Reader pointer lookups cache one copy of each defaulted field
+on the schema, so =capnp_dyn_getp=, =capnp_dyn_get_any_struct=, and
+=capnp_dyn_get_any_list= take the schema as =intent(inout)=.
+
+The module does not call an RPC method by name.
+=capnp_dyn_set_text= on an enum field stores the enumerant of that
+name as its ordinal. =capnp_dyn_get_int= reads that ordinal. A name
+that is not an enumerant returns =CAPNP_ERR_ARG=. No ordinal is
+stored. An enum field outside a union keeps its stored ordinal. A
+union member becomes the active arm. Enumerant annotations are
+readable. It does not walk list elements through a schema-typed
+element API: you use the pointer =capnp_dyn_init_list= returns with
+the untyped list procedures. It does not adopt or disown orphans.
+
+=capnp_dyn_load= deserializes with a default budget of 1073741824
+words and a depth limit of 256. Pass =traversal_words= when you did
+not compile those bytes. The security page states the ordinary
+reader defaults, which are tighter.
+
+* RPC levels
+
+Level 1 is the two-party vat: bootstrap, calls, cap tables, promise
+pipelining, and embargo echo. =capnp_rpc= and the fpm suite cover it.
+The interop tier also calls a running capnp-C++ =EzRpcServer= when that
+tier is built.
+
+Level 2 is =Persistent.save=. =rpc_persistent_save_begin= and
+=rpc_persistent_save_wait= send the call and return
+=SaveResults.sturdyRef=. The SturdyRef and the optional
+=SaveParams.sealFor= owner are application values. Restoring a
+SturdyRef is your service, in this library and in capnp-C++.
+
+Level 3 is implemented here. Hosting is =Provide= and =Accept=,
+including an embargoed Accept that waits for =Disembargo=. Receiving
+is the =thirdPartyHosted= CapDescriptor, =rpc_pending_introductions=,
+=rpc_introduction_dial=, and =rpc_introduction_done=. The ids come
+from =schema/rpc-threeparty.capnp= (=rpc_threeparty_capnp=).
+=test/test_rpc_handoff.f90= runs 3 Fortran vats, and
+=test/fixtures/rpc-{provide,accept,introduce}.bin= are frames the
+=capnp= CLI encoded. Cap'n Proto C++ 1.4.0 =TwoPartyVatNetwork=
+cannot name a third party. =handleMessage= has no =Provide=,
+=Accept=, or =Join= case, and the default arm answers each with
+=Message.unimplemented=. A level 3 handoff test against that release
+does not complete. This is not a claim of interoperability with C++ 1.4.0
+three-party routing.
+
+Level 4 is =Join=. =rpc_join_send= emits a Join set. =rpc_join_wait=
+collects the answers a peer sends. A received Join is answered with
+=Message.unimplemented=, as in Cap'n Proto 1.4.0, and the connection
+keeps serving when the unimplemented reply is built. The same reply
+is used for the obsolete save and delete messages and for any other
+unknown tag.
+
+* Pages that quote this status
+
+#+begin_export rst
+:doc:`rpc` is the call sequence and the procedure table.
+:doc:`reference` names the same symbols with signatures.
+:doc:`architecture` is the module layering. Its dispatch diagram
+sends Provide and Accept to their handlers. Join and unknown tags
+are answered with Message.unimplemented.
+:doc:`security` is the allocation and walk limits for bytes you did
+not build.
+#+end_export

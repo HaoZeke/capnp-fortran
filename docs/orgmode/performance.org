@@ -1,0 +1,80 @@
+#+title: Performance
+#+options: toc:2 num:t
+
+You copy a primitive list with 1 procedure call. A per-element loop
+calls =capnp_list_get_<T>= or =capnp_list_set_<T>= once per element, and
+each call checks that element. The bulk procedures check the list once,
+then copy.
+
+* Procedures
+
+| Call | What it copies |
+|------+----------------|
+| =capnp_list_set_items_<T>= / =capnp_list_get_items_<T>= | the whole list, into an array you allocate |
+| =capnp_list_set_slice_<T>= / =capnp_list_get_slice_<T>= | =count= elements from =offset= |
+| =capnp_list_set_all_<U>= | the whole list, after a length check, through the slice copy |
+| =capnp_list_get_all_<U>= | allocates =arr=, then reads 1 element at a time |
+
+=<T>= is =i8=, =i16=, =i32=, =i64=, =f32=, =f64=, or =bool=.
+=<U>= is =i8=, =i16=, =i32=, =i64=, or =bool=. There is no
+=capnp_list_get_all_f32= and no =capnp_list_get_all_f64=. Use
+=capnp_list_get_items_f32= or =capnp_list_get_items_f64= for those.
+
+For =set_items=, =get_items=, and =set_all=, =size(arr)= equals
+=capnp_list_len=. For a slice, =size(arr)= is at least =count=. The
+dummy array is declared =arr(0:)=. You can pass a 1-based array. The
+procedure uses =size(arr)=, not the lower bound you declared.
+
+A length of 0 returns before the element-kind check. A negative slice
+count returns =CAPNP_ERR_ARG=. A slice outside the list returns
+=CAPNP_ERR_BOUNDS=. The wrong element kind returns =CAPNP_ERR_KIND=.
+A frozen handle returns =CAPNP_ERR_ARG= on a write.
+
+You allocate a primitive list with =capnp_new_list(msg, esize, count, err)=.
+
+| Fortran kind | =esize= |
+|--------------+---------|
+| =integer(int8)= | =CAPNP_SZ_BYTE= |
+| =integer(int16)= | =CAPNP_SZ_TWO= |
+| =integer(int32)= and =real(real32)= | =CAPNP_SZ_FOUR= |
+| =integer(int64)= and =real(real64)= | =CAPNP_SZ_EIGHT= |
+| =logical= | =CAPNP_SZ_BIT= |
+
+On a little-endian host, the slice procedures for =i8=, =i16=, =i32=,
+=i64=, =f32=, and =f64= call =capnp_memcpy= when the element stride
+equals the width of that kind and the array is contiguous.
+=capnp_list_get_slice_bool= and =capnp_list_set_slice_bool= walk the bit
+list after that single bounds check. This page states no timings.
+
+* Run the 4-element copy
+
+The program is =example/bulk_list/bulk_list.f90=. It writes 4 =Int32=
+values with =capnp_list_set_items_i32= and reads them with
+=capnp_list_get_all_i32=. Run this from the repository root after the
+tutorial build, in 1 shell. The =moddir= and =lib= lines are the same
+ones the tutorial uses.
+
+#+begin_src console
+$ pixi install
+$ pixi run build
+$ moddir=$(dirname "$(find build/gfortran_* -name capnp.mod -print -quit)")
+$ lib=$(find build/gfortran_* -name libcapnp.a -print -quit)
+$ test -f "$moddir/capnp.mod"
+$ test -f "$lib"
+$ work=$(mktemp -d)
+$ pixi run gfortran -I"$moddir" example/bulk_list/bulk_list.f90 "$lib" -lpthread -o "$work/bulk_list"
+$ "$work/bulk_list"
+#+end_src
+
+The program prints:
+
+#+begin_src text
+11
+#+end_src
+
+#+include: "../../example/bulk_list/bulk_list.f90" src fortran
+
+#+begin_export rst
+The message round trip is :doc:`tutorial`. Field accessors for generated
+structs are :doc:`codegen`.
+#+end_export

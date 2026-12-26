@@ -3,17 +3,42 @@
 
 * Plugin entry
 
-=capnpc-fortran= is a standard =capnp compile -o= plugin. After =fpm build= (or =pixi run build=):
+=capnpc-fortran= is a standard =capnp compile -o= plugin. From the
+repository root, after =pixi run build=:
 
 #+begin_src console
-$ capnp compile -o build/gfortran_*/app/capnpc-fortran schema/addressbook.capnp
+$ pixi install
+$ pixi run build
+$ plugin=$(find build/gfortran_* -type f -name capnpc-fortran -print -quit)
+$ test -x "$plugin"
+$ work=$(mktemp -d)
+$ pixi run capnp compile -o"$plugin:$work" --src-prefix=schema schema/addressbook.capnp
+$ test -f "$work/addressbook_capnp.f90"
 #+end_src
 
-One Fortran module is written per schema file: =addressbook_capnp.f90= next to the schema (or in the working directory, depending on how =capnp= invokes the plugin). The plugin is self-hosted: it reads =CodeGeneratorRequest= with hand-rolled accessors on this runtime, the same bootstrap pattern as capnpc-c.
+=capnp compile -o<plugin>:<dir>= passes =<dir>= as the plugin's first
+argument. The plugin prefixes that directory to the requested filename
+and writes 1 Fortran file per schema file. =--src-prefix=schema= strips
+=schema/=, so the command above writes =$work/addressbook_capnp.f90=.
+
+The module you =use= is =addressbook_capnp= in that file. Without
+=--src-prefix=, the requested path is =schema/addressbook.capnp=, the
+file is =schema/addressbook_capnp.f90= next to the schema, and the file
+contains =module schema__addressbook_capnp= plus a second module
+=addressbook_capnp= that re-exports it. =test/generated/addressbook_capnp.f90=
+is that second form. You still =use addressbook_capnp=.
+
+The plugin is self-hosted. It reads =CodeGeneratorRequest= with
+accessors written in this runtime, as capnpc-c does.
+
+The tutorial compiles this schema and links the program.
+#+begin_export rst
+See :doc:`tutorial`.
+#+end_export
 
 * Struct modules
 
-For a struct =Person= in file =addressbook.capnp= the generator emits (names are illustrative):
+For =Person= in =addressbook.capnp= the generator emits these names:
 
 | Symbol | Role |
 |--------+------|
@@ -33,7 +58,7 @@ An =interface Adder= yields:
 
 - =ADDER_INTERFACE_ID= (and method ordinals as needed)
 - =adder_client_t= with per-method =_begin= / wait helpers over the vat; the client of an interface that extends others extends its first superclass's client, so a setter of that superclass type takes it
-- abstract =adder_server_t= whose dispatch routes method ordinals to deferred typed procedures
+- abstract =adder_server_t= whose dispatch routes method ordinals to deferred typed procedures. For =add=, the procedure is =add(self, ctx, params, results, err)=. =ctx= is =type(rpc_call_ctx_t)= from =capnp_rpc=. =test/rpc_adder_impl.f90= is a server that extends this base.
 
 =-> stream= methods pair generated =_begin= with =rpc_stream_send= / =rpc_stream_finish=. Interface-typed *struct* fields emit capability-slot accessors for =rpc_make_cap_ptr= / =rpc_result_cap=.
 
@@ -46,7 +71,7 @@ A method implicit parameter, written =make @0 [T] (value :T) -> (out :T)=, is a 
 * Workflow tips
 
 1. Keep schemas under =schema/= (or your project tree) and regenerate modules into a known directory.
-2. CI diffs plugin output against checked-in goldens under =test/generated/= and =src/= for vendored RPC schemas — regenerate those when the emitter changes.
+2. CI diffs plugin output against checked-in goldens under =test/generated/= and =src/= for vendored RPC schemas. Regenerate those when the emitter changes.
 3. Prefer =pixi run gen= after editing =.fypp= runtime sources so endian/message templates stay in sync.
 
 #+begin_export rst

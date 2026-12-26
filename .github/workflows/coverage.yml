@@ -48,7 +48,7 @@ jobs:
             cat coverage-report/summary.txt
             echo '```'
             echo
-            echo "Artifact: **coverage-report**. Local: pixi run -e coverage coverage."
+            echo "Artifact: **coverage-report**. Local: pixi run -e coverage coverage < /dev/null."
             echo "Codecov (free for public repos): set secret CODECOV_TOKEN."
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: sticky PR coverage comment

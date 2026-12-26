@@ -7,8 +7,8 @@
 # each src_*.gcda in that directory and parse the reports.
 #
 # Usage (repo root):
-#   bash scripts/coverage.sh
-#   pixi run -e coverage coverage
+#   bash scripts/coverage.sh < /dev/null
+#   pixi run -e coverage coverage < /dev/null
 #
 # Outputs under coverage-report/ (or $COVERAGE_OUT_DIR):
 #   summary.txt, coverage.lcov (Codecov), coverage.xml (Cobertura),
@@ -39,7 +39,7 @@ rm -rf build
 # The parity cases link the instrumented library from this one build tree.
 export CAPNP_BUILD_DIR="$ROOT/build"
 echo "==> fpm test with --coverage (gfortran=$GFORTRAN_BIN gcov=$GCOV_BIN)"
-fpm test --flag "--coverage -O0 -g" --link-flag "--coverage" "$@"
+fpm test --flag "--coverage -O0 -g" --link-flag "--coverage" "$@" < /dev/null
 
 SAMPLE_GCDA="$(find build -name 'src_*.gcda' 2>/dev/null | head -1 || true)"
 if [[ -z "${SAMPLE_GCDA}" ]]; then

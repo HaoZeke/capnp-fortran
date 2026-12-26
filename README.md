@@ -2,14 +2,241 @@
 
 [![codecov](https://codecov.io/gh/HaoZeke/capnp-fortran/graph/badge.svg)](https://codecov.io/gh/HaoZeke/capnp-fortran)
 
-A native modern-Fortran (F2018) implementation of [Cap'n Proto](https://capnproto.org)
-serialization: the wire format runtime, stream framing, the packed codec,
+A native Fortran 2018 implementation of [Cap'n Proto](https://capnproto.org)
+serialization. It provides the wire format runtime, stream framing, the packed codec,
 canonicalization, and a `capnpc-fortran` schema compiler backend. No C
-library underneath; only `iso_fortran_env` kinds and, for the optional C API,
-`iso_c_binding`.
+library implements the wire format. The kinds come from `iso_fortran_env`.
+The optional C API uses `iso_c_binding`.
 
 Documentation: **https://capnp-fortran.rgoswami.me** (Sphinx site; sources under `docs/`).
-Local docs: `pixi run -e docs docs`. Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md). Linkcheck: `pixi run -e docs linkcheck` (needs `lychee` on PATH). Hooks: `prek install` then `prek run -a` (config in `prek.toml`; version bumps via `python3 scripts/cog_bump.py`).
+Local docs: `pixi run -e docs docs`. Install detail: [docs/orgmode/install.org](docs/orgmode/install.org). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md). Linkcheck: `pixi run -e docs linkcheck` (needs `lychee` on PATH). Hooks: `prek install` then `prek run -a` (config in `prek.toml`; version bumps via `python3 scripts/cog_bump.py`).
+
+## Install
+
+You need a Fortran 2018 compiler and [fpm](https://fpm.fortran-lang.org) 0.13 or newer.
+gfortran builds this tree and runs the tests.
+LLVM flang 18.1.3 and LFortran 0.71.0 each stop in `src/`.
+The sections below name the driver and the stop.
+fpm's default compiler is gfortran.
+`--compiler` selects another one, and `FPM_FC` sets the same choice.
+
+`pixi.toml` pins gfortran 13 or newer, fpm, fypp, and the `capnp` tool on linux-64. Install [Pixi](https://pixi.sh/latest/installation/) when it is not on `PATH`:
+
+```console
+$ curl -fsSL https://pixi.sh/install.sh | bash
+$ export PATH="$HOME/.pixi/bin:$PATH"
+$ pixi install
+$ pixi run build
+$ pixi run test < /dev/null
+```
+
+Redirect standard input from `/dev/null` on that test.
+`test_gate2` runs `capnpc-fortran` with 1 argument that is not an existing file.
+The plugin then reads `/dev/stdin`.
+An open terminal keeps that read waiting.
+
+`pixi shell` puts `gfortran`, `fpm`, and `capnp` on `PATH` for the example below.
+
+gfortran, with the tools already on `PATH`:
+
+```console
+$ fpm build
+$ fpm test < /dev/null
+```
+
+The `< /dev/null` is the same redirect as above.
+
+LLVM flang. Ubuntu 24.04 installs flang 18.1.3 as `flang-new`.
+The package named `flang` does not put a program named `flang` on `PATH`.
+fpm 0.13.0 classifies `flang` and `flang-new` as LLVM flang, then executes the name you pass.
+
+```console
+$ fpm test --compiler flang-new
+```
+
+That test stops in `src/capnp_rpc_transport.f90` on 1 polymorphic type,
+so it does not finish on this compiler.
+`fpm build --compiler flang-new` does finish.
+That build leaves the RPC sources out of the library.
+It also writes module files under `build/flang-new_*`.
+A later `fpm test` runs cases that search `build`.
+`canonical-release` exits 1 on `capnp_arena.mod` under `build/flang-new_*`.
+`unloaded-guard` and `json-unloaded-guard` exit 1 on `capnp.mod` there.
+7 codegen cases compile with `-I` on the directory of the newest `capnp.mod` and exit 1 on that file.
+4 of the cases are `codegen-suffix-clamp`, `codegen-long-annotation-text`, `codegen-void-const`, and `codegen-implicit-roundtrip`.
+3 more cases are `codegen-box-default`, `codegen-box-const`, and `codegen-box-any-tag`.
+gfortran reports that the file is not a GNU Fortran module file.
+Remove `build/flang-new_*` before that test.
+
+LFortran. The 3 flags are required. Redirect standard input from `/dev/null`.
+
+```console
+$ fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null
+```
+
+LFortran 0.71.0 stops in `src/capnp_rpc.f90` while deallocating 1
+polymorphic pointer, so that command does not finish on that compiler.
+That command writes `build/lfortran_*` before it stops, including `capnp_canonical.mod` and `capnp_arena.mod`.
+`canonical-release` uses the directory of the newest `capnp_canonical.mod`.
+gfortran opens `capnp_arena.mod` there and stops because the file is not a GNU Fortran module file.
+The command does not write `capnp_text.mod` or `capnp_json.mod`.
+`unloaded-guard` and `json-unloaded-guard` still use the gfortran modules.
+Remove `build/flang-new_*` and `build/lfortran_*` before the gfortran suite.
+
+```console
+$ rm -rf build/flang-new_* build/lfortran_*
+$ fpm test < /dev/null
+```
+
+`--separate-compilation` writes 1 object per file, which is what fpm links. `--cpp` preprocesses `src/capnp_endian.F90` (`#ifdef __OPTIMIZE__`). `--realloc-lhs-arrays` reallocates allocatable arrays and deferred-length characters on assignment. `< /dev/null` closes standard input so an LFortran invocation that reads a program from the terminal does not wait. Flag-by-flag notes, Meson, CMake, and pkg-config are in the [install page](docs/orgmode/install.org).
+
+Live codec and codegen comparisons need the standard schemas beside `capnp` (`include/capnp/compat/json.capnp`) and, for the C++ parity cases, `capnp.pc`, `g++`, `pkg-config`, and `python3`. Debian and Ubuntu put the compiler in `capnproto` and those schemas plus `capnp.pc` in `libcapnp-dev`:
+
+```console
+$ sudo apt install gfortran g++ pkg-config python3 capnproto libcapnp-dev
+```
+
+Without the schemas, comparisons that import them are skipped and `fpm test` exits 0.
+
+To depend on this package, name the git source and the tag `v0.4.5` in your `fpm.toml`.
+The package name is `capnp`.
+`fortran-lang/fpm-registry` has merges through 20 December 2026.
+The default branch tip `a7188fe4809167f9db01e8b2e79b7557233d4710` adds dseams releases through 2.19.0.
+`registry.toml` has no `capnp` table, so a registry name is not available to depend on.
+
+```toml
+[dependencies]
+capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.4.5" }
+```
+
+Then `use capnp`.
+
+### Meson subproject
+
+Add `subprojects/capnp-fortran.wrap`:
+
+```ini
+[wrap-git]
+url = https://github.com/HaoZeke/capnp-fortran.git
+revision = v0.4.5
+```
+
+```meson
+capnp_fortran_dep = dependency(
+  'capnp-fortran',
+  fallback: ['capnp-fortran', 'capnp_fortran_dep'],
+)
+executable('myapp', 'myapp.f90', dependencies: capnp_fortran_dep)
+```
+
+Meson installs `.mod` files under `include/capnp-fortran`.
+
+### CMake / FetchContent
+
+Official Cap'n Proto C++ uses `find_package(CapnProto)` and `CapnProto::capnp`. This port uses a different CMake package so the two can link in one tree. Fortran code still does `use capnp`. The CMake target is `capnp_fortran::capnp_fortran`.
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(
+  capnp_fortran
+  GIT_REPOSITORY https://github.com/HaoZeke/capnp-fortran.git
+  GIT_TAG        v0.4.5
+)
+FetchContent_MakeAvailable(capnp_fortran)
+target_link_libraries(myapp PRIVATE capnp_fortran::capnp_fortran)
+```
+
+Standalone, with the compiler you want:
+
+```console
+$ cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=gfortran
+$ cmake --build build-cmake
+$ cmake -S . -B build-flang -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=flang-new
+$ cmake --build build-flang
+```
+
+`flang-new` 18.1.3, identified as LLVMFlang, stops on 1 polymorphic type
+in `src/capnp_rpc_transport.f90`, so that build does not finish on that compiler.
+CMake passes `-ffree-line-length-none` only when the compiler id is GNU.
+
+`CAPNP_FORTRAN_BUILD_PLUGIN` defaults to ON for a top-level build and OFF under FetchContent. `CAPNP_FORTRAN_BUILD_SHARED` and `CAPNP_FORTRAN_INSTALL` are the other two options. CMake installs `.mod` files under `include/capnp_fortran` (underscore). That directory name is not the Meson one.
+
+## Example
+
+Build the library, compile `schema/addressbook.capnp` with `capnpc-fortran`,
+then compile [docs/examples/readme_roundtrip.f90](docs/examples/readme_roundtrip.f90) against `libcapnp.a`.
+fpm puts the plugin, the `.mod` files, and the archive in different `build/<compiler>_<hash>/` directories.
+`fpm build --compiler flang-new` writes 1 more `capnp.mod`.
+`find` with `-quit` returns 1 file, and that file can be the flang-new module.
+`gfortran` then stops because the module is not a GNU Fortran module file.
+The commands pass the gfortran directories.
+`--src-prefix=schema` writes `addressbook_capnp.f90` in the output directory instead of under `schema/`.
+
+The commands below use GNU find. Run them from the repository root, with `fpm`, `gfortran`, and `capnp` on `PATH` (`pixi shell` does that).
+
+```console
+$ fpm build
+$ plugin=$(find build/gfortran_* -type f -name capnpc-fortran -print -quit)
+$ mod=$(dirname "$(find build/gfortran_* -name capnp.mod -print -quit)")
+$ lib=$(find build/gfortran_* -name libcapnp.a -print -quit)
+$ out=$(mktemp -d)
+$ capnp compile --src-prefix=schema -o"$plugin:$out" schema/addressbook.capnp
+$ gfortran -std=f2018 -ffree-line-length-none -I"$out" -I"$mod" -J"$out" \
+    "$out/addressbook_capnp.f90" docs/examples/readme_roundtrip.f90 \
+    "$lib" -o "$out/readme"
+$ "$out/readme"
+```
+
+`-I"$out"` is listed before `-I"$mod"`, and `-J"$out"` writes `addressbook_capnp.mod` under the temporary directory.
+After `fpm test`, the directory that holds `capnp.mod` also holds `addressbook_capnp`.
+That module's procedures are in `schema__addressbook_capnp`.
+With only `-I"$mod"`, the link fails on those symbols.
+
+The program prints `Alice`.
+
+```fortran
+program readme_roundtrip
+   use capnp
+   use addressbook_capnp
+   implicit none
+   type(capnp_message_t), target :: msg, rmsg
+   type(address_book_t) :: book
+   type(person_t) :: alice
+   type(capnp_ptr_t) :: people
+   integer(int8), allocatable :: bytes(:)
+   character(len=:), allocatable :: name
+   integer :: err
+
+   call capnp_message_init_builder(msg, err)
+   if (err /= CAPNP_OK) error stop err
+   book = address_book_new_root(msg, err)
+   if (err /= CAPNP_OK) error stop err
+   people = address_book_people_init(book, 1_int64, err)
+   if (err /= CAPNP_OK) error stop err
+   if (capnp_list_len(people) /= 1_int64) error stop 'people'
+   alice = address_book_people_get_elem(book, 0, err)
+   if (err /= CAPNP_OK) error stop err
+   call person_id_set(alice, 123_int64, err)
+   if (err /= CAPNP_OK) error stop err
+   call person_name_set(alice, 'Alice', err)
+   if (err /= CAPNP_OK) error stop err
+   call capnp_serialize_bytes(msg, bytes, err)
+   if (err /= CAPNP_OK) error stop err
+
+   call capnp_deserialize_bytes(bytes, rmsg, err)
+   if (err /= CAPNP_OK) error stop err
+   book = address_book_read_root(rmsg, err)
+   if (err /= CAPNP_OK) error stop err
+   alice = address_book_people_get_elem(book, 0, err)
+   if (err /= CAPNP_OK) error stop err
+   call person_name_get(alice, name, err)
+   if (err /= CAPNP_OK) error stop err
+   if (name /= 'Alice') error stop name
+   print '(a)', name
+end program readme_roundtrip
+```
+
+`use capnp` provides `capnp_message_t`, `int8`, `int64`, `CAPNP_OK`, and `capnp_list_len`. The message variables carry `target` because a handle holds a pointer to its message. Each fallible call returns `err`. `CAPNP_OK` is 0.
 
 ## Features
 
@@ -27,26 +254,26 @@ Local docs: `pixi run -e docs docs`. Contributing: [CONTRIBUTING.md](CONTRIBUTIN
   Text/Data views, orphans (disown/adopt), file helpers.
 - Canonical form (`capnp convert binary:canonical` byte-parity, verified in
   the test suite).
-- `capnpc-fortran`: a `capnp compile -o` plugin, self-hosted on this runtime
-  (it reads `CodeGeneratorRequest` with hand-rolled accessors, the same
-  bootstrap capnpc-c uses). Generates one module per schema file: handle
+- `capnpc-fortran`: a `capnp compile -o` plugin, self-hosted on this runtime.
+  It reads `CodeGeneratorRequest` with accessors written in this runtime, as capnpc-c does.
+  It writes 1 module per schema file: handle
   types, accessors with scalar defaults, Text/Data/struct/list pointer
   defaults embedded as blobs, enums, constants, unions and groups,
   cross-file imports, schema annotations, `List(Text)`/`List(Data)` element
   helpers, anyPointer.
 - Text format and JSON codecs (`capnp_text`, `capnp_json`) and `capnpf`
   for encode, decode, convert, and eval.
-- A `bind(c)` shim (`capnp_cabi`) and a cmocka golden-master tier that
+- A `bind(c)` module (`capnp_cabi`) and a cmocka golden-master tier that
   builds identical messages with this runtime and with
   [c-capnproto](https://github.com/HaoZeke/c-capnproto), comparing
   wire bytes (see `interop/README.md`).
 - RPC level 1: two-party vat over a POSIX socket transport
-  and pluggable byte streams (`capnp_rpc`, `capnp_posix`,
+  and caller-supplied byte streams (`capnp_rpc`, `capnp_posix`,
   `capnp_rpc_transport`), cap tables,
   promise pipelining, embargo echo (same-process fpm suite), and level 2
   `Persistent<SturdyRef, Owner>.save` calls; bootstrap and
   pipelined/settled calls are also
-  protocol-tested against a live capnp-C++ peer when that interop tier is built.
+  protocol-tested against a running capnp-C++ peer when that interop tier is built.
 - RPC level 4: a received `Join` is answered with `Unimplemented`, as in
   Cap'n Proto 1.4.0. `rpc_join_send` still emits a Join set.
 
@@ -59,7 +286,7 @@ and capnp-C++:
 | Feature | capnp-c | capnp-C++ | capnp-fortran |
 |---------|---------|-----------|---------------|
 | Wire format read/write (all pointer kinds) | yes | yes | yes |
-| Stream framing | yes | yes | yes (pluggable byte stream, fd and socketpair adapters) |
+| Stream framing | yes | yes | yes (caller-supplied byte stream, fd and socketpair adapters) |
 | Packed codec | yes | yes | yes, plus incremental pack/unpack |
 | Zero-copy reads from a caller buffer | yes | yes | yes (`capnp_deserialize_view`, `capnp_get_data_view`) |
 | Traversal and depth limits | yes (0.2+) | yes | yes |
@@ -73,18 +300,18 @@ and capnp-C++:
 | Capability pointers on the wire | yes | yes | yes |
 | RPC level 1 (calls, cap tables, promise pipelining, embargo echo) | no | yes | yes (`capnp_rpc`, two-party) |
 | RPC level 2 (`Persistent.save`) | no | partial | yes (`rpc_persistent_save_begin` / `_wait`, app-defined SturdyRef and Owner) |
-| RPC level 3 (three-party: `Provide`/`Accept`, vines, embargo) | no | post-1.4.0 only | yes (`rpc-threeparty.capnp`, VatId dialing, live three-vat TCP handoff) |
+| RPC level 3 (three-party: `Provide`/`Accept`, vines, embargo) | no | no | yes (`rpc-threeparty.capnp`, VatId dialing, a 3-vat TCP handoff) |
 | RPC level 4 (`Join`, reference equality) | no | no | sender emits Join; a received Join is answered with Unimplemented, as in 1.4.0 |
 | `-> stream` flow control and cancellation | no | yes | yes (`rpc_stream_t`, windowed, Finish cancellation) |
 | Capability membranes | no | yes | partial (call checks, redirect, shared revocation, recursive result caps, unwrap on return) |
-| Typed interface stubs in generated code | no | yes | partial (client helpers + abstract server base) |
-| Generics in generated code | no | yes | partial (tested brand-resolved instantiations) |
-| Dynamic reflection API | no | yes | partial (named scalar, text, and pointer operations) |
+| Typed interface stubs in generated code | no | yes | partial (`*_begin`/`*_wait` client helpers, abstract `*_server_t`, superclass `*_as_<S>` conversions) |
+| Generics in generated code | no | yes | partial (brand-resolved instantiations; an unbound parameter stays AnyPointer) |
+| Dynamic reflection API | no | yes | partial (named scalars, text, data, lists, structs, unions, brands, capability indexes, and annotation reads; no method calls and no orphan adopt/disown) |
 | Text format (`capnp decode` / `encode`) | no | yes | yes (`capnp_text`) |
 | JSON codec (`capnp/compat/json.h` defaults) | no | yes | yes (`capnp_json`, `$Json.name` / flatten / discriminator / base64 / hex) |
 | `capnp` encode, decode, convert, eval | no | yes | yes (`capnpf`) |
 
-The RPC tier is protocol-tested against a live capnp-C++ (`libcapnp-rpc`)
+The RPC tier is protocol-tested against a running capnp-C++ (`libcapnp-rpc`)
 peer in the interop suite: the Fortran vat bootstraps an `EzRpcServer`
 over TCP and calls it, pipelined and settled.
 
@@ -112,13 +339,14 @@ job, so this family ships one: `schema/rpc-threeparty.capnp`, shared
 verbatim by all four ports, names a vat by host and port and keys a
 handoff by a nonce.
 
-Alice, holding a capability hosted by Bob, wants Carol to have it. She
-sends Bob `Provide{target, recipient = RecipientId{carol, nonce}}` and
-tells Carol where to go; Carol sends Bob `Accept{ProvisionId{nonce}}` and
-gets the capability back in the Return. The nonce is the whole of the
-arrangement, which is what lets Bob hand the capability over without
-taking Carol's word for who sent her, and it is single-use: leaving it
-claimable would let anyone who learned it take the capability again.
+Alice holds a capability that Bob hosts. She sends Bob
+`Provide{target, recipient = RecipientId{carol, nonce}}` and sends Carol
+the host, the port, and the nonce. Carol sends Bob
+`Accept{ProvisionId{nonce}}` and gets the capability back in the Return.
+The nonce is the arrangement. Bob can give Carol the capability without
+a claim from Carol about which vat sent her. The nonce can be accepted
+once. A nonce that can be accepted again would let a later caller who
+learned it take the capability again.
 
 A handoff is arranged on one connection and claimed on another, so the
 arrangement belongs to the vat rather than the connection:
@@ -130,31 +358,31 @@ two-party deployment wants.
 
 Both halves of the introduction are here. Hosting is `Provide` and
 `Accept`, above. Receiving is the `thirdPartyHosted` CapDescriptor: a
-payload can name a capability that lives in a third vat and hand over a
+payload can name a capability in a third vat and include a
 vine, an ordinary import through the introducer, so calls work before
-the pickup ever happens. That is the fallback the spec gives receivers
-that cannot reach a third party, and it is why the vine must not be
-released until the pickup succeeds. `rpc_pending_introductions` exposes
+`Accept` returns that capability. The spec defines that behavior for a
+receiver that cannot reach a third party, and the vine must not be
+released until `Accept` has returned the capability. `rpc_pending_introductions` exposes
 the network-layer VatId, `rpc_introduction_dial` opens its numeric IPv4
 address, and `rpc_introduction_done` releases the vine after a successful
-`Accept`. With no dial hook the introduction is refused, so a peer
+`Accept`. With a null `dial_allow` the introduction is refused, so a peer
 cannot choose the address that gets connected. Applications using DNS
 or a directory can resolve the VatId before supplying their own
-connection adapter, and a hook that allows the host is what permits
+connection adapter, and a `dial_allow` that sets allow true is what permits
 `rpc_introduction_dial` to connect. A connection keeps at most
 `MAXINTRO_HELD` introductions; past that a descriptor is only its vine,
 as in Cap'n Proto C++, and a vine from call params is released once the
 call is answered.
 
-`Accept.embargo` is honoured: an embargoed Accept claims the capability
+`Accept.embargo` is applied: an embargoed Accept claims the capability
 but is not answered until the introducer sends `Disembargo` with
 `context.provide` naming its own Provide question. Answering sooner
-would let a call sent straight to us overtake one still in flight
-through the introducer.
+would let a call sent directly to this vat overtake one that has not
+returned through the introducer.
 
-At most 64 questions sit in the fixed table. A question id past that
-is still answered, and the answer, including any capability it
-published, is kept until Finish. A question id already in use aborts
+The inbound answer array has 64 slots. A question id of 64 or higher
+is stored in the overflow map and is still answered, and the answer,
+including any capability it published, is kept until Finish. A question id already in use aborts
 the connection rather than replacing the earlier answer. A second
 Return for a question that already has one aborts with
 `Duplicate Return.`. `sendResultsTo` yourself runs the call, holds the
@@ -172,12 +400,25 @@ The level 3 tests decode frames the reference `capnp` CLI encoded
 layout the vat shares with its own builder but the wire format does not
 would pass every self-built test.
 
-Capnp-C++ 1.4.0 implements `TwoPartyVatNetwork`, whose
-`rpc-twoparty.capnp` IDs intentionally cannot name a third party. It has
-no `Provide` or `Accept` handling, so no live 1.4.0 level 3 peer test is
-possible. Upstream added level 3 later. This project's
-`rpc-threeparty.capnp` is a separate network parameterization rather
-than a claim that it interoperates with C++ 1.4.0 three-party routing.
+Cap'n Proto C++ 1.4.0 `handleMessage` has no `Provide`, `Accept`, or
+`Join` case. The default arm answers each of those 3 messages with
+`Message.unimplemented`. Cap'n Proto C++ 1.5.0 and 1.6.1 do the same.
+On 2026-12-26, `refs/heads/master` is
+`a375659ea6f8edb55e077b85b3aa0e94dfa573b8`.
+That `rpc.c++` matches 1.6.1, so Provide, Accept, and Join use the default arm.
+The repository default branch is `v2`, at
+`1215c49738b3cb6249bec5a96a8cc870ae2693d9`.
+That file's Provide case is line 3704 and calls `handleProvide` at line 3705.
+The Accept case is line 3708 and calls `handleAccept` at line 3709.
+The default arm starts at line 3712 and sends `setUnimplemented` at line 3716.
+A received Join uses that arm.
+v2 `Accept.embargo` is `Disembargo.ThirdPartyEmbargoId` at `c++/src/capnp/rpc.capnp` line 870.
+This library's `schema/rpc.capnp` keeps `Accept.embargo` as a bool and lifts it with `Disembargo.context.provide`.
+`TwoPartyVatNetwork` uses `rpc-twoparty.capnp`, whose ids cannot name
+a third party, so a level 3 handoff against the 1.4.0 release does not
+complete.
+This project's `rpc-threeparty.capnp` is a separate network
+parameterization.
 
 Level 4 is `Join`: asking whether several capabilities are one object.
 A received Join is answered with Unimplemented, as in Cap'n Proto 1.4.0.
@@ -187,9 +428,9 @@ fails, the vat sends Abort with type failed and that step's reason, then
 stops the connection. When the walk fails, nothing is added back before
 the Abort; when the copy fails, only the `totalSize` word count is added
 back. A message already complete in the 8192-word read buffer is read once
-before that walk. Call and Return put that read back. A message still
-short of its end, whose size from the bytes in hand is already above
-4096 words, is read into its own buffer and that first read is dropped.
+before that walk. Call and Return put that read back. A message that is
+not yet complete, whose size from the bytes read so far is above
+4096 words, is read into its own buffer and that read is discarded.
 A Call's content is charged when the application reads it, including
 through `capnp_list_len` and `capnp_ptr_list_len`. A failed charge leaves
 a null list and a length of zero, and the call replies with the exception
@@ -197,20 +438,30 @@ Return.
 `rpc_join_send`
 still emits a Join set for a peer that implements it.
 
-Generics are generated as brand-resolved instantiations,
-and reflection is the dynamic API; the generated reflection metadata is
-annotation constants only. capnpc-c generates neither. The wire format
-carries generic types either way, so messages produced by C++ users of
-those features still read correctly here.
+Generics are generated as brand-resolved instantiations.
+`test/test_generic.f90` builds `Box(Text)`, `List(Box(Text))`,
+`Box(List(Text))`, and `Nest(Text)`, then reads them back.
+An unbound parameter stays an AnyPointer accessor. A brand parameter
+of a generic struct, such as `Box(T).value`, stays an AnyPointer
+accessor too. Generated reflection metadata is annotation constants.
+`capnp_dynamic` loads a compiled schema (`capnp compile -o-`) and
+reads or writes fields by name: scalars, text, data, lists, structs,
+unions, brands, capability indexes, and annotation reads. It does not
+call a method by name, and it does not adopt or disown an orphan.
+capnpc-c generates neither the instantiations nor that metadata. The
+wire format carries generic types either way, so a message a C++
+program built with those features still reads here. The same check is
+in [docs/orgmode/parity.org](docs/orgmode/parity.org).
 
 Cancellation uses `Finish` with
 `requireEarlyCancellationWorkaround = false`, matching Cap'n Proto 1.0
 and newer. `rpc_request_cancellation` abandons one question and
 `rpc_stream_cancel` applies the same request to every outstanding stream
-call. A callee may still run application code to completion unless its
-method opts into cancellation, matching C++'s `allowCancellation`
-annotation. The live C++ interop peer includes an opted-in method whose
-never-ending promise is dropped by the Fortran cancellation request.
+call. A callee may still run application code to completion unless the
+method is annotated `$Cxx.allowCancellation`. The running C++ interop
+peer includes that method. It does not complete by itself. The Fortran
+cancellation request discards the server-side promise, and the next
+call reads `cancellationCount` equal to 1.
 
 Membranes cover part of `capnp/membrane.h`. A policy can allow or reject
 an inbound or outbound call. `inbound_redirect` and `outbound_redirect`
@@ -230,7 +481,7 @@ recursively, and a wrapper that crosses back through the same policy
 is unwrapped. Wrappers that share a policy share one revocation flag.
 `rpc_membrane_cap` wraps an imported client capability and
 `rpc_membrane_server_t` wraps a local server. An onRevoked promise
-that cancels in-flight calls, addRef policy ownership,
+that cancels calls that have not returned, addRef policy ownership,
 parameter-capability membranes, and shouldResolveBeforeRedirecting
 are not implemented. Membranes are local capability machinery. Their
 tests run between Fortran vats, because no membrane state appears
@@ -240,156 +491,14 @@ on the wire.
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
-## Install
-
-Install [Pixi](https://pixi.sh/latest/installation/) before running the Pixi
-commands when it is not already on `PATH`:
+## Coverage
 
 ```console
-$ curl -fsSL https://pixi.sh/install.sh | bash
-$ export PATH="$HOME/.pixi/bin:$PATH"
+$ pixi run -e coverage coverage < /dev/null
 ```
 
-With [fpm](https://fpm.fortran-lang.org), to build this repository:
-
-```console
-$ fpm build
-$ fpm test
-```
-
-Live codec and codegen comparisons need the standard schemas beside `capnp`
-(`include/capnp/compat/json.capnp`) and, for the C++ parity cases, `capnp.pc`,
-`g++`, `pkg-config`, and `python3`. Debian and Ubuntu put the compiler in
-`capnproto` and those schemas plus `capnp.pc` in `libcapnp-dev`:
-
-```console
-$ sudo apt install gfortran g++ pkg-config python3 capnproto libcapnp-dev
-```
-
-Without the schemas, comparisons that import them are skipped and `fpm test` exits 0.
-
-To depend on it, name the git source and a tag in your own `fpm.toml`:
-
-```toml
-[dependencies]
-capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.4.5" }
-```
-
-then `use capnp` and build as usual. This is the supported route:
-`fortran-lang/fpm-registry` has merged nothing since December 2021, so a
-registry name is not available to depend on.
-
-Toolchain (gfortran, fpm, fypp, the `capnp` tool) is pinned in `pixi.toml`:
-
-```console
-$ pixi install
-$ pixi run build
-$ pixi run test
-```
-
-### Meson subproject
-
-Add `subprojects/capnp-fortran.wrap` to a Meson project:
-
-```ini
-[wrap-git]
-url = https://github.com/HaoZeke/capnp-fortran.git
-revision = v0.4.5
-```
-
-Then request the dependency and link it:
-
-```meson
-capnp_fortran_dep = dependency(
-  'capnp-fortran',
-  fallback: ['capnp-fortran', 'capnp_fortran_dep'],
-)
-executable('myapp', 'myapp.f90', dependencies: capnp_fortran_dep)
-```
-
-### CMake / FetchContent
-
-Official Cap'n Proto C++ uses `find_package(CapnProto)` and `CapnProto::capnp`.
-This Fortran port uses a **different** CMake project/namespace so the two can
-coexist:
-
-```cmake
-include(FetchContent)
-FetchContent_Declare(
-  capnp_fortran
-  GIT_REPOSITORY https://github.com/HaoZeke/capnp-fortran.git
-  GIT_TAG        v0.4.5
-)
-FetchContent_MakeAvailable(capnp_fortran)
-target_link_libraries(myapp PRIVATE capnp_fortran::capnp_fortran)
-```
-
-Fortran code still does `use capnp` (module API). CMake target is
-`capnp_fortran::capnp_fortran`; package config is `find_package(capnp_fortran)`.
-
-Standalone: `cmake -S . -B build-cmake && cmake --build build-cmake`. Options:
-`CAPNP_FORTRAN_BUILD_PLUGIN`, `CAPNP_FORTRAN_BUILD_SHARED`, `CAPNP_FORTRAN_INSTALL`.
-Details: [Install docs](https://capnp-fortran.rgoswami.me/install).
-
-### Coverage
-
-```console
-$ pixi run -e coverage coverage   # gfortran --coverage → coverage-report/
-```
-
-CI (`.github/workflows/coverage.yml`):
-
-- GitHub Actions **artifact** + job summary + sticky **PR comment** (works with no SaaS)
-- **[Codecov](https://codecov.io)** upload (free for public repos): add secret `CODECOV_TOKEN`
-  from [app.codecov.io](https://app.codecov.io) → repo settings. Without it the step fails soft.
-
-```markdown
-[![codecov](https://codecov.io/gh/HaoZeke/capnp-fortran/graph/badge.svg)](https://codecov.io/gh/HaoZeke/capnp-fortran)
-```
-
-## Tutorial: write and read a message
-
-Compile a schema:
-
-```console
-$ capnp compile -o build/gfortran_*/app/capnpc-fortran schema/addressbook.capnp
-```
-
-This writes `schema/addressbook_capnp.f90` (the schema's directory is kept). Build a message and read it back:
-
-```fortran
-program tutorial
-   use capnp
-   use addressbook_capnp
-   implicit none
-   type(capnp_message_t), target :: msg, rmsg
-   type(address_book_t) :: book
-   type(person_t) :: alice
-   type(capnp_ptr_t) :: people
-   integer(int8), allocatable :: bytes(:)
-   character(len=:), allocatable :: name
-   integer :: err
-
-   call capnp_message_init_builder(msg, err)
-   book = address_book_new_root(msg, err)
-   people = address_book_people_init(book, 1_int64, err)
-   alice%p = capnp_list_get_struct(people, 0, err)
-   call person_id_set(alice, 123_int64, err)
-   call person_name_set(alice, 'Alice', err)
-   call capnp_serialize_bytes(msg, bytes, err)
-
-   call capnp_deserialize_bytes(bytes, rmsg, err)
-   book = address_book_read_root(rmsg, err)
-   people = address_book_people_get(book, err)
-   alice%p = capnp_list_get_struct(people, 0, err)
-   call person_name_get(alice, name, err)
-   print '(a)', name   ! Alice
-end program tutorial
-```
-
-Messages carry `target` because handles hold a pointer to their message.
-Every fallible call returns an `err` code (`CAPNP_OK` on success); readers
-return errors and defaults for malformed inputs covered by the test suite.
+The `< /dev/null` is the same redirect as on `fpm test`.
+That runs `fpm test` with gfortran `--coverage` and writes `coverage-report/`. CI (`.github/workflows/coverage.yml`) uploads that report as a GitHub Actions artifact and posts a job summary and a PR comment. A [Codecov](https://codecov.io) upload runs when the secret `CODECOV_TOKEN` is set. You create that token at [app.codecov.io](https://app.codecov.io). Without the secret the upload step does not fail the job.
 
 ## Layout
 
@@ -400,7 +509,7 @@ return errors and defaults for malformed inputs covered by the test suite.
 | `schema/`, `test/fixtures/` | Fixture schemas and `capnp`-tool golden bytes |
 | `test/` | fpm test programs, including generated-code and interop decoding tests |
 | `interop/`, `meson.build` | cmocka golden-master tier against c-capnproto |
-| `docs/` | Sphinx site (org → rst); live at https://capnp-fortran.rgoswami.me |
+| `docs/` | Sphinx site (org → rst); published at https://capnp-fortran.rgoswami.me |
 | `CMakeLists.txt`, `cmake/` | FetchContent / `capnp_fortran::capnp_fortran` (not CapnProto::) |
 
 ## Family

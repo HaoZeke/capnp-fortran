@@ -1,22 +1,150 @@
 #+title: Install
 #+options: toc:2 num:t
 
-* Requirements
+You build capnp-fortran with a Fortran 2018 compiler and
+[[https://fpm.fortran-lang.org][fpm]] 0.13 or newer. The package name in =fpm.toml= is =capnp=.
+The executables are =capnpc-fortran= and =capnpf=.
 
-- A Fortran 2018 compiler (gfortran 13+ is what CI and =pixi= pin)
-- [[https://fpm.fortran-lang.org][fpm]] for the library and tests
-- [[https://fypp.readthedocs.io][fypp]] to regenerate =capnp_endian= / =capnp_message= from =.fypp= sources
-- The Cap'n Proto =capnp= tool when compiling schemas or regenerating fixtures.
-  Codec and codegen comparisons need the standard schemas beside it
-  (=include/capnp/compat/json.capnp=) and =capnp.pc=. Debian and Ubuntu place
-  those files in =libcapnp-dev=, separate from the =capnproto= package.
-  =g++=, =pkg-config=, and =python3= run the C++ parity cases. Without the
-  schemas, comparisons that import them are skipped and =fpm test= exits 0.
+gfortran builds this tree and runs the tests. LLVM flang 18.1.3 and
+LFortran 0.71.0 each stop in =src/=. The sections below name the
+driver and the stop.
+
+=pixi.toml= pins gfortran 13 or newer, fpm 0.13 or newer, fypp, and
+capnproto on =linux-64=. That pin is what CI runs. You can point fpm
+at another compiler with =--compiler=. The default is gfortran.
+=FPM_FC= sets the same compiler and =--compiler= overrides it.
+
+You need the Cap'n Proto =capnp= tool when you compile a schema or
+regenerate a fixture. Codec and codegen comparisons need the standard
+schemas beside that tool (=include/capnp/compat/json.capnp=) and
+=capnp.pc=. Debian and Ubuntu place those files in =libcapnp-dev=,
+separate from the =capnproto= package. =g++=, =pkg-config=, and
+=python3= run the C++ parity cases. Without the schemas, comparisons
+that import them are skipped and =fpm test= exits 0.
+
+#+begin_src console
+$ sudo apt install gfortran g++ pkg-config python3 capnproto libcapnp-dev
+#+end_src
 
 Optional interop tier:
 
-- meson, ninja, a C/C++ toolchain, cmocka
-- libcapnp / libcapnp-rpc for the live C++ RPC peer test
+- meson, ninja, a C compiler, a C++ compiler, cmocka
+- libcapnp and libcapnp-rpc for the running C++ RPC peer test
+
+* Compilers
+
+** gfortran
+
+=fpm build= and =fpm test < /dev/null= use gfortran when you do not
+pass =--compiler=. =pixi run build= and =pixi run test < /dev/null=
+run those commands in the pinned environment.
+
+#+begin_src console
+$ fpm build
+$ fpm test < /dev/null
+#+end_src
+
+Redirect standard input from =/dev/null= on that test. =test_gate2=
+runs =capnpc-fortran= with 1 argument that is not an existing file.
+The plugin then reads =/dev/stdin=. An open terminal keeps that read
+waiting.
+
+CMake adds =-std=f2018= when =CMAKE_Fortran_COMPILER_ID= matches
+=GNU=, =LLVMFlang=, or =Flang=. It adds =-ffree-line-length-none=
+only when the id matches =GNU=. The fpm build does not add those
+flags. The sources already compile as free-form Fortran 2018 under
+the flags fpm passes.
+
+** flang
+
+Ubuntu 24.04 installs flang 18.1.3 as =flang-new=. The package named
+=flang= does not put a program named =flang= on =PATH=. fpm 0.13.0
+classifies =flang= and =flang-new= as LLVM flang, then executes the
+name you pass. It does not replace =flang= with =flang-new=.
+
+#+begin_src console
+$ fpm test --compiler flang-new
+#+end_src
+
+That test stops in =src/capnp_rpc_transport.f90= on 1 polymorphic type,
+so it does not finish on this compiler. =fpm build --compiler flang-new=
+does finish. That build leaves the RPC sources out of the library.
+It also writes module files under =build/flang-new_*=.
+A later =fpm test= runs cases that search =build=.
+=canonical-release= exits 1 on =capnp_arena.mod= under
+=build/flang-new_*=. =unloaded-guard= and =json-unloaded-guard=
+exit 1 on =capnp.mod= there. 7 codegen cases compile with =-I=
+on the directory of the newest =capnp.mod= and exit 1 on that
+file. 4 of the cases are =codegen-suffix-clamp=,
+=codegen-long-annotation-text=, =codegen-void-const=, and
+=codegen-implicit-roundtrip=. 3 more cases are
+=codegen-box-default=, =codegen-box-const=, and
+=codegen-box-any-tag=. gfortran reports that the file is not a
+GNU Fortran module file. Remove =build/flang-new_*= before that
+test.
+
+flang rejects =-ffree-line-length-none=. CMake passes =-std=f2018=
+when =CMAKE_Fortran_COMPILER_ID= matches =GNU=, =LLVMFlang=, or =Flang=.
+It passes =-ffree-line-length-none= only when the id matches =GNU=.
+You do not pass a further flag for the RPC slot types. The sources
+clear each field of an =rpc_question_slot_t=. =retmsg= there is a
+pointer with a default initializer. =flang-new= 18.1.3, =gfortran=
+13.3.0, and =gfortran= 15.2.0 accept that empty constructor. When
+that pointer has no initializer, =flang-new= 18.1.3 still accepts
+the empty constructor and the 2 =gfortran= compilers reject it.
+=capnp_message_t= has default initialization. =flang-new= 18.1.3
+rejects an empty constructor for a by-value component of that type
+when the declaration has no initializer. =gfortran= 13.3.0 and
+=gfortran= 15.2.0 accept that constructor. Those 3 compilers
+reject an empty constructor for a by-value component when that
+declaration has no initializer, that component's type has no
+default initialization and no allocatable component, and every
+nested by-value derived type also has no default initialization
+and no allocatable component.
+=rpc_answer_slot_t= stores =retmsg= by value. =retmsg= is
+=capnp_message_t=. =flang-new= rejects =rpc_answer_slot_t()=,
+and the 2 =gfortran= compilers accept it.
+
+** LFortran
+
+Select LFortran and pass the 3 flags below. Redirect standard input
+from =/dev/null= on that command.
+
+#+begin_src console
+$ fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null
+#+end_src
+
+LFortran 0.71.0 stops in =src/capnp_rpc.f90= while deallocating 1
+polymorphic pointer, so that command does not finish on that compiler.
+That command writes =build/lfortran_*= before it stops, including
+=capnp_canonical.mod= and =capnp_arena.mod=. =canonical-release=
+uses the directory of the newest =capnp_canonical.mod=. gfortran
+opens =capnp_arena.mod= there and stops, because the file is not a
+GNU Fortran module file. The command does not write
+=capnp_text.mod= or =capnp_json.mod=, so =unloaded-guard= and
+=json-unloaded-guard= still use the gfortran modules. Remove
+=build/flang-new_*= and =build/lfortran_*= before the gfortran
+suite:
+
+#+begin_src console
+$ rm -rf build/flang-new_* build/lfortran_*
+$ fpm test < /dev/null
+#+end_src
+
+=--separate-compilation= writes 1 object per source file. fpm links
+those objects. =--cpp= preprocesses =src/capnp_endian.F90=, which uses
+=#ifdef __OPTIMIZE__=. gfortran and LLVM flang preprocess a =.F90=
+file from the suffix. LFortran preprocesses it when you pass =--cpp=.
+=--realloc-lhs-arrays= reallocates an allocatable array, and a
+deferred-length character, on assignment. The library does both.
+The =< /dev/null= closes standard input. LFortran reads a program from
+standard input when an invocation names no source file, and an open
+terminal keeps that read waiting.
+
+The CMake test matches the id =GNU=, =LLVMFlang=, or =Flang=.
+The id =LFortran= does not match =Flang=. Use the fpm command above
+for LFortran. =-ffree-line-length-none= is the gfortran form of that
+option. CMake passes it only when the id matches =GNU=.
 
 * fpm
 
@@ -24,29 +152,182 @@ Optional interop tier:
 $ git clone https://github.com/HaoZeke/capnp-fortran.git
 $ cd capnp-fortran
 $ fpm build
-$ fpm test
+$ fpm test < /dev/null
 #+end_src
 
-The package name in =fpm.toml= is =capnp=; the executable is =capnpc-fortran=.
+The =< /dev/null= is the redirect from the gfortran section.
 
-* pixi (recommended)
+=fpm.toml= links =pthread= for an fpm build of this package. A program
+that only calls the serialization routines also links when you pass
+the static library and do not add =-lpthread=.
+
+fpm stores the plugin, the =.mod= files, and =libcapnp.a= in separate
+=build/<compiler>_<hash>/= directories. =fpm build --compiler flang-new=
+writes 1 more =capnp.mod=. =find= with =-quit= returns 1 file, and that
+file can be the flang-new module. =gfortran= then stops because the
+module is not a GNU Fortran module file. Pass the gfortran directories:
+
+#+begin_src console
+$ find build/gfortran_* -type f -name capnpc-fortran -print -quit
+$ find build/gfortran_* -name capnp.mod -print -quit
+$ find build/gfortran_* -name libcapnp.a -print -quit
+#+end_src
+
+* pixi
+
+Install [[https://pixi.sh/latest/installation/][Pixi]] when it is not already on =PATH=:
+
+#+begin_src console
+$ curl -fsSL https://pixi.sh/install.sh | bash
+$ export PATH="$HOME/.pixi/bin:$PATH"
+#+end_src
 
 =pixi.toml= pins gfortran, fpm, fypp, and capnproto on =linux-64=:
 
 #+begin_src console
 $ pixi install
-$ pixi run gen      # fypp → src/*.f90 (commit if templates change)
+$ pixi run gen
 $ pixi run build
-$ pixi run test
+$ pixi run test < /dev/null
 #+end_src
+
+=pixi shell= puts =gfortran=, =fpm=, and =capnp= on =PATH= in the shell
+it starts. The example commands in the README run in that shell.
+
+=pixi run gen= runs fypp and writes =src/capnp_endian.F90= and
+=src/capnp_message.f90=. Run it after you edit a =.fypp= template, then
+commit the generated sources if they change. A build from a new
+clone does not need that step. Those generated sources are already
+in the tree. When the Cap'n Proto C++ sources are on the machine,
+the same command also builds =tools/schema-request=.
 
 Environments:
 
-| Feature | Purpose |
-|---------+---------|
-| default | library + tests |
-| interop | meson + cmocka + C++ for golden master / C++ peer |
-| docs | Sphinx + emacs ox-rst export |
+| Environment | What it installs |
+|-------------+------------------|
+| default | library, tests, gfortran, fpm, fypp, capnproto |
+| interop | meson, ninja, cmocka, pkg-config, C and C++ compilers, CMake |
+| docs | Sphinx and emacs, for the org to rst export |
+| coverage | the default toolchain, used by =scripts/coverage.sh= |
+
+* Use the library from another fpm project
+
+Name the git source and the tag =v0.4.5= in your =fpm.toml=:
+
+#+begin_src toml
+[dependencies]
+capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.4.5" }
+#+end_src
+
+Then:
+
+#+begin_src fortran
+use capnp
+#+end_src
+
+=fortran-lang/fpm-registry= has no package for this name to depend on.
+The git tag is the dependency you write.
+
+A generated schema module is an ordinary Fortran source. You compile
+it with your program after =capnpc-fortran= writes it. The README
+example does that for =schema/addressbook.capnp=.
+
+* Meson subproject
+
+Add =subprojects/capnp-fortran.wrap= to your Meson project:
+
+#+begin_src ini
+[wrap-git]
+url = https://github.com/HaoZeke/capnp-fortran.git
+revision = v0.4.5
+#+end_src
+
+Request the dependency and link it. Meson uses the Fortran compiler
+it found, or the compiler in =FC=.
+
+#+begin_src meson
+capnp_fortran_dep = dependency(
+  'capnp-fortran',
+  fallback: ['capnp-fortran', 'capnp_fortran_dep'],
+)
+executable('myapp', 'myapp.f90', dependencies: capnp_fortran_dep)
+#+end_src
+
+An installed Meson package copies =.mod= files to
+=include/capnp-fortran= and installs =capnpc-fortran= and =capnpf=.
+The generated =capnp-fortran.pc= adds =-I${includedir}/capnp-fortran=.
+
+* CMake / FetchContent
+
+Official Cap'n Proto C++ owns =find_package(CapnProto)= and
+=CapnProto::capnp= / =CapnProto::capnp-rpc=. This Fortran port uses a
+separate CMake project name and namespace, so you can link both in
+one tree:
+
+| | Cap'n Proto C++ | capnp-fortran |
+|---+-----------------+---------------|
+| =find_package= | =CapnProto= | =capnp_fortran= |
+| link target | =CapnProto::capnp= | =capnp_fortran::capnp_fortran= |
+| Fortran module | n/a | =use capnp= |
+| module directory | n/a | =include/capnp_fortran= |
+
+Top-level =CMakeLists.txt= builds the same checked-in =src/*.f90= set
+as the Meson interop tier. =CAPNP_FORTRAN_BUILD_PLUGIN= defaults to ON
+when this tree is the top-level project and to OFF under =FetchContent=
+or =add_subdirectory=. =CAPNP_FORTRAN_BUILD_SHARED= defaults to OFF.
+=CAPNP_FORTRAN_INSTALL= defaults to ON for a top-level build. The
+option prefix is =CAPNP_FORTRAN_*= so the names do not collide with
+Cap'n Proto's =CAPNP_*= variables.
+
+#+begin_src cmake
+include(FetchContent)
+FetchContent_Declare(
+  capnp_fortran
+  GIT_REPOSITORY https://github.com/HaoZeke/capnp-fortran.git
+  GIT_TAG        v0.4.5
+)
+# Optional: set(CAPNP_FORTRAN_BUILD_PLUGIN ON CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(capnp_fortran)
+target_link_libraries(myapp PRIVATE capnp_fortran::capnp_fortran)
+#+end_src
+
+Select the compiler with =CMAKE_Fortran_COMPILER=:
+
+#+begin_src console
+$ cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=gfortran
+$ cmake --build build-cmake
+$ cmake -S . -B build-flang -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=flang-new
+$ cmake --build build-flang
+#+end_src
+
+=flang-new= 18.1.3, identified as LLVMFlang, stops on 1 polymorphic type
+in =src/capnp_rpc_transport.f90=, so the build above does not finish
+on that compiler.
+
+The products of a top-level build are:
+
+| Path | What it is |
+|------+------------|
+| =build-cmake/libcapnp_fortran.a= | static library (=.so= when =CAPNP_FORTRAN_BUILD_SHARED= is ON) |
+| =build-cmake/capnpc-fortran= | schema plugin, when =CAPNP_FORTRAN_BUILD_PLUGIN= is ON |
+| =build-cmake/capnpf= | encode, decode, convert, and eval program |
+
+=find_package(capnp_fortran)= works after you install a top-level build
+(=CAPNP_FORTRAN_INSTALL= ON). The install copies =.mod= files to
+=include/capnp_fortran=.
+
+* pkg-config
+
+Both install paths ship =capnp-fortran.pc=. Read the flags from the
+file you installed. The include directory is not the same word in the
+two builds: CMake uses =include/capnp_fortran= and Meson uses
+=include/capnp-fortran=.
+
+#+begin_src console
+$ pkg-config --exists capnp-fortran
+$ pkg-config --modversion capnp-fortran
+$ pkg-config --cflags --libs capnp-fortran
+#+end_src
 
 * Interop suite
 
@@ -62,63 +343,24 @@ When libcapnp-rpc is available, meson also builds the Fortran RPC client
 against a C++ ``EzRpcServer`` (schema ``adder.capnp``). Details: :doc:`interop`.
 #+end_export
 
-* Building documentation
+* Build the documentation
 
 #+begin_src console
 $ pixi run -e docs docs
-# HTML under docs/build/
 #+end_src
 
-Live site: https://capnp-fortran.rgoswami.me (Cloudflare Pages via the Documentation workflow).
+HTML is written under =docs/build/=. The published site is
+https://capnp-fortran.rgoswami.me (Cloudflare Pages via the
+Documentation workflow).
 
-* Using the library from another fpm project
-
-Add a dependency on this repository (or the fpm registry package =capnp= once published), then:
-
-#+begin_src fortran
-use capnp
-#+end_src
-
-Generated schema modules are ordinary Fortran sources you compile alongside your program after running =capnpc-fortran=.
-
-* CMake / FetchContent
-
-Official Cap'n Proto C++ owns =find_package(CapnProto)= and
-=CapnProto::capnp= / =CapnProto::capnp-rpc=. This Fortran port uses a
-*separate* CMake project name and namespace so both can link in one tree:
-
-| | Cap'n Proto C++ | capnp-fortran |
-|---+-----------------+---------------|
-| =find_package= | =CapnProto= | =capnp_fortran= |
-| link target | =CapnProto::capnp= | =capnp_fortran::capnp_fortran= |
-| Fortran module | n/a | =use capnp= |
-
-Top-level =CMakeLists.txt= builds the same checked-in =src/*.f90= set as the
-meson interop tier. Optional plugin: =CAPNP_FORTRAN_BUILD_PLUGIN= (default ON
-when this tree is the top-level project, OFF under =FetchContent= /
-=add_subdirectory=). Options use the =CAPNP_FORTRAN_*= prefix so they do not
-collide with Cap'n Proto's =CAPNP_*= variables.
-
-#+begin_src cmake
-include(FetchContent)
-FetchContent_Declare(
-  capnp_fortran
-  GIT_REPOSITORY https://github.com/HaoZeke/capnp-fortran.git
-  GIT_TAG        v0.4.5
-)
-# Optional: set(CAPNP_FORTRAN_BUILD_PLUGIN ON CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(capnp_fortran)
-target_link_libraries(myapp PRIVATE capnp_fortran::capnp_fortran)
-#+end_src
-
-Standalone:
+* Coverage
 
 #+begin_src console
-$ cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release
-$ cmake --build build-cmake
-# library: build-cmake/libcapnp_fortran.a  (or .so if CAPNP_FORTRAN_BUILD_SHARED=ON)
-# plugin:  build-cmake/capnpc-fortran   when CAPNP_FORTRAN_BUILD_PLUGIN=ON
+$ pixi run -e coverage coverage < /dev/null
 #+end_src
 
-Installable package config (=find_package(capnp_fortran)=) is generated when
-=CAPNP_FORTRAN_INSTALL= is ON (default for top-level builds).
+That runs the fpm tests with gfortran =--coverage= and writes
+=coverage-report/=. The =< /dev/null= is the same redirect as on
+=fpm test=. CI uploads the same report as a GitHub Actions
+artifact. A Codecov upload runs when the repository secret
+=CODECOV_TOKEN= is set.

@@ -1,118 +1,144 @@
 #+title: Tutorial
 #+options: toc:2 num:t
 
-This page has two parts: writing and reading a plain message, then
-running a typed RPC client and server generated from an interface
-schema. Both build on the same runtime and the same generated-code
-conventions, so the second part only adds =capnp_rpc= and a socket.
+You build 1 AddressBook, write 1 Person, serialize the message, and read
+the name and the id back. The program is
+=example/write_read/write_read.f90=. Run the commands from the
+repository root, in 1 shell, in the order shown.
 
-* Write and read a message
+* Compilers
 
-Toolchain (gfortran, fpm, fypp, the =capnp= tool) is pinned in
-=pixi.toml=:
+=pixi.toml= installs gfortran 13 or newer, fpm, and the =capnp= tool.
+The commands on this page use that gfortran.
+
+=flang-new= 18.1.3 builds the fpm library and leaves the RPC sources
+out of it. Ubuntu 24.04 installs that
+driver as =flang-new= and does not install a program named =flang=.
+=retmsg= in =rpc_question_slot_t= is a pointer with a default
+initializer. =flang-new= 18.1.3, =gfortran= 13.3.0, and =gfortran=
+15.2.0 accept =rpc_question_slot_t()=. When that pointer has no
+initializer, =flang-new= 18.1.3 still accepts the empty constructor
+and the 2 =gfortran= compilers reject it. =capnp_message_t= has
+default initialization. =flang-new= 18.1.3 rejects an empty
+constructor for a by-value component of that type when the
+declaration has no initializer. =gfortran= 13.3.0 and =gfortran=
+15.2.0 accept that constructor. Those 3 compilers reject an empty
+constructor for a by-value component when that declaration has no
+initializer, that component's type has no default initialization and
+no allocatable component, and every nested by-value derived type
+also has no default initialization and no allocatable component.
+=rpc_answer_slot_t= stores =retmsg= by value. =retmsg= is
+=capnp_message_t=. =flang-new= rejects =rpc_answer_slot_t()=,
+and the 2 =gfortran= compilers accept it.
+The sources clear those RPC slots field by field. The 0.2.3 note in
+=CHANGELOG.md= describes =retmsg= when it was a component by value.
+
+With LFortran you select that compiler and pass this flag string:
+=fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null=.
+LFortran 0.71.0 stops in =src/capnp_rpc.f90= while deallocating 1
+polymorphic pointer, so that command does not finish on that compiler.
+
+* Build, compile, and run
+
+fpm places the =capnpc-fortran= executable, the =capnp.mod= module file,
+and =libcapnp.a= under =build/=. The 3 paths use 3 different directory
+names. =find= with =-quit= returns 1 file. A flang-new build writes 1
+more =capnp.mod=, and that file can be the one =find= returns.
+=gfortran= then stops because the module is not a GNU Fortran module
+file. Pass =build/gfortran_*=. That glob matches more than 1 directory.
+
+=--src-prefix=schema= strips =schema/= from the requested path.
+=capnpc-fortran= then writes =addressbook_capnp.f90= in =$work=, and the
+module name is =addressbook_capnp=.
 
 #+begin_src console
 $ pixi install
 $ pixi run build
-$ pixi run test
+$ plugin=$(find build/gfortran_* -type f -name capnpc-fortran -print -quit)
+$ moddir=$(dirname "$(find build/gfortran_* -name capnp.mod -print -quit)")
+$ lib=$(find build/gfortran_* -name libcapnp.a -print -quit)
+$ test -x "$plugin"
+$ test -f "$moddir/capnp.mod"
+$ test -f "$lib"
+$ work=$(mktemp -d)
+$ pixi run capnp compile -o"$plugin:$work" --src-prefix=schema schema/addressbook.capnp
+$ pixi run gfortran -I"$work" -I"$moddir" -J"$work" \
+    "$work/addressbook_capnp.f90" example/write_read/write_read.f90 \
+    "$lib" -lpthread -o "$work/write_read"
+$ "$work/write_read"
 #+end_src
 
-Compile the tutorial schema with the =capnp= tool, pointing it at the
-=capnpc-fortran= plugin built by fpm:
+The program prints:
 
-#+begin_src console
-$ capnp compile -o build/gfortran_*/app/capnpc-fortran schema/addressbook.capnp
+#+begin_src text
+Alice
+123
 #+end_src
 
-This writes =addressbook_capnp.f90= next to the schema, one Fortran
-module for the file. =schema/addressbook.capnp= declares:
+=-I"$work"= is listed before =-I"$moddir"=, and =-J"$work"= writes
+=addressbook_capnp.mod= under =$work=.
+The generated file defines =module addressbook_capnp=, and the
+procedures are in that module.
+After =pixi run build=, =addressbook_capnp.mod= is absent from
+=$moddir=.
+=fpm test= compiles =test/generated/addressbook_capnp.f90= into that
+directory. That file defines =schema__addressbook_capnp=, and module
+=addressbook_capnp= re-exports it.
+Once that module is in =$moddir=, listing =-I"$moddir"= first makes
+the link look for =schema__addressbook_capnp= and exit 1.
+The same compile without =-J=, run from the repository root, writes
+=addressbook_capnp.mod= in that root.
+When a later =fpm test= compiles a program that uses that module,
+the link looks for those procedures in =addressbook_capnp= and exits 1.
+An =fpm test= that does not recompile still exits 0.
 
-#+begin_src capnp
-struct Person {
-  id @0 :UInt32;
-  name @1 :Text;
-  email @2 :Text;
-  phones @3 :List(PhoneNumber);
-  # ...
-}
+* The program
 
-struct AddressBook {
-  people @0 :List(Person);
-}
-#+end_src
+=schema/addressbook.capnp= declares =Person= and =AddressBook=. The
+generator names the Fortran types =person_t= and =address_book_t=.
 
-Build a message, serialize it, then deserialize the bytes and read a
-field back:
+#+include: "../../example/write_read/write_read.f90" src fortran
 
-#+begin_src fortran
-program tutorial
-   use capnp
-   use addressbook_capnp
-   implicit none
-   type(capnp_message_t), target :: msg, rmsg
-   type(address_book_t) :: book
-   type(person_t) :: alice
-   type(capnp_ptr_t) :: people
-   integer(int8), allocatable :: bytes(:)
-   character(len=:), allocatable :: name
-   integer :: err
+=msg= and =rmsg= are =target=. A handle (=capnp_ptr_t=, and every
+generated =<type>_t=) holds a pointer to its message. A message that is
+not =target= cannot be the target of that pointer.
 
-   call capnp_message_init_builder(msg, err)
-   book = address_book_new_root(msg, err)
-   people = address_book_people_init(book, 1_int64, err)
-   alice%p = capnp_list_get_struct(people, 0, err)
-   call person_id_set(alice, 123_int64, err)
-   call person_name_set(alice, 'Alice', err)
-   call capnp_serialize_bytes(msg, bytes, err)
+=CAPNP_OK= is 0. =check= stops the program when =err= is anything else.
+=person_id_get= returns =integer(int64)= and takes no =err= argument.
+=person_name_get= returns the text through an allocatable =character=
+and sets =err=.
 
-   call capnp_deserialize_bytes(bytes, rmsg, err)
-   book = address_book_read_root(rmsg, err)
-   people = address_book_people_get(book, err)
-   alice%p = capnp_list_get_struct(people, 0, err)
-   call person_name_get(alice, name, err)
-   print '(a)', name   ! Alice
-end program tutorial
-#+end_src
+=address_book_people_init= takes the list length as =integer(int64)=.
+=address_book_people_get_elem= takes the element index as a default
+integer. The index of the first element is 0.
 
-Two conventions to carry into every program that touches this API:
+=capnp_serialize_bytes= writes the segment-table framing.
+=capnp_deserialize_bytes= reads that framing into the second message.
+=capnp_message_free= releases the segments of 1 message. You call it
+for =msg= and again for =rmsg=.
 
-- *Messages carry* =target=. Handles (=capnp_ptr_t=, and every
-  generated =<type>_t=) hold a pointer to their owning message, so
-  =msg= and =rmsg= above must both be declared =target=.
-- *Every fallible call returns* =err=. =CAPNP_OK= (0) means
-  success; readers return an error code and defaults for the
-  malformed inputs covered by the test suite. Production code checks
-  =err= after each call; this listing omits the checks for brevity.
+* Next
 
-* A typed RPC client and server
+#+begin_export rst
+Code generation, including the module name when the schema path contains
+a directory: :doc:`codegen`.
 
-The code generator also emits client stubs and an abstract server base
-for =interface= declarations. This section builds both ends of a
-call over a single process, connected by a socket pair, using the
-=Adder= interface from =schema/adder.capnp=:
+Copying a primitive list in 1 call: :doc:`performance`.
 
-#+begin_src capnp
-interface Adder @0xea01e10cbc414411 {
-  add @0 (a :Int64, b :Int64) -> (sum :Int64);
-}
-#+end_src
+A typed ``Adder`` call is the next section. :doc:`rpc` covers the call lifecycle.
+#+end_export
 
-Compile it the same way as the struct schema above; the generator
-adds an =adder_capnp= module with:
+* Call an Adder
 
-- =adder_client_t= -- a client handle wrapping an =rpc_cap_t=.
-- =adder_server_t= -- an abstract, extensible server base with one
-  deferred procedure, =add(self, params, results, err)=.
-- =adder_add_begin= / =adder_add_wait= -- fill parameters and
-  send a call, then block until the result returns.
-
-** Implement the server
-
-Extend =adder_server_t= and implement =add=:
+=schema/adder.capnp= declares =add=, =waitForever=, and =cancellationCount=.
+The generated =adder_server_t= defers 1 procedure per method, so a concrete
+extension implements all 3. Each procedure takes an =rpc_call_ctx_t= after
+=self=. Save this module as =rpc_adder_impl.f90=:
 
 #+begin_src fortran
 module rpc_adder_impl
    use capnp
+   use capnp_rpc, only: rpc_call_ctx_t
    use adder_capnp
    implicit none
    private
@@ -122,29 +148,55 @@ module rpc_adder_impl
    type, extends(adder_server_t) :: my_adder_t
    contains
       procedure :: add => my_add
+      procedure :: wait_forever => my_wait_forever
+      procedure :: cancellation_count => my_cancellation_count
    end type my_adder_t
 
 contains
 
-   subroutine my_add(self, params, results, err)
+   subroutine my_add(self, ctx, params, results, err)
       class(my_adder_t), intent(inout) :: self
+      type(rpc_call_ctx_t), intent(inout) :: ctx
       type(adder_add_params_t), intent(in) :: params
       type(adder_add_results_t), intent(in) :: results
       integer, intent(out) :: err
+      associate (server => self, call => ctx)
+      end associate
       err = CAPNP_OK
       call adder_add_results_sum_set(results, &
                                      adder_add_params_a_get(params) + &
                                      adder_add_params_b_get(params), err)
    end subroutine my_add
 
+   subroutine my_wait_forever(self, ctx, params, results, err)
+      class(my_adder_t), intent(inout) :: self
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(adder_wait_forever_params_t), intent(in) :: params
+      type(adder_wait_forever_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      associate (server => self, call => ctx, request => params, reply => results)
+      end associate
+      err = CAPNP_OK
+   end subroutine my_wait_forever
+
+   subroutine my_cancellation_count(self, ctx, params, results, err)
+      class(my_adder_t), intent(inout) :: self
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(adder_cancellation_count_params_t), intent(in) :: params
+      type(adder_cancellation_count_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      associate (server => self, call => ctx, request => params)
+      end associate
+      call adder_cancellation_count_results_count_set(results, 0_int64, err)
+   end subroutine my_cancellation_count
+
 end module rpc_adder_impl
 #+end_src
 
-The generated =dispatch= procedure on =adder_server_t= decodes the
-interface and method ordinals from an incoming call and routes to
-=add= -- application code never touches ordinals directly.
+The generated =dispatch= routes the method ordinal to =add=,
+=wait_forever=, or =cancellation_count=. Your code does not read the ordinal.
 
-** Wire up a connection and call it
+Save the client as =adder_demo.f90=:
 
 #+begin_src fortran
 program adder_demo
@@ -165,16 +217,12 @@ program adder_demo
    integer(int64) :: qid
    integer :: fda, fdb, err
 
-   ! A socketpair stands in for a TCP connection; rpc_conn_init takes
-   ! any connected stream file descriptor.
    call px_socketpair(fda, fdb, err)
    boot => impl
    call rpc_conn_init(srv, fdb, boot)
    boot => null()
    call rpc_conn_init(cli, fda, boot)
 
-   ! Bootstrap resolves the typed client; the pipeline cap works
-   ! before the bootstrap call even returns.
    call rpc_bootstrap_send(cli, client%cap, err)
    call rpc_pump_once(srv, err)
 
@@ -185,21 +233,33 @@ program adder_demo
    call rpc_pump_once(srv, err)
 
    call adder_add_wait(cli, qid, results, err)
-   print '(a,i0)', 'sum = ', adder_add_results_sum_get(results)  ! 42
+   print '(a,i0)', 'sum = ', adder_add_results_sum_get(results)
 
    call rpc_conn_close(cli)
    call rpc_conn_close(srv)
 end program adder_demo
 #+end_src
 
-Both ends run in this one process for the tutorial; =capnp_posix=
-also exposes =px_tcp_listen= / =px_tcp_accept= / =px_tcp_connect=
-for a real client and server on separate hosts, and
-=rpc_pump_once= is meant to sit inside a server's event loop
-(=do while (ok); call rpc_pump_once(conn, err); end do=) rather than
-being called once per exchange as above. The full working version,
-including a second call issued against the settled import capability,
-#+begin_export rst
-is ``test/test_rpc_typed.f90``; :doc:`rpc` covers the call lifecycle
-(bootstrap, pipelining, finish/release) in more detail.
-#+end_export
+=fpm= 0.13 leaves =capnp_rpc= out of =libcapnp.a= on a plain =fpm build=,
+because =use capnp= does not reference it. Link a program that uses
+=capnp_rpc= only after =fpm build --no-prune=. =schema/adder.capnp=
+imports =/capnp/c++.capnp=, and a pixi prefix keeps that file under its
+own =include/= directory.
+
+#+begin_src console
+$ pixi run -- fpm build --no-prune
+$ eval "$(pixi shell-hook)"
+$ CAPNP_INC="$(dirname "$(dirname "$(command -v capnp)")")/include"
+$ plugin=$(find build/gfortran_* -type f -name capnpc-fortran -print -quit)
+$ capnp compile -I"$CAPNP_INC" -o "$plugin" schema/adder.capnp
+$ gfortran $(find build/gfortran_* -name capnp_rpc.mod -printf '-I%h ') \
+    schema/adder_capnp.f90 rpc_adder_impl.f90 adder_demo.f90 \
+    $(find build/gfortran_* -name libcapnp.a -print -quit) -pthread -o adder_demo
+$ ./adder_demo
+#+end_src
+
+The program prints =sum = 42=. The generated file re-exports
+=schema__adder_capnp= as =adder_capnp=. =capnp_posix= also provides
+=px_tcp_listen=, =px_tcp_accept=, and =px_tcp_connect=. =rpc_serve=
+pumps until the peer disconnects. The suite's second call on the
+settled import is =adder_add_begin= in =test/test_rpc_typed.f90=.

@@ -5,7 +5,7 @@
 
 =use capnp= is the umbrella module for the serialization API. It
 re-exports the wire-format and message-I/O layer; RPC and the C ABI
-shim are separate modules, used explicitly:
+module are separate modules, used explicitly:
 
 #+begin_example
   capnp_kinds -> capnp_endian -> capnp_pointer -> capnp_arena -> capnp_message
@@ -23,7 +23,7 @@ shim are separate modules, used explicitly:
   capnp_posix -> capnp_rpc_transport -+
   rpc_capnp (generated) --------------+-> capnp_rpc
 
-  capnp_cabi (bind(c) shim over capnp)
+  capnp_cabi (bind(c) module over capnp)
 #+end_example
 
 =capnp_kinds= defines the integer/real kind aliases, error codes
@@ -33,10 +33,9 @@ byte, so it is endianness-independent by construction, and converts
 between reals and their bit patterns for XORed float defaults.
 =capnp_pointer= is pure bit manipulation on 64-bit pointer words,
 with no segment or arena knowledge. =capnp_arena= owns segment
-storage. =capnp_message= combines the three into the reader/builder
-object model. Everything downstream of =capnp_message= -- packing,
-streaming, canonicalization, unions -- builds on that object model,
-not on the wire bytes directly.
+storage. =capnp_message= combines the 3 layers into the reader and
+builder object model. Packing, streaming, canonicalization, and unions
+use that object model. They do not read the wire bytes directly.
 
 * Wire format mapping
 
@@ -68,21 +67,21 @@ never a far-pointer landing pad.
 
 A message (=capnp_message_t=) owns an array of =capnp_segment_t=:
 a flat =integer(int8)= buffer, a used-length prefix, and an
-=owned= flag. Deserializing into a fresh message copies segment
+=owned= flag. Deserializing into a new message copies segment
 bytes; =capnp_deserialize_view= instead aliases the caller's
 buffer, so =owned= stays =.false.= and =capnp_message_free=
-does not deallocate it -- the buffer must outlive the message.
+does not deallocate it. The buffer must outlive the message.
 
 Builder allocation (=capnp_arena_alloc=) is a bump allocator over
 the last segment: if the requested words fit in the remaining
 capacity, it returns the next byte offset and advances =len=. If
-not, it grows a fresh segment sized at least double the previous
+not, it grows a new segment sized at least double the previous
 segment's capacity (or the requested size, if larger), matching the
 amortized-doubling policy a bump allocator needs to keep allocation
 O(1) amortized. =capnp_arena_alloc_in= allocates inside a specific
-existing segment instead of always the last one -- used only for
-far-pointer landing pads, which the spec requires to live in the
-segment of the object they describe.
+existing segment instead of always the last one. Callers use it only
+for far-pointer landing pads. The spec requires those pads to be in
+the segment of the object they describe.
 
 Handles carry a pointer to their owning message (the =target=
 attribute contract documented on every public entry point), because
@@ -93,10 +92,10 @@ indexes into.
 ** Schema evolution
 
 Reads past the end of a struct's data or pointer section return the
-declared default (zero, empty, or the field's default value) rather
-than an out-of-bounds error -- a struct written by an older schema
-version and read by a newer one silently reports defaults for the
-fields it never had. A primitive list read where a struct list is
+declared default (zero, empty, or the field's default value). They do
+not return an out-of-bounds error. A struct written by an older schema
+and read by a newer one reports defaults for the fields it does not
+contain. A primitive list read where a struct list is
 expected upgrades to a struct view (the primitive occupies field
 =@0= of a one-word data section); a composite list read where a
 primitive list is expected downgrades the same way. This matches
@@ -107,12 +106,12 @@ round-trip through the other.
 
 * Code generator: two-pass emission
 
-=capnpc-fortran= (=app/capnpc_emit.f90=, driven by
-=app/capnpc_schema.f90=) is a =capnp compile -o= plugin: it reads
-a serialized =CodeGeneratorRequest= from stdin with hand-rolled
-accessors over this project's own runtime (the same bootstrap
-approach =capnpc-c= uses -- no chicken-and-egg dependency on
-generated code to read the generator's own input schema).
+=capnpc-fortran= (=app/main.f90= and =app/capnpc_emit.f90=) is a
+=capnp compile -o= plugin. It reads a serialized
+=CodeGeneratorRequest= from stdin with accessors in
+=src/capnp_schema.f90=. =capnpc-c= reads its request the same way.
+The plugin does not need generated code for the schema of its own
+input.
 
 Emission for each requested file walks the node graph twice:
 
@@ -148,28 +147,31 @@ base extending =rpc_server_t= whose generated =dispatch=
 decodes the interface and method ordinals and routes to a
 #+begin_export rst
 deferred, per-method procedure the application implements (see
-:doc:`tutorial`, part 2).
+:doc:`tutorial`, "Call an Adder").
 #+end_export
 
 * RPC vat: message-driven dispatch
 
-=capnp_rpc= implements two-party RPC level 1 over a connected
-stream socket. The vat is single-threaded and message-driven:
-=rpc_pump_once= decodes exactly one incoming message and updates
-connection state accordingly, so a process can run both sides of a
-socketpair deterministically (as the test suite does), and a real
-server is =do while (ok); call rpc_pump_once(conn, err); end do=.
+=capnp_rpc= implements Cap'n Proto RPC over a connected byte
+stream. The vat is single-threaded and message-driven:
+=rpc_pump_once= decodes exactly 1 incoming message and updates
+connection state, so a process can run both sides of a socketpair
+in a fixed order (as the test suite does). =rpc_serve= repeats
+that pump until the peer closes the stream and returns =CAPNP_OK=
+when the close carries no abort reason.
 
-Connection state (=rpc_conn_t=) is three fixed-size slot tables
-plus liveness flags:
+Connection state (=rpc_conn_t=) is 3 slot tables plus liveness flags:
 
-- =questions(0:63)= -- calls this vat issued, tracked by id until
-  a =Return= settles them (=rpc_wait= pumps until the matching
-  slot is marked =returned=).
-- =answers(0:63)= -- calls this vat received and is (or already
-  did) answer, tracked until the peer sends =Finish=.
-- =exports(0:63)= -- capabilities this vat has handed out,
-  refcounted; a =Release= message decrements and frees at zero.
+- =questions= starts at 64 entries and doubles when every slot is in
+  use. Each entry is a call this vat issued. =rpc_wait= pumps until
+  that slot is marked returned. =rpc_finish_send= releases it.
+- =answers(0:63)= holds a call this vat received whose question id is
+  below 64, until the peer sends =Finish=. A question id of 64 or
+  higher is stored in the overflow map and is still answered.
+- =exports= starts at 64 entries and grows. Each entry is a capability
+  this vat has handed out. =max_exports= of 0 leaves the table
+  unbounded. A =Release= decrements the refcount and frees an owned
+  server at zero.
 
 #+begin_export rst
 .. graphviz::
@@ -190,7 +192,9 @@ plus liveness flags:
       release [label="Release\ndecrement export refcount"];
       disembargo [label="Disembargo\necho back (embargo release)"];
       abort [label="Abort", fillcolor="#FF655D", fontcolor=white];
-      unimpl [label="Unimplemented /\nlevel 3-4 (Provide,\nAccept, Join)",
+      provide [label="Provide\nrecord the capability\nunder the nonce"];
+      accept [label="Accept\nreturn the capability"];
+      unimpl [label="Join and unknown tags\nMessage.unimplemented",
               fillcolor="#FF655D", fontcolor=white];
 
       incoming -> tag;
@@ -201,35 +205,36 @@ plus liveness flags:
       tag -> release;
       tag -> disembargo;
       tag -> abort;
-      tag -> unimpl [label="unrecognized tag"];
+      tag -> provide;
+      tag -> accept;
+      tag -> unimpl [label="Join or unrecognized"];
    }
 #+end_export
 
 A call target can be a settled import (=RPC_CAP_IMPORT=) or a
 *pipeline* onto a question that has not returned yet
 (=RPC_CAP_PIPELINE=, built by =rpc_pipeline_cap= from a question
-id plus a chain of pointer-field hops): calls on a pipelined
+id plus a chain of pointer-field indexes): calls on a pipelined
 capability are sent immediately, before the bootstrap or prior call
-they depend on has returned, and the peer resolves the hop chain
-against its own in-flight answer. =rpc_result_cap= later settles a
+they depend on has returned, and the peer resolves that index chain
+against the answer that has not returned. =rpc_result_cap= later settles a
 pipeline reference into a plain import once the dependency returns.
 
 #+begin_export rst
-Level 2 persistence is an opt-in hook, not a separate code path: a
+Level 2 persistence is a branch inside ``dispatch``. A
 capability's ``dispatch`` recognizes
 ``ctx%interface_id == RPC_PERSISTENT_IFACE`` (capnp's
 ``Persistent`` interface, id ``0xc8cb212fcd9f5691``) and answers
-``save()`` with an application-defined SturdyRef. Level 3 and 4
-messages (``Provide``, ``Accept``, ``Join`` -- three-party handoff)
-are answered with ``Message.unimplemented``, per the spec, exactly as
-capnp-C++ does; no known Cap'n Proto implementation reaches those
-levels.
+``save()`` with an application-defined SturdyRef. Level 3 Provide and
+Accept run in this vat over ``rpc-threeparty.capnp``. A received Join
+is answered with ``Message.unimplemented``.
+``rpc_join_send`` still emits a Join set. Cap'n Proto C++ 1.4.0
+``handleMessage`` answers Provide, Accept, and Join the same way.
 
-``capnp_rpc_transport`` is the byte layer underneath all of this: it
-frames each RPC message with the same segment-table framing as
-plain serialization (:doc:`reference`, "Serialization") over a file
-descriptor from ``capnp_posix``, which wraps just enough POSIX
-socket surface (socketpair, TCP listen/accept/connect, poll) as
-``iso_c_binding`` interfaces to carry those frames -- no C sources,
-interfaces into libc only.
+``capnp_rpc_transport`` frames each RPC message with the same
+segment-table framing as plain serialization (:doc:`reference`,
+"Serialization"). The descriptor comes from ``capnp_posix``.
+That module exposes socketpair, TCP listen, accept, connect, and
+poll through ``iso_c_binding``. ``src/capnp_posix_os.c`` supplies
+the host constants and the ``send`` call. Those calls go to libc.
 #+end_export

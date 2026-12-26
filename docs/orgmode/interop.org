@@ -1,81 +1,86 @@
 #+title: Interop
 #+options: toc:2 num:t
 
-This is a how-to for the =interop= pixi environment: two
-cross-implementation checks that build outside fpm, using Meson, and
-compare this runtime's wire output and RPC behavior against reference
-Cap'n Proto implementations byte for byte and message for message.
-
-* Set up the environment
+This page builds the checks that compare this runtime with another
+Cap'n Proto implementation. They are under =interop/= and use Meson.
+They are not part of =fpm test=. The =interop= pixi environment
+installs Meson, Ninja, cmocka, pkg-config, C and C++ compilers, CMake,
+and Cap'n Proto. The lockfile installs Cap'n Proto 1.4.0.
 
 #+begin_src console
 $ pixi install -e interop
 #+end_src
 
-This pulls in Meson, Ninja, cmocka, pkg-config, and C/C++ compilers on
-top of the default =capnproto= dependency.
+* c-capnproto byte comparison
 
-* c-capnproto golden master
+=interop/golden_master.c= builds one message with
+[[https://github.com/HaoZeke/c-capnproto][c-capnproto]] and the same
+message with this runtime through =src/capnp_cabi.f90=, then compares
+the framed bytes. Further cases decode each encoder's output with the
+other decoder, and compare the packed form with the encoding spec.
 
-This tier builds the same Cap'n Proto message two ways -- with the
-reference C encoder [[https://github.com/HaoZeke/c-capnproto][c-capnproto]]
-and with this project's Fortran runtime through the =capnp_cabi=
-=bind(c)= shim (=src/capnp_cabi.f90=) -- and asserts the framed wire
-bytes are identical, byte for byte. Further cases decode each
-encoder's output with the other decoder, and check the packed
-encoder against the spec's worked packing example.
+** Fetch the C sources
 
-** Fetch the reference sources
-
-c-capnproto ships an autotools/cmake build this project does not use;
-the Meson build compiles its three runtime =.c= files directly from
-a vendored clone (=third_party/=, untracked):
+c-capnproto ships an autotools and CMake build. This Meson file does
+not use it. It compiles =capn.c=, =capn-malloc.c=, and =capn-stream.c=
+from a clone you place at =third_party/c-capnproto= (that directory is
+untracked):
 
 #+begin_src console
 $ git clone https://github.com/HaoZeke/c-capnproto third_party/c-capnproto
 #+end_src
 
-The sources must end up under =third_party/c-capnproto/lib/=
-(=capn.c=, =capn-malloc.c=, =capn-stream.c=, =capnp_c.h=,
-=capnp_priv.h=). If they are absent, =meson setup= still succeeds
-but the golden-master executable is skipped with a message.
+The headers =capnp_c.h= and =capnp_priv.h= must be in
+=third_party/c-capnproto/lib/= next to those 3 C files. If they are
+absent, =meson setup= still succeeds and prints:
+
+#+begin_example
+interop/golden_master: skipped (c-capnproto sources absent).
+#+end_example
+
+If cmocka is missing, the message is:
+
+#+begin_example
+interop/golden_master: skipped (cmocka not found via pkg-config).
+#+end_example
 
 ** Build and run
 
 #+begin_src console
 $ pixi run -e interop meson setup build-interop .
 $ pixi run -e interop meson compile -C build-interop
-$ pixi run -e interop meson test -C build-interop
+$ pixi run -e interop meson test -C build-interop golden_master -v
 #+end_src
 
-=meson test -C build-interop -v= prints the per-assertion cmocka
-output. The cases:
+=-v= prints the cmocka assertions. The cases, in order, are:
 
-- =test_golden_bytes= -- build the message with both encoders in
-  the same allocation order (root struct, then =name= text, then
-  the composite list) and =memcmp= the framed output.
-- =test_cross_decode= -- decode the c-capnproto bytes with the shim
-  getters and the shim's bytes with =capn_init_mem=, checking every
-  field value.
-- =test_packed_vector= -- run =capn_deflate= on the two-word
-  packing example from the [[https://capnproto.org/encoding.html#packing][encoding spec]]
-  and assert the output is =51 08 03 02 31 19 aa 01=.
-- =test_packed_golden= -- pack the golden message with
-  =cabi_serialize_packed= and with =capn_deflate= over the shared
-  flat bytes, =memcmp= the two, then round-trip the reference's
-  packed output through =cabi_deserialize_packed=.
-- =test_primitive_list_golden= -- a =List(Int32)= built with
-  =capn_new_list32= / =capn_set32= on the reference side and
-  =cabi_new_list= / =cabi_list_set_i32= on this project's side;
-  framed bytes must match.
-- =test_canonical_form= -- =cabi_canonicalize= of the golden
-  message: 8-word preorder single segment with the composite
-  elements' null pointer sections trimmed uniformly, root pointer
-  word checked byte for byte.
+- =test_golden_bytes=. Both encoders allocate the root struct, then
+  the =name= text, then the composite list. =memcmp= compares the
+  framed bytes.
+- =test_cross_decode=. The cabi getters read the c-capnproto bytes,
+  and =capn_init_mem= reads the cabi bytes. Every field is checked.
+- =test_packed_vector=. =capn_deflate= on the 2-word packing example
+  from the [[https://capnproto.org/encoding.html#packing][encoding spec]]
+  must produce the bytes =51 08 03 02 31 19 aa 01=.
+- =test_packed_golden=. =cabi_serialize_packed= and =capn_deflate=
+  pack the golden message. =memcmp= compares them, then
+  =cabi_deserialize_packed= reads the reference packed bytes back.
+- =test_primitive_list_golden=. A =List(Int32)= from =capn_new_list32=
+  and =capn_set32= matches one from =cabi_new_list= and
+  =cabi_list_set_i32=.
+- =test_canonical_form=. =cabi_canonicalize= of the golden message
+  writes 64 bytes, which is 8 words. The first word is
+  =00 00 00 00 01 00 02 00=.
+- =test_single_word_struct_list=. A =List(Struct)= whose element is 1
+  data word and 0 pointer words. The Fortran side uses
+  =cabi_new_composite_list=. The C side writes the composite tag by
+  hand, because =capn_new_list= with =ptrs == 0= and =datasz <= 8=
+  emits a primitive list. Both results are compared with the bytes
+  =capnp encode= produces for that shape.
 
-** The composite-list gate
+** The message
 
-The message is assembled by hand, with no schema compiler involved:
+No schema compiler builds this message. The layout in the test is:
 
 #+begin_src capnp
 root :Struct {
@@ -89,53 +94,148 @@ Elem :Struct {
 }
 #+end_src
 
-=Elem= carries a spare (null) pointer slot on purpose. c-capnproto's
-=capn_new_list= only emits a *composite* list when
-=ptrs || datasz > 8=; a one-data-word, zero-pointer struct would be
-down-encoded there to a primitive =List(UInt64)=, whereas this
-runtime always emits composite for struct element lists. The spare
-slot forces composite encoding on both sides so the golden bytes
-match. The =UInt32= field at offset 0 is unchanged; the spare slot
-stays zero on the wire.
+The spare pointer slot makes each element 2 words, so both encoders
+emit a composite list for the golden message. The 1-word element,
+which c-capnproto's generic =capn_new_list= would down-encode to
+=List(UInt64)=, is =test_single_word_struct_list= and not this
+message. The =UInt32= at offset 0 is the same either way. The spare
+slot stays 0 on the wire.
 
-* capnp-C++ RPC peer
+* Cap'n Proto C++ peers
 
-#+begin_export rst
-A second Meson target protocol-tests the RPC vat (:doc:`rpc`) against
-a live capnp-C++ peer, rather than comparing static bytes. It only
-configures when a C++ toolchain, ``libcapnp-rpc``, the ``capnp`` tool,
-and ``capnpc-c++`` are all found; otherwise Meson prints a skip
-message and continues.
-#+end_export
+Three Meson tests run this vat against Cap'n Proto C++ 1.4.0. They
+configure when a C++ toolchain, =libcapnp-rpc=, the =capnp= tool, and
+=capnpc-c++= are all found. Otherwise Meson prints:
 
-The default feature =rpc_interop= is =auto=, which is that skip.
-=-Drpc_interop=enabled= fails configure when the peer is missing, and CI
-passes that value.
+#+begin_example
+interop/rpc: skipped (needs a C++ toolchain, capnp-rpc, and the capnp tools).
+#+end_example
 
-- =interop/rpc_peer_server.c++= -- a capnp-C++ =EzRpcServer=
-  hosting the =Adder= interface (=schema/adder.capnp=), listening
-  on a port given as its first argument.
-- =interop/rpc_client.f90= -- a Fortran client (=capnp_rpc= +
-  =capnp_posix=) that connects over TCP, bootstraps, and calls
-  =add()= twice: once pipelined, before the bootstrap call's
-  =Return= has settled, and once on the settled import. It exits
-  nonzero on any mismatch.
-- =interop/run_rpc_interop.sh= -- orchestrates the pair: starts the
-  C++ server on a random high port, runs the Fortran client against
-  it, and tears the server down on exit.
+The option =rpc_interop= defaults to =auto=, which is that skip.
+=-Drpc_interop=enabled= fails configure when a peer dependency is
+missing. =-Drpc_interop=disabled= prints
+=interop/rpc: skipped (rpc_interop disabled).= CI passes =enabled=.
 
-Meson registers the pairing as the =rpc_interop_cpp= test, so it
-runs alongside the golden-master test:
+=interop/run_rpc_interop.sh= starts the server on a port in
+30000..49999, runs the Fortran client with that port, and kills the
+server on exit. The client retries =px_tcp_connect= 50 times, with
+0.2 seconds between tries.
+
+** =rpc_interop_cpp=
+
+=interop/rpc_peer_server.c++= is an =EzRpcServer= for
+=schema/adder.capnp=. =interop/rpc_client.f90= connects over TCP,
+bootstraps, and calls =add=. The first call is pipelined, before the
+bootstrap Return settles: =a= is 2 and =b= is 40, so =sum= is 42. The
+second call uses the settled import: 7 + 8 = 15. It then cancels
+=waitForever= with =rpc_request_cancellation= and checks that
+=cancellationCount= is 1. A second connection sends a Bootstrap whose
+segment count is 511, which C++ 1.4.0 accepts. A third connection
+sends a 1-segment header whose segment is
+=CAPNP_DEFAULT_TRAVERSAL_WORDS + 1= words. The peer answers with
+=Abort= or closes the stream. The client exits nonzero on a mismatch.
 
 #+begin_src console
 $ pixi run -e interop meson test -C build-interop rpc_interop_cpp -v
 #+end_src
 
-This is the only tier that exercises the vat against an independent
-Cap'n Proto RPC implementation rather than against itself. The client
-covers bootstrap plus pipelined and settled ~add()~ calls. A second
-peer checks that dropping a resolved promise releases the replacement
-capability. The embargo this vat issues after a reflected resolve is
-covered in the same-process fpm suite (~test/test_rpc.f90~). A
-senderLoopback aimed at a capability this vat hosts aborts there,
-because the target does not point back at the sender.
+** =rpc_live_count=
+
+=interop/live_server.c++= serves =schema/livecap.capnp=.
+=interop/live_client.f90= bootstraps, calls =getPromise=, finishes
+that question while retaining the capability, calls =resolveNow=,
+releases the resolved capability, and calls =live=. The count from
+=live= must be 0. The same script, =interop/run_rpc_interop.sh=, runs the
+pair.
+
+#+begin_src console
+$ pixi run -e interop meson test -C build-interop rpc_live_count -v
+#+end_src
+
+** =rpc_probe_cpp=
+
+=interop/probe_server.c++= serves =schema/probe.capnp=.
+=interop/probe_client.f90= hosts =Echo= and =Worker= and drives 1
+named scenario per invocation. =interop/run_probe.sh= starts 1 server
+and runs these 11 scenarios. The client prints =PROBE_OK= and exits
+0, or exits 1.
+
+- =bootstrap-ok=
+- =local-keep=
+- =local-drop=
+- =remote-reuse=
+- =same-remote=
+- =finish-drop=
+- =embargo-pipeline=
+- =local-return-cap=
+- =tail-ok-finish=
+- =tail-fail=
+- =tail-worker=
+
+The timeout in =interop/meson.build= is 180 seconds.
+
+#+begin_src console
+$ pixi run -e interop meson test -C build-interop rpc_probe_cpp -v
+#+end_src
+
+Run every configured test, including the golden master when its
+sources are present:
+
+#+begin_src console
+$ pixi run -e interop meson test -C build-interop
+#+end_src
+
+* Differential checker
+
+=interop/rpc-diff/= plays one raw RPC script against a Cap'n Proto
+C++ 1.4.0 =RpcSystem= and against a Fortran peer, then compares the
+bytes each peer sends back. It is not an =fpm= test and not a Meson
+test. One full run takes more than 1 minute and opens loopback TCP
+ports.
+
+=interop/rpc-diff/build.sh= runs =capnp --version= and exits if the
+version is not 1.4.0. The pixi task =rpc-diff= calls
+=interop/rpc-diff/check.sh=.
+
+#+begin_src console
+$ pixi run -e interop rpc-diff
+$ pixi run -e interop rpc-diff 40 60
+$ python3 interop/rpc-diff/run.py --probes --bin build-rpc-diff --out /tmp/p
+$ python3 interop/rpc-diff/run.py --show 42 --out build-rpc-diff/logs
+#+end_src
+
+The first form builds, then runs seeds 1 through 300 and the probes.
+The second form runs seeds 40 through 60 and the probes. Exit status
+is 0 only when every seed and every probe is =SAME=. =JOBS= sets the
+parallel runs, and 4 is the default. =OUT= sets the log directory (default
+=build-rpc-diff/logs=). =SRC=<checkout>= makes =build.sh= compile the
+Fortran peer from another worktree.
+
+The parts are:
+
+- =diff.capnp=. =Target=, which both peers serve as their bootstrap,
+  and =Callback=, which the driver serves.
+- =driver.c++=. Writes and reads =rpc.capnp= messages on a socket,
+  with no =RpcSystem=. A seed fixes every choice.
+- =peer_cpp.c++=. =Target= on =capnp::TwoPartyVatNetwork=.
+- =peer_f.f90=. The same =Target= on =capnp_rpc=.
+- =build.sh=, =check.sh=, =run.py=. Build, run, and compare.
+
+=Target= methods are =echo=, =fail=, =make=, =slow=, =self=,
+=reflect=, =many= (at most 20 new capabilities), and =slowMake=.
+
+=D>= lines are what the driver sent. =P>= lines are what the peer
+sent. =run.py= sorts the lines inside one window before it compares
+them. The first window that differs is written to =<seed>.diff=.
+
+The probe names, the forced classes, and the normalisation rules are
+listed in =interop/rpc-diff/README.md=. Use that file when you add a
+probe. The commands above run the checker.
+
+A received =Join= is covered against C++ by the same-process suite
+and by the differential checker, not by a separate Meson executable.
+=interop/join_unimpl_probe.cpp= is not a Meson target.
+
+#+begin_export rst
+The call order those peers drive is :doc:`rpc`.
+#+end_export

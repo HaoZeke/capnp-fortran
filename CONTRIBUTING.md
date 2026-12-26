@@ -24,10 +24,14 @@ git clone https://github.com/HaoZeke/capnp-fortran.git
 cd capnp-fortran
 # pixi (preferred for full matrix):
 pixi install
-pixi run test
+pixi run test < /dev/null
 # or fpm only:
-fpm test
+fpm test < /dev/null
 ```
+
+Redirect standard input on that test.
+`test_gate2` runs `capnpc-fortran` with 1 argument that is not an existing file, and the plugin reads `/dev/stdin`.
+An open terminal keeps that read waiting.
 
 Docs: `pixi run -e docs docs`. Hooks: `prek install` then `prek run -a`
 (config in `prek.toml`). Release steps, fragments, and labels are in
@@ -47,11 +51,12 @@ Docs: `pixi run -e docs docs`. Hooks: `prek install` then `prek run -a`
 
 | Command | What it covers |
 | ------- | -------------- |
-| `fpm test` | All unit suites via test-drive (`tester`) plus any other fpm test targets |
-| `fpm test tester` | [test-drive](https://github.com/fortran-lang/test-drive) suites (`wire`, `parity`, `rpc`, …); `fpm test tester -- wire endian` selects one case |
+| `fpm test < /dev/null` | All unit suites via test-drive (`tester`) plus any other fpm test targets |
+| `fpm test tester < /dev/null` | test-drive suites. 1 missing path in `plugin-release` makes `capnpc-fortran` read `/dev/stdin` |
+| `fpm test tester -- wire endian < /dev/null` | selects the `wire endian` case |
 | Interop tier (see `interop/README.md`) | Golden wire vs c-capnproto; optional C++ RPC peer |
 | `scripts/std-check.sh` | `-std=f2018` compile gate |
-| `pixi run -e coverage coverage` | gfortran `--coverage` + gcov → `coverage-report/` (LCOV/HTML) |
+| `pixi run -e coverage coverage < /dev/null` | gfortran `--coverage` + gcov → `coverage-report/` (LCOV/HTML) |
 | Coverage in CI | Artifact + job summary + sticky PR comment |
 | Codecov (optional, free for public) | Secret `CODECOV_TOKEN` from https://app.codecov.io |
 

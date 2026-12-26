@@ -11,12 +11,12 @@
          <p class="cf-hero-name">capnp-fortran</p>
        </div>
      </div>
-     <p class="cf-hero-tagline">Native modern-Fortran Cap&rsquo;n Proto: wire runtime, packed and canonical codecs, <code>capnpc-fortran</code> schema plugin, optional C ABI, and two-party RPC. No C library underneath.</p>
+     <p class="cf-hero-tagline">Native Fortran Cap&rsquo;n Proto library: wire runtime, packed and canonical codecs, <code>capnpc-fortran</code>, and an optional C ABI. Level 3 Provide and Accept are implemented. A received Join is answered with Unimplemented. No C library implements the wire format.</p>
      <div class="cf-hero-pills">
        <span>F2018</span>
        <span>wire format</span>
        <span>capnpc plugin</span>
-       <span>RPC L1</span>
+       <span>levels 1 to 3</span>
        <span>fpm</span>
      </div>
      <p class="cf-hero-links">
@@ -42,12 +42,18 @@
      - :doc:`tutorial`
    * - Generate modules with ``capnpc-fortran``
      - :doc:`codegen`
+   * - Copy a primitive list in 1 call
+     - :doc:`performance`
    * - Call a capability over a socket
-     - :doc:`tutorial` (RPC section) + :doc:`rpc`
+     - :doc:`rpc`
    * - Byte-compatible with c-capnproto / C++
      - :doc:`interop`
    * - Full procedure list
      - :doc:`reference`
+   * - What is implemented, and what is still partial
+     - :doc:`parity`
+   * - Limits for bytes you did not build
+     - :doc:`security`
 #+end_export
 
 * Install (shortest path)
@@ -57,18 +63,22 @@ With [[https://fpm.fortran-lang.org][fpm]] and a recent gfortran:
 #+begin_src console
 $ git clone https://github.com/HaoZeke/capnp-fortran.git
 $ cd capnp-fortran
-$ fpm build && fpm test
+$ fpm build && fpm test < /dev/null
 #+end_src
+
+The =< /dev/null= closes standard input. =test_gate2= runs
+=capnpc-fortran= with 1 argument that is not an existing file, and the
+plugin reads =/dev/stdin=. An open terminal keeps that read waiting.
 
 Pinned toolchain (gfortran, fpm, fypp, =capnp=):
 
 #+begin_src console
 $ pixi install
-$ pixi run build && pixi run test
+$ pixi run build && pixi run test < /dev/null
 #+end_src
 
 #+begin_export rst
-The plugin binary lands under ``build/gfortran_*/app/capnpc-fortran``.
+The plugin binary is under ``build/gfortran_*/app/capnpc-fortran``.
 Details, codegen, and interop builds: :doc:`install`.
 #+end_export
 
@@ -77,11 +87,15 @@ Details, codegen, and interop builds: :doc:`install`.
 - *Wire runtime*: struct / list / far / double-far / capability pointers, growable arena, default-XOR scalars, Text/Data, traversal and depth guards
 - *Serialization*: stream framing, packed (whole-buffer + incremental), file helpers, zero-copy views, orphans, deep copy
 - *Canonical form*: byte-parity with =capnp convert binary:canonical=
-- *Codegen*: =capnpc-fortran= as a =capnp compile -o= plugin — structs, unions, groups, enums, constants, imports, branded generics, typed interface stubs
+- *Codegen*: =capnpc-fortran= as a =capnp compile -o= plugin. It writes structs, unions, groups, enums, constants, imports, branded generics, and typed interface stubs.
 - *C ABI*: =capnp_cabi= + cmocka golden master vs [[https://github.com/HaoZeke/c-capnproto][c-capnproto]]
-- *RPC*: two-party level 1 vat (bootstrap, calls, pipelining, embargo), level 2 persistence hooks, optional live C++ peer test
+- *RPC*: level 1 calls, level 2 persistence, and the level 3 =rpc-threeparty.capnp= handoff. A received Join is answered with Unimplemented, as in Cap'n Proto 1.4.0.
 
-Parity table and honesty about L3/L4 (unimplemented, same as C++): see the project README.
+The parity table in the project README compares this library with capnp-c and capnp-C++.
+=capnp_dynamic= covers unions, brands, capability indexes, and annotation reads.
+#+begin_export rst
+It has no method calls and no orphan adopt or disown. The full check is :doc:`parity`.
+#+end_export
 
 * Documentation map
 
@@ -99,13 +113,19 @@ Parity table and honesty about L3/L4 (unimplemented, same as C++): see the proje
       :link: tutorial
       :link-type: doc
 
-      First message round-trip, then a typed Adder RPC client and server.
+      Write 1 AddressBook and read the name and the id back.
 
    .. grid-item-card:: Code generation
       :link: codegen
       :link-type: doc
 
       ``capnp compile -o capnpc-fortran`` and the shape of generated modules.
+
+   .. grid-item-card:: Performance
+      :link: performance
+      :link-type: doc
+
+      Copy a primitive list with ``capnp_list_set_items_*`` or ``capnp_list_get_all_*``.
 
    .. grid-item-card:: Architecture
       :link: architecture
@@ -130,6 +150,18 @@ Parity table and honesty about L3/L4 (unimplemented, same as C++): see the proje
       :link-type: doc
 
       Public procedures for messages, fields, pack, canonical, C ABI, RPC.
+
+   .. grid-item-card:: Parity
+      :link: parity
+      :link-type: doc
+
+      Membranes, stubs, generics, dynamic reflection, and RPC levels 1 to 4.
+
+   .. grid-item-card:: Limits
+      :link: security
+      :link-type: doc
+
+      Traversal, depth, segment, and RPC bounds for untrusted input.
 #+end_export
 
 #+begin_export rst
@@ -147,6 +179,7 @@ Parity table and honesty about L3/L4 (unimplemented, same as C++): see the proje
 
    install
    codegen
+   performance
    interop
    rpc
 
@@ -156,6 +189,8 @@ Parity table and honesty about L3/L4 (unimplemented, same as C++): see the proje
    :hidden:
 
    architecture
+   parity
+   security
 
 .. toctree::
    :maxdepth: 1
