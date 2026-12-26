@@ -2954,6 +2954,26 @@ contains
       sc%i = saved
    end subroutine value_closed
 
+   !> True when the ident at the scanner is true, false, void, nan, or inf.
+   function literal_here(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j, a
+      character(len=:), allocatable :: tok
+      y = .false.
+      j = sc%i
+      if (j > sc%n) return
+      if (.not. is_ident_start(sc%s(j:j))) return
+      a = j
+      j = j + 1
+      do while (j <= sc%n)
+         if (.not. is_ident_cont(sc%s(j:j))) exit
+         j = j + 1
+      end do
+      tok = sc%s(a:j - 1)
+      y = literal_name(tok)
+   end function literal_here
+
    subroutine take_dot(sc, ok, err)
       type(scan_t), intent(inout) :: sc
       logical, intent(out) :: ok
@@ -3240,7 +3260,9 @@ contains
       out = ''
       call skip_ws(sc)
       if (is_ident_start(peek(sc))) then
-         sc%hard = .true.
+         ! true, false, void, nan, and inf are type mismatches. Any other
+         ! name is an external constant and writes 0 bytes.
+         if (.not. literal_here(sc)) sc%hard = .true.
          err = CAPNP_ERR_ARG
          return
       end if

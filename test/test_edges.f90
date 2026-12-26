@@ -347,6 +347,10 @@ contains
                  'second token leaves the text and keeps i32', .true.)
       call match(error, '(col = (true))', 'text:binary', &
                  'parenthesized literal on an enum writes nothing', .true.)
+      call match(error, '(txt = true)', 'text:binary', &
+                 'text literal still prints', .true.)
+      call match(error, '(dat = true)', 'text:binary', &
+                 'data literal still prints', .true.)
       call match(error, '(i32 = 1) junk', 'text:binary', &
                  'trailing name writes nothing', .true.)
       call match(error, '(i32 = 1) (i32 = 2) junk', 'text:binary', &
