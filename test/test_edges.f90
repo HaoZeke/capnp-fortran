@@ -670,6 +670,10 @@ contains
                  'wrapped struct member writes nothing', .true.)
       call match(error, '((count = 1).foo)', 'text:binary', &
                  'member inside the root parens stays default', .true.)
+      call match(error, '((count = 1) junk)', 'text:binary', &
+                 'junk after a wrapped struct stores nothing', .true.)
+      call match(error, '((li32 = [1]) junk)', 'text:binary', &
+                 'junk after a wrapped list stores nothing', .true.)
       call match(error, '(((count = 1).foo))', 'text:binary', &
                  'wrapped root member stays default', .true.)
       call match(error, '(count = 1).foo', 'text:binary', &

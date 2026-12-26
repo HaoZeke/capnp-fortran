@@ -1326,6 +1326,26 @@ contains
       sole_empty = saw_comma .and. n_item == 1 .and. .not. last_tok
    end subroutine paren_item_count
 
+   !> True when the parenthesis at the scanner is the whole item.
+   !> A later token means the inner value stays unset.
+   function paren_covers_item(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      if (peek(sc) /= '(') return
+      j = sc%i
+      if (.not. skip_balanced(sc%s, sc%n, j)) return
+      call adv_gap(sc%s, j)
+      if (j > sc%n) then
+         y = .true.
+         return
+      end if
+      c = sc%s(j:j)
+      y = c == ')' .or. c == ',' .or. c == ']'
+   end function paren_covers_item
+
    recursive subroutine parse_struct(schema, idx, p, env, sc, depth, err, allow_short)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx, depth
@@ -1365,12 +1385,13 @@ contains
             return
          end if
       end if
-      ! Unwrap a parenthesis only when it holds 1 item.
+      ! Unwrap a parenthesis only when it is the whole item.
+      ! A later token stays outside, so the inner value is not stored.
       ! (,) is 1 empty item and is not a wrapper.
       do
          call paren_item_count(sc, n_item, sole_empty)
          if (sole_empty) exit
-         if (.not. (n_item == 1 .and. peek(sc) == '(')) exit
+         if (.not. (n_item == 1 .and. paren_covers_item(sc))) exit
          sc%i = sc%i + 1
          parens = parens + 1
          call skip_ws(sc)
