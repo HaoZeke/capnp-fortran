@@ -21,10 +21,13 @@ Check =err= after every fallible call. =CAPNP_ERR_TRAVERSAL= and
 =traversal_words= or =depth_limit= argument overrides the field in
 =options=.
 
-A stream reader (=capnp_read_message= and the packed stream reader)
-applies the traversal budget to the segment table before it
-allocates the body. That reader returns =CAPNP_ERR_FRAMING= for a
-segment count of 512 or more. A flat reader
+=capnp_read_message= and =capnp_read_message_packed= read the whole
+file, then apply the traversal budget to the segment table.
+=capnp_read_message_unit= and =capnp_read_message_packed_unit= apply
+that budget before they read the body. Each of those 4 readers
+returns =CAPNP_ERR_FRAMING= for a segment count of 512 or more.
+=capnp_deserialize_packed_bytes= returns that error for the same
+count, before it allocates the unpacked body. A flat reader
 (=capnp_deserialize_bytes= and =capnp_deserialize_view=) does not
 apply that count. It allocates the segments, then charges pointer
 walks. For a buffer you do not trust, pass a finite
