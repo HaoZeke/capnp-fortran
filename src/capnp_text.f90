@@ -2292,6 +2292,23 @@ contains
       if (err == CAPNP_OK .and. held) err = CAPNP_ERR_ARG
    end subroutine parse_list
 
+   !> True when a struct element may be a member, not `name =`.
+   !> The cursor stays put. A named element is not scanned.
+   function elem_external_shape(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      if (peek(sc) /= '(') return
+      sc%i = sc%i + 1
+      call skip_ws(sc)
+      c = peek(sc)
+      y = c == '(' .or. c == '.' .or. c == '['
+      sc%i = mark
+   end function elem_external_shape
+
    recursive subroutine parse_element(schema, et, lst, i, env, sc, depth, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_ptr_t), intent(in) :: et, lst
@@ -2336,6 +2353,17 @@ contains
          if (err /= CAPNP_OK) return
          call skip_ws(sc)
          if (peek(sc) == '(') then
+            ! `((foo).bar)`, `(.foo)`, and `([1].foo)` are external.
+            ! `name =` is a struct. Do not scan that element to its end.
+            ! Junk after the group still keeps the element.
+            if (elem_external_shape(sc)) then
+               if (paren_closed_miss(sc)) then
+                  sc%hard = .true.
+                  sc%defer = .true.
+                  err = CAPNP_ERR_ARG
+                  return
+               end if
+            end if
             call parse_struct(schema, idx, el, cenv, sc, depth, err, .true.)
             if (.not. sc%hard) then
                call skip_ws(sc)
@@ -5664,6 +5692,10 @@ contains
          y = dot_body_external(body(i:b))
          return
       end if
+      if (c == '[') then
+         y = bracket_member_body(body(i:b))
+         return
+      end if
       if (is_ident_start(c)) then
          a = i
          i = i + 1
@@ -5843,6 +5875,56 @@ contains
       if (i > n .or. body(i:i) /= '.') return
       y = member_chain_closed(body(i:n))
    end function dot_body_external
+
+   !> `[1].foo` is a member. `[1]` is a list, so the message stays.
+   function bracket_member_body(body) result(y)
+      character(len=*), intent(in) :: body
+      logical :: y
+      integer :: j, n, depth, close_at
+      character(len=1) :: c, q
+      logical :: esc
+      y = .false.
+      n = len(body)
+      if (n < 2 .or. body(1:1) /= '[') return
+      depth = 0
+      q = achar(0)
+      esc = .false.
+      j = 1
+      close_at = 0
+      do
+         if (j > n) return
+         c = body(j:j)
+         j = j + 1
+         if (q /= achar(0)) then
+            if (esc) then
+               esc = .false.
+            else if (c == achar(92) .and. q == '"') then
+               esc = .true.
+            else if (c == q) then
+               q = achar(0)
+            end if
+            cycle
+         end if
+         if (c == '"') then
+            q = c
+         else if (c == '`') then
+            do while (j <= n .and. body(j:j) /= achar(10) .and. &
+                      body(j:j) /= achar(13))
+               j = j + 1
+            end do
+         else if (c == '[') then
+            depth = depth + 1
+         else if (c == ']') then
+            depth = depth - 1
+            if (depth == 0) then
+               close_at = j - 1
+               exit
+            end if
+         end if
+      end do
+      if (close_at < 1 .or. close_at >= n) return
+      y = member_chain_closed(body(close_at + 1:n))
+   end function bracket_member_body
 
    !> A finished call or member after one 1.4.0 number token.
    !> `1 .foo` and `1 (x)` are external. `08(x)` is the token 0, then 8.
