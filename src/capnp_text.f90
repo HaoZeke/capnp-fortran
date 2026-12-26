@@ -420,7 +420,7 @@ contains
 
    !> Frames of this walk live on the heap, so a long chain of groups does
    !> not add one call frame per group. seen marks group nodes already
-   !> entered. A repeated node is a scope cycle.
+   !> entered. The walk returns CAPNP_ERR_DEPTH at a repeated node.
    recursive subroutine enc_group(flags, schema, idx, p, env, indent, mode, depth, gdepth, seen, &
                                   out, err)
       type(enc_flags_t), intent(inout) :: flags
@@ -428,7 +428,7 @@ contains
       integer, intent(in) :: idx, indent, mode, depth, gdepth
       type(capnp_ptr_t), intent(in) :: p
       type(capnp_brand_env_t), intent(in) :: env
-      !> Group nodes already on this walk. A repeated node is a scope cycle.
+      !> Group nodes already on this walk. The walk returns CAPNP_ERR_DEPTH at a repeated node.
       logical, intent(inout) :: seen(:)
       character(len=:), allocatable, intent(out) :: out
       integer, intent(out) :: err
