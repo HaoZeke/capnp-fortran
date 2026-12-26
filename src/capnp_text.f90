@@ -49,6 +49,8 @@ module capnp_text
       integer :: list_next = 1
       !> An unresolved name throws in capnp before a message is printed.
       logical :: hard = .false.
+      !> This struct literal was read through its closing parenthesis.
+      logical :: struct_ok = .false.
    end type scan_t
 
 contains
@@ -854,9 +856,11 @@ contains
       type(capnp_ptr_t) :: f
       character(len=:), allocatable :: name
       integer :: fd, parens, mark
-      logical :: saw_named, held
+      logical :: saw_named, held, dirty
       err = CAPNP_OK
       held = .false.
+      dirty = .false.
+      sc%struct_ok = .false.
       if (depth > depth_cap(p)) then
          err = CAPNP_ERR_DEPTH
          return
@@ -879,6 +883,7 @@ contains
          end if
          if (peek(sc) == achar(0)) then
             err = CAPNP_ERR_ARG
+            sc%struct_ok = .false.
             return
          end if
          mark = sc%i
@@ -896,12 +901,16 @@ contains
             ! The root message and any later value still need a field name.
             if (.not. allow_short .or. saw_named) then
                err = CAPNP_ERR_ARG
+               sc%struct_ok = .false.
                return
             end if
             sc%i = mark
             err = CAPNP_OK
             call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
-            if (err /= CAPNP_OK) return
+            if (err /= CAPNP_OK) then
+               sc%struct_ok = .false.
+               return
+            end if
             call skip_ws(sc)
             if (peek(sc) == ',') then
                sc%i = sc%i + 1
@@ -909,6 +918,7 @@ contains
             end if
             if (peek(sc) /= ')') then
                err = CAPNP_ERR_ARG
+               sc%struct_ok = .false.
                return
             end if
             sc%i = sc%i + 1
@@ -918,21 +928,41 @@ contains
          ! `=-1` is one operator, not an equals sign and a unary minus.
          if (is_op_char(peek(sc))) then
             err = CAPNP_ERR_ARG
+            sc%struct_ok = .false.
             return
          end if
          call capnp_codec_find_field(schema, idx, name, f, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            sc%struct_ok = .false.
+            return
+         end if
          fd = field_discriminant(f)
          if (fd /= NO_DISCRIMINANT) then
             call capnp_dyn_select(schema, idx, p, name, err)
-            if (err /= CAPNP_OK) return
+            if (err /= CAPNP_OK) then
+               sc%struct_ok = .false.
+               return
+            end if
          end if
          call parse_field_value(schema, f, p, env, sc, depth + 1, err)
          if (err /= CAPNP_OK) then
             ! A recovered integer still leaves the comma or the close paren.
-            if (sc%hard .or. err /= CAPNP_ERR_ARG) return
+            ! Trailing junk is a parse error. The field stays unset and the
+            ! next field is still read. Junk does not attach a nested struct.
+            if (sc%hard .or. err /= CAPNP_ERR_ARG) then
+               sc%struct_ok = .false.
+               return
+            end if
             call skip_ws(sc)
-            if (peek(sc) /= ',' .and. peek(sc) /= ')') return
+            if (peek(sc) /= ',' .and. peek(sc) /= ')') then
+               call skip_to_delim(sc)
+               dirty = .true.
+               call skip_ws(sc)
+               if (peek(sc) /= ',' .and. peek(sc) /= ')') then
+                  sc%struct_ok = .false.
+                  return
+               end if
+            end if
             held = .true.
             err = CAPNP_OK
          end if
@@ -945,11 +975,13 @@ contains
             exit
          else
             err = CAPNP_ERR_ARG
+            sc%struct_ok = .false.
             return
          end if
       end do
       if (parens > 0) call close_parens(sc, parens, err)
-      if (err == CAPNP_OK .and. held) err = CAPNP_ERR_ARG
+      if (err == CAPNP_OK .and. .not. dirty) sc%struct_ok = .true.
+      if (err == CAPNP_OK .and. (held .or. dirty)) err = CAPNP_ERR_ARG
    end subroutine parse_struct
 
    recursive subroutine parse_field_value(schema, f, p, env, sc, depth, err)
@@ -963,6 +995,8 @@ contains
       type(capnp_brand_env_t) :: cenv
       integer :: tw, idx, dw, pw
       integer(int64) :: off
+      logical :: soft, closed
+      character(len=1) :: ch
       err = CAPNP_OK
       if (field_which(f) == FIELD_GROUP) then
          idx = capnp_codec_find_id(schema, field_group_type_id(f))
@@ -1004,14 +1038,27 @@ contains
          q = capnp_codec_new_struct(p, dw, pw, err)
          if (err /= CAPNP_OK) return
          call skip_ws(sc)
+         soft = .false.
+         closed = .false.
          if (peek(sc) == '(') then
             call parse_struct(schema, idx, q, cenv, sc, depth, err, .true.)
+            closed = sc%struct_ok
          else
             call parse_first_field(schema, idx, q, cenv, sc, depth + 1, err)
+            if (.not. sc%hard) then
+               call skip_ws(sc)
+               ch = peek(sc)
+               closed = ch == ',' .or. ch == ')' .or. ch == ']'
+            end if
          end if
-         if (err /= CAPNP_OK) return
-         ! A shorthand that does not match leaves the field at its default.
+         ! A recovered integer still attaches the struct. Trailing junk
+         ! leaves the pointer at its default.
+         if (err /= CAPNP_OK) then
+            if (sc%hard .or. err /= CAPNP_ERR_ARG .or. .not. closed) return
+            soft = .true.
+         end if
          call capnp_setp(p, int(off), q, err)
+         if (soft .and. err == CAPNP_OK) err = CAPNP_ERR_ARG
       case default
          dv = field_slot_default(f, err)
          if (err /= CAPNP_OK) return
@@ -1064,7 +1111,11 @@ contains
          if (err /= CAPNP_OK) then
             if (sc%hard .or. err /= CAPNP_ERR_ARG) return
             call skip_ws(sc)
-            if (peek(sc) /= ',' .and. peek(sc) /= ']') return
+            if (peek(sc) /= ',' .and. peek(sc) /= ']') then
+               call skip_to_delim(sc)
+               call skip_ws(sc)
+               if (peek(sc) /= ',' .and. peek(sc) /= ']') return
+            end if
             held = .true.
             err = CAPNP_OK
          end if
@@ -2279,6 +2330,41 @@ contains
       y = has_alpha_non_hex(tok)
       if (tok == 'nan' .or. tok == 'inf' .or. tok == '-inf') y = .false.
    end function external_name
+
+   !> Move to the comma, close paren, or close bracket at this depth.
+   subroutine skip_to_delim(sc)
+      type(scan_t), intent(inout) :: sc
+      integer :: depth
+      character(len=1) :: c, q
+      logical :: esc
+      depth = 0
+      esc = .false.
+      q = achar(0)
+      do
+         if (sc%i > sc%n) return
+         c = sc%s(sc%i:sc%i)
+         if (q /= achar(0)) then
+            if (esc) then
+               esc = .false.
+            else if (c == achar(92)) then
+               esc = .true.
+            else if (c == q) then
+               q = achar(0)
+            end if
+            sc%i = sc%i + 1
+            cycle
+         end if
+         if (depth == 0 .and. (c == ',' .or. c == ')' .or. c == ']')) return
+         if (c == '"' .or. c == "'") then
+            q = c
+         else if (c == '(' .or. c == '[') then
+            depth = depth + 1
+         else if ((c == ')' .or. c == ']') .and. depth > 0) then
+            depth = depth - 1
+         end if
+         sc%i = sc%i + 1
+      end do
+   end subroutine skip_to_delim
 
    !> True when the next character closes a value: comma, parenthesis, bracket.
    function value_closed(sc) result(y)

@@ -3273,7 +3273,9 @@ contains
             'const tiny :Float32 = 1.401298464324817e-45;'//achar(10)// &
             'struct Def { u16 @0 :UInt16 = 411; i8 @1 :Int8 = -7; }'//achar(10)// &
             'struct Lst { u8s @0 :List(UInt8); i8s @1 :List(Int8); }'//achar(10)// &
-            'struct Wide { f64 @0 :Float64 = 2.5; }'//achar(10)
+            'struct Wide { f64 @0 :Float64 = 2.5; }'//achar(10)// &
+            'struct Inn { v @0 :Int32; tag @1 :Int32; }'//achar(10)// &
+            'struct Nest { inner @0 :Inn; tag @1 :Int32; }'//achar(10)
       call spit(tmp//'/parity.capnp', src, err)
       if (err /= CAPNP_OK) then
          call test_failed(error, 'parity schema')
@@ -3393,6 +3395,10 @@ contains
          'cmp_in text:text Num "(i8 = 128, u8 = 9)"'//achar(10)// &
          'cmp_in text:text Num "(u8 = -1, i8 = 3)"'//achar(10)// &
          'cmp_in text:text Num "(u8 = 256 junk)"'//achar(10)// &
+         'cmp_in text:text Num "(u8 = 256 junk, i8 = 3)"'//achar(10)// &
+         'cmp_in text:text Lst "(u8s = [256 junk, 1])"'//achar(10)// &
+         'cmp_in text:text Nest "(inner = (v = 2147483648, tag = 4), tag = 7)"'//achar(10)// &
+         'cmp_in text:text Nest "(inner = (v = 256 junk), tag = 9)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = foo)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 1x)"'//achar(10)// &
          'cmp_in text:canonical Wide "(f64 = foo)"'//achar(10)// &
