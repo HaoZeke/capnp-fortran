@@ -820,6 +820,9 @@ contains
                  'open paren in a list string writes the default', .true.)
       call match(error, '(txt = `a(b'//achar(10)//') (i32 = 3)', 'text:binary', &
                  'open paren in a raw line writes the default', .true.)
+      call match(error, '(txt = `a'//achar(0)//'b'//achar(10)//')', &
+                 '--quiet text:binary', &
+                 'NUL in a raw line is kept', .true.)
       call match(error, '(txt = "a)(b")', 'text:binary', &
                  'close then open paren in a string writes nothing', .true.)
       call match(error, '(txt = "a)(b") (i32 = 3)', 'text:binary', &

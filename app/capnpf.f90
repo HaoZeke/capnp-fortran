@@ -1544,11 +1544,12 @@ contains
    end function id_cont
 
    !> Whether every NUL in s is one the Cap'n Proto lexer reads: a raw
-   !> byte of a double-quoted string or of a # comment.
+   !> byte of a double-quoted string, of a backtick line, or of a # comment.
    pure function nul_lexes(s) result(ok)
       character(len=*), intent(in) :: s
       logical :: ok
-      integer, parameter :: st_code = 0, st_com = 1, st_str = 2, st_esc = 3, st_hex = 4
+      integer, parameter :: st_code = 0, st_com = 1, st_str = 2, st_esc = 3, st_hex = 4, &
+         st_raw = 5
       integer :: i, state
       ok = .true.
       if (index(s, achar(0)) == 0) return
@@ -1558,6 +1559,8 @@ contains
          case (st_code)
             if (s(i:i) == '#') then
                state = st_com
+            else if (s(i:i) == '`') then
+               state = st_raw
             else if (s(i:i) == '"') then
                state = st_str
                if (i > 2) then
@@ -1566,6 +1569,9 @@ contains
             end if
          case (st_com)
             if (s(i:i) == achar(10)) state = st_code
+            cycle
+         case (st_raw)
+            if (s(i:i) == achar(10) .or. s(i:i) == achar(13)) state = st_code
             cycle
          case (st_str)
             if (s(i:i) == '\') then
