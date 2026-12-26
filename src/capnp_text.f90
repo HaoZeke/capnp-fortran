@@ -5448,6 +5448,14 @@ contains
       j = open_at
       do while (j <= n)
          c = s(j:j)
+         if (c == '#') then
+            do
+               if (j > n) exit
+               if (s(j:j) == achar(10)) exit
+               j = j + 1
+            end do
+            cycle
+         end if
          if (c == '"' .or. c == '`') return
          if (c == '(') then
             depth = depth + 1
@@ -5525,6 +5533,14 @@ contains
       k = i
       do while (k <= j)
          c = s(k:k)
+         if (c == '#') then
+            do
+               if (k > j) exit
+               if (s(k:k) == achar(10)) exit
+               k = k + 1
+            end do
+            cycle
+         end if
          if (c == '"' .or. c == '`') return
          if (c == '(') then
             depth = depth + 1

@@ -3407,6 +3407,22 @@ contains
          '      od -An -tx1 '//tmp//'/ours; } > '//tmp//'/parity.log; bad=1'//achar(10)// &
          '  fi'//achar(10)// &
          '}'//achar(10)// &
+         'cmp_nl() {'//achar(10)// &
+         '  printf ''%b'' "$3" | capnp convert "$1" --short "$SCH" "$2" > ' &
+         //tmp//'/ref 2>/dev/null'//achar(10)// &
+         '  echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         '  printf ''%b'' "$3" | "$CAP" convert "$1" --short "$SCH" "$2" > ' &
+         //tmp//'/ours 2>/dev/null'//achar(10)// &
+         '  echo $? > '//tmp//'/ours.rc'//achar(10)// &
+         '  if ! cmp -s '//tmp//'/ref '//tmp//'/ours || ! cmp -s ' &
+         //tmp//'/ref.rc '//tmp//'/ours.rc; then'//achar(10)// &
+         '    { echo "convert $1 $2 input: $3"; echo "reference rc: $(cat ' &
+         //tmp//'/ref.rc)";'//achar(10)// &
+         '      od -An -tx1 '//tmp//'/ref; echo "ours rc: $(cat ' &
+         //tmp//'/ours.rc)";'//achar(10)// &
+         '      od -An -tx1 '//tmp//'/ours; } > '//tmp//'/parity.log; bad=1'//achar(10)// &
+         '  fi'//achar(10)// &
+         '}'//achar(10)// &
          'empty_err() {'//achar(10)// &
          '  printf "" | capnp convert "$1" --short "$SCH" "$2" > '//tmp//'/ref 2>'//tmp//'/ref.err'//achar(10)// &
          '  echo $? > '//tmp//'/ref.rc'//achar(10)// &
@@ -3964,6 +3980,20 @@ contains
          'cmp_in text:canonical Pg "(g = ((c = \"z\",, [1])), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = ((v = 1,, \"ab\")), tag = 9)"'//achar(10)// &
          'cmp_in text:canonical Deep "(mid = (inner = (,)), tag = 2)"'//achar(10)// &
+         'cmp_nl text:canonical Deep ''(mid = (inner = (# )\n,)), tag = 2)''' &
+         //achar(10)// &
+         'cmp_nl text:canonical Deep ''(mid = (inner = (# "\n,)), tag = 2)''' &
+         //achar(10)// &
+         'cmp_nl text:canonical Deep ''(mid = (inner = (# `\n,)), tag = 2)''' &
+         //achar(10)// &
+         'cmp_nl text:canonical Nest ''(inner = (# )\n,), tag = 9)''' &
+         //achar(10)// &
+         'cmp_nl text:canonical Deep ''(mid = (inner = ((# )\n,))), tag = 2)''' &
+         //achar(10)// &
+         'cmp_nl text:canonical Deep ''(mid = (inner = ((# "\n,))), tag = 2)''' &
+         //achar(10)// &
+         'cmp_nl text:canonical Deep ''(mid = (inner = ((# `\n,))), tag = 2)''' &
+         //achar(10)// &
          'cmp_in text:canonical Deep "(mid = (inner = (,) junk), tag = 2)"'//achar(10)// &
          'cmp_in text:canonical Deep "(mid = (inner = (,)))"'//achar(10)// &
          'cmp_in text:canonical Deep "(mid = (inner = ( , )))"'//achar(10)// &
