@@ -5661,7 +5661,7 @@ contains
          return
       end if
       if (c == '.') then
-         y = .true.
+         y = dot_body_external(body(i:b))
          return
       end if
       if (is_ident_start(c)) then
@@ -5793,6 +5793,56 @@ contains
          end if
       end do
    end function member_chain_closed
+
+   !> `.foo` is a member. `.5`, `.5(x)`, and `.foo junk` leave the message.
+   !> `.5.foo` is a member on that float.
+   function dot_body_external(body) result(y)
+      character(len=*), intent(in) :: body
+      logical :: y
+      integer :: i, n
+      character(len=1) :: c
+      y = .false.
+      n = len(body)
+      if (n < 2 .or. body(1:1) /= '.') return
+      i = 2
+      do while (i <= n)
+         c = body(i:i)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         i = i + 1
+      end do
+      if (i > n) return
+      c = body(i:i)
+      if (is_ident_start(c)) then
+         i = i + 1
+         do while (i <= n .and. is_ident_cont(body(i:i)))
+            i = i + 1
+         end do
+         if (i > n) then
+            y = .true.
+            return
+         end if
+         y = member_chain_closed(body(i:n))
+         return
+      end if
+      if (c < '0' .or. c > '9') return
+      do while (i <= n)
+         c = body(i:i)
+         if (c < '0' .or. c > '9') exit
+         i = i + 1
+      end do
+      if (i <= n .and. (body(i:i) == 'e' .or. body(i:i) == 'E')) then
+         i = i + 1
+         if (i <= n .and. (body(i:i) == '+' .or. body(i:i) == '-')) i = i + 1
+         do while (i <= n)
+            c = body(i:i)
+            if (c < '0' .or. c > '9') exit
+            i = i + 1
+         end do
+      end if
+      if (i > n .or. body(i:i) /= '.') return
+      y = member_chain_closed(body(i:n))
+   end function dot_body_external
 
    !> A finished call or member after one 1.4.0 number token.
    !> `1 .foo` and `1 (x)` are external. `08(x)` is the token 0, then 8.

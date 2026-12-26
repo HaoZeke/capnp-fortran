@@ -3643,6 +3643,10 @@ contains
          'cmp_in text:canonical Flag "(0x10, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Flag "(.5 junk, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Flag "(.5.foo, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = (.5), i8s = [1])"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = (.), i8s = [2])"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = (.foo))"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = (.5), tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (foo, 1), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (foo) junk, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (.foo), tag = 4)"'//achar(10)// &
