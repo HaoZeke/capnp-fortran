@@ -53,7 +53,8 @@ module capnp_text
       logical :: hit = .false.
       !> True after a value is stored. A union slot moves only then.
       !> A group arm is selected before a real value is stored.
-      !> A shorthand that is not 1 value does not select the arm.
+      !> Junk after the group, or a shorthand that is not 1 value,
+      !> does not select the arm.
       logical :: wrote = .false.
       !> True when this finished struct is not 1 failed item.
       logical :: struct_ok = .false.
@@ -877,7 +878,8 @@ contains
    end subroutine clear_inline_group
 
    !> Parse a field. A stored scalar union value sets the discriminant
-   !> and leaves the previous arm's bits. A group arm does the same.
+   !> and leaves the previous arm's bits. A group arm does the same
+   !> unless junk follows the group or the shorthand is not 1 value.
    !> An unstored scalar leaves the discriminant where it was.
    subroutine parse_assigned(schema, idx, f, p, env, sc, depth, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
