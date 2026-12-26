@@ -4478,9 +4478,8 @@ contains
       end do
    end subroutine take_tick
 
-   !> Move to the comma, close paren, or close bracket at this depth.
-   !> Move to the next separator. A parenthesized group here is a parse
-   !> error, so the next field stays. An external call is rejected earlier.
+   !> A parenthesized group here is a parse error, so the next field stays.
+   !> An external call is rejected earlier.
    subroutine skip_to_delim(sc)
       type(scan_t), intent(inout) :: sc
       integer :: depth, mark
