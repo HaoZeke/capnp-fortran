@@ -2425,13 +2425,93 @@ contains
       if (tok == 'nan' .or. tok == 'inf' .or. tok == '-inf') y = .false.
    end function external_name
 
+   !> One parenthesized token. A ) inside a " string, a ` line, or a
+   !> # comment stays in the group. capnp 1.4.0 lexes that group as 1 token.
+   subroutine take_paren_group(sc)
+      type(scan_t), intent(inout) :: sc
+      integer :: nest
+      character(len=1) :: c
+      nest = 0
+      do
+         if (sc%i > sc%n) then
+            sc%hard = .true.
+            return
+         end if
+         c = sc%s(sc%i:sc%i)
+         if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. &
+             c == achar(11) .or. c == achar(12) .or. c == achar(13) .or. &
+             c == '#') then
+            call skip_ws(sc)
+            cycle
+         end if
+         if (c == '"') then
+            call take_dquote(sc)
+            if (sc%hard) return
+            cycle
+         end if
+         if (c == '`') then
+            call take_tick(sc)
+            cycle
+         end if
+         sc%i = sc%i + 1
+         if (c == '(') then
+            nest = nest + 1
+         else if (c == ')') then
+            nest = nest - 1
+            if (nest == 0) return
+         end if
+      end do
+   end subroutine take_paren_group
+
+   !> A double-quoted token. A raw newline is not a string. capnp 1.4.0
+   !> rejects that token before it prints.
+   subroutine take_dquote(sc)
+      type(scan_t), intent(inout) :: sc
+      character(len=1) :: c
+      sc%i = sc%i + 1
+      do
+         if (sc%i > sc%n) then
+            sc%hard = .true.
+            return
+         end if
+         c = sc%s(sc%i:sc%i)
+         if (c == achar(10)) then
+            sc%hard = .true.
+            return
+         end if
+         sc%i = sc%i + 1
+         if (c == '"') return
+         if (c == achar(92)) then
+            if (sc%i > sc%n .or. sc%s(sc%i:sc%i) == achar(10)) then
+               sc%hard = .true.
+               return
+            end if
+            sc%i = sc%i + 1
+         end if
+      end do
+   end subroutine take_dquote
+
+   !> A backtick token runs to the end of the line. A ) on that line stays
+   !> inside the token.
+   subroutine take_tick(sc)
+      type(scan_t), intent(inout) :: sc
+      character(len=1) :: c
+      sc%i = sc%i + 1
+      do
+         if (sc%i > sc%n) return
+         c = sc%s(sc%i:sc%i)
+         if (c == achar(10) .or. c == achar(13)) return
+         sc%i = sc%i + 1
+      end do
+   end subroutine take_tick
+
    !> Move to the comma, close paren, or close bracket at this depth.
    !> A finished parenthesized group at this depth is an external value.
    !> capnp 1.4.0 throws before it prints. More junk after that group is
    !> a parse error, and the next field is still read.
    subroutine skip_to_delim(sc)
       type(scan_t), intent(inout) :: sc
-      integer :: depth, nest
+      integer :: depth
       character(len=1) :: c, q
       logical :: esc
       depth = 0
@@ -2453,21 +2533,8 @@ contains
          end if
          if (depth == 0 .and. (c == ',' .or. c == ')' .or. c == ']')) return
          if (depth == 0 .and. c == '(') then
-            nest = 0
-            do
-               if (sc%i > sc%n) then
-                  sc%hard = .true.
-                  return
-               end if
-               c = sc%s(sc%i:sc%i)
-               sc%i = sc%i + 1
-               if (c == '(') then
-                  nest = nest + 1
-               else if (c == ')') then
-                  nest = nest - 1
-                  if (nest == 0) exit
-               end if
-            end do
+            call take_paren_group(sc)
+            if (sc%hard) return
             call skip_ws(sc)
             c = peek(sc)
             if (c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)) then

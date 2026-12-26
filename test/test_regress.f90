@@ -3402,6 +3402,16 @@ contains
          'cmp_in text:canonical Num "(u8 = 256 (x))"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 0x)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 0xG)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 256 (\"))\"), i8 = 3)"'//achar(10)// &
+         'cmp_in text:text Num "(u8 = 256 (\"))\") junk, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 256 (\"a)b\"), i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 256 (\"\\\"\"), i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(i8 = 3, u8 = 256 (\")\"))"'//achar(10)// &
+         'cmp_in text:text Lst "(u8s = [1 (\"))\") junk, 2])"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 256 (x # )'//achar(10)// &
+         ' junk), i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 256 (# )'//achar(10)// &
+         ' x), i8 = 3)"'//achar(10)// &
          'cmp_in text:text Lst "(u8s = [256 junk, 1])"'//achar(10)// &
          'cmp_in text:text Nest "(inner = (v = 2147483648, tag = 4), tag = 7)"'//achar(10)// &
          'cmp_in text:text Nest "(inner = (v = 256 junk), tag = 9)"'//achar(10)// &
