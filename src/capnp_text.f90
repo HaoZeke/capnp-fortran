@@ -1658,9 +1658,15 @@ contains
             if (peek(sc) == ')') then
                sc%i = sc%i + 1
                ! `(([1]))` is the list `[1]`. Close the wrapper, then the next field.
+               ! `(v = 1, [2])` keeps v. The bracket is not the next list.
                if (parens > 0) call close_parens(sc, parens, err)
+               if (err /= CAPNP_OK) then
+                  sc%struct_ok = .false.
+                  return
+               end if
+               call drop_lists_through(sc)
                err = CAPNP_ERR_ARG
-               sc%struct_ok = .false.
+               sc%struct_ok = saw_named
                return
             end if
             if (peek(sc) == ',') then
@@ -2119,6 +2125,7 @@ contains
                if (err /= CAPNP_OK) return
                if (fate == 1) sc%hard = .true.
                call take_paren_group(sc)
+               call drop_lists_through(sc)
                err = CAPNP_ERR_ARG
                return
             end if
@@ -2290,6 +2297,8 @@ contains
                err = CAPNP_ERR_ARG
                return
             end if
+            ! `(1, [2])` adopts the struct. That bracket is not the next list.
+            call drop_lists_through(sc)
             grouped = .true.
             closed = .true.
             err = CAPNP_ERR_ARG

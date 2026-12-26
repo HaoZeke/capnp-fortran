@@ -3807,6 +3807,9 @@ contains
          'cmp_in text:canonical Arm "(u = (g = ((n = 8,,))), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical GArm "(u = (g = ((b = 8,,))), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Wrap "(inner = ((v = 1,, 2)), scores = [9], tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Box "(inner = (1, [2, 3]), scores = [4], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Box "(inner = (v = 1, [2, 3]), scores = [4], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Box "(inner = (v = 1,, [2]), scores = [4], tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Sig "((foo))"'//achar(10)// &
          'cmp_in text:canonical Sig "((0X10), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [((foo).bar)], tag = 4)"'//achar(10)// &
