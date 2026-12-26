@@ -525,6 +525,10 @@ contains
       call match(error, '(li32 = [,1])', 'text:binary', 'empty list lead', .true.)
       call match(error, '(li32 = [1,,2], i32 = 4)', 'text:binary', &
                  'empty list keeps later field', .true.)
+      call match(error, '(i32 = [1], li32 = [2])', 'text:binary', &
+                 'list on a scalar keeps a later list', .true.)
+      call match(error, '(col = [1,2], lt = ["a"], ll = [[3]])', 'text:binary', &
+                 'list on an enum keeps later lists', .true.)
       call match(error, '((i8 = 1), u8 = 2)', 'text:text', 'mixed tuple fails')
       call match(error, '(i32 = - 1)', 'text:text', 'space after minus')
       call match(error, '(i32=-1)', 'text:text', 'glued minus fails')

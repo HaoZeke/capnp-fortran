@@ -4850,6 +4850,11 @@ contains
       integer, intent(out) :: err
       err = CAPNP_OK
       n = 0
+      ! A list on a field that is not a list is skipped without a count.
+      do while (sc%list_next <= sc%list_n)
+         if (sc%list_at(sc%list_next) >= sc%i) exit
+         sc%list_next = sc%list_next + 1
+      end do
       if (sc%list_next > sc%list_n) then
          err = CAPNP_ERR_ARG
          return
