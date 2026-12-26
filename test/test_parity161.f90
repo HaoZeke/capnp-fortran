@@ -44,7 +44,7 @@ contains
       type(capnp_ptr_t) :: root, inner
       character(len=:), allocatable :: src, text
       integer(int8), allocatable :: bytes(:)
-      integer :: err, sink, box, nest, chain
+      integer :: err, sink, box, nest, chain, beg, last
       integer(int64) :: got
       if (.not. have_capnp()) then
          call schema_skip(error)
@@ -92,6 +92,9 @@ contains
       call expect_ok(error, schema, box, kid_text(64), 'kid-64')
       call expect_arg(error, schema, box, kid_text(65), 'kid-65')
       call expect_ok(error, schema, box, repeat('(', 64)//repeat(')', 64), 'empty-64')
+      call expect_ok(error, schema, box, &
+                     repeat('(', 64)//' '//achar(10)//achar(11)//achar(12)// &
+                     achar(13)//repeat(')', 64), 'ws-inside-64')
       call expect_arg(error, schema, box, repeat('(', 65)//repeat(')', 65), 'empty-65')
       call expect_arg(error, schema, box, &
                       repeat('(kid = (', 20000)//repeat(')', 40000), 'chain-20000')
@@ -142,6 +145,20 @@ contains
       call capnp_json_decode(schema, sink, text, msg, err)
       call check_(error, err == CAPNP_ERR_DEPTH, 'json-array-65')
       call capnp_message_free(msg)
+      text = repeat('(', 63)//'count = 1,'//repeat(')', 63)
+      call capnp_text_decode(schema, sink, text, msg, err)
+      root = capnp_root(msg, err)
+      got = -1_int64
+      if (err == CAPNP_OK) got = capnp_dyn_get_int(schema, sink, root, 'count', err)
+      call check_(error, err == CAPNP_OK .and. got == 1_int64, 'comma-inside-63')
+      call capnp_message_free(msg)
+      text = repeat('(', 64)//repeat(')', 64)
+      call capnp_text_span(text, 1, beg, last, err)
+      call check_(error, err == CAPNP_OK .and. beg == 1 .and. last == len(text), &
+                  'span-64')
+      text = repeat('(', 65)//repeat(')', 65)
+      call capnp_text_span(text, 1, beg, last, err)
+      call check_(error, err == CAPNP_ERR_ARG, 'span-65')
       call capnp_dyn_free(schema)
    end subroutine run_text_nest
 

@@ -1898,7 +1898,17 @@ contains
       end do
    end subroutine read_data
 
-   !> Open delimiters stop at MAX_DEPTH, the 1.6.1 lexer cap.
+   !> Space, tab, LF, VT, FF, and CR. The 1.6.1 lexer discards these and
+   !> does not count them as tokens.
+   pure function is_lex_ws(c) result(y)
+      character(len=1), intent(in) :: c
+      logical :: y
+      y = c == ' ' .or. c == achar(9) .or. c == achar(10) .or. c == achar(11) .or. &
+          c == achar(12) .or. c == achar(13)
+   end function is_lex_ws
+
+   !> One more parenthesis or bracket. The 1.6.1 lexer allows 64 and
+   !> rejects the next opener.
    subroutine push_bracket(stk, depth, ch, err)
       character(len=1), allocatable, intent(inout) :: stk(:)
       integer, intent(inout) :: depth
@@ -2049,8 +2059,7 @@ contains
                counts(depth) = counts(depth) + 1
                item(depth) = .false.
             end if
-         else if (c /= ' ' .and. c /= achar(9) .and. &
-                  c /= achar(10) .and. c /= achar(13)) then
+         else if (.not. is_lex_ws(c)) then
             if (depth >= MAX_DEPTH) then
                err = CAPNP_ERR_ARG
                return
