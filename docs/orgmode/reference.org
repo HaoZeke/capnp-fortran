@@ -724,7 +724,8 @@ Those byte sizes are a compiler choice.
 The check procedure is =rpc_policy_check_raw= =(raw, interface_id, method_id, err)=.
 The redirect procedure is =rpc_policy_redir_raw= =(raw, interface_id, method_id, server, cap)=, and =server= is an =rpc_held_t=.
 A null =server= and an =RPC_CAP_NONE= cap leave the call on its original target.
-=rpc_membrane_reason_policy_t= extends that type and adds no component. =reject_reason= is a component of =rpc_membrane_policy_t=.
+=rpc_membrane_reason_policy_t= extends =rpc_membrane_policy_t= and adds no component.
+=reject_reason= is a component of =rpc_membrane_policy_t=.
 =conn%dial_allow= is a procedure pointer =(host, port, allow)=.
 A null =dial_allow= denies every recorded introduction.
 
