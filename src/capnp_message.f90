@@ -1825,6 +1825,18 @@ contains
       integer(int8), pointer :: bytes(:)
       integer(int64) :: n, stride, limit, need, base, i, jump, span64, avail
       integer :: sb
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (.not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. p%msg%is_builder) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -1832,10 +1844,6 @@ contains
          return
       end if
       err = CAPNP_OK
-      if (p%frozen) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
       if (p%kind /= CAPNP_PK_LIST .or. .not. associated(p%msg)) then
          err = CAPNP_ERR_KIND
          return

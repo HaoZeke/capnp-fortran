@@ -184,6 +184,7 @@ An offset outside the data section returns =CAPNP_ERR_BOUNDS=.
 A 1 byte element and a 2 byte element return =CAPNP_ERR_BOUNDS=.
 A pointer list, a bit list, and a pointer-only struct return =CAPNP_ERR_KIND=.
 A frozen handle returns =CAPNP_ERR_ARG=.
+A message that is not a builder returns =CAPNP_ERR_ARG=.
 A failed check leaves the message bytes unchanged.
 
 * Field accessors (=capnp_message=)

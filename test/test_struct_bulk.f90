@@ -12,6 +12,7 @@ program test_struct_bulk
    call check_prim()
    call check_errors()
    call check_empty()
+   call check_reader()
    if (fails /= 0) then
       write (*, *) fails, 'struct bulk checks failed'
       stop 1
@@ -214,6 +215,26 @@ contains
       call note(err == CAPNP_ERR_ARG, 'empty: long array')
       call capnp_message_free(msg)
    end subroutine check_empty
+
+   subroutine check_reader()
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst
+      integer(int32), target :: vals(0:3)
+      integer(int8), allocatable :: before(:), after(:)
+      integer :: err, es
+      vals = [1_int32, 2_int32, 3_int32, 4_int32]
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_FOUR, 4_int64, err)
+      msg%is_builder = .false.
+      call capnp_serialize_bytes(msg, before, err)
+      call capnp_list_set_struct_i32(lst, 0_int64, vals, es)
+      call capnp_serialize_bytes(msg, after, err)
+      call note(es == CAPNP_ERR_ARG .and. err == CAPNP_OK, 'reader: status')
+      call note(allocated(before) .and. allocated(after) .and. &
+                size(before) == size(after) .and. all(before == after), &
+                'reader: bytes')
+      call capnp_message_free(msg)
+   end subroutine check_reader
 
    subroutine build_bulk(msg, n, dwords, pwords, off0, a, off1, b)
       type(capnp_message_t), intent(inout), target :: msg
