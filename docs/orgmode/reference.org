@@ -718,10 +718,12 @@ Those byte sizes are a compiler choice.
 =rpc_call_ctx_t= holds =interface_id=, =method_id=, =params=, =rmsg=, =results=, =answer_id=, =deferred=, =exc_type=, and =exc_reason=.
 =rpc_server_t= holds =kind=, =dispatch_fp=, and =free_fp=.
 =rpc_server_bind= stores an =rpc_dispatch_raw= procedure and an =rpc_free_raw= procedure in those 2 =c_funptr= components.
-=rpc_membrane_policy_t= defers =inbound_call= and =outbound_call=, both =(self, interface_id, method_id, err)=.
-=inbound_redirect= and =outbound_redirect= are =(self, interface_id, method_id, server, cap)=.
+=rpc_membrane_policy_t= holds =inbound_fp=, =outbound_fp=, =in_redir_fp=, and =out_redir_fp= as =c_funptr= values, and =raw=.
+=rpc_policy_bind= stores them and sets =raw= to =c_loc= of the policy.
+The check procedure is an =rpc_policy_check_raw=, =(raw, interface_id, method_id, err)=.
+The redirect procedure is an =rpc_policy_redir_raw=, =(raw, interface_id, method_id, server, cap)=, and =server= is an =rpc_held_t=.
 A null =server= and an =RPC_CAP_NONE= cap leave the call on its original target.
-=rpc_membrane_reason_policy_t= extends that type and adds =reject_reason=.
+=rpc_membrane_reason_policy_t= extends that type and adds no component. =reject_reason= is a component of =rpc_membrane_policy_t=.
 =conn%dial_allow= is a procedure pointer =(host, port, allow)=.
 A null =dial_allow= denies every recorded introduction.
 

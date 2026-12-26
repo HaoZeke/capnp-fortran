@@ -441,15 +441,18 @@ A membrane is a local wrapper. Nothing about it is written on the
 wire. Every wrapper that points at one =rpc_membrane_policy_t= object
 shares that object's revoked flag.
 
-You implement =inbound_call= and =outbound_call=. Each is a subroutine
-with arguments =self=, =interface_id=, =method_id=, and =err=. A
-non-zero =err= rejects the call. =CAPNP_OK= lets the call through.
-=inbound_redirect= and =outbound_redirect= are optional.
+=rpc_policy_bind= stores the policy procedures as =c_funptr= values.
+=inbound= and =outbound= are =rpc_policy_check_raw= procedures with
+arguments =raw=, =interface_id=, =method_id=, and =err=. =raw= is
+=c_loc= of the policy. A non-zero =err= rejects the call. =CAPNP_OK=
+lets the call through. =in_redir= and =out_redir= are optional
+=rpc_policy_redir_raw= procedures with arguments =raw=,
+=interface_id=, =method_id=, =server=, and =cap=.
 The default leaves the call on its original target. To redirect,
-assign the =server= argument or the =cap= argument. The server
-pointer is borrowed: that server must outlive the call. When both
-are set, the server is the target. Result capabilities of a redirect
-stay as that capability returned them.
+fill the =rpc_held_t= =server= argument with =held_from_server= or
+assign the =cap= argument. The server is borrowed: that server must
+outlive the call. When both are set, the server is the target. Result
+capabilities of a redirect stay as that capability returned them.
 
 #+begin_src fortran
 wrapped = rpc_membrane_cap(imported, policy)
@@ -469,8 +472,8 @@ when you omit it, is =membrane revoked=.
 A call that is allowed through wraps result capabilities in the same
 policy. A revoked policy with no redirect fails the call with the
 revoke reason. A client rejection copies =reject_reason= when the
-policy extends =rpc_membrane_reason_policy_t=. A policy that extends
-only =rpc_membrane_policy_t= leaves that reason unset.
+policy has allocated it. =reject_reason= is a component of
+=rpc_membrane_policy_t=.
 
 The counted redirect walk stops after 8 hops. The policy on that hop
 is still asked, and a redirect it returns is forwarded. When that
@@ -561,10 +564,9 @@ connection exports no server.
 | =rpc_membrane_cap= | =cap, policy [, reverse]= | wrap a client capability |
 | =rpc_membrane_server_init= | =wrapper, inner, policy [, reverse] [, inner_owned]= | wrap a local server |
 | =rpc_membrane_revoke= | =policy [, reason]= | default reason is =membrane revoked= |
-| =inbound_call= | =self, interface_id, method_id, err= | non-zero =err= rejects the call |
-| =outbound_call= | =self, interface_id, method_id, err= | non-zero =err= rejects the call |
-| =inbound_redirect= | =self, interface_id, method_id, server, cap= | borrowed =server=; it must outlive the call |
-| =outbound_redirect= | =self, interface_id, method_id, server, cap= | borrowed =server=; it must outlive the call |
+| =rpc_policy_bind= | =policy [, inbound] [, outbound] [, in_redir] [, out_redir]= | store the policy procedures |
+| =rpc_policy_check_raw= | =raw, interface_id, method_id, err= | non-zero =err= rejects the call |
+| =rpc_policy_redir_raw= | =raw, interface_id, method_id, server, cap= | borrowed =server=; it must outlive the call |
 
 =rpc_membrane_owned_live= and =rpc_shared_owners_live= return counts
 the membrane tests use. They are not part of the call path.
