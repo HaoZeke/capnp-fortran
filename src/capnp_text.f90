@@ -1773,6 +1773,19 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
+         ! Junk after a finished plain group does not adopt it.
+         ! The previous value, including its pointer bytes, stays.
+         ! A union arm still inits, then clears when the junk is outside.
+         if (field_discriminant(f) == NO_DISCRIMINANT .and. peek(sc) == '(' .and. &
+             .not. group_kept(sc)) then
+            call take_paren_group(sc)
+            if (sc%hard) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+            err = CAPNP_ERR_ARG
+            return
+         end if
          call clear_inline_group(schema, idx, p, env, err)
          if (err /= CAPNP_OK) return
          if (peek(sc) == '(') then
@@ -4286,6 +4299,30 @@ contains
       c = sc%s(j:j)
       y = c == ',' .or. c == ')' .or. c == ']'
    end function hard_value
+
+   !> True when `(` ... `)` is followed by a comma, a closer, or the end.
+   !> The cursor is put back. A union arm is not asked.
+   function group_kept(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark
+      logical :: was
+      character(len=1) :: c
+      y = .true.
+      mark = sc%i
+      was = sc%hard
+      call take_paren_group(sc)
+      if (sc%hard) then
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
+      call skip_ws(sc)
+      c = peek(sc)
+      y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      sc%hard = was
+      sc%i = mark
+   end function group_kept
 
    !> Junk after a finished pointer value unsets that pointer.
    subroutine drop_trailing(sc, p, slot, err)
