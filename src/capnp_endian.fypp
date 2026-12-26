@@ -85,6 +85,20 @@ contains
          return
       end if
 #endif
+#:elif W == 32
+#ifdef __OPTIMIZE__
+      if (cp_host_le .and. is_contiguous(buf)) then
+         v = cp_oct_i32(buf(off:off + ${NB - 1}$_int64))
+         return
+      end if
+#endif
+#:elif W == 16
+#ifdef __OPTIMIZE__
+      if (cp_host_le .and. is_contiguous(buf)) then
+         v = cp_oct_i16(buf(off:off + ${NB - 1}$_int64))
+         return
+      end if
+#endif
 #:endif
       u = 0_int64
       do i = ${NB - 1}$, 0, -1
@@ -101,7 +115,21 @@ contains
       integer(int64), intent(in) :: off
       integer(int${W}$), intent(in) :: v
       integer :: i
-#:if W == 64
+#:if W == 32 or W == 16
+#ifdef __OPTIMIZE__
+      if (cp_host_le .and. is_contiguous(buf)) then
+         block
+            type :: cp_w
+               integer(int8) :: b(${NB}$)
+            end type cp_w
+            type(cp_w) :: word
+            word = transfer(v, word)
+            buf(off:off + ${NB - 1}$_int64) = word%b
+         end block
+         return
+      end if
+#endif
+#:elif W == 64
 #ifdef __OPTIMIZE__
       if (cp_host_le) then
          if (is_contiguous(buf)) then
@@ -226,6 +254,18 @@ contains
       integer(int64) :: v
       v = transfer(b, v)
    end function cp_oct_i64
+
+   pure function cp_oct_i32(b) result(v)
+      integer(int8), intent(in) :: b(4)
+      integer(int32) :: v
+      v = transfer(b, v)
+   end function cp_oct_i32
+
+   pure function cp_oct_i16(b) result(v)
+      integer(int8), intent(in) :: b(2)
+      integer(int16) :: v
+      v = transfer(b, v)
+   end function cp_oct_i16
 
 #endif
 end module capnp_endian

@@ -8,6 +8,8 @@
 module capnp_codec
    use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_is_finite, &
       ieee_quiet_nan, ieee_value
+   use, intrinsic :: iso_c_binding, only: c_char, c_double, c_float, c_int, c_ptr, &
+      c_loc, c_associated, c_null_char, c_null_ptr
    use capnp
    use capnp_schema
    use capnp_dynamic, only: capnp_dyn_schema_t, capnp_dyn_brand_t, capnp_dyn_load_brand
@@ -59,6 +61,34 @@ module capnp_codec
    end type float_fmt_t
    type(float_fmt_t), parameter :: FMT64 = float_fmt_t(53, -1022, 1023, 52)
    type(float_fmt_t), parameter :: FMT32 = float_fmt_t(24, -126, 127, 23)
+   !> glibc LC_NUMERIC_MASK. Decimal text is converted in the C locale.
+   integer(c_int), parameter :: LC_NUMERIC_MASK = 2_c_int
+   type(c_ptr), save :: c_num_locale = c_null_ptr
+   logical, save :: c_num_locale_ready = .false.
+
+   interface
+      function c_newlocale(mask, locale, base) bind(c, name="newlocale") result(loc)
+         import :: c_int, c_char, c_ptr
+         integer(c_int), value :: mask
+         character(kind=c_char), intent(in) :: locale(*)
+         type(c_ptr), value :: base
+         type(c_ptr) :: loc
+      end function c_newlocale
+      function c_strtod_l(nptr, endptr, loc) bind(c, name="strtod_l") result(v)
+         import :: c_char, c_ptr, c_double
+         character(kind=c_char), intent(in) :: nptr(*)
+         type(c_ptr), intent(out) :: endptr
+         type(c_ptr), value :: loc
+         real(c_double) :: v
+      end function c_strtod_l
+      function c_strtof_l(nptr, endptr, loc) bind(c, name="strtof_l") result(v)
+         import :: c_char, c_ptr, c_float
+         character(kind=c_char), intent(in) :: nptr(*)
+         type(c_ptr), intent(out) :: endptr
+         type(c_ptr), value :: loc
+         real(c_float) :: v
+      end function c_strtof_l
+   end interface
 
 contains
 
@@ -158,16 +188,159 @@ contains
       end do
    end subroutine capnp_fmt_u64
 
+   !> The C numeric locale, created once. A null result means newlocale failed.
+   function c_numeric_locale() result(loc)
+      type(c_ptr) :: loc
+      if (.not. c_num_locale_ready) then
+         c_num_locale = c_newlocale(LC_NUMERIC_MASK, 'C'//c_null_char, c_null_ptr)
+         c_num_locale_ready = .true.
+      end if
+      loc = c_num_locale
+   end function c_numeric_locale
+
+   !> True when tok is an integer in [-2^53, 2^53]. -0 keeps its sign bit.
+   function dec_i53(tok, x) result(ok)
+      character(len=*), intent(in) :: tok
+      real(real64), intent(out) :: x
+      logical :: ok
+      integer :: i, n, nd, dig
+      logical :: neg
+      integer(int64) :: mag
+      integer(int64), parameter :: lim = 9007199254740992_int64
+      ok = .false.
+      x = 0.0_real64
+      n = len(tok)
+      if (n < 1) return
+      i = 1
+      neg = .false.
+      if (tok(1:1) == '+') then
+         i = 2
+      else if (tok(1:1) == '-') then
+         neg = .true.
+         i = 2
+      end if
+      if (i > n) return
+      mag = 0_int64
+      nd = 0
+      do while (i <= n)
+         if (tok(i:i) < '0' .or. tok(i:i) > '9') return
+         dig = iachar(tok(i:i)) - iachar('0')
+         if (mag > lim/10_int64) return
+         mag = mag*10_int64 + int(dig, int64)
+         if (mag > lim) return
+         nd = nd + 1
+         i = i + 1
+      end do
+      if (nd < 1) return
+      if (mag == 0_int64 .and. neg) then
+         x = transfer(ibset(0_int64, 63), x)
+      else if (neg) then
+         x = -real(mag, real64)
+      else
+         x = real(mag, real64)
+      end if
+      ok = .true.
+   end function dec_i53
+
+   !> Decimal text as strtod_l in the C locale. The whole slice is consumed.
+   subroutine read_c_f64(tok, x, err)
+      character(len=*), intent(in) :: tok
+      real(real64), intent(out) :: x
+      integer, intent(out) :: err
+      character(kind=c_char), target :: stack(128)
+      character(kind=c_char), allocatable, target :: big(:)
+      type(c_ptr) :: endp, loc
+      real(c_double) :: v
+      integer :: n, i, ios
+      err = CAPNP_OK
+      x = 0.0_real64
+      loc = c_numeric_locale()
+      if (.not. c_associated(loc)) then
+         read (tok, *, iostat=ios) x
+         if (ios /= 0) then
+            x = 0.0_real64
+            err = CAPNP_ERR_ARG
+         end if
+         return
+      end if
+      n = len(tok)
+      if (n < 128) then
+         do i = 1, n
+            stack(i) = tok(i:i)
+         end do
+         stack(n + 1) = c_null_char
+         v = c_strtod_l(stack, endp, loc)
+         if (.not. c_associated(endp, c_loc(stack(n + 1)))) err = CAPNP_ERR_ARG
+      else
+         allocate (big(n + 1))
+         do i = 1, n
+            big(i) = tok(i:i)
+         end do
+         big(n + 1) = c_null_char
+         v = c_strtod_l(big, endp, loc)
+         if (.not. c_associated(endp, c_loc(big(n + 1)))) err = CAPNP_ERR_ARG
+      end if
+      if (err /= CAPNP_OK) then
+         x = 0.0_real64
+         return
+      end if
+      x = real(v, real64)
+   end subroutine read_c_f64
+
+   !> Decimal text as strtof_l in the C locale. The whole slice is consumed.
+   subroutine read_c_f32(tok, x, err)
+      character(len=*), intent(in) :: tok
+      real(real32), intent(out) :: x
+      integer, intent(out) :: err
+      character(kind=c_char), target :: stack(128)
+      character(kind=c_char), allocatable, target :: big(:)
+      type(c_ptr) :: endp, loc
+      real(c_float) :: v
+      integer :: n, i, ios
+      err = CAPNP_OK
+      x = 0.0_real32
+      loc = c_numeric_locale()
+      if (.not. c_associated(loc)) then
+         read (tok, *, iostat=ios) x
+         if (ios /= 0) then
+            x = 0.0_real32
+            err = CAPNP_ERR_ARG
+         end if
+         return
+      end if
+      n = len(tok)
+      if (n < 128) then
+         do i = 1, n
+            stack(i) = tok(i:i)
+         end do
+         stack(n + 1) = c_null_char
+         v = c_strtof_l(stack, endp, loc)
+         if (.not. c_associated(endp, c_loc(stack(n + 1)))) err = CAPNP_ERR_ARG
+      else
+         allocate (big(n + 1))
+         do i = 1, n
+            big(i) = tok(i:i)
+         end do
+         big(n + 1) = c_null_char
+         v = c_strtof_l(big, endp, loc)
+         if (.not. c_associated(endp, c_loc(big(n + 1)))) err = CAPNP_ERR_ARG
+      end if
+      if (err /= CAPNP_OK) then
+         x = 0.0_real32
+         return
+      end if
+      x = real(v, real32)
+   end subroutine read_c_f32
+
    !> The whole token as C-locale strtod reads it, which is what KJ's
    !> NoLocaleStrtod gives: the radix is '.' whatever the process locale.
-   !> A decimal goes through Fortran list input, which never follows the
-   !> C locale and rounds as the C library does. A valid decimal outside
-   !> the representable range rounds to signed infinity, as in strtod.
+   !> An integer inside 2^53 is converted directly. Any other decimal goes
+   !> through strtod_l or strtof_l in the C locale.
    subroutine capnp_parse_f64(tok, x, err)
       character(len=*), intent(in) :: tok
       real(real64), intent(out) :: x
       integer, intent(out) :: err
-      integer :: form, a, c, ios
+      integer :: form, a, c
       logical :: neg
       integer(int64) :: bits
       err = CAPNP_OK
@@ -175,13 +348,8 @@ contains
       call scan_c_float(tok, form, neg, a, c)
       select case (form)
       case (FLT_DEC)
-         read (tok(a:), *, iostat=ios) x
-         if (ios /= 0) then
-            x = 0.0_real64
-            err = CAPNP_ERR_ARG
-         else if (neg .and. x == 0.0_real64) then
-            x = transfer(ibset(transfer(x, 0_int64), 63), x)
-         end if
+         if (dec_i53(tok(a:), x)) return
+         call read_c_f64(tok(a:), x, err)
          return
       case (FLT_HEX)
          bits = hex_float_bits(tok(c:), FMT64)
@@ -202,7 +370,7 @@ contains
       character(len=*), intent(in) :: tok
       real(real32), intent(out) :: x
       integer, intent(out) :: err
-      integer :: form, a, c, ios
+      integer :: form, a, c
       logical :: neg
       integer(int64) :: bits
       integer(int32) :: b32
@@ -211,13 +379,7 @@ contains
       call scan_c_float(tok, form, neg, a, c)
       select case (form)
       case (FLT_DEC)
-         read (tok(a:), *, iostat=ios) x
-         if (ios /= 0) then
-            x = 0.0_real32
-            err = CAPNP_ERR_ARG
-         else if (neg .and. x == 0.0_real32) then
-            x = transfer(ibset(transfer(x, 0_int32), 31), x)
-         end if
+         call read_c_f32(tok(a:), x, err)
          return
       case (FLT_HEX)
          bits = hex_float_bits(tok(c:), FMT32)

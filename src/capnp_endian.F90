@@ -75,6 +75,12 @@ contains
       integer(int16) :: v
       integer(int64) :: u
       integer :: i
+#ifdef __OPTIMIZE__
+      if (cp_host_le .and. is_contiguous(buf)) then
+         v = cp_oct_i16(buf(off:off + 1_int64))
+         return
+      end if
+#endif
       u = 0_int64
       do i = 1, 0, -1
          u = ior(shiftl(u, 8), int(cp_u8(buf(off + i)), int64))
@@ -88,6 +94,19 @@ contains
       integer(int64), intent(in) :: off
       integer(int16), intent(in) :: v
       integer :: i
+#ifdef __OPTIMIZE__
+      if (cp_host_le .and. is_contiguous(buf)) then
+         block
+            type :: cp_w
+               integer(int8) :: b(2)
+            end type cp_w
+            type(cp_w) :: word
+            word = transfer(v, word)
+            buf(off:off + 1_int64) = word%b
+         end block
+         return
+      end if
+#endif
       do i = 0, 1
          buf(off + i) = cp_i8b(int(iand(shiftr(int(v, int64), 8*i), 255_int64), int32))
       end do
@@ -99,6 +118,12 @@ contains
       integer(int32) :: v
       integer(int64) :: u
       integer :: i
+#ifdef __OPTIMIZE__
+      if (cp_host_le .and. is_contiguous(buf)) then
+         v = cp_oct_i32(buf(off:off + 3_int64))
+         return
+      end if
+#endif
       u = 0_int64
       do i = 3, 0, -1
          u = ior(shiftl(u, 8), int(cp_u8(buf(off + i)), int64))
@@ -112,6 +137,19 @@ contains
       integer(int64), intent(in) :: off
       integer(int32), intent(in) :: v
       integer :: i
+#ifdef __OPTIMIZE__
+      if (cp_host_le .and. is_contiguous(buf)) then
+         block
+            type :: cp_w
+               integer(int8) :: b(4)
+            end type cp_w
+            type(cp_w) :: word
+            word = transfer(v, word)
+            buf(off:off + 3_int64) = word%b
+         end block
+         return
+      end if
+#endif
       do i = 0, 3
          buf(off + i) = cp_i8b(int(iand(shiftr(int(v, int64), 8*i), 255_int64), int32))
       end do
@@ -278,6 +316,18 @@ contains
       integer(int64) :: v
       v = transfer(b, v)
    end function cp_oct_i64
+
+   pure function cp_oct_i32(b) result(v)
+      integer(int8), intent(in) :: b(4)
+      integer(int32) :: v
+      v = transfer(b, v)
+   end function cp_oct_i32
+
+   pure function cp_oct_i16(b) result(v)
+      integer(int8), intent(in) :: b(2)
+      integer(int16) :: v
+      v = transfer(b, v)
+   end function cp_oct_i16
 
 #endif
 end module capnp_endian

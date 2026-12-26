@@ -29,6 +29,7 @@ module capnp_json
    use capnp_codec
    use capnp_dynamic, only: capnp_dyn_schema_t
    use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_is_finite
+   use, intrinsic :: iso_c_binding, only: c_loc, c_f_pointer
    implicit none
    private
 
@@ -91,6 +92,8 @@ module capnp_json
 
    type :: scan_t
       character(len=:), pointer :: s => null()
+      !> Bytes of the text being parsed. Aliased for this call, not copied.
+      integer(int8), pointer :: raw(:) => null()
       integer :: i = 1
       integer :: n = 0
    end type scan_t
@@ -235,6 +238,7 @@ contains
          sc%n = len(text)
       end if
       sc%i = 1
+      call scan_load(sc, text)
       call parse_value(sc, root, 0, err)
       if (err /= CAPNP_OK) return
       call jskip(sc)
@@ -283,6 +287,7 @@ contains
       sc%s => text
       sc%i = max(from, 1)
       sc%n = len(text)
+      call scan_load(sc, text)
       call jskip(sc)
       ! A NUL ends a message that already finished. Bytes from that NUL up to
       ! the next object are discarded, including brackets and quotes. A NUL
@@ -2882,37 +2887,83 @@ contains
       type(scan_t), intent(inout) :: sc
       type(jval), intent(inout) :: jv
       integer, intent(out) :: err
-      integer :: a
+      integer :: a, d, nd
+      integer(int64) :: mag
+      logical :: neg, plain
+      integer :: c
       err = CAPNP_OK
       a = sc%i
-      if (jpeek(sc) == '-') sc%i = sc%i + 1
-      if (capnp_dec_digit(jpeek(sc)) < 0) then
+      neg = .false.
+      c = scan_byte(sc)
+      if (c == iachar('-')) then
+         neg = .true.
+         sc%i = sc%i + 1
+         c = scan_byte(sc)
+      end if
+      if (c < iachar('0') .or. c > iachar('9')) then
          err = CAPNP_ERR_ARG
          return
       end if
-      if (jpeek(sc) == '0') then
+      plain = .true.
+      mag = 0_int64
+      nd = 0
+      if (c == iachar('0')) then
          sc%i = sc%i + 1
+         nd = 1
       else
-         do while (capnp_dec_digit(jpeek(sc)) >= 0)
+         do
+            c = scan_byte(sc)
+            if (c < iachar('0') .or. c > iachar('9')) exit
+            d = c - iachar('0')
+            nd = nd + 1
+            ! Fifteen digits are exact in a double. Longer integers round
+            ! the way strtod does, so they take that path.
+            if (nd > 15 .or. mag > 922337203685477580_int64) then
+               plain = .false.
+            else
+               mag = mag*10_int64 + int(d, int64)
+            end if
             sc%i = sc%i + 1
          end do
       end if
-      if (jpeek(sc) == '.') then
+      c = scan_byte(sc)
+      if (c == iachar('.')) then
+         plain = .false.
          sc%i = sc%i + 1
-         do while (capnp_dec_digit(jpeek(sc)) >= 0)
+         do
+            c = scan_byte(sc)
+            if (c < iachar('0') .or. c > iachar('9')) exit
             sc%i = sc%i + 1
          end do
       end if
-      if (jpeek(sc) == 'e' .or. jpeek(sc) == 'E') then
+      c = scan_byte(sc)
+      if (c == iachar('e') .or. c == iachar('E')) then
+         plain = .false.
          sc%i = sc%i + 1
-         if (jpeek(sc) == '+' .or. jpeek(sc) == '-') sc%i = sc%i + 1
-         if (capnp_dec_digit(jpeek(sc)) < 0) then
+         c = scan_byte(sc)
+         if (c == iachar('+') .or. c == iachar('-')) then
+            sc%i = sc%i + 1
+            c = scan_byte(sc)
+         end if
+         if (c < iachar('0') .or. c > iachar('9')) then
             err = CAPNP_ERR_ARG
             return
          end if
-         do while (capnp_dec_digit(jpeek(sc)) >= 0)
+         do
+            c = scan_byte(sc)
+            if (c < iachar('0') .or. c > iachar('9')) exit
             sc%i = sc%i + 1
          end do
+      end if
+      if (plain) then
+         if (.not. neg) then
+            jv%num = real(mag, real64)
+         else if (mag == 0_int64) then
+            jv%num = transfer(ibset(0_int64, 63), 0.0_real64)
+         else
+            jv%num = -real(mag, real64)
+         end if
+         return
       end if
       jv%str = sc%s(a:sc%i - 1)
       call capnp_parse_f64(jv%str, jv%num, err)
@@ -3700,11 +3751,10 @@ contains
 
    subroutine jskip(sc)
       type(scan_t), intent(inout) :: sc
-      character(len=1) :: c
+      integer :: c
       do
-         if (sc%i > sc%n) return
-         c = sc%s(sc%i:sc%i)
-         if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. c == achar(13)) then
+         c = scan_byte(sc)
+         if (c == iachar(' ') .or. c == 9 .or. c == 10 .or. c == 13) then
             sc%i = sc%i + 1
          else
             return
@@ -3715,12 +3765,43 @@ contains
    function jpeek(sc) result(c)
       type(scan_t), intent(in) :: sc
       character(len=1) :: c
-      if (sc%i > sc%n) then
+      integer :: b
+      b = scan_byte(sc)
+      if (b <= 0) then
          c = achar(0)
       else
-         c = sc%s(sc%i:sc%i)
+         c = achar(b)
       end if
    end function jpeek
+
+   !> Byte at sc%i, or 0 at the end. raw aliases the text when scan_load ran.
+   function scan_byte(sc) result(b)
+      type(scan_t), intent(in) :: sc
+      integer :: b
+      integer :: u
+      if (sc%i < 1 .or. sc%i > sc%n) then
+         b = 0
+         return
+      end if
+      if (associated(sc%raw)) then
+         u = int(sc%raw(sc%i))
+         if (u < 0) u = u + 256
+         b = u
+      else
+         b = iachar(sc%s(sc%i:sc%i))
+      end if
+   end function scan_byte
+
+   !> Alias text so later scans index bytes. The alias lasts for this call.
+   subroutine scan_load(sc, text)
+      type(scan_t), intent(inout) :: sc
+      character(len=*), intent(in), target :: text
+      if (len(text) < 1) then
+         sc%raw => null()
+         return
+      end if
+      call c_f_pointer(c_loc(text), sc%raw, [len(text)])
+   end subroutine scan_load
 
    function ieee_nan(x) result(y)
       real(real64), intent(in) :: x
