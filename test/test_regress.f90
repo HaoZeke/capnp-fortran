@@ -3432,6 +3432,8 @@ contains
          'cmp_in text:text Lst "(u8s = [256 junk, 1])"'//achar(10)// &
          'cmp_in text:text Nest "(inner = (v = 2147483648, tag = 4), tag = 7)"'//achar(10)// &
          'cmp_in text:text Nest "(inner = (v = 256 junk), tag = 9)"'//achar(10)// &
+         'cmp_in text:text Nest "(inner = (v = 256 junk, tag = 4), tag = 9)"'//achar(10)// &
+         'cmp_in text:text Nest "(inner = (tag = 4, v = 256 junk), tag = 9)"'//achar(10)// &
          'cmp_in text:text Tail "(u8 = 256 [9], scores = [2, 3], tag = 7)"'//achar(10)// &
          'cmp_in text:text Tail "(u8s = [256 [9], 1], scores = [2, 3], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = foo)"'//achar(10)// &
