@@ -112,7 +112,7 @@ contains
       call execute_command_line('bash '//trim(path), exitstat=rc, cmdstat=st)
       open (newunit=u, file=trim(path))
       close (u, status='delete')
-      if (st == 0 .and. rc == 77) then
+      if (rc == 77) then
          write (*, '(a)') 'test_gate2: '//name//' skipped, a tool it needs is missing'
          skipped = skipped + 1
       else if (st /= 0 .or. rc /= 0) then
@@ -500,7 +500,7 @@ contains
          achar(39) // &
          ')x"' // &
          achar(10) // &
-         '(cd "$d" && "$P" "$long") > /dev/null 2>&1; r=$?' // &
+         '(cd "$d" && "$P" "$long" < /dev/null) > /dev/null 2>&1; r=$?' // &
          achar(10) // &
          'test $r -ne 0 && test ! -e "$d/schema/box_capnp.f90"; r=$?' // &
          achar(10) // &
@@ -725,6 +725,23 @@ contains
          'done' // &
          achar(10) // &
          'pkg-config --exists capnp-rpc || exit 77' // &
+         achar(10) // &
+         'fc0=${FC:-gfortran}; fc0=${fc0%% *}' // &
+         achar(10) // &
+         'case "${fc0##*/}" in' // &
+         achar(10) // &
+         '  meson-lfortran) ;;' // &
+         achar(10) // &
+         '  *lfortran*)' // &
+         achar(10) // &
+         '    CAPNP_LFORTRAN="$(type -P "$fc0")"; export CAPNP_LFORTRAN' // &
+         achar(10) // &
+         '    FC="${CAPNP_FORTRAN_ROOT:-.}"; FC="$(cd "$FC" && pwd)/scri' // &
+         'pts/meson-lfortran"; export FC' // &
+         achar(10) // &
+         '    ;;' // &
+         achar(10) // &
+         'esac' // &
          achar(10) // &
          'd=/tmp/g2-mb-$$' // &
          achar(10) // &

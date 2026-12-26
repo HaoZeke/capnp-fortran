@@ -45,21 +45,20 @@ interface Adder @0xea01e10cbc414411 {
 
 =rpc_conn_init= takes a connected descriptor and a bootstrap server.
 The connection owns that descriptor and closes it in =rpc_conn_close=.
-Pass a null server pointer on a client that does not export a bootstrap.
+Omit =bootstrap= on a client that does not export one.
+For a generated server, pass its =rpc= component after =rpc_server_bind=.
 
 A socketpair connects the client and the server in 1 process:
 
 #+begin_src fortran
 type(rpc_conn_t), target :: cli, srv
 type(my_adder_t), target :: impl
-class(rpc_server_t), pointer :: boot
 integer :: fda, fdb, err
 
 call px_socketpair(fda, fdb, err)
-boot => impl
-call rpc_conn_init(srv, fdb, boot)
-boot => null()
-call rpc_conn_init(cli, fda, boot)
+call bind_my_adder_t(impl)
+call rpc_conn_init(srv, fdb, impl%rpc)
+call rpc_conn_init(cli, fda)
 #+end_src
 
 =rpc_socketpair_streams= builds the same pair as 2 =rpc_fd_stream_t=
@@ -75,16 +74,14 @@ connection.
 
 #+begin_src fortran
 integer :: lfd, port, cfd, sfd, err
-class(rpc_server_t), pointer :: boot
 
 call px_tcp_listen(0, lfd, err)
 call px_tcp_bound_port(lfd, port, err)
 call px_tcp_connect(port, cfd, err)
 call px_tcp_accept(lfd, sfd, err)
-boot => impl
-call rpc_conn_init(srv, sfd, boot)
-boot => null()
-call rpc_conn_init(cli, cfd, boot)
+call bind_my_adder_t(impl)
+call rpc_conn_init(srv, sfd, impl%rpc)
+call rpc_conn_init(cli, cfd)
 #+end_src
 
 When the peer runs in another process, the server side is 1 call:
@@ -127,7 +124,7 @@ You can call it immediately.
       S->>S: rpc_pump_once exports the bootstrap server
       S-->>C: Return with a capability descriptor
       C->>S: add(19, 23) on the pipeline capability
-      S->>S: rpc_pump_once dispatches adder_server_t%add
+      S->>S: rpc_pump_once calls adder_dispatch
       S-->>C: Return sum = 42
       C->>C: adder_add_wait settles the answer
 #+end_export
@@ -236,14 +233,17 @@ completion. =schema/adder.capnp= marks =waitForever= with
 
 * Write a server
 
-Extend the generated =adder_server_t= and implement =add=. The
-generated =dispatch= matches the interface id and the method id and
-calls =add=. You do not read ordinals in that method.
-=test/rpc_adder_impl.f90= is the implementation the typed test uses.
+Extend the generated =adder_server_t= and store 1 =c_funptr= per method.
+=adder_dispatch= matches the interface id and the method id and calls
+that procedure. You do not read ordinals in the callback.
+=test/rpc_adder_impl.f90= binds those slots with =rpc_server_bind=.
 
-To serve an interface that has no generated base, extend
-=rpc_server_t= and implement =dispatch=. =ctx%interface_id= and
-=ctx%method_id= name the call. =ctx%params= is the parameter content.
+To serve an interface that has no generated base, call
+=rpc_server_bind= on an =rpc_server_t=. On gfortran, LFortran, and
+flang 20, an extended server whose =dispatch_fp= is null uses its
+type-bound =dispatch=. flang 18.1.3 uses the bound procedure.
+=ctx%interface_id= and =ctx%method_id= name the call.
+=ctx%params= is the parameter content.
 Build the result struct in =ctx%rmsg= and store it with
 =payload_content_set= from =rpc_capnp= on =ctx%results=.
 
@@ -251,7 +251,7 @@ Return a capability by staging the server and writing a capability
 pointer:
 
 #+begin_src fortran
-class(rpc_server_t), pointer :: spawned
+type(rpc_server_t), target :: spawned
 integer :: idx, err
 type(capnp_ptr_t) :: s
 
@@ -498,8 +498,8 @@ message-driven dispatch".
 
 * Procedures
 
-Optional arguments are in brackets. A pointer argument is a Fortran
-pointer, and a null pointer is a legal bootstrap server.
+Optional arguments are in brackets. Omit =bootstrap= when the
+connection exports no server.
 
 | Procedure | Arguments | What you get |
 |---|---|---|

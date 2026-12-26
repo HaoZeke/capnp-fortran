@@ -19,6 +19,28 @@ fi
 FC=${FC:-gfortran}
 CXX=${CXX:-g++}
 
+# The suite does not pass its compiler through the environment. fpm puts
+# the compiler name in the profile directory of the test binary, and
+# FPM_FC selects the compiler when the test was started that way.
+lfortran_profile=0
+case "${FPM_FC:-}" in
+  lfortran | */lfortran) lfortran_profile=1 ;;
+esac
+if [[ $lfortran_profile -eq 0 ]]; then
+  # The script is started by a shell, so the test binary is an ancestor.
+  pid=$PPID
+  for _ in 1 2 3 4 5 6 7 8; do
+    [[ -r "/proc/$pid/cmdline" ]] || break
+    ancestor_cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" || true)
+    case "$ancestor_cmd" in
+      */lfortran_*) lfortran_profile=1; break ;;
+    esac
+    ppid=$(awk '/^PPid:/{print $2}' "/proc/$pid/status" 2>/dev/null || true)
+    [[ -n "$ppid" && "$ppid" != 0 && "$ppid" != "$pid" ]] || break
+    pid=$ppid
+  done
+fi
+
 die() {
   echo "codegen parity: $*" >&2
   exit 1
@@ -172,7 +194,10 @@ lib_complete() {
   [[ "$lib" == *.so ]] && flag=-D
   syms=$(nm "$flag" --defined-only "$lib" 2> /dev/null) || return 1
   for m in capnp_rpc capnp_posix; do
-    grep "__${m}_MOD_" <<< "$syms" > /dev/null || return 1
+    # gfortran spells a module symbol __capnp_rpc_MOD_. LFortran spells
+    # it __module_capnp_rpc_. LLVM flang spells it _QMcapnp_rpcP.
+    # Any of those names means the object is in the archive.
+    grep -E "__${m}_MOD_|__module_${m}_|_QM${m}[PE]" <<< "$syms" > /dev/null || return 1
   done
 }
 
@@ -211,7 +236,13 @@ build_private() {
   log=$(mktemp "${TMPDIR:-/tmp}/codegen-parity-fpm.XXXXXX")
   for attempt in 1 2; do
     # git exports GIT_DIR to rebase exec lines; fpm clones dependencies with git.
-    env -u GIT_DIR -u GIT_WORK_TREE fpm build --no-prune --build-dir "$PRIVATE_BUILD_NAME" \
+    # A nested fpm build inherits FPM_FC but not the command-line flags.
+    # LFortran 0.71.0 needs --separate-compilation --cpp --realloc-lhs-arrays.
+    local -a fpm_args=(build --no-prune --build-dir "$PRIVATE_BUILD_NAME")
+    if [[ $lfortran_profile -eq 1 ]]; then
+      fpm_args+=(--compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays")
+    fi
+    env -u GIT_DIR -u GIT_WORK_TREE fpm "${fpm_args[@]}" \
       > "$log" 2>&1 || {
       cat "$log" >&2
       rm -f "$log"
@@ -241,6 +272,12 @@ fi
 BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
 MOD=$(cd "$MOD" && pwd)
 LIB=$(cd "$(dirname "$LIB")" && pwd)/$(basename "$LIB")
+# A module file is readable only by the compiler that wrote it.
+case "$MOD" in
+  */flang-new-18_*) FC=flang-new-18 ;;
+  */flang-new-20_*) FC=flang-new-20 ;;
+  */flang-20_*) FC=flang-20 ;;
+esac
 LIBARGS=("$LIB")
 if [[ "$LIB" == *.so ]]; then
   LIBARGS=(-L"$(dirname "$LIB")" -lcapnp_fortran -Wl,-rpath,"$(dirname "$LIB")")
@@ -275,7 +312,54 @@ work() {
 }
 
 fc() {
-  "$FC" -std=f2018 "${SAN[@]}" "${COV[@]}" "$@"
+  if [[ $lfortran_profile -eq 1 || "$MOD" == */lfortran_* ]]; then
+    local word dir
+    local -a words=()
+    local -a mod_dirs=(-I .)
+    for word in "$@"; do
+      [[ "$word" == -std=f2018 ]] && continue
+      words+=("$word")
+      # g27 compiles a generated file that uses a module from an earlier
+      # generated file in this directory. g28 compiles use_all_capnp.f90,
+      # which uses a module whose source is in dir_b. Search the case
+      # directory and the directory of each generated source.
+      if [[ "$word" == *.f90 || "$word" == *.F90 ]]; then
+        dir=$(dirname "$word")
+        [[ "$dir" == . ]] && continue
+        mod_dirs+=(-I "$dir")
+      fi
+    done
+    # One LFortran invocation that is given several generated sources can
+    # exit 0 and still leave the modfile and object of a later source
+    # unwritten. g27's compile of da1_capnp.f90 and db1_capnp.f90 left
+    # da1_capnp.mod and no db1_capnp.mod. Compile each generated source
+    # in its own invocation when the command is compile-only.
+    local compiling=0 nsrc=0 word2
+    local -a sources=()
+    for word2 in "${words[@]}"; do
+      [[ "$word2" == -c ]] && compiling=1
+      if [[ "$word2" == *.f90 || "$word2" == *.F90 ]]; then
+        sources+=("$word2")
+        nsrc=$((nsrc + 1))
+      fi
+    done
+    if [[ $compiling -eq 1 && $nsrc -gt 1 ]]; then
+      local -a one=()
+      local src rc=0
+      for word2 in "${words[@]}"; do
+        [[ "$word2" == *.f90 || "$word2" == *.F90 ]] && continue
+        one+=("$word2")
+      done
+      for src in "${sources[@]}"; do
+        lfortran --separate-compilation --cpp --realloc-lhs-arrays "${mod_dirs[@]}" "${one[@]}" "$src" || rc=$?
+        [[ $rc -eq 0 ]] || return "$rc"
+      done
+      return 0
+    fi
+    lfortran --separate-compilation --cpp --realloc-lhs-arrays "${mod_dirs[@]}" "${words[@]}"
+  else
+    "$FC" -std=f2018 "${SAN[@]}" "${COV[@]}" "$@"
+  fi
 }
 
 run_drv() {
@@ -562,19 +646,17 @@ EOF
   grep -q 'call base_dispatch' ifaces_capnp.f90
   cat > impl.f90 << 'EOF'
 module impl
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_funloc, c_f_pointer
    use capnp
    use capnp_rpc
    use ifaces_capnp
    implicit none
    integer :: saw = 0
    type, extends(sub_server_t) :: srv_t
-   contains
-      procedure :: ping => do_ping
-      procedure :: pong => do_pong
    end type srv_t
 contains
    subroutine do_ping(self, ctx, params, results, err)
-      class(srv_t), intent(inout) :: self
+      type(srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(base_ping_params_t), intent(in) :: params
       type(base_ping_results_t), intent(in) :: results
@@ -583,8 +665,18 @@ contains
       err = CAPNP_OK
       call base_ping_results_x_set(results, 7, err)
    end subroutine do_ping
+   subroutine ping_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(base_ping_params_t), intent(in) :: params
+      type(base_ping_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call do_ping(self, ctx, params, results, err)
+   end subroutine ping_raw
    subroutine do_pong(self, ctx, params, results, err)
-      class(srv_t), intent(inout) :: self
+      type(srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(sub_pong_params_t), intent(in) :: params
       type(sub_pong_results_t), intent(in) :: results
@@ -592,8 +684,19 @@ contains
       saw = 2
       err = CAPNP_OK
    end subroutine do_pong
+   subroutine pong_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(sub_pong_params_t), intent(in) :: params
+      type(sub_pong_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call do_pong(self, ctx, params, results, err)
+   end subroutine pong_raw
 end module impl
 program drv
+   use, intrinsic :: iso_c_binding, only: c_funloc
    use capnp
    use capnp_rpc
    use ifaces_capnp
@@ -607,7 +710,9 @@ program drv
    ctx%rmsg => m
    ctx%interface_id = base_interface_id
    ctx%method_id = 0
-   call srv%dispatch(ctx, err)
+   srv%ping = c_funloc(ping_raw)
+   srv%pong = c_funloc(pong_raw)
+   call sub_dispatch(srv%sub_server_t, ctx, err)
    print '(i0)', saw
    call capnp_message_free(m)
 end program drv
@@ -728,28 +833,38 @@ EOF
   capnp compile "${CAPNP_INC[@]}" -o"$BIN" caps.capnp
   cat > drv.f90 << 'EOF'
 module impl
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_funloc, c_f_pointer
    use capnp
    use capnp_rpc
    use caps_capnp
    implicit none
    integer :: exported = -1
    type, extends(adder_server_t) :: srv_t
-   contains
-      procedure :: add => do_add
    end type srv_t
 contains
    subroutine do_add(self, ctx, params, results, err)
-      class(srv_t), intent(inout) :: self
+      type(srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(adder_add_params_t), intent(in) :: params
       type(adder_add_results_t), intent(in) :: results
       integer, intent(out) :: err
       type(srv_t), pointer :: p
       allocate (p)
-      exported = rpc_ctx_export_cap(ctx, p, err)
+      exported = rpc_ctx_export_cap(ctx, p%rpc, err)
    end subroutine do_add
+   subroutine add_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(adder_add_params_t), intent(in) :: params
+      type(adder_add_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call do_add(self, ctx, params, results, err)
+   end subroutine add_raw
 end module impl
 program drv
+   use, intrinsic :: iso_c_binding, only: c_funloc
    use capnp
    use capnp_rpc
    use caps_capnp
@@ -780,7 +895,8 @@ program drv
    ctx%rmsg => m
    ctx%interface_id = adder_interface_id
    ctx%method_id = 0
-   call srv%dispatch(ctx, err)
+   srv%add = c_funloc(add_raw)
+   call adder_dispatch(srv%adder_server_t, ctx, err)
    print '(i0)', exported
    call capnp_message_free(m)
 end program drv
@@ -912,20 +1028,17 @@ if "alpha_foo_params_t" in chunk:
 PY
   cat > drv.f90 << 'EOF'
 module impl
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_funloc
    use capnp
    use capnp_rpc
    use supers_capnp
    implicit none
    integer :: alpha_hits = 0, beta_hits = 0, baz_hits = 0
    type, extends(child_server_t) :: srv_t
-   contains
-      procedure :: foo => do_alpha_foo
-      procedure :: beta_foo => do_beta_foo
-      procedure :: baz => do_beta_baz
    end type srv_t
 contains
    subroutine do_alpha_foo(self, ctx, params, results, err)
-      class(srv_t), intent(inout) :: self
+      type(srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(alpha_foo_params_t), intent(in) :: params
       type(alpha_foo_results_t), intent(in) :: results
@@ -935,8 +1048,19 @@ contains
       call alpha_foo_results_r_set(results, alpha_foo_params_x_get(params) + 1_int32, err)
    end subroutine do_alpha_foo
 
+   subroutine alpha_foo_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(alpha_foo_params_t), intent(in) :: params
+      type(alpha_foo_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call do_alpha_foo(self, ctx, params, results, err)
+   end subroutine alpha_foo_raw
+
    subroutine do_beta_foo(self, ctx, params, results, err)
-      class(srv_t), intent(inout) :: self
+      type(srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(beta_foo_params_t), intent(in) :: params
       type(beta_foo_results_t), intent(in) :: results
@@ -947,8 +1071,19 @@ contains
       if (err == CAPNP_OK) call beta_foo_results_t_set(results, 'beta:'//s, err)
    end subroutine do_beta_foo
 
+   subroutine beta_foo_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(beta_foo_params_t), intent(in) :: params
+      type(beta_foo_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call do_beta_foo(self, ctx, params, results, err)
+   end subroutine beta_foo_raw
+
    subroutine do_beta_baz(self, ctx, params, results, err)
-      class(srv_t), intent(inout) :: self
+      type(srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(beta_baz_params_t), intent(in) :: params
       type(beta_baz_results_t), intent(in) :: results
@@ -956,6 +1091,34 @@ contains
       baz_hits = baz_hits + 1
       err = CAPNP_OK
    end subroutine do_beta_baz
+
+   subroutine beta_baz_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(beta_baz_params_t), intent(in) :: params
+      type(beta_baz_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call do_beta_baz(self, ctx, params, results, err)
+   end subroutine beta_baz_raw
+
+   subroutine srv_arm(obj)
+      type(srv_t), intent(inout), target :: obj
+      obj%foo = c_funloc(alpha_foo_raw)
+      obj%beta_foo = c_funloc(beta_foo_raw)
+      obj%baz = c_funloc(beta_baz_raw)
+      obj%rpc%dispatch_fp = c_funloc(srv_raw)
+   end subroutine srv_arm
+
+   subroutine srv_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call child_dispatch(self%child_server_t, ctx, err)
+   end subroutine srv_raw
 end module impl
 
 program drv
@@ -967,7 +1130,7 @@ program drv
    implicit none
    type(rpc_conn_t), target :: cli, srv_conn
    type(srv_t), target :: srv
-   class(rpc_server_t), pointer :: boot
+   type(rpc_server_t), pointer :: boot
    type(rpc_cap_t) :: root
    type(alpha_client_t) :: acli
    type(beta_client_t) :: bcli
@@ -983,7 +1146,8 @@ program drv
    integer :: fa, fb, err, rval
    call px_socketpair(fa, fb, err)
    if (err /= CAPNP_OK) error stop 1
-   boot => srv
+   call srv_arm(srv)
+   boot => srv%rpc
    call rpc_conn_init(srv_conn, fb, boot)
    boot => null()
    call rpc_conn_init(cli, fa, boot)
@@ -1145,7 +1309,7 @@ struct Holder { g @0 :Gen(Text); }
 EOF
   capnp compile "${CAPNP_INC[@]}" -oc++ gen.capnp
   capnp compile "${CAPNP_INC[@]}" -o"$BIN" gen.capnp
-  grep -q 'extends(base_server_t), abstract :: gen_gen_text_server_t' gen_capnp.f90
+  grep -q 'extends(base_server_t) :: gen_gen_text_server_t' gen_capnp.f90
   fc -c gen_capnp.f90 -I "$MOD" -J .
   echo "g15 ok"
 }
@@ -1310,8 +1474,8 @@ EOF
   cxx_ok ov1.capnp
   capnp compile "${CAPNP_INC[@]}" -o"$BIN" ov1.capnp
   fc -c ov1_capnp.f90 -I "$MOD" -J .
-  grep -q 'deferred :: sub_foo_0$' ov1_capnp.f90
-  grep -q 'deferred :: sub_foo$' ov1_capnp.f90
+  grep -q 'type(c_funptr) :: sub_foo_0 = c_null_funptr' ov1_capnp.f90
+  grep -q 'type(c_funptr) :: sub_foo = c_null_funptr' ov1_capnp.f90
   echo "g19 ok"
 }
 
@@ -1328,8 +1492,8 @@ EOF
   cxx_ok ov2.capnp
   capnp compile "${CAPNP_INC[@]}" -o"$BIN" ov2.capnp
   fc -c ov2_capnp.f90 -I "$MOD" -J .
-  grep -q 'deferred :: mid_foo$' ov2_capnp.f90
-  grep -q 'deferred :: top_mid_foo$' ov2_capnp.f90
+  grep -q 'type(c_funptr) :: mid_foo = c_null_funptr' ov2_capnp.f90
+  grep -q 'type(c_funptr) :: top_mid_foo = c_null_funptr' ov2_capnp.f90
   echo "g20 ok"
 }
 
@@ -2758,11 +2922,11 @@ program drv
    ha = hold_a_new_root(m, err)
    hb = hold_b_new(m, err)
    s%cap%id = 7_int64
-   call hold_a_b_set(ha, s, err)
+   call hold_a_b_set(ha, s%mid_client_t%base_client_t, err)
    if (err /= 0) error stop 1
-   call hold_b_b_set(hb, s, err)
+   call hold_b_b_set(hb, s%mid_client_t%base_client_t, err)
    if (err /= 0) error stop 2
-   call hold_b_m_set(hb, s, err)
+   call hold_b_m_set(hb, s%mid_client_t, err)
    if (err /= 0) error stop 3
    q1 = capnp_getp(ha%p, 0, err)
    q2 = capnp_getp(hb%p, 0, err)
@@ -2930,27 +3094,35 @@ EOF
   grep -q 'function child_as_beta(' pair_capnp.f90
   cat > drv.f90 << 'EOF'
 module impl
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_funloc
    use capnp
    use capnp_rpc
    use pair_capnp
    implicit none
    integer :: beta_hits = 0
    type, extends(child_server_t) :: srv_t
-   contains
-      procedure :: ping => do_ping
-      procedure :: pong => do_pong
    end type srv_t
 contains
    subroutine do_ping(self, ctx, params, results, err)
-      class(srv_t), intent(inout) :: self
+      type(srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(alpha_ping_params_t), intent(in) :: params
       type(alpha_ping_results_t), intent(in) :: results
       integer, intent(out) :: err
       err = CAPNP_OK
    end subroutine do_ping
+   subroutine ping_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(alpha_ping_params_t), intent(in) :: params
+      type(alpha_ping_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call do_ping(self, ctx, params, results, err)
+   end subroutine ping_raw
    subroutine do_pong(self, ctx, params, results, err)
-      class(srv_t), intent(inout) :: self
+      type(srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(beta_pong_params_t), intent(in) :: params
       type(beta_pong_results_t), intent(in) :: results
@@ -2959,6 +3131,32 @@ contains
       err = CAPNP_OK
       call beta_pong_results_y_set(results, 9_int32, err)
    end subroutine do_pong
+   subroutine pong_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(beta_pong_params_t), intent(in) :: params
+      type(beta_pong_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call do_pong(self, ctx, params, results, err)
+   end subroutine pong_raw
+
+   subroutine srv_arm(obj)
+      type(srv_t), intent(inout), target :: obj
+      obj%ping = c_funloc(ping_raw)
+      obj%pong = c_funloc(pong_raw)
+      obj%rpc%dispatch_fp = c_funloc(srv_raw)
+   end subroutine srv_arm
+
+   subroutine srv_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call child_dispatch(self%child_server_t, ctx, err)
+   end subroutine srv_raw
 end module impl
 program drv
    use capnp
@@ -2969,7 +3167,7 @@ program drv
    implicit none
    type(rpc_conn_t), target :: cli, srv_conn
    type(srv_t), target :: srv
-   class(rpc_server_t), pointer :: boot
+   type(rpc_server_t), pointer :: boot
    type(rpc_cap_t) :: root
    type(child_client_t) :: ccli
    type(beta_client_t) :: bcli
@@ -2980,7 +3178,8 @@ program drv
    integer :: fa, fb, err, y
    call px_socketpair(fa, fb, err)
    if (err /= CAPNP_OK) error stop 1
-   boot => srv
+   call srv_arm(srv)
+   boot => srv%rpc
    call rpc_conn_init(srv_conn, fb, boot)
    boot => null()
    call rpc_conn_init(cli, fa, boot)
@@ -3337,6 +3536,7 @@ program drv
    type(capnp_message_t), target :: m, r
    type(node_t) :: n(0:70), cur, nxt, bad, one, leaf
    integer(int8), allocatable :: bytes(:)
+   type(capnp_segment_t), pointer :: live(:)
    integer :: i, err, hops
    integer(int64) :: slot, w
    logical :: deep_ok
@@ -3393,7 +3593,8 @@ program drv
    if (err /= 0) error stop 14
    slot = bad%p%off + int(bad%p%dwords, int64)*8_int64
    w = wp_make_struct(100000_int32, 1_int32, 0_int32)
-   call cp_put_i64(bad%p%msg%segs(bad%p%seg)%bytes, slot, w)
+   call capnp_message_table(bad%p%msg, live)
+   call cp_put_i64(capnp_seg_bytes(live(bad%p%seg), bad%p%msg), slot, w)
    call capnp_serialize_bytes(m, bytes, err)
    if (err /= 0) error stop 15
    call capnp_deserialize_bytes(bytes, r, err)
@@ -3442,36 +3643,53 @@ EOF
   fi
   cat > drv.f90 << 'EOF'
 module impl
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_funloc
    use capnp
    use capnp_rpc
    use clash_capnp
    implicit none
    integer :: beta_hits = 0
    type, extends(child_server_t) :: srv_t
-   contains
-      procedure :: ping => do_ping
-      procedure :: as_beta => do_as_beta
-      procedure :: pong => do_pong
    end type srv_t
 contains
    subroutine do_ping(self, ctx, params, results, err)
-      class(srv_t), intent(inout) :: self
+      type(srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(alpha_ping_params_t), intent(in) :: params
       type(alpha_ping_results_t), intent(in) :: results
       integer, intent(out) :: err
       err = CAPNP_OK
    end subroutine do_ping
+   subroutine ping_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(alpha_ping_params_t), intent(in) :: params
+      type(alpha_ping_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call do_ping(self, ctx, params, results, err)
+   end subroutine ping_raw
    subroutine do_as_beta(self, ctx, params, results, err)
-      class(srv_t), intent(inout) :: self
+      type(srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(child_as_beta_params_t), intent(in) :: params
       type(child_as_beta_results_t), intent(in) :: results
       integer, intent(out) :: err
       err = CAPNP_OK
    end subroutine do_as_beta
+   subroutine as_beta_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(child_as_beta_params_t), intent(in) :: params
+      type(child_as_beta_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call do_as_beta(self, ctx, params, results, err)
+   end subroutine as_beta_raw
    subroutine do_pong(self, ctx, params, results, err)
-      class(srv_t), intent(inout) :: self
+      type(srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(beta_begin_pong_params_t), intent(in) :: params
       type(beta_begin_pong_results_t), intent(in) :: results
@@ -3480,6 +3698,33 @@ contains
       err = CAPNP_OK
       call beta_begin_pong_results_y_set(results, 9_int32, err)
    end subroutine do_pong
+   subroutine pong_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(beta_begin_pong_params_t), intent(in) :: params
+      type(beta_begin_pong_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call do_pong(self, ctx, params, results, err)
+   end subroutine pong_raw
+
+   subroutine srv_arm(obj)
+      type(srv_t), intent(inout), target :: obj
+      obj%ping = c_funloc(ping_raw)
+      obj%as_beta = c_funloc(as_beta_raw)
+      obj%pong = c_funloc(pong_raw)
+      obj%rpc%dispatch_fp = c_funloc(srv_raw)
+   end subroutine srv_arm
+
+   subroutine srv_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call child_dispatch(self%child_server_t, ctx, err)
+   end subroutine srv_raw
 end module impl
 program drv
    use capnp
@@ -3490,7 +3735,7 @@ program drv
    implicit none
    type(rpc_conn_t), target :: cli, srv_conn
    type(srv_t), target :: srv
-   class(rpc_server_t), pointer :: boot
+   type(rpc_server_t), pointer :: boot
    type(rpc_cap_t) :: root
    type(child_client_t) :: ccli
    type(beta_begin_client_t) :: bcli
@@ -3502,7 +3747,8 @@ program drv
    if (child_as_beta_begin /= 4_int64) error stop 1
    call px_socketpair(fa, fb, err)
    if (err /= CAPNP_OK) error stop 2
-   boot => srv
+   call srv_arm(srv)
+   boot => srv%rpc
    call rpc_conn_init(srv_conn, fb, boot)
    boot => null()
    call rpc_conn_init(cli, fa, boot)
@@ -3601,25 +3847,19 @@ EOF
   fi
   cat > drv.f90 << 'EOF'
 module impl
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_funloc
    use capnp
    use capnp_rpc
    use dia_capnp
    implicit none
    integer :: hit_a = 0
    type, extends(d_server_t) :: dsrv_t
-   contains
-      procedure :: a => d_do_a
-      procedure :: b => d_do_b
-      procedure :: c => d_do_c
    end type dsrv_t
    type, extends(e_server_t) :: esrv_t
-   contains
-      procedure :: a => e_do_a
-      procedure :: b => e_do_b
    end type esrv_t
 contains
    subroutine d_do_a(self, ctx, params, results, err)
-      class(dsrv_t), intent(inout) :: self
+      type(dsrv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(a_a_params_t), intent(in) :: params
       type(a_a_results_t), intent(in) :: results
@@ -3629,7 +3869,7 @@ contains
       call a_a_results_n_set(results, 11_int32, err)
    end subroutine d_do_a
    subroutine d_do_b(self, ctx, params, results, err)
-      class(dsrv_t), intent(inout) :: self
+      type(dsrv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(b_b_params_t), intent(in) :: params
       type(b_b_results_t), intent(in) :: results
@@ -3638,7 +3878,7 @@ contains
       call b_b_results_n_set(results, 22_int32, err)
    end subroutine d_do_b
    subroutine d_do_c(self, ctx, params, results, err)
-      class(dsrv_t), intent(inout) :: self
+      type(dsrv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(c_c_params_t), intent(in) :: params
       type(c_c_results_t), intent(in) :: results
@@ -3647,7 +3887,7 @@ contains
       call c_c_results_n_set(results, 33_int32, err)
    end subroutine d_do_c
    subroutine e_do_a(self, ctx, params, results, err)
-      class(esrv_t), intent(inout) :: self
+      type(esrv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(a_a_params_t), intent(in) :: params
       type(a_a_results_t), intent(in) :: results
@@ -3657,7 +3897,7 @@ contains
       call a_a_results_n_set(results, 55_int32, err)
    end subroutine e_do_a
    subroutine e_do_b(self, ctx, params, results, err)
-      class(esrv_t), intent(inout) :: self
+      type(esrv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(b_b_params_t), intent(in) :: params
       type(b_b_results_t), intent(in) :: results
@@ -3665,6 +3905,90 @@ contains
       err = CAPNP_OK
       call b_b_results_n_set(results, 66_int32, err)
    end subroutine e_do_b
+
+   subroutine d_a_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(a_a_params_t), intent(in) :: params
+      type(a_a_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(dsrv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call d_do_a(self, ctx, params, results, err)
+   end subroutine d_a_raw
+   subroutine d_b_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(b_b_params_t), intent(in) :: params
+      type(b_b_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(dsrv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call d_do_b(self, ctx, params, results, err)
+   end subroutine d_b_raw
+   subroutine d_c_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(c_c_params_t), intent(in) :: params
+      type(c_c_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(dsrv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call d_do_c(self, ctx, params, results, err)
+   end subroutine d_c_raw
+   subroutine e_a_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(a_a_params_t), intent(in) :: params
+      type(a_a_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(esrv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call e_do_a(self, ctx, params, results, err)
+   end subroutine e_a_raw
+   subroutine e_b_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(b_b_params_t), intent(in) :: params
+      type(b_b_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(esrv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call e_do_b(self, ctx, params, results, err)
+   end subroutine e_b_raw
+
+   subroutine d_arm(obj)
+      type(dsrv_t), intent(inout), target :: obj
+      obj%a = c_funloc(d_a_raw)
+      obj%b = c_funloc(d_b_raw)
+      obj%c = c_funloc(d_c_raw)
+      obj%rpc%dispatch_fp = c_funloc(d_raw)
+   end subroutine d_arm
+
+   subroutine d_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(dsrv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call d_dispatch(self%d_server_t, ctx, err)
+   end subroutine d_raw
+
+   subroutine e_arm(obj)
+      type(esrv_t), intent(inout), target :: obj
+      obj%a = c_funloc(e_a_raw)
+      obj%b = c_funloc(e_b_raw)
+      obj%rpc%dispatch_fp = c_funloc(e_raw)
+   end subroutine e_arm
+
+   subroutine e_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(esrv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call e_dispatch(self%e_server_t, ctx, err)
+   end subroutine e_raw
 end module impl
 program drv
    use capnp
@@ -3676,7 +4000,7 @@ program drv
    type(rpc_conn_t), target :: cli, srv_conn
    type(dsrv_t), target :: dsrv
    type(esrv_t), target :: esrv
-   class(rpc_server_t), pointer :: boot
+   type(rpc_server_t), pointer :: boot
    type(rpc_cap_t) :: root
    type(d_client_t) :: dcli
    type(e_client_t) :: ecli
@@ -3712,7 +4036,8 @@ contains
       integer(int64) :: q
       call px_socketpair(fa, fb, err)
       if (err /= CAPNP_OK) error stop 11
-      boot => dsrv
+      call d_arm(dsrv)
+      boot => dsrv%rpc
       call rpc_conn_init(srv_conn, fb, boot)
       boot => null()
       call rpc_conn_init(cli, fa, boot)
@@ -3730,7 +4055,8 @@ contains
       integer(int64) :: q
       call px_socketpair(fa, fb, err)
       if (err /= CAPNP_OK) error stop 12
-      boot => esrv
+      call e_arm(esrv)
+      boot => esrv%rpc
       call rpc_conn_init(srv_conn, fb, boot)
       boot => null()
       call rpc_conn_init(cli, fa, boot)

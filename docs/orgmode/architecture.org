@@ -65,9 +65,14 @@ never a far-pointer landing pad.
 
 ** Segments and the arena
 
-A message (=capnp_message_t=) owns an array of =capnp_segment_t=:
-a flat =integer(int8)= buffer, a used-length prefix, and an
-=owned= flag. Deserializing into a new message copies segment
+A message (=capnp_message_t=) owns an array of =capnp_segment_t=.
+The message arena stores pooled segment bytes. Unpooled owned
+segments use the =loose= array. If allocating =loose= fails, the
+call returns an allocation error and the previous storage stays.
+A view aliases caller memory.
+Each segment also records a byte capacity, a used-length prefix,
+and an =owned= flag.
+Deserializing into a new message copies segment
 bytes; =capnp_deserialize_view= instead aliases the caller's
 buffer, so =owned= stays =.false.= and =capnp_message_free=
 does not deallocate it. The buffer must outlive the message.
@@ -142,11 +147,11 @@ For a file that declares one or more =interface= nodes, the
 generator adds =use capnp_rpc= and, per interface, emits: a client
 handle type wrapping an =rpc_cap_t=, a call-begin/call-wait
 procedure pair per method that fills parameters through
-=rpc_call_begin= and blocks on =rpc_wait=, and an abstract server
-base extending =rpc_server_t= whose generated =dispatch=
-decodes the interface and method ordinals and routes to a
+=rpc_call_begin= and blocks on =rpc_wait=, and a concrete server
+type whose =rpc= component is an =rpc_server_t=. Its generated
+dispatch decodes the interface and method ordinals and routes to the
 #+begin_export rst
-deferred, per-method procedure the application implements (see
+``c_funptr`` stored for that method (see
 :doc:`tutorial`, "Call an Adder").
 #+end_export
 

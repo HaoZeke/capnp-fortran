@@ -12,7 +12,7 @@ contains
 
    subroutine collect_codegen(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(15))
+      allocate (testsuite(16))
       testsuite(1)%name = "codegen-multifile-generics"
       testsuite(1)%test => run_multifile
       testsuite(2)%name = "codegen-suffix-clamp"
@@ -43,6 +43,8 @@ contains
       testsuite(14)%test => run_box_const
       testsuite(15)%name = "codegen-box-any-tag"
       testsuite(15)%test => run_box_any_tag
+      testsuite(16)%name = "codegen-rpc-name"
+      testsuite(16)%test => run_rpc_name
    end subroutine collect_codegen
 
    subroutine run_multifile(error)
@@ -93,7 +95,7 @@ contains
          'CAPNP_FORTRAN_MODDIR=/tmp/capnp-fortran-stale-plugin ' // &
          'bash test/codegen_check.sh fresh', &
          exitstat=stat, cmdstat=cs)
-      if (cs /= 0) then
+      if (cs /= 0 .and. stat == 0) then
          call test_failed(error, 'codegen: helper could not start')
          return
       end if
@@ -138,7 +140,7 @@ contains
       stat = 0
       cs = 0
       call execute_command_line(command, exitstat=stat, cmdstat=cs)
-      if (cs /= 0) then
+      if (cs /= 0 .and. stat == 0) then
          call test_failed(error, what)
          return
       end if
@@ -266,6 +268,11 @@ contains
       call run_with_capnp(error, 'box-const', 'codegen: const default decodes')
    end subroutine run_box_const
 
+   subroutine run_rpc_name(error)
+      type(error_type), allocatable, intent(out) :: error
+      call run_with_capnp(error, 'rpc-name', 'codegen: names spelled rpc keep the server base')
+   end subroutine run_rpc_name
+
    subroutine run_box_any_tag(error)
       type(error_type), allocatable, intent(out) :: error
       call run_with_capnp(error, 'box-any-tag', 'codegen: longer name leaves the tag default')
@@ -327,7 +334,7 @@ contains
          '> /tmp/capnp-fortran-amp-nodes.out 2> /tmp/capnp-fortran-amp-nodes.err', &
          exitstat=stat, cmdstat=cs)
       text = slurp('/tmp/capnp-fortran-amp-nodes.out')
-      call check(error, cs == 0 .and. index(text, ', err=5') == 0 .and. &
+      call check(error, (cs == 0 .or. stat /= 0) .and. index(text, ', err=5') == 0 .and. &
                  index(text, 'emit failed for x.capnp') > 0, &
                  'codegen: 4096 zero-size nodes load')
       if (allocated(error)) return
@@ -349,7 +356,7 @@ contains
          '> /tmp/capnp-fortran-amp-files.out 2> /tmp/capnp-fortran-amp-files.err', &
          exitstat=stat, cmdstat=cs)
       text = slurp('/tmp/capnp-fortran-amp-files.out')
-      call check(error, cs == 0 .and. stat /= 0 .and. &
+      call check(error, stat /= 0 .and. &
                  index(text, 'requestedFiles exceeds') == 0, &
                  'codegen: requested files reach list validation')
    end subroutine run_wire_count

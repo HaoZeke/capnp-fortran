@@ -543,12 +543,16 @@ contains
    end subroutine drop_annotations
 
    subroutine clear_slot(p, k)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: k
       integer(int64) :: at
       if (p%kind /= CAPNP_PK_STRUCT .or. k >= p%pwords) return
       at = p%off + int(p%dwords + k, int64)*8_int64
-      p%msg%segs(p%seg)%bytes(at:at + 7_int64) = 0_int8
+      call capnp_message_table(p%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      capnp__sb1(at:at + 7_int64) = 0_int8
    end subroutine clear_slot
 
    !> A type expression with each leading name moved into the scope of
@@ -687,12 +691,46 @@ contains
    subroutine take_arg(i, s)
       integer, intent(in) :: i
       character(len=:), allocatable, intent(out) :: s
-      integer :: n
-      call get_command_argument(i, length=n)
-      if (n < 0) n = 0
-      allocate (character(len=n) :: s)
-      if (n > 0) call get_command_argument(i, s)
+      call full_arg(i, s)
    end subroutine take_arg
+
+   subroutine full_arg(i, s)
+      use, intrinsic :: iso_c_binding, only: c_int, c_char, c_size_t
+      integer, intent(in) :: i
+      character(len=:), allocatable, intent(out) :: s
+      integer(c_size_t) :: n
+      integer(c_int) :: st
+      integer :: alen
+      interface
+         function capnp_cmdline_len(want, nbytes) bind(c, name="capnp_cmdline_len") result(st)
+            import :: c_int, c_size_t
+            integer(c_int), value :: want
+            integer(c_size_t) :: nbytes
+            integer(c_int) :: st
+         end function capnp_cmdline_len
+         function capnp_cmdline_copy(want, buf, cap) bind(c, name="capnp_cmdline_copy") result(st)
+            import :: c_int, c_char, c_size_t
+            integer(c_int), value :: want
+            character(kind=c_char) :: buf(*)
+            integer(c_size_t), value :: cap
+            integer(c_int) :: st
+         end function capnp_cmdline_copy
+      end interface
+
+      st = capnp_cmdline_len(int(i, c_int), n)
+      if (st == 0) then
+         allocate (character(len=int(n)) :: s)
+         if (n > 0_c_size_t) then
+            st = capnp_cmdline_copy(int(i, c_int), s, n)
+         end if
+         if (st == 0) return
+         deallocate (s)
+      end if
+      call get_command_argument(i, length=alen)
+      if (alen < 0) alen = 0
+      allocate (character(len=alen) :: s)
+      if (alen > 0) call get_command_argument(i, s)
+   end subroutine full_arg
 
    pure function known_command(s) result(y)
       character(len=*), intent(in) :: s
@@ -1959,6 +1997,8 @@ contains
    !> Write each capability under p as a null pointer. capnp 1.4.0 has no
    !> capability table, so its copy reports the pointer and writes null.
    recursive subroutine null_caps(p, found)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       logical, intent(inout) :: found
       type(capnp_ptr_t) :: q
@@ -1982,7 +2022,9 @@ contains
                q = capnp_getp(p, int(i), err)
                if (err /= CAPNP_OK) cycle
                if (q%kind == CAPNP_PK_CAP) then
-                  p%msg%segs(p%seg)%bytes(p%off + i*8_int64:p%off + i*8_int64 + 7_int64) = 0_int8
+                  call capnp_message_table(p%msg, capnp__s1)
+                  call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+                  capnp__sb1(p%off + i*8_int64:p%off + i*8_int64 + 7_int64) = 0_int8
                   found = .true.
                else
                   call null_caps(q, found)
@@ -1998,6 +2040,8 @@ contains
    end subroutine null_caps
 
    subroutine to_flat_bytes(msg, flatb, err, found)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer(int8), allocatable, intent(out) :: flatb(:)
       integer, intent(out) :: err
@@ -2033,9 +2077,12 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      n = single%segs(1)%len
+      call capnp_message_table(single, capnp__s1)
+      n = capnp__s1(1)%len
       allocate (flatb(0:n - 1))
-      flatb = single%segs(1)%bytes(0:n - 1)
+      call capnp_message_table(single, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, single)
+      flatb = capnp__sb1(0:n - 1)
       call capnp_message_free(single)
    end subroutine to_flat_bytes
 

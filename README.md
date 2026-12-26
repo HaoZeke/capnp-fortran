@@ -15,8 +15,9 @@ Local docs: `pixi run -e docs docs`. Install detail: [docs/orgmode/install.org](
 
 You need a Fortran 2018 compiler and [fpm](https://fpm.fortran-lang.org) 0.13 or newer.
 gfortran builds this tree and runs the tests.
-LLVM flang 18.1.3 and LFortran 0.71.0 each stop in `src/`.
-The sections below name the driver and the stop.
+LFortran 0.71.0 runs the suite with the 3 flags below.
+LLVM flang 18.1.3 does not lower a polymorphic procedure, so that compiler uses `rpc_server_bind`.
+The sections below name each driver.
 fpm's default compiler is gfortran.
 `--compiler` selects another one, and `FPM_FC` sets the same choice.
 
@@ -54,11 +55,9 @@ fpm 0.13.0 classifies `flang` and `flang-new` as LLVM flang, then executes the n
 $ fpm test --compiler flang-new
 ```
 
-That test stops in `src/capnp_rpc_transport.f90` on 1 polymorphic type,
-so it does not finish on this compiler.
-`fpm build --compiler flang-new` does finish.
-That build leaves the RPC sources out of the library.
-It also writes module files under `build/flang-new_*`.
+flang 18.1.3 does not lower a polymorphic procedure, so this tree calls `rpc_server_bind` for that compiler.
+flang 20 calls type-bound `dispatch` when `dispatch_fp` is null.
+A flang build writes module files under `build/flang-new_*` or `build/flang_*`.
 A later `fpm test` runs cases that search `build`.
 `canonical-release` exits 1 on `capnp_arena.mod` under `build/flang-new_*`.
 `unloaded-guard` and `json-unloaded-guard` exit 1 on `capnp.mod` there.
@@ -74,13 +73,10 @@ LFortran. The 3 flags are required. Redirect standard input from `/dev/null`.
 $ fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null
 ```
 
-LFortran 0.71.0 stops in `src/capnp_rpc.f90` while deallocating 1
-polymorphic pointer, so that command does not finish on that compiler.
-That command writes `build/lfortran_*` before it stops, including `capnp_canonical.mod` and `capnp_arena.mod`.
+LFortran 0.71.0 runs that command to the end of the suite.
+The run writes `build/lfortran_*`, including module files gfortran cannot read.
 `canonical-release` uses the directory of the newest `capnp_canonical.mod`.
 gfortran opens `capnp_arena.mod` there and stops because the file is not a GNU Fortran module file.
-The command does not write `capnp_text.mod` or `capnp_json.mod`.
-`unloaded-guard` and `json-unloaded-guard` still use the gfortran modules.
 Remove `build/flang-new_*` and `build/lfortran_*` before the gfortran suite.
 
 ```console
@@ -131,6 +127,11 @@ executable('myapp', 'myapp.f90', dependencies: capnp_fortran_dep)
 
 Meson installs `.mod` files under `include/capnp-fortran`.
 
+Meson does not recognize LFortran.
+Point `FC` at `scripts/meson-lfortran` when Meson builds this project with LFortran.
+That driver answers Meson's GNU Fortran probes and calls LFortran.
+`CAPNP_LFORTRAN` names the LFortran executable when it is not `lfortran` on `PATH`.
+
 ### CMake / FetchContent
 
 Official Cap'n Proto C++ uses `find_package(CapnProto)` and `CapnProto::capnp`. This port uses a different CMake package so the two can link in one tree. Fortran code still does `use capnp`. The CMake target is `capnp_fortran::capnp_fortran`.
@@ -155,9 +156,10 @@ $ cmake -S . -B build-flang -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=
 $ cmake --build build-flang
 ```
 
-`flang-new` 18.1.3, identified as LLVMFlang, stops on 1 polymorphic type
-in `src/capnp_rpc_transport.f90`, so that build does not finish on that compiler.
-CMake passes `-ffree-line-length-none` only when the compiler id is GNU.
+CMake passes `-std=f2018` when the compiler id is GNU, LLVMFlang, or Flang.
+It passes `-ffree-line-length-none` only when the id is GNU.
+LFortran's executable name selects `--separate-compilation`, `--cpp`, and `--realloc-lhs-arrays`.
+Those module files are written into `fortran_mods`, and the LFortran tools build with `BUILD_WITH_INSTALL_RPATH`.
 
 `CAPNP_FORTRAN_BUILD_PLUGIN` defaults to ON for a top-level build and OFF under FetchContent. `CAPNP_FORTRAN_BUILD_SHARED` and `CAPNP_FORTRAN_INSTALL` are the other two options. CMake installs `.mod` files under `include/capnp_fortran` (underscore). That directory name is not the Meson one.
 
@@ -304,7 +306,7 @@ and capnp-C++:
 | RPC level 4 (`Join`, reference equality) | no | no | sender emits Join; a received Join is answered with Unimplemented, as in 1.4.0 |
 | `-> stream` flow control and cancellation | no | yes | yes (`rpc_stream_t`, windowed, Finish cancellation) |
 | Capability membranes | no | yes | partial (call checks, redirect, shared revocation, recursive result caps, unwrap on return) |
-| Typed interface stubs in generated code | no | yes | partial (`*_begin`/`*_wait` client helpers, abstract `*_server_t`, superclass `*_as_<S>` conversions) |
+| Typed interface stubs in generated code | no | yes | partial (`*_begin`/`*_wait` client helpers, concrete `*_server_t` with 1 `c_funptr` per method, superclass `*_as_<S>` conversions) |
 | Generics in generated code | no | yes | partial (brand-resolved instantiations; an unbound parameter stays AnyPointer) |
 | Dynamic reflection API | no | yes | partial (named scalars, text, data, lists, structs, unions, brands, capability indexes, and annotation reads; no method calls and no orphan adopt/disown) |
 | Text format (`capnp decode` / `encode`) | no | yes | yes (`capnp_text`) |

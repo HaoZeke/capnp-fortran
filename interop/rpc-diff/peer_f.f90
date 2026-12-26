@@ -4,13 +4,14 @@
 !> peer_cpp.c++. slow defers its answer until the driver's Callback.ping
 !> returns, as the C++ server returns a promise.
 module diff_peer
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer
    use capnp
    use rpc_capnp
    use capnp_rpc
    implicit none
    private
 
-   public :: target_srv_t, g_conn, g_cb, TARGET_IFACE, CALLBACK_IFACE
+   public :: target_srv_t, bind_target_srv_t, g_conn, g_cb, TARGET_IFACE, CALLBACK_IFACE
    public :: settle_slow
 
    integer(int64), parameter :: TARGET_IFACE = -3314929971793887215_int64   ! 0xd1ff00c0ffee0011
@@ -27,17 +28,16 @@ module diff_peer
    end type slow_wait_t
    type(slow_wait_t), allocatable :: g_slow(:)
 
-   type, extends(rpc_server_t) :: target_srv_t
+   type :: target_srv_t
+      type(rpc_server_t) :: rpc
       integer(int64) :: base = 0_int64
-      class(rpc_server_t), pointer :: me => null()
-   contains
-      procedure :: dispatch => target_dispatch
+      type(target_srv_t), pointer :: me => null()
    end type target_srv_t
 
 contains
 
    recursive subroutine target_dispatch(self, ctx, err)
-      class(target_srv_t), intent(inout) :: self
+      type(target_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       type(capnp_ptr_t) :: s
@@ -64,7 +64,7 @@ contains
       case (7)
          call slow_call(ctx, n, .true., err)
       case (4)
-         idx = rpc_ctx_export_cap(ctx, self%me, err)
+         idx = rpc_ctx_export_cap(ctx, self%me%rpc, err)
          if (err /= CAPNP_OK) return
          s = capnp_new_struct(ctx%rmsg, 0, 1, err)
          if (err == CAPNP_OK) call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), err)
@@ -103,13 +103,12 @@ contains
       integer(int64), intent(in) :: base
       integer, intent(out) :: err
       type(target_srv_t), pointer :: t
-      class(rpc_server_t), pointer :: sp
       integer :: idx
       allocate (t)
       t%base = base
       t%me => t
-      sp => t
-      idx = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
+      call bind_target_srv_t(t)
+      idx = rpc_ctx_export_cap(ctx, t%rpc, err, owned=.true.)
       if (err /= CAPNP_OK) then
          deallocate (t)
          return
@@ -210,6 +209,27 @@ contains
       end do
    end subroutine settle_slow
 
+   subroutine target_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(target_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call target_dispatch(self, ctx, err)
+   end subroutine target_srv_t_dispatch_raw
+
+   subroutine target_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(target_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine target_srv_t_free_raw
+
+   subroutine bind_target_srv_t(obj)
+      type(target_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc, target_srv_t_dispatch_raw, target_srv_t_free_raw)
+   end subroutine bind_target_srv_t
+
 end module diff_peer
 
 program peer_f
@@ -220,7 +240,6 @@ program peer_f
    implicit none
    type(rpc_conn_t), target :: conn
    type(target_srv_t), pointer :: boot
-   class(rpc_server_t), pointer :: bootp
    character(len=16) :: arg
    integer(int64) :: q
    integer :: port, lfd, fd, err
@@ -237,8 +256,8 @@ program peer_f
 
    allocate (boot)
    boot%me => boot
-   bootp => boot
-   call rpc_conn_init(conn, fd, bootp)
+   call bind_target_srv_t(boot)
+   call rpc_conn_init(conn, fd, boot%rpc)
    g_conn => conn
 
    call rpc_bootstrap_send(conn, g_cb, err)

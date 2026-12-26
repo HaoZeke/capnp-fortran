@@ -154,13 +154,14 @@ contains
       integer(int8), intent(inout) :: bytes(0:)
       integer(int64), intent(in) :: off
       integer(int32), intent(in) :: value
-      bytes(off:off + 3) = transfer(value, bytes(0:3))
+      ! SIZE, not a 0-based section mold. LFortran sizes that mold one short.
+      bytes(off:off + 3) = transfer(value, 0_int8, 4)
    end subroutine put_i32
 
    subroutine put_i64(bytes, off, value)
       integer(int8), intent(inout) :: bytes(0:)
       integer(int64), intent(in) :: off, value
-      bytes(off:off + 7) = transfer(value, bytes(0:7))
+      bytes(off:off + 7) = transfer(value, 0_int8, 8)
    end subroutine put_i64
 
 end program why_threads

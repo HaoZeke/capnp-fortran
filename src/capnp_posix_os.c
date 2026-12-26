@@ -5,6 +5,10 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stddef.h>
+#include <string.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <sys/resource.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -51,4 +55,122 @@ int *capnp_posix_errno_loc(void)
 #else
     return __errno_location();
 #endif
+}
+
+/* Byte buffer allocation that reports failure to the caller. A Fortran
+   ALLOCATE can end the process when the request does not fit, even when
+   STAT= is present, so the packed unpacker grows through this instead. */
+void *capnp_bytes_realloc(void *p, int64_t n)
+{
+    if (n < 0)
+        return NULL;
+    if (n == 0)
+        n = 1;
+    if ((uint64_t)n > (uint64_t)SIZE_MAX)
+        return NULL;
+    return realloc(p, (size_t)n);
+}
+
+void capnp_bytes_free(void *p)
+{
+    free(p);
+}
+
+/* Byte address base + off. off may be negative.
+   This does not allocate. */
+void *capnp_ptr_add(void *base, int64_t off)
+{
+    uintptr_t addr = (uintptr_t)base;
+    addr += (uintptr_t)(intptr_t)off;
+    return (void *)addr;
+}
+
+/* Signed number of bytes from lo to hi, hi - lo.
+   This does not allocate. */
+int64_t capnp_ptr_delta(void *hi, void *lo)
+{
+    return (int64_t)((uintptr_t)hi - (uintptr_t)lo);
+}
+
+/* Raise the soft stack limit to the hard limit. A recursive encode that
+   fits in 8192 KiB on gfortran can run out of stack on LFortran. */
+int capnp_raise_stack_limit(void)
+{
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_STACK, &rl) != 0)
+        return 1;
+    rl.rlim_cur = rl.rlim_max;
+    if (setrlimit(RLIMIT_STACK, &rl) != 0)
+        return 1;
+    return 0;
+}
+
+/* A zero that is not a compile-time constant. An empty allocate of a
+   derived-type component whose length is the literal 0 can lose its
+   STAT test on LFortran. The caller passes this value as the length. */
+int capnp_empty_count(void)
+{
+    volatile int z = 0;
+    return z;
+}
+
+/* Swap n bytes that begin a_off bytes into a and b_off bytes into b.
+   Those bytes are the descriptor of a rank-1 allocatable byte array. */
+void capnp_desc_span(void *a, int64_t a_off, void *b, int64_t b_off, int64_t n)
+{
+    unsigned char *da = (unsigned char *)a + a_off;
+    unsigned char *db = (unsigned char *)b + b_off;
+    int64_t i;
+    if (n <= 0 || a_off < 0 || b_off < 0)
+        return;
+    for (i = 0; i < n; i++) {
+        unsigned char t = da[i];
+        da[i] = db[i];
+        db[i] = t;
+    }
+}
+
+/* A null pointer-sized slot is a missing heap descriptor.
+   LFortran 0.71 allocates that descriptor with an unchecked malloc the
+   next time the allocatable is allocated, and that malloc ends the
+   process. Seed one empty descriptor so the allocatable allocate only
+   requests the bytes. Other compilers keep the descriptor inline and
+   pass a wider slot, which this leaves untouched.
+   Returns 1 when the descriptor itself cannot be allocated. */
+int capnp_seed_slot(void *slot, int64_t slot_n)
+{
+    unsigned char *bytes = slot;
+    unsigned char *desc;
+    int64_t i;
+    if (slot == NULL || slot_n != (int64_t)sizeof(void *))
+        return 0;
+    for (i = 0; i < slot_n; i++) {
+        if (bytes[i] != 0)
+            return 0;
+    }
+    desc = malloc(64);
+    if (desc == NULL)
+        return 1;
+    memset(desc, 0, 64);
+    desc[0x14] = 1;
+    memcpy(slot, &desc, sizeof(void *));
+    return 0;
+}
+
+/* Swap the n bytes of two objects of one Fortran type: a segment descriptor,
+   or a whole message. Allocatable components keep their heap blocks, so no
+   bytes they own are copied. src receives the previous dst, and releasing
+   src frees what dst held before. */
+void capnp_desc_move(void *dst, void *src, int64_t n)
+{
+    unsigned char *d = dst;
+    unsigned char *s = src;
+    int64_t i;
+    if (n <= 0)
+        return;
+    for (i = 0; i < n; i++) {
+        unsigned char b = d[i];
+        d[i] = s[i];
+        s[i] = b;
+    }
 }

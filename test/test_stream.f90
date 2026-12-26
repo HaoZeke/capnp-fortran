@@ -2,7 +2,7 @@
 !> ordinary Call/Return wire traffic, plus the streaming error rule
 !> (first failure surfaces at finish; later sends fail fast).
 module test_stream
-   use iso_c_binding, only: c_int, c_loc, c_ptr
+   use iso_c_binding, only: c_int, c_loc, c_ptr, c_f_pointer, c_funloc
    use testdrive, only: unittest_type, error_type, check, test_failed, skip_test
    use capnp
    use streamer_capnp
@@ -12,6 +12,7 @@ module test_stream
    implicit none
 
    private
+   public :: bind_hold_writer_t
    public :: collect_stream
 
    integer(c_int), parameter :: c_sol_socket = 1_c_int
@@ -36,9 +37,6 @@ module test_stream
    end interface
 
    type, extends(writer_server_t) :: hold_writer_t
-   contains
-      procedure :: write => hold_write
-      procedure :: done => hold_done
    end type hold_writer_t
 
 contains
@@ -64,7 +62,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: cli, srv
       type(my_writer_t), target :: impl
-      class(rpc_server_t), pointer :: boot
+      type(rpc_server_t), pointer :: boot
       type(writer_client_t) :: client
       type(rpc_stream_t) :: stream
       type(capnp_message_t), target :: m
@@ -77,11 +75,12 @@ contains
       integer(int64) :: qid, sent
       integer :: fda, fdb, err, i
 
+      call bind_my_writer_t(impl)
       call px_socketpair(fda, fdb, err)
-      boot => impl
+      boot => impl%rpc
       call rpc_conn_init(srv, fdb, boot)
       boot => null()
-      call rpc_conn_init(cli, fda, boot)
+      call rpc_conn_init(cli, fda)
 
       call rpc_bootstrap_send(cli, client%cap, err)
       call rpc_pump_once(srv, err)
@@ -209,7 +208,7 @@ contains
       integer, intent(in) :: nbytes
       type(rpc_conn_t), target :: cli, srv
       type(hold_writer_t), target :: impl
-      class(rpc_server_t), pointer :: boot
+      type(rpc_server_t), pointer :: boot
       type(writer_client_t) :: client
       type(rpc_stream_t) :: stream
       type(capnp_message_t), target :: m
@@ -219,6 +218,7 @@ contains
       integer :: fda, fdb, err, snd, nsent, expect
       logical :: handled
       character(len=120) :: label
+      call bind_hold_writer_t(impl)
       if (allocated(error)) return
       call px_socketpair(fda, fdb, err)
       call check_(error, err == CAPNP_OK, 'window: socketpair')
@@ -230,10 +230,10 @@ contains
          call px_close(fdb)
          return
       end if
-      boot => impl
+      boot => impl%rpc
       call rpc_conn_init(srv, fdb, boot)
       boot => null()
-      call rpc_conn_init(cli, fda, boot)
+      call rpc_conn_init(cli, fda)
       call rpc_bootstrap_send(cli, client%cap, err)
       call rpc_pump_poll(srv, 1000, handled, err)
       call check_(error, err == CAPNP_OK .and. handled, 'window: bootstrap')
@@ -353,7 +353,7 @@ contains
    end subroutine set_sndbuf
 
    subroutine hold_write(self, ctx, params, results, err)
-      class(hold_writer_t), intent(inout) :: self
+      type(hold_writer_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(writer_write_params_t), intent(in) :: params
       type(stream_result_t), intent(in) :: results
@@ -365,7 +365,7 @@ contains
    end subroutine hold_write
 
    subroutine hold_done(self, ctx, params, results, err)
-      class(hold_writer_t), intent(inout) :: self
+      type(hold_writer_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(writer_done_params_t), intent(in) :: params
       type(writer_done_results_t), intent(in) :: results
@@ -375,5 +375,51 @@ contains
       end associate
       err = CAPNP_OK
    end subroutine hold_done
+
+
+   subroutine hold_writer_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(hold_writer_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call writer_dispatch(self%writer_server_t, ctx, err)
+   end subroutine hold_writer_t_dispatch_raw
+
+   subroutine hold_writer_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(hold_writer_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine hold_writer_t_free_raw
+
+   subroutine hold_write_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(writer_write_params_t), intent(in) :: params
+      type(stream_result_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(hold_writer_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call hold_write(self, ctx, params, results, err)
+   end subroutine hold_write_raw
+
+   subroutine hold_done_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(writer_done_params_t), intent(in) :: params
+      type(writer_done_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(hold_writer_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call hold_done(self, ctx, params, results, err)
+   end subroutine hold_done_raw
+
+   subroutine bind_hold_writer_t(obj)
+      type(hold_writer_t), intent(inout), target :: obj
+      obj%write = c_funloc(hold_write_raw)
+      obj%done = c_funloc(hold_done_raw)
+      call rpc_server_bind(obj%rpc, hold_writer_t_dispatch_raw, hold_writer_t_free_raw)
+   end subroutine bind_hold_writer_t
 
 end module test_stream

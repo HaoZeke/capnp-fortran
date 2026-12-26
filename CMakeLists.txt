@@ -18,12 +18,33 @@
 
 cmake_minimum_required(VERSION 3.16)
 
+# LFortran takes the module directory as the argument after -J.
+# A trailing space keeps that split when CMake joins the flag to the
+# directory, and the Fortran dependency copy then looks in fortran_mods.
+if(CMAKE_Fortran_COMPILER MATCHES "lfortran" OR "$ENV{FC}" MATCHES "lfortran")
+  set(CMAKE_Fortran_MODDIR_FLAG "-J ")
+  # Ninja refuses to generate a try_compile for an unrecognized Fortran
+  # compiler until this rule exists, and the rule has to be copied into
+  # that test project.
+  set(CMAKE_Fortran_PREPROCESS_SOURCE
+    "<CMAKE_Fortran_COMPILER> --cpp <DEFINES> <INCLUDES> <FLAGS> -E <SOURCE> -o <PREPROCESSED_SOURCE>")
+  list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
+    CMAKE_Fortran_PREPROCESS_SOURCE
+    CMAKE_Fortran_MODDIR_FLAG)
+endif()
+
 project(
   capnp_fortran
   VERSION 0.4.5
   DESCRIPTION "Native modern-Fortran Cap'n Proto (wire, packed, canonical, RPC, capnpc-fortran)"
   LANGUAGES Fortran C
 )
+
+# Compiler detection inside project() replaces CMAKE_Fortran_MODDIR_FLAG.
+# Set it again so -J and the directory stay two words.
+if(CMAKE_Fortran_COMPILER MATCHES "lfortran")
+  set(CMAKE_Fortran_MODDIR_FLAG "-J ")
+endif()
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -61,7 +82,7 @@ set(CAPNP_FORTRAN_SOURCES
   src/rpc_capnp.f90
   src/rpc_twoparty_capnp.f90
   src/rpc_threeparty_capnp.f90
-  src/capnp_rpc.f90
+  src/capnp_rpc.F90
   src/capnp_schema.f90
   src/capnp_dynamic.f90
   src/capnp_codec.f90
@@ -95,37 +116,58 @@ target_include_directories(capnp_fortran
 
 # Free-form F2018. gfortran accepts -ffree-line-length-none.
 # LLVM flang rejects that flag, so only GNU receives it.
-if(CMAKE_Fortran_COMPILER_ID MATCHES "GNU|LLVMFlang|Flang")
-  target_compile_options(capnp_fortran PRIVATE
-    $<$<COMPILE_LANGUAGE:Fortran>:-std=f2018>)
+# LFortran reports an unknown compiler id, so match its executable name.
+get_filename_component(_capnp_fortran_fc "${CMAKE_Fortran_COMPILER}" NAME)
+set(_capnp_fortran_flags "")
+if(_capnp_fortran_fc MATCHES "lfortran")
+  # LFortran writes module files into fortran_mods through CMAKE_Fortran_MODDIR_FLAG.
+  file(MAKE_DIRECTORY "${_capnp_fortran_mod_dir}")
+  set(_capnp_fortran_flags
+    --separate-compilation
+    --cpp
+    --realloc-lhs-arrays)
+elseif(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+  set(_capnp_fortran_flags -std=f2018 -ffree-line-length-none)
+elseif(CMAKE_Fortran_COMPILER_ID MATCHES "LLVMFlang|Flang")
+  set(_capnp_fortran_flags -std=f2018)
 endif()
-if(CMAKE_Fortran_COMPILER_ID MATCHES "GNU")
+foreach(_capnp_flag IN LISTS _capnp_fortran_flags)
   target_compile_options(capnp_fortran PRIVATE
-    $<$<COMPILE_LANGUAGE:Fortran>:-ffree-line-length-none>)
-endif()
+    $<$<COMPILE_LANGUAGE:Fortran>:${_capnp_flag}>)
+endforeach()
 
 if(CAPNP_FORTRAN_BUILD_PLUGIN)
+  enable_language(C)
   add_executable(capnpc-fortran
+    app/cmdline.c
     app/capnpc_emit.f90
     app/main.f90
   )
-  enable_language(C)
-  add_executable(capnpf app/os_errno.c app/os_errno.f90 app/capnpf.f90)
+  add_executable(capnpf
+    app/cmdline.c
+    app/os_errno.c
+    app/os_errno.f90
+    app/capnpf.f90
+  )
   target_link_libraries(capnpc-fortran PRIVATE capnp_fortran::capnp_fortran)
   target_link_libraries(capnpf PRIVATE capnp_fortran::capnp_fortran)
   set_target_properties(capnpc-fortran capnpf PROPERTIES
     Fortran_MODULE_DIRECTORY "${_capnp_fortran_mod_dir}"
   )
-  if(CMAKE_Fortran_COMPILER_ID MATCHES "GNU|LLVMFlang|Flang")
-    target_compile_options(capnpc-fortran PRIVATE -std=f2018)
-    target_compile_options(capnpf PRIVATE
-      $<$<COMPILE_LANGUAGE:Fortran>:-std=f2018>)
+  if(_capnp_fortran_fc MATCHES "lfortran")
+    # LFortran does not produce a PIE binary, so CMake's install-time
+    # relink looks for a CMakeRelink output that was never written.
+    # Linking with the install rpath lets cmake --install copy the
+    # executable and the module files.
+    set_target_properties(capnpc-fortran capnpf PROPERTIES
+      BUILD_WITH_INSTALL_RPATH TRUE)
   endif()
-  if(CMAKE_Fortran_COMPILER_ID MATCHES "GNU")
-    target_compile_options(capnpc-fortran PRIVATE -ffree-line-length-none)
+  foreach(_capnp_flag IN LISTS _capnp_fortran_flags)
+    target_compile_options(capnpc-fortran PRIVATE
+      $<$<COMPILE_LANGUAGE:Fortran>:${_capnp_flag}>)
     target_compile_options(capnpf PRIVATE
-      $<$<COMPILE_LANGUAGE:Fortran>:-ffree-line-length-none>)
-  endif()
+      $<$<COMPILE_LANGUAGE:Fortran>:${_capnp_flag}>)
+  endforeach()
 endif()
 
 if(CAPNP_FORTRAN_INSTALL)

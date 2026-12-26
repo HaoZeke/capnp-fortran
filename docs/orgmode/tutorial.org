@@ -35,8 +35,7 @@ The sources clear those RPC slots field by field. The 0.2.3 note in
 
 With LFortran you select that compiler and pass this flag string:
 =fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null=.
-LFortran 0.71.0 stops in =src/capnp_rpc.f90= while deallocating 1
-polymorphic pointer, so that command does not finish on that compiler.
+LFortran 0.71.0 runs that suite. The 3 flags are required.
 
 * Build, compile, and run
 
@@ -131,31 +130,31 @@ A typed ``Adder`` call is the next section. :doc:`rpc` covers the call lifecycle
 * Call an Adder
 
 =schema/adder.capnp= declares =add=, =waitForever=, and =cancellationCount=.
-The generated =adder_server_t= defers 1 procedure per method, so a concrete
-extension implements all 3. Each procedure takes an =rpc_call_ctx_t= after
-=self=. Save this module as =rpc_adder_impl.f90=:
+The generated =adder_server_t= is a concrete type. Its =rpc= component is
+an =rpc_server_t=, and each method is a =c_funptr= slot.
+=bind_my_adder_t= stores the 3 callbacks and calls =rpc_server_bind=.
+Each callback receives =c_loc= of the server, then an =rpc_call_ctx_t=.
+Save this module as =rpc_adder_impl.f90=:
 
 #+begin_src fortran
 module rpc_adder_impl
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_funloc
    use capnp
-   use capnp_rpc, only: rpc_call_ctx_t
+   use capnp_rpc, only: rpc_call_ctx_t, rpc_server_bind
    use adder_capnp
    implicit none
    private
 
+   public :: bind_my_adder_t
    public :: my_adder_t
 
    type, extends(adder_server_t) :: my_adder_t
-   contains
-      procedure :: add => my_add
-      procedure :: wait_forever => my_wait_forever
-      procedure :: cancellation_count => my_cancellation_count
    end type my_adder_t
 
 contains
 
    subroutine my_add(self, ctx, params, results, err)
-      class(my_adder_t), intent(inout) :: self
+      type(my_adder_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(adder_add_params_t), intent(in) :: params
       type(adder_add_results_t), intent(in) :: results
@@ -168,8 +167,19 @@ contains
                                      adder_add_params_b_get(params), err)
    end subroutine my_add
 
+   subroutine my_add_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(adder_add_params_t), intent(in) :: params
+      type(adder_add_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(my_adder_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call my_add(self, ctx, params, results, err)
+   end subroutine my_add_raw
+
    subroutine my_wait_forever(self, ctx, params, results, err)
-      class(my_adder_t), intent(inout) :: self
+      type(my_adder_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(adder_wait_forever_params_t), intent(in) :: params
       type(adder_wait_forever_results_t), intent(in) :: results
@@ -179,8 +189,19 @@ contains
       err = CAPNP_OK
    end subroutine my_wait_forever
 
+   subroutine my_wait_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(adder_wait_forever_params_t), intent(in) :: params
+      type(adder_wait_forever_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(my_adder_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call my_wait_forever(self, ctx, params, results, err)
+   end subroutine my_wait_raw
+
    subroutine my_cancellation_count(self, ctx, params, results, err)
-      class(my_adder_t), intent(inout) :: self
+      type(my_adder_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       type(adder_cancellation_count_params_t), intent(in) :: params
       type(adder_cancellation_count_results_t), intent(in) :: results
@@ -190,11 +211,50 @@ contains
       call adder_cancellation_count_results_count_set(results, 0_int64, err)
    end subroutine my_cancellation_count
 
+   subroutine my_count_raw(raw, ctx, params, results, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(adder_cancellation_count_params_t), intent(in) :: params
+      type(adder_cancellation_count_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      type(my_adder_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call my_cancellation_count(self, ctx, params, results, err)
+   end subroutine my_count_raw
+
+   subroutine my_adder_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(my_adder_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call adder_dispatch(self%adder_server_t, ctx, err)
+   end subroutine my_adder_dispatch_raw
+
+   subroutine my_adder_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(my_adder_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine my_adder_free_raw
+
+   subroutine bind_my_adder_t(obj)
+      type(my_adder_t), intent(inout), target :: obj
+      obj%add = c_funloc(my_add_raw)
+      obj%wait_forever = c_funloc(my_wait_raw)
+      obj%cancellation_count = c_funloc(my_count_raw)
+      call rpc_server_bind(obj%rpc, my_adder_dispatch_raw, my_adder_free_raw)
+   end subroutine bind_my_adder_t
+
 end module rpc_adder_impl
 #+end_src
 
-The generated =dispatch= routes the method ordinal to =add=,
-=wait_forever=, or =cancellation_count=. Your code does not read the ordinal.
+=adder_dispatch= reads the method ordinal and calls the =c_funptr= stored
+for that method. Your callbacks do not read the ordinal.
+On gfortran, LFortran, and flang 20, a server that extends =rpc_server_t=
+and leaves =dispatch_fp= null uses its type-bound =dispatch=.
+flang 18.1.3 uses =rpc_server_bind= instead.
+The generated Adder server uses the =c_funptr= slots above.
 
 Save the client as =adder_demo.f90=:
 
@@ -209,7 +269,6 @@ program adder_demo
 
    type(rpc_conn_t), target :: cli, srv
    type(my_adder_t), target :: impl
-   class(rpc_server_t), pointer :: boot
    type(adder_client_t) :: client
    type(capnp_message_t), target :: m
    type(adder_add_params_t) :: params
@@ -218,10 +277,9 @@ program adder_demo
    integer :: fda, fdb, err
 
    call px_socketpair(fda, fdb, err)
-   boot => impl
-   call rpc_conn_init(srv, fdb, boot)
-   boot => null()
-   call rpc_conn_init(cli, fda, boot)
+   call bind_my_adder_t(impl)
+   call rpc_conn_init(srv, fdb, impl%rpc)
+   call rpc_conn_init(cli, fda)
 
    call rpc_bootstrap_send(cli, client%cap, err)
    call rpc_pump_once(srv, err)

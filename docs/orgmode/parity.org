@@ -13,7 +13,7 @@ with the struct, list, and capability readers.
 
 * Membranes
 
-=rpc_membrane_policy_t= in =src/capnp_rpc.f90= is a local wrapper.
+=rpc_membrane_policy_t= in =src/capnp_rpc.F90= is a local wrapper.
 =inbound_call= and =outbound_call= allow or reject one call.
 =inbound_redirect= and =outbound_redirect= may name another capability,
 and the call goes there. The server pointer is borrowed: that server

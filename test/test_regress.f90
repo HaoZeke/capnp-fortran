@@ -1775,14 +1775,23 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       if (allocated(error)) return
       if (.not. sh('mkdir -p '//tmp//'/mods' &
-         //' && mod=$(find build -name capnp_text.mod | xargs ls -t | head -1)' &
-         //' && lib=$(find build -name libcapnp.a | xargs ls -t | head -1)' &
+         //' && moddir=$(awk "/\"-J\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" build/compile_commands.json)' &
+         //' && mod="$moddir/capnp_text.mod"' &
+         //' && if [ ! -f "$mod" ]; then mod=$(find build -name capnp_text.mod | xargs ls -t | head -1); fi' &
+         //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
+         //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && test -n "$mod" && test -n "$lib"' &
          //' && dir=$(dirname "$mod")' &
+         //' && fc=gfortran; fcheck="-fcheck=all";' &
+         //' case "$dir" in' &
+         //' */lfortran_*) fc=lfortran; fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' */flang-new-18_*) fc=flang-new-18; fcheck="-std=f2018";;' &
+         //' */flang-new-20_*) fc=flang-new-20; fcheck="-std=f2018";; */flang-20_*) fc=flang-20; fcheck="-std=f2018";;' &
+         //' esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
          //' then san="-fsanitize=address,undefined"; fi' &
          //' && cov=; if nm -A "$lib" 2>/dev/null | grep -q " __gcov_init"; then cov=--coverage; fi' &
-         //' && gfortran $san $cov -fcheck=all -J '//tmp//'/mods -I "$dir" -c src/capnp_text.f90 -o ' &
+         //' && "$fc" $san $cov $fcheck -J '//tmp//'/mods -I "$dir" -c src/capnp_text.f90 -o ' &
          //tmp//'/text_check.o' &
          //' && cat > '//tmp//'/ubounds.f90 <<''EOF'' &&'//achar(10)// &
          'program u'//achar(10)// &
@@ -1799,7 +1808,7 @@ contains
          '   if (err /= capnp_err_arg) stop 1'//achar(10)// &
          'end program'//achar(10)// &
          'EOF'//achar(10)// &
-         'gfortran $san $cov -fcheck=all -I '//tmp//'/mods -I "$dir" '//tmp//'/ubounds.f90 ' &
+         '"$fc" $san $cov $fcheck -I '//tmp//'/mods -I "$dir" '//tmp//'/ubounds.f90 ' &
          //tmp//'/text_check.o "$lib" -o '//tmp//'/ubounds' &
          //' && ASAN_OPTIONS=detect_leaks=0 '//tmp//'/ubounds')) then
          call test_failed(error, 'guard: bounds-checked text encode')
@@ -1808,14 +1817,23 @@ contains
    subroutine run_json_unloaded(error)
       type(error_type), allocatable, intent(out) :: error
       if (.not. sh('mkdir -p '//tmp//'/mods' &
-         //' && mod=$(find build -name capnp_json.mod | xargs ls -t | head -1)' &
-         //' && lib=$(find build -name libcapnp.a | xargs ls -t | head -1)' &
+         //' && moddir=$(awk "/\"-J\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" build/compile_commands.json)' &
+         //' && mod="$moddir/capnp_json.mod"' &
+         //' && if [ ! -f "$mod" ]; then mod=$(find build -name capnp_json.mod | xargs ls -t | head -1); fi' &
+         //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
+         //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && test -n "$mod" && test -n "$lib"' &
          //' && dir=$(dirname "$mod")' &
+         //' && fc=gfortran; fcheck="-fcheck=all";' &
+         //' case "$dir" in' &
+         //' */lfortran_*) fc=lfortran; fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' */flang-new-18_*) fc=flang-new-18; fcheck="-std=f2018";;' &
+         //' */flang-new-20_*) fc=flang-new-20; fcheck="-std=f2018";; */flang-20_*) fc=flang-20; fcheck="-std=f2018";;' &
+         //' esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
          //' then san="-fsanitize=address,undefined"; fi' &
          //' && cov=; if nm -A "$lib" 2>/dev/null | grep -q " __gcov_init"; then cov=--coverage; fi' &
-         //' && gfortran $san $cov -fcheck=all -J '//tmp//'/mods -I "$dir" -c src/capnp_json.f90 -o ' &
+         //' && "$fc" $san $cov $fcheck -J '//tmp//'/mods -I "$dir" -c src/capnp_json.f90 -o ' &
          //tmp//'/json_check.o' &
          //' && cat > '//tmp//'/jbounds.f90 <<''EOF'' &&'//achar(10)// &
          'program u'//achar(10)// &
@@ -1832,21 +1850,24 @@ contains
          '   if (err /= capnp_err_arg) stop 1'//achar(10)// &
          'end program'//achar(10)// &
          'EOF'//achar(10)// &
-         'gfortran $san $cov -fcheck=all -I '//tmp//'/mods -I "$dir" '//tmp//'/jbounds.f90 ' &
+         '"$fc" $san $cov $fcheck -I '//tmp//'/mods -I "$dir" '//tmp//'/jbounds.f90 ' &
          //tmp//'/json_check.o "$lib" -o '//tmp//'/jbounds' &
          //' && ASAN_OPTIONS=detect_leaks=0 '//tmp//'/jbounds')) then
          call test_failed(error, 'guard: bounds-checked json encode')
       end if
    end subroutine run_json_unloaded
-   !> The second 200-byte malloc is the canonical byte buffer. The parent
-   !> allocates it without a status check and aborts. The fix returns
-   !> an allocation error and a later canonicalization still works.
+   !> The second 200-byte allocation is the canonical byte buffer. Segment
+   !> storage uses realloc, so the hook counts malloc and realloc. A malloc
+   !> made inside realloc is not counted again. The fix returns an allocation
+   !> error and a later canonicalization still works.
    subroutine check_canon_alloc(error)
       type(error_type), allocatable, intent(inout) :: error
       if (allocated(error)) return
       ! ASan replaces malloc, so the preload hook cannot see the byte buffer.
       if (.not. sh('test -z "${ASAN_OPTIONS:-}"')) return
-      if (.not. sh('lib=$(find build -name libcapnp.a | xargs ls -t | head -1)' &
+      if (.not. sh('moddir=$(awk "/\"-J\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" build/compile_commands.json)' &
+         //' && lib="$moddir/capnp/libcapnp.a"' &
+         //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && test -n "$lib" && ! nm -A "$lib" 2>/dev/null | grep -q " __asan"')) return
       if (.not. sh('mkdir -p '//tmp &
          //' && cat > '//tmp//'/faili.c <<''EOF'' &&'//achar(10)// &
@@ -1855,16 +1876,32 @@ contains
          '#include <stdlib.h>'//achar(10)// &
          '#include <stddef.h>'//achar(10)// &
          'static int seen;'//achar(10)// &
+         'static int in_realloc;'//achar(10)// &
          'void *malloc(size_t s) {'//achar(10)// &
          '  static void *(*real)(size_t);'//achar(10)// &
          '  char *es, *ei; int want, index;'//achar(10)// &
          '  if (!real) real = dlsym(RTLD_NEXT, "malloc");'//achar(10)// &
+         '  if (in_realloc) return real(s);'//achar(10)// &
          '  es = getenv("FAIL_SIZE"); ei = getenv("FAIL_INDEX");'//achar(10)// &
          '  want = es ? atoi(es) : 0; index = ei ? atoi(ei) : 1;'//achar(10)// &
          '  if (want > 0 && (int)s == want) {'//achar(10)// &
          '    seen++; if (seen == index) return 0;'//achar(10)// &
          '  }'//achar(10)// &
          '  return real(s);'//achar(10)// &
+         '}'//achar(10)// &
+         'void *realloc(void *p, size_t n) {'//achar(10)// &
+         '  static void *(*real)(void *, size_t);'//achar(10)// &
+         '  char *es, *ei; int want, index; void *r;'//achar(10)// &
+         '  if (!real) real = dlsym(RTLD_NEXT, "realloc");'//achar(10)// &
+         '  es = getenv("FAIL_SIZE"); ei = getenv("FAIL_INDEX");'//achar(10)// &
+         '  want = es ? atoi(es) : 0; index = ei ? atoi(ei) : 1;'//achar(10)// &
+         '  if (want > 0 && (int)n == want) {'//achar(10)// &
+         '    seen++; if (seen == index) return 0;'//achar(10)// &
+         '  }'//achar(10)// &
+         '  in_realloc = 1;'//achar(10)// &
+         '  r = real(p, n);'//achar(10)// &
+         '  in_realloc = 0;'//achar(10)// &
+         '  return r;'//achar(10)// &
          '}'//achar(10)// &
          'EOF'//achar(10)// &
          'gcc -shared -fPIC -o '//tmp//'/faili.so '//tmp//'/faili.c -ldl' &
@@ -1897,13 +1934,23 @@ contains
          '  if (err /= capnp_ok .or. .not. allocated(bytes)) stop 3'//achar(10)// &
          'end program'//achar(10)// &
          'EOF'//achar(10)// &
-         'mod=$(find build -name capnp_canonical.mod | xargs ls -t | head -1)' &
-         //' && lib=$(find build -name libcapnp.a | xargs ls -t | head -1)' &
+         'moddir=$(awk "/\"-J\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" build/compile_commands.json)' &
+         //' && mod="$moddir/capnp_canonical.mod"' &
+         //' && if [ ! -f "$mod" ]; then mod=$(find build -name capnp_canonical.mod | xargs ls -t | head -1); fi' &
+         //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
+         //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && dir=$(dirname "$mod")' &
+         //' && fc=gfortran; fcheck="-fcheck=all";' &
+         //' case "$dir" in' &
+         //' */lfortran_*) fc=lfortran; fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' */flang-new-18_*) fc=flang-new-18; fcheck="-std=f2018";;' &
+         //' */flang-new-20_*) fc=flang-new-20; fcheck="-std=f2018";; */flang-20_*) fc=flang-20; fcheck="-std=f2018";;' &
+         //' esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
          //' then san="-fsanitize=address,undefined"; fi' &
          //' && cov=; if nm -A "$lib" 2>/dev/null | grep -q " __gcov_init"; then cov=--coverage; fi' &
-         //' && gfortran $san $cov -I "$dir" '//tmp//'/once.f90 "$lib" -o '//tmp//'/once' &
+         //' && extra=; if [ "$fc" = lfortran ]; then extra="$fcheck"; fi' &
+         //' && "$fc" $extra $san $cov -I "$dir" '//tmp//'/once.f90 "$lib" -o '//tmp//'/once' &
          //' && FAIL_SIZE=200 FAIL_INDEX=2 LD_PRELOAD='//tmp//'/faili.so ' &
          //tmp//'/once')) then
          call test_failed(error, 'canon: failed byte allocation is reported')
