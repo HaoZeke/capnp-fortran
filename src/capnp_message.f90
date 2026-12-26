@@ -2586,8 +2586,14 @@ contains
          end if
       else
          call capnp_message_table(msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(seg), capnp__sb1, msg)
-         w = cp_get_i64 (capnp__sb1, slot)
+         if (.not. associated(capnp__s1)) then
+            w = 0_int64
+         else if (seg < 1 .or. seg > size(capnp__s1)) then
+            w = 0_int64
+         else
+            call capnp_seg_view(capnp__s1(seg), capnp__sb1, msg)
+            w = cp_get_i64 (capnp__sb1, slot)
+         end if
       end if
       end if
       end block
@@ -2692,8 +2698,14 @@ contains
          end if
       else
          call capnp_message_table(msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(sseg), capnp__sb1, msg)
-         call cp_put_i64 (capnp__sb1, slot, capnp__w)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (sseg < 1 .or. sseg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(sseg), capnp__sb1, msg)
+            call cp_put_i64 (capnp__sb1, slot, capnp__w)
+         end if
       end if
       end if
       end block
@@ -2916,8 +2928,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
+         if (.not. associated(capnp__s1)) then
+            capnp__w = 0_int8
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            capnp__w = 0_int8
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
+         end if
       end if
       end if
       end block
@@ -2998,8 +3016,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
+         end if
       end if
       end if
       end block
@@ -3066,8 +3090,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         v = cp_get_i8 (capnp__sb1, base)
+         if (.not. associated(capnp__s1)) then
+            v = 0_int8
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            v = 0_int8
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            v = cp_get_i8 (capnp__sb1, base)
+         end if
       end if
       end if
       end block
@@ -3137,8 +3167,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         call cp_put_i8 (capnp__sb1, base, v)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            call cp_put_i8 (capnp__sb1, base, v)
+         end if
       end if
       end if
       end block
@@ -3349,8 +3385,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
+         if (.not. associated(capnp__s1)) then
+            capnp__w = 0_int16
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            capnp__w = 0_int16
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
+         end if
       end if
       end if
       end block
@@ -3431,8 +3473,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
+         end if
       end if
       end if
       end block
@@ -3499,8 +3547,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         v = cp_get_i16 (capnp__sb1, base)
+         if (.not. associated(capnp__s1)) then
+            v = 0_int16
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            v = 0_int16
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            v = cp_get_i16 (capnp__sb1, base)
+         end if
       end if
       end if
       end block
@@ -3570,8 +3624,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         call cp_put_i16 (capnp__sb1, base, v)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            call cp_put_i16 (capnp__sb1, base, v)
+         end if
       end if
       end if
       end block
@@ -3774,8 +3834,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+         if (.not. associated(capnp__s1)) then
+            capnp__w = 0_int32
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            capnp__w = 0_int32
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+         end if
       end if
       end if
       end block
@@ -3856,8 +3922,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+         end if
       end if
       end if
       end block
@@ -3924,8 +3996,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         v = cp_get_i32 (capnp__sb1, base)
+         if (.not. associated(capnp__s1)) then
+            v = 0_int32
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            v = 0_int32
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            v = cp_get_i32 (capnp__sb1, base)
+         end if
       end if
       end if
       end block
@@ -3995,8 +4073,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         call cp_put_i32 (capnp__sb1, base, v)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            call cp_put_i32 (capnp__sb1, base, v)
+         end if
       end if
       end if
       end block
@@ -4189,8 +4273,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
+         if (.not. associated(capnp__s1)) then
+            capnp__w = 0_int64
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            capnp__w = 0_int64
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
+         end if
       end if
       end if
       end block
@@ -4271,8 +4361,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
+         end if
       end if
       end if
       end block
@@ -4339,8 +4435,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         v = cp_get_i64 (capnp__sb1, base)
+         if (.not. associated(capnp__s1)) then
+            v = 0_int64
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            v = 0_int64
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            v = cp_get_i64 (capnp__sb1, base)
+         end if
       end if
       end if
       end block
@@ -4410,8 +4512,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         call cp_put_i64 (capnp__sb1, base, v)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            call cp_put_i64 (capnp__sb1, base, v)
+         end if
       end if
       end if
       end block
@@ -4607,8 +4715,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
+         if (.not. associated(capnp__s1)) then
+            capnp__w = 0_int8
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            capnp__w = 0_int8
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
+         end if
       end if
       end if
       end block
@@ -4694,8 +4808,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
+         end if
       end if
       end if
       end block
@@ -4763,8 +4883,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
+         if (.not. associated(capnp__s1)) then
+            capnp__w = 0_int16
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            capnp__w = 0_int16
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
+         end if
       end if
       end if
       end block
@@ -4850,8 +4976,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
+         end if
       end if
       end if
       end block
@@ -4919,8 +5051,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+         if (.not. associated(capnp__s1)) then
+            capnp__w = 0_int32
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            capnp__w = 0_int32
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+         end if
       end if
       end if
       end block
@@ -5006,8 +5144,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+         end if
       end if
       end if
       end block
@@ -5076,8 +5220,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+         if (.not. associated(capnp__s1)) then
+            capnp__w = 0_int32
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            capnp__w = 0_int32
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+         end if
       end if
       end if
       end block
@@ -5158,8 +5308,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+         end if
       end if
       end if
       end block
@@ -5244,8 +5400,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
+         if (.not. associated(capnp__s1)) then
+            capnp__w = 0_int64
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            capnp__w = 0_int64
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
+         end if
       end if
       end if
       end block
@@ -5326,8 +5488,14 @@ contains
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-         call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+            call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
+         end if
       end if
       end if
       end block

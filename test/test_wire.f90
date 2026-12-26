@@ -11,7 +11,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(63))
+      allocate (testsuite(64))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -138,6 +138,8 @@ contains
       testsuite(62)%test => test_packed_empty_tail
       testsuite(63)%name = "alloc-pad-cap"
       testsuite(63)%test => test_alloc_pad_cap
+      testsuite(64)%name = "empty-deserialize-stale"
+      testsuite(64)%test => test_empty_deserialize_stale
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -3344,5 +3346,43 @@ contains
       call capnp_message_free(msg)
       call capnp_message_free(rmsg)
    end subroutine test_total_size_alias
+
+   !> A 0 byte decode replaces the builder with a size 0 table.
+   !> A struct pointer from before that decode must not index the table.
+   !> The load returns the caller default. The store returns a bounds error.
+   subroutine test_empty_deserialize_stale(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: root
+      integer(int8) :: none(0)
+      integer :: err
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%table_slot == 3 .and. &
+                 msg%bump_cap == 8192_int64, 'stale: default builder')
+      if (allocated(error)) return
+      root = capnp_new_struct(msg, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. root%seg == 1, 'stale: struct on segment 1')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(root, 0_int64) == 42_int64, &
+                 'stale: live load is 42')
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(none, msg, err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == 0 .and. &
+                 msg%table_slot == 1 .and. allocated(msg%slot_a) .and. &
+                 size(msg%slot_a) == 0, 'stale: empty decode leaves a size 0 table')
+      if (allocated(error)) return
+      call check(error, capnp_get_i64(root, 0_int64) == 0_int64, 'stale: load is the default')
+      if (allocated(error)) return
+      call check(error, capnp_get_i64(root, 0_int64, 7_int64) == 7_int64, &
+                 'stale: load keeps the caller default')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 99_int64, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: store is an error')
+      if (allocated(error)) return
+      call check(error, capnp_get_i64(root, 0_int64) == 0_int64, &
+                 'stale: failed store leaves the default')
+      call capnp_message_free(msg)
+   end subroutine test_empty_deserialize_stale
 
 end module test_wire

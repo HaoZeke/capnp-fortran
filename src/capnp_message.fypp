@@ -2464,8 +2464,14 @@ contains
          end if
       else
          call capnp_message_table(${msg}$, capnp__s1)
-         call capnp_seg_view(capnp__s1(${idx}$), capnp__sb1, ${msg}$)
-         ${dst}$ = cp_get_i${W}$ (capnp__sb1, ${off}$)
+         if (.not. associated(capnp__s1)) then
+            ${dst}$ = 0_int${W}$
+         else if (${idx}$ < 1 .or. ${idx}$ > size(capnp__s1)) then
+            ${dst}$ = 0_int${W}$
+         else
+            call capnp_seg_view(capnp__s1(${idx}$), capnp__sb1, ${msg}$)
+            ${dst}$ = cp_get_i${W}$ (capnp__sb1, ${off}$)
+         end if
       end if
       end if
       end block
@@ -2516,8 +2522,14 @@ contains
          end if
       else
          call capnp_message_table(${msg}$, capnp__s1)
-         call capnp_seg_view(capnp__s1(${idx}$), capnp__sb1, ${msg}$)
-         call cp_put_i${W}$ (capnp__sb1, ${off}$, ${val}$)
+         if (.not. associated(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else if (${idx}$ < 1 .or. ${idx}$ > size(capnp__s1)) then
+            err = CAPNP_ERR_BOUNDS
+         else
+            call capnp_seg_view(capnp__s1(${idx}$), capnp__sb1, ${msg}$)
+            call cp_put_i${W}$ (capnp__sb1, ${off}$, ${val}$)
+         end if
       end if
       end if
       end block
