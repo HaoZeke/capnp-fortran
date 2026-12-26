@@ -4300,6 +4300,47 @@ contains
 
    !> `(1(x))`, `(1).foo`, `1(x)`, and `"a".foo` throw before a message.
    !> `+(1)` and `-(1)` are parse errors, so this stays false.
+   !> `import "path"` or `embed "path"` at a separator is an external constant.
+   function import_closed(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y, was
+      integer :: mark, err
+      character(len=:), allocatable :: name
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      was = sc%hard
+      call skip_ws(sc)
+      if (.not. is_ident_start(peek(sc))) then
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
+      call read_ident(sc, name, err)
+      if (err /= CAPNP_OK .or. (name /= 'import' .and. name /= 'embed')) then
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c /= '"' .and. c /= '`') then
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
+      if (.not. take_text(sc)) then
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
+      call skip_ws(sc)
+      c = peek(sc)
+      y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      sc%hard = was
+      sc%i = mark
+   end function import_closed
+
    function external_primary(sc) result(y)
       type(scan_t), intent(inout) :: sc
       logical :: y, was
@@ -4354,6 +4395,13 @@ contains
       if (c == '(') then
          ! One name, member, or call. Junk and a second element stay soft.
          y = paren_value_external(sc)
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
+      ! `import "file"` is an external constant. capnp 1.4.0 prints nothing.
+      if (import_closed(sc)) y = .true.
+      if (y) then
          sc%hard = was
          sc%i = mark
          return
