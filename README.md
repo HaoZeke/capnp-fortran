@@ -9,7 +9,172 @@ library underneath; only `iso_fortran_env` kinds and, for the optional C API,
 `iso_c_binding`.
 
 Documentation: **https://capnp-fortran.rgoswami.me** (Sphinx site; sources under `docs/`).
-Local docs: `pixi run -e docs docs`. Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md). Linkcheck: `pixi run -e docs linkcheck` (needs `lychee` on PATH). Hooks: `prek install` then `prek run -a` (config in `prek.toml`; version bumps via `python3 scripts/cog_bump.py`).
+Local docs: `pixi run -e docs docs`. Install detail: [docs/orgmode/install.org](docs/orgmode/install.org). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md). Linkcheck: `pixi run -e docs linkcheck` (needs `lychee` on PATH). Hooks: `prek install` then `prek run -a` (config in `prek.toml`; version bumps via `python3 scripts/cog_bump.py`).
+
+## Install
+
+You need a Fortran 2018 compiler and [fpm](https://fpm.fortran-lang.org) 0.13 or newer. This tree builds with gfortran, LLVM flang, and LFortran. fpm's default compiler is gfortran. `--compiler` selects another one, and `FPM_FC` sets the same choice.
+
+`pixi.toml` pins gfortran 13 or newer, fpm, fypp, and the `capnp` tool on linux-64. Install [Pixi](https://pixi.sh/latest/installation/) when it is not on `PATH`:
+
+```console
+$ curl -fsSL https://pixi.sh/install.sh | bash
+$ export PATH="$HOME/.pixi/bin:$PATH"
+$ pixi install
+$ pixi run build
+$ pixi run test
+```
+
+`pixi shell` puts `gfortran`, `fpm`, and `capnp` on `PATH` for the example below.
+
+gfortran, with the tools already on `PATH`:
+
+```console
+$ fpm build
+$ fpm test
+```
+
+LLVM flang, which fpm 0.13 selects when the compiler name is `flang`:
+
+```console
+$ fpm test --compiler flang
+```
+
+LFortran. The 3 flags are required. Redirect standard input from `/dev/null`.
+
+```console
+$ fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null
+```
+
+`--separate-compilation` writes 1 object per file, which is what fpm links. `--cpp` preprocesses `src/capnp_endian.F90` (`#ifdef __OPTIMIZE__`). `--realloc-lhs-arrays` reallocates allocatable arrays and deferred-length characters on assignment. `< /dev/null` closes standard input so an LFortran invocation that reads a program from the terminal does not wait. Flag-by-flag notes, Meson, CMake, and pkg-config are in the [install page](docs/orgmode/install.org).
+
+Live codec and codegen comparisons need the standard schemas beside `capnp` (`include/capnp/compat/json.capnp`) and, for the C++ parity cases, `capnp.pc`, `g++`, `pkg-config`, and `python3`. Debian and Ubuntu put the compiler in `capnproto` and those schemas plus `capnp.pc` in `libcapnp-dev`:
+
+```console
+$ sudo apt install gfortran g++ pkg-config python3 capnproto libcapnp-dev
+```
+
+Without the schemas, comparisons that import them are skipped and `fpm test` exits 0.
+
+To depend on this package, name the git source and the tag `v0.4.5` in your `fpm.toml`. The package name is `capnp`. `fortran-lang/fpm-registry` has merged nothing since December 2021, so a registry name is not available to depend on.
+
+```toml
+[dependencies]
+capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.4.5" }
+```
+
+Then `use capnp`.
+
+### Meson subproject
+
+Add `subprojects/capnp-fortran.wrap`:
+
+```ini
+[wrap-git]
+url = https://github.com/HaoZeke/capnp-fortran.git
+revision = v0.4.5
+```
+
+```meson
+capnp_fortran_dep = dependency(
+  'capnp-fortran',
+  fallback: ['capnp-fortran', 'capnp_fortran_dep'],
+)
+executable('myapp', 'myapp.f90', dependencies: capnp_fortran_dep)
+```
+
+Meson installs `.mod` files under `include/capnp-fortran`.
+
+### CMake / FetchContent
+
+Official Cap'n Proto C++ uses `find_package(CapnProto)` and `CapnProto::capnp`. This port uses a different CMake package so the two can link in one tree. Fortran code still does `use capnp`. The CMake target is `capnp_fortran::capnp_fortran`.
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(
+  capnp_fortran
+  GIT_REPOSITORY https://github.com/HaoZeke/capnp-fortran.git
+  GIT_TAG        v0.4.5
+)
+FetchContent_MakeAvailable(capnp_fortran)
+target_link_libraries(myapp PRIVATE capnp_fortran::capnp_fortran)
+```
+
+Standalone, with the compiler you want:
+
+```console
+$ cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=gfortran
+$ cmake --build build-cmake
+$ cmake -S . -B build-flang -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=flang
+$ cmake --build build-flang
+```
+
+`CAPNP_FORTRAN_BUILD_PLUGIN` defaults to ON for a top-level build and OFF under FetchContent. `CAPNP_FORTRAN_BUILD_SHARED` and `CAPNP_FORTRAN_INSTALL` are the other two options. CMake installs `.mod` files under `include/capnp_fortran` (underscore). That directory name is not the Meson one.
+
+## Example
+
+Build the library, compile `schema/addressbook.capnp` with `capnpc-fortran`, then compile [docs/examples/readme_roundtrip.f90](docs/examples/readme_roundtrip.f90) against `libcapnp.a`. fpm puts the plugin, the `.mod` files, and the archive in different `build/<compiler>_<hash>/` directories, so the commands locate each file by name. `--src-prefix=schema` writes `addressbook_capnp.f90` in the output directory instead of under `schema/`.
+
+The commands below use GNU find. Run them from the repository root, with `fpm`, `gfortran`, and `capnp` on `PATH` (`pixi shell` does that).
+
+```console
+$ fpm build
+$ plugin=$(find build -type f -name capnpc-fortran -print -quit)
+$ mod=$(dirname "$(find build -name capnp.mod -print -quit)")
+$ lib=$(find build -name libcapnp.a -print -quit)
+$ out=$(mktemp -d)
+$ capnp compile --src-prefix=schema -o"$plugin:$out" schema/addressbook.capnp
+$ gfortran -std=f2018 -ffree-line-length-none -I"$mod" -J"$out" \
+    "$out/addressbook_capnp.f90" docs/examples/readme_roundtrip.f90 \
+    "$lib" -o "$out/readme"
+$ "$out/readme"
+```
+
+The program prints `Alice`.
+
+```fortran
+program readme_roundtrip
+   use capnp
+   use addressbook_capnp
+   implicit none
+   type(capnp_message_t), target :: msg, rmsg
+   type(address_book_t) :: book
+   type(person_t) :: alice
+   type(capnp_ptr_t) :: people
+   integer(int8), allocatable :: bytes(:)
+   character(len=:), allocatable :: name
+   integer :: err
+
+   call capnp_message_init_builder(msg, err)
+   if (err /= CAPNP_OK) error stop err
+   book = address_book_new_root(msg, err)
+   if (err /= CAPNP_OK) error stop err
+   people = address_book_people_init(book, 1_int64, err)
+   if (err /= CAPNP_OK) error stop err
+   if (capnp_list_len(people) /= 1_int64) error stop 'people'
+   alice = address_book_people_get_elem(book, 0, err)
+   if (err /= CAPNP_OK) error stop err
+   call person_id_set(alice, 123_int64, err)
+   if (err /= CAPNP_OK) error stop err
+   call person_name_set(alice, 'Alice', err)
+   if (err /= CAPNP_OK) error stop err
+   call capnp_serialize_bytes(msg, bytes, err)
+   if (err /= CAPNP_OK) error stop err
+
+   call capnp_deserialize_bytes(bytes, rmsg, err)
+   if (err /= CAPNP_OK) error stop err
+   book = address_book_read_root(rmsg, err)
+   if (err /= CAPNP_OK) error stop err
+   alice = address_book_people_get_elem(book, 0, err)
+   if (err /= CAPNP_OK) error stop err
+   call person_name_get(alice, name, err)
+   if (err /= CAPNP_OK) error stop err
+   if (name /= 'Alice') error stop name
+   print '(a)', name
+end program readme_roundtrip
+```
+
+`use capnp` provides `capnp_message_t`, `int8`, `int64`, `CAPNP_OK`, and `capnp_list_len`. The message variables carry `target` because a handle holds a pointer to its message. Each fallible call returns `err`. `CAPNP_OK` is 0.
 
 ## Features
 
@@ -77,9 +242,9 @@ and capnp-C++:
 | RPC level 4 (`Join`, reference equality) | no | no | sender emits Join; a received Join is answered with Unimplemented, as in 1.4.0 |
 | `-> stream` flow control and cancellation | no | yes | yes (`rpc_stream_t`, windowed, Finish cancellation) |
 | Capability membranes | no | yes | partial (call checks, redirect, shared revocation, recursive result caps, unwrap on return) |
-| Typed interface stubs in generated code | no | yes | partial (client helpers + abstract server base) |
-| Generics in generated code | no | yes | partial (tested brand-resolved instantiations) |
-| Dynamic reflection API | no | yes | partial (named scalar, text, and pointer operations) |
+| Typed interface stubs in generated code | no | yes | partial (`*_begin`/`*_wait` client helpers, abstract `*_server_t`, superclass `*_as_<S>` conversions) |
+| Generics in generated code | no | yes | partial (brand-resolved instantiations; an unbound parameter stays AnyPointer) |
+| Dynamic reflection API | no | yes | partial (named scalars, text, data, lists, structs, unions, capabilities, brands, and annotations; no method call by name) |
 | Text format (`capnp decode` / `encode`) | no | yes | yes (`capnp_text`) |
 | JSON codec (`capnp/compat/json.h` defaults) | no | yes | yes (`capnp_json`, `$Json.name` / flatten / discriminator / base64 / hex) |
 | `capnp` encode, decode, convert, eval | no | yes | yes (`capnpf`) |
@@ -197,11 +362,18 @@ Return.
 `rpc_join_send`
 still emits a Join set for a peer that implements it.
 
-Generics are generated as brand-resolved instantiations,
-and reflection is the dynamic API; the generated reflection metadata is
-annotation constants only. capnpc-c generates neither. The wire format
-carries generic types either way, so messages produced by C++ users of
-those features still read correctly here.
+Generics are generated as brand-resolved instantiations.
+`test/test_generic.f90` builds `Box(Text)`, `List(Box(Text))`,
+`Box(List(Text))`, and `Nest(Text)`, then reads them back.
+An unbound parameter stays an AnyPointer accessor. A brand parameter
+of a generic struct, such as `Box(T).value`, stays an AnyPointer
+accessor too. Generated reflection metadata is annotation constants.
+`capnp_dynamic` loads a compiled schema (`capnp compile -o-`) and
+reads or writes fields by name: scalars, text, data, lists, structs,
+unions, capabilities, brands, and annotations. It does not call a
+method by name. capnpc-c generates neither the instantiations nor
+that metadata. The wire format carries generic types either way, so
+a message a C++ program built with those features still reads here.
 
 Cancellation uses `Finish` with
 `requireEarlyCancellationWorkaround = false`, matching Cap'n Proto 1.0
@@ -240,156 +412,13 @@ on the wire.
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
-## Install
-
-Install [Pixi](https://pixi.sh/latest/installation/) before running the Pixi
-commands when it is not already on `PATH`:
+## Coverage
 
 ```console
-$ curl -fsSL https://pixi.sh/install.sh | bash
-$ export PATH="$HOME/.pixi/bin:$PATH"
+$ pixi run -e coverage coverage
 ```
 
-With [fpm](https://fpm.fortran-lang.org), to build this repository:
-
-```console
-$ fpm build
-$ fpm test
-```
-
-Live codec and codegen comparisons need the standard schemas beside `capnp`
-(`include/capnp/compat/json.capnp`) and, for the C++ parity cases, `capnp.pc`,
-`g++`, `pkg-config`, and `python3`. Debian and Ubuntu put the compiler in
-`capnproto` and those schemas plus `capnp.pc` in `libcapnp-dev`:
-
-```console
-$ sudo apt install gfortran g++ pkg-config python3 capnproto libcapnp-dev
-```
-
-Without the schemas, comparisons that import them are skipped and `fpm test` exits 0.
-
-To depend on it, name the git source and a tag in your own `fpm.toml`:
-
-```toml
-[dependencies]
-capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.4.5" }
-```
-
-then `use capnp` and build as usual. This is the supported route:
-`fortran-lang/fpm-registry` has merged nothing since December 2021, so a
-registry name is not available to depend on.
-
-Toolchain (gfortran, fpm, fypp, the `capnp` tool) is pinned in `pixi.toml`:
-
-```console
-$ pixi install
-$ pixi run build
-$ pixi run test
-```
-
-### Meson subproject
-
-Add `subprojects/capnp-fortran.wrap` to a Meson project:
-
-```ini
-[wrap-git]
-url = https://github.com/HaoZeke/capnp-fortran.git
-revision = v0.4.5
-```
-
-Then request the dependency and link it:
-
-```meson
-capnp_fortran_dep = dependency(
-  'capnp-fortran',
-  fallback: ['capnp-fortran', 'capnp_fortran_dep'],
-)
-executable('myapp', 'myapp.f90', dependencies: capnp_fortran_dep)
-```
-
-### CMake / FetchContent
-
-Official Cap'n Proto C++ uses `find_package(CapnProto)` and `CapnProto::capnp`.
-This Fortran port uses a **different** CMake project/namespace so the two can
-coexist:
-
-```cmake
-include(FetchContent)
-FetchContent_Declare(
-  capnp_fortran
-  GIT_REPOSITORY https://github.com/HaoZeke/capnp-fortran.git
-  GIT_TAG        v0.4.5
-)
-FetchContent_MakeAvailable(capnp_fortran)
-target_link_libraries(myapp PRIVATE capnp_fortran::capnp_fortran)
-```
-
-Fortran code still does `use capnp` (module API). CMake target is
-`capnp_fortran::capnp_fortran`; package config is `find_package(capnp_fortran)`.
-
-Standalone: `cmake -S . -B build-cmake && cmake --build build-cmake`. Options:
-`CAPNP_FORTRAN_BUILD_PLUGIN`, `CAPNP_FORTRAN_BUILD_SHARED`, `CAPNP_FORTRAN_INSTALL`.
-Details: [Install docs](https://capnp-fortran.rgoswami.me/install).
-
-### Coverage
-
-```console
-$ pixi run -e coverage coverage   # gfortran --coverage → coverage-report/
-```
-
-CI (`.github/workflows/coverage.yml`):
-
-- GitHub Actions **artifact** + job summary + sticky **PR comment** (works with no SaaS)
-- **[Codecov](https://codecov.io)** upload (free for public repos): add secret `CODECOV_TOKEN`
-  from [app.codecov.io](https://app.codecov.io) → repo settings. Without it the step fails soft.
-
-```markdown
-[![codecov](https://codecov.io/gh/HaoZeke/capnp-fortran/graph/badge.svg)](https://codecov.io/gh/HaoZeke/capnp-fortran)
-```
-
-## Tutorial: write and read a message
-
-Compile a schema:
-
-```console
-$ capnp compile -o build/gfortran_*/app/capnpc-fortran schema/addressbook.capnp
-```
-
-This writes `schema/addressbook_capnp.f90` (the schema's directory is kept). Build a message and read it back:
-
-```fortran
-program tutorial
-   use capnp
-   use addressbook_capnp
-   implicit none
-   type(capnp_message_t), target :: msg, rmsg
-   type(address_book_t) :: book
-   type(person_t) :: alice
-   type(capnp_ptr_t) :: people
-   integer(int8), allocatable :: bytes(:)
-   character(len=:), allocatable :: name
-   integer :: err
-
-   call capnp_message_init_builder(msg, err)
-   book = address_book_new_root(msg, err)
-   people = address_book_people_init(book, 1_int64, err)
-   alice%p = capnp_list_get_struct(people, 0, err)
-   call person_id_set(alice, 123_int64, err)
-   call person_name_set(alice, 'Alice', err)
-   call capnp_serialize_bytes(msg, bytes, err)
-
-   call capnp_deserialize_bytes(bytes, rmsg, err)
-   book = address_book_read_root(rmsg, err)
-   people = address_book_people_get(book, err)
-   alice%p = capnp_list_get_struct(people, 0, err)
-   call person_name_get(alice, name, err)
-   print '(a)', name   ! Alice
-end program tutorial
-```
-
-Messages carry `target` because handles hold a pointer to their message.
-Every fallible call returns an `err` code (`CAPNP_OK` on success); readers
-return errors and defaults for malformed inputs covered by the test suite.
+That runs `fpm test` with gfortran `--coverage` and writes `coverage-report/`. CI (`.github/workflows/coverage.yml`) uploads that report as a GitHub Actions artifact and posts a job summary and a PR comment. A [Codecov](https://codecov.io) upload runs when the secret `CODECOV_TOKEN` is set. You create that token at [app.codecov.io](https://app.codecov.io). Without the secret the upload step fails soft.
 
 ## Layout
 

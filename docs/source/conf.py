@@ -63,8 +63,9 @@ html_theme_options = {
     "globaltoc_expand_depth": 1,
     "nav_links": [
         {"title": "Install", "url": "install", "summary": "fpm, pixi, plugin, interop"},
-        {"title": "Tutorial", "url": "tutorial", "summary": "First message and typed RPC"},
+        {"title": "Tutorial", "url": "tutorial", "summary": "Write 1 AddressBook and read it back"},
         {"title": "Codegen", "url": "codegen", "summary": "capnpc-fortran plugin"},
+        {"title": "Performance", "url": "performance", "summary": "Bulk primitive-list copies"},
         {"title": "Architecture", "url": "architecture", "summary": "Wire, arena, emitter, vat"},
         {"title": "Reference", "url": "reference", "summary": "Public API tables"},
         {

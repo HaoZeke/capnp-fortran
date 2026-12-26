@@ -42,8 +42,10 @@
      - :doc:`tutorial`
    * - Generate modules with ``capnpc-fortran``
      - :doc:`codegen`
+   * - Copy a primitive list in 1 call
+     - :doc:`performance`
    * - Call a capability over a socket
-     - :doc:`tutorial` (RPC section) + :doc:`rpc`
+     - :doc:`rpc`
    * - Byte-compatible with c-capnproto / C++
      - :doc:`interop`
    * - Full procedure list
@@ -77,11 +79,11 @@ Details, codegen, and interop builds: :doc:`install`.
 - *Wire runtime*: struct / list / far / double-far / capability pointers, growable arena, default-XOR scalars, Text/Data, traversal and depth guards
 - *Serialization*: stream framing, packed (whole-buffer + incremental), file helpers, zero-copy views, orphans, deep copy
 - *Canonical form*: byte-parity with =capnp convert binary:canonical=
-- *Codegen*: =capnpc-fortran= as a =capnp compile -o= plugin — structs, unions, groups, enums, constants, imports, branded generics, typed interface stubs
+- *Codegen*: =capnpc-fortran= as a =capnp compile -o= plugin. It writes structs, unions, groups, enums, constants, imports, branded generics, and typed interface stubs.
 - *C ABI*: =capnp_cabi= + cmocka golden master vs [[https://github.com/HaoZeke/c-capnproto][c-capnproto]]
-- *RPC*: two-party level 1 vat (bootstrap, calls, pipelining, embargo), level 2 persistence hooks, optional live C++ peer test
+- *RPC*: level 1 calls, level 2 persistence, and the level 3 =rpc-threeparty.capnp= handoff. A received Join is answered with Unimplemented, as in Cap'n Proto 1.4.0.
 
-Parity table and honesty about L3/L4 (unimplemented, same as C++): see the project README.
+The parity table in the project README compares this library with capnp-c and capnp-C++.
 
 * Documentation map
 
@@ -99,13 +101,19 @@ Parity table and honesty about L3/L4 (unimplemented, same as C++): see the proje
       :link: tutorial
       :link-type: doc
 
-      First message round-trip, then a typed Adder RPC client and server.
+      Write 1 AddressBook and read the name and the id back.
 
    .. grid-item-card:: Code generation
       :link: codegen
       :link-type: doc
 
       ``capnp compile -o capnpc-fortran`` and the shape of generated modules.
+
+   .. grid-item-card:: Performance
+      :link: performance
+      :link-type: doc
+
+      Copy a primitive list with ``capnp_list_set_items_*`` or ``capnp_list_get_all_*``.
 
    .. grid-item-card:: Architecture
       :link: architecture
@@ -147,6 +155,7 @@ Parity table and honesty about L3/L4 (unimplemented, same as C++): see the proje
 
    install
    codegen
+   performance
    interop
    rpc
 
