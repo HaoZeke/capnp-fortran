@@ -278,7 +278,7 @@ The lead length, the digit count, and the trail length are added as 64-bit integ
 =size(nums)= equals the list length, and the element at =lbound(nums, 1)= is list element 0.
 =capnp_list_get_texts= copies every element into =texts=.
 =size(texts)= equals the list length, and the element at =lbound(texts, 1)= receives list element 0.
-An element longer than =len(texts)= returns =CAPNP_ERR_ARG=.
+An element longer than =len(texts)= returns =CAPNP_ERR_BOUNDS=.
 
 * Unions (=capnp_union=)
 

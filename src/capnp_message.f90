@@ -4988,13 +4988,141 @@ contains
       end do
    end subroutine write_dec_far_run
 
+   subroutine poke_word(raw, i, w)
+      integer(int8), pointer, intent(in) :: raw(:)
+      integer(int64), intent(in) :: i, w
+      integer(int64), pointer :: wp
+      call c_f_pointer(c_loc(raw(int(i) + 1)), wp)
+      wp = w
+   end subroutine poke_word
+
+   !> Copy n bytes. 8 to 32 bytes use overlapping 8-byte loads.
+   subroutine take_text_bytes(bytes, off, dst, n)
+      integer(int8), intent(in), target :: bytes(0:)
+      integer(int64), intent(in) :: off, n
+      character(len=*), intent(inout), target :: dst
+      integer(int8), pointer :: raw(:)
+      integer :: nchar
+      if (n <= 0_int64) return
+      if (n < 8_int64 .or. n > 32_int64 .or. .not. cp_host_le) then
+         call capnp_memcpy(c_loc(dst), c_loc(bytes(off)), int(n, c_size_t))
+         return
+      end if
+      nchar = len(dst)
+      call c_f_pointer(c_loc(dst), raw, [nchar])
+      if (n >= 16_int64) then
+         call poke_word(raw, 0_int64, load_word(bytes, off))
+         call poke_word(raw, 8_int64, load_word(bytes, off + 8_int64))
+         call poke_word(raw, n - 16_int64, load_word(bytes, off + n - 16_int64))
+         call poke_word(raw, n - 8_int64, load_word(bytes, off + n - 8_int64))
+      else
+         call poke_word(raw, 0_int64, load_word(bytes, off))
+         call poke_word(raw, n - 8_int64, load_word(bytes, off + n - 8_int64))
+      end if
+   end subroutine take_text_bytes
+
+   !> Near or single-far byte list at a pointer word. False leaves the outs unset.
+   function text_blob_at(msg, seg0, slot, w, seg, base, cnt, pad_bytes) result(ok)
+      type(capnp_message_t), intent(in) :: msg
+      integer, intent(in) :: seg0
+      integer(int64), intent(in) :: slot, w
+      integer, intent(out) :: seg
+      integer(int64), intent(out) :: base, cnt, pad_bytes
+      logical :: ok
+      integer(int64) :: word, tseg64, pad
+      integer :: tseg
+      ok = .false.
+      pad_bytes = 0_int64
+      seg = seg0
+      base = 0_int64
+      cnt = 0_int64
+      word = w
+      if (wp_kind(w) == CAPNP_WK_FAR) then
+         if (wp_far_two(w)) return
+         tseg64 = wp_far_seg(w)
+         if (tseg64 < 0_int64 .or. tseg64 >= int(msg%nsegs, int64)) return
+         tseg = int(tseg64) + 1
+         if (msg%segs(tseg)%len == 0_int64) return
+         pad = wp_far_off(w)*8_int64
+         if (pad < 0_int64 .or. pad + 8_int64 > msg%segs(tseg)%len) return
+         word = cp_get_i64(msg%segs(tseg)%bytes, pad)
+         if (wp_kind(word) /= CAPNP_WK_LIST) return
+         seg = tseg
+         base = clamp_target(msg, seg, &
+                             pad + 8_int64 + int(wp_offset(word), int64)*8_int64)
+         pad_bytes = 8_int64
+      else if (wp_kind(w) == CAPNP_WK_LIST) then
+         base = clamp_target(msg, seg, &
+                             slot + 8_int64 + int(wp_offset(w), int64)*8_int64)
+      else
+         return
+      end if
+      if (wp_list_esize(word) /= CAPNP_SZ_BYTE) return
+      cnt = wp_list_count(word)
+      ok = .true.
+   end function text_blob_at
+
+   !> Read a pointer list of text by decoding each pointer word.
+   subroutine read_text_ptrs(p, texts, lb, count, n, err)
+      type(capnp_ptr_t), intent(in) :: p
+      character(len=*), intent(inout), target :: texts(:)
+      integer, intent(in) :: lb
+      integer(int64), intent(in) :: count, n
+      integer, intent(out) :: err
+      character(len=:), allocatable :: one
+      integer(int64) :: k, w, base, cnt, m, pad_bytes
+      integer :: seg
+      err = CAPNP_OK
+      do k = 0_int64, count - 1_int64
+         w = cp_get_i64(p%msg%segs(p%seg)%bytes, p%off + k*8_int64)
+         if (w == 0_int64) then
+            texts(lb + int(k)) = ''
+            cycle
+         end if
+         if (.not. text_blob_at(p%msg, p%seg, p%off + k*8_int64, w, seg, base, &
+                                cnt, pad_bytes)) then
+            call capnp_list_get_text(p, int(k), one, err)
+            if (err /= CAPNP_OK) return
+            if (len(one, kind=int64) > n) then
+               err = CAPNP_ERR_BOUNDS
+               return
+            end if
+            texts(lb + int(k)) = one
+            cycle
+         end if
+         if (pad_bytes > 0_int64) then
+            if (.not. charge(p%msg, pad_bytes, err)) return
+         end if
+         if (cnt < 1_int64 .or. .not. span_ok(p%msg, seg, base, cnt)) then
+            err = CAPNP_ERR_BOUNDS
+            if (cnt < 1_int64) err = CAPNP_ERR_KIND
+            return
+         end if
+         if (.not. charge(p%msg, word_round(cnt), err)) return
+         if (cp_u8(p%msg%segs(seg)%bytes(base + cnt - 1_int64)) /= 0) then
+            err = CAPNP_ERR_KIND
+            return
+         end if
+         m = cnt - 1_int64
+         if (m > n) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         if (m < n .or. m == 0_int64) texts(lb + int(k)) = ''
+         if (m > 0_int64) &
+            call take_text_bytes(p%msg%segs(seg)%bytes, base, &
+                                 texts(lb + int(k)), m)
+      end do
+   end subroutine read_text_ptrs
+
    recursive subroutine capnp_list_get_texts(p, texts, err)
       type(capnp_ptr_t), intent(in) :: p
-      character(len=*), intent(out) :: texts(:)
+      character(len=*), intent(out), target :: texts(:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
+      character(len=:), allocatable :: one
       integer :: lb
-      integer(int64) :: count, k
+      integer(int64) :: count, n, k
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -5002,61 +5130,41 @@ contains
          return
       end if
       err = CAPNP_OK
+      if (.not. associated(p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (p%kind /= CAPNP_PK_LIST) then
          err = CAPNP_ERR_KIND
+         return
+      end if
+      count = size(texts, kind=int64)
+      if (count /= p%nelem .or. count > int(huge(0), int64)) then
+         err = CAPNP_ERR_ARG
          return
       end if
       if (p%esize /= CAPNP_SZ_PTR .and. p%esize /= CAPNP_SZ_COMPOSITE) then
          err = CAPNP_ERR_KIND
          return
       end if
-      count = size(texts, kind=int64)
-      if (count /= p%nelem) then
-         err = CAPNP_ERR_ARG
+      if (count == 0_int64) return
+      n = len(texts, kind=int64)
+      lb = lbound(texts, 1)
+      if (p%esize == CAPNP_SZ_PTR .and. is_contiguous(texts) .and. &
+          span_ok(p%msg, p%seg, p%off, count*8_int64)) then
+         call read_text_ptrs(p, texts, lb, count, n, err)
          return
       end if
-      lb = lbound(texts, 1)
       do k = 0_int64, count - 1_int64
-         call read_text_into(p, int(k), texts(lb + int(k)), err)
+         call capnp_list_get_text(p, int(k), one, err)
          if (err /= CAPNP_OK) return
+         if (len(one, kind=int64) > n) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         texts(lb + int(k)) = one
       end do
    end subroutine capnp_list_get_texts
-
-   subroutine read_text_into(p, i, dst, err)
-      type(capnp_ptr_t), intent(in) :: p
-      integer, intent(in) :: i
-      character(len=*), intent(out), target :: dst
-      integer, intent(out) :: err
-      type(capnp_ptr_t) :: q
-      integer(int64) :: n
-      integer :: cap
-      dst = ''
-      q = getp_impl(p, i, err, charged=.true., blob=.true.)
-      if (err /= CAPNP_OK .or. q%kind == CAPNP_PK_NULL) return
-      if (q%kind /= CAPNP_PK_LIST .or. q%esize /= CAPNP_SZ_BYTE .or. q%nelem < 1_int64) then
-         err = CAPNP_ERR_KIND
-         return
-      end if
-      if (.not. text_has_nul(q)) then
-         err = CAPNP_ERR_KIND
-         return
-      end if
-      n = q%nelem - 1_int64
-      cap = len(dst)
-      if (n > int(cap, int64)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (n <= 0_int64) return
-      if (n <= 32_int64 .and. cp_host_le) then
-         call copy_words_to_char(dst, q%msg%segs(q%seg)%bytes, q%off, n)
-      else
-         call capnp_memcpy(c_loc(dst), c_loc(q%msg%segs(q%seg)%bytes(q%off)), &
-                           int(n, c_size_t))
-      end if
-      if (n < int(cap, int64)) dst(int(n) + 1:) = ' '
-   end subroutine read_text_into
-
 
    ! ------------------------------------------------------------------
    ! u64: identical wire bytes to i64, kept for capnp-c surface parity.

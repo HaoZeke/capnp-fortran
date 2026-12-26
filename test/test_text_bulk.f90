@@ -460,7 +460,7 @@ contains
          if (got(i) /= texts(i)) call boom('read text')
       end do
       call capnp_list_get_texts(lst, short, e)
-      if (e /= CAPNP_ERR_ARG) call boom('read short')
+      if (e /= CAPNP_ERR_BOUNDS) call boom('read short')
       call capnp_message_free(msg)
    end subroutine check_reads
 
