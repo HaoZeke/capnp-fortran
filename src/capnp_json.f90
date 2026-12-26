@@ -1964,14 +1964,18 @@ contains
    end subroutine struct_matches_any
 
    !> Decode this object into a temporary and adopt that temporary.
-   !> init() clears discriminant 0 and the fields outside the union.
-   !> A nested group uses that same clear, so its non-zero arm keeps
-   !> its bits and its pointer. A scalar arm at discriminant 0 does
-   !> not stay. The copy writes the temporary's active arm. 1 earlier
-   !> key of a nested union is not copied. Another arm of this union
-   !> keeps its bits and its pointer.
-   subroutine adopt_union_group(cx, schema, owner, idx, f, p, env, gdisc, jv, &
-                                 depth, err)
+   !> The temporary is freed. init() clears discriminant 0 and the
+   !> fields outside the union. A nested group uses that same clear,
+   !> so its non-zero arm keeps its bits and its pointer. A scalar
+   !> arm at discriminant 0 does not stay. The copy writes the
+   !> temporary's active arm and the fields outside the union. A null
+   !> active arm with a schema default copies that default. A null
+   !> struct arm with no default uses the schema size. A null text,
+   !> data, or list stays null. Another arm of a union
+   !> keeps its bits and its pointer. 1 earlier key of a nested union
+   !> is not copied.
+   subroutine adopt_group(cx, schema, owner, idx, f, p, env, gdisc, jv, &
+                           depth, err)
       type(json_dec_t), intent(inout) :: cx
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: owner, idx, depth
@@ -2001,44 +2005,7 @@ contains
          call capnp_dyn_setp(schema, owner, p, nm, q, err, adopt=.true.)
       end if
       call capnp_message_free(tmp)
-   end subroutine adopt_union_group
-
-   !> A group with no union is decoded into a temporary and adopted.
-   !> init() clears discriminant 0 and the fields outside the union.
-   !> The copy keeps the temporary's active arm. Another arm of the
-   !> destination stays. 1 earlier key of a nested union is not copied.
-   subroutine adopt_plain_group(cx, schema, owner, idx, f, p, env, gdisc, jv, &
-                                 depth, err)
-      type(json_dec_t), intent(inout) :: cx
-      type(capnp_dyn_schema_t), intent(in) :: schema
-      integer, intent(in) :: owner, idx, depth
-      type(capnp_ptr_t), intent(in) :: f, p
-      type(capnp_brand_env_t), intent(in) :: env
-      type(disc_opts_t), intent(in) :: gdisc
-      type(jval), intent(in) :: jv
-      integer, intent(out) :: err
-      type(capnp_message_t), target :: tmp
-      type(capnp_ptr_t) :: q
-      character(len=:), allocatable :: nm
-      integer :: saved
-      err = CAPNP_OK
-      call field_name(f, nm, err)
-      if (err /= CAPNP_OK) return
-      saved = cx%n
-      call capnp_message_init_builder(tmp, err)
-      if (err /= CAPNP_OK) return
-      q = capnp_new_struct(tmp, p%dwords, p%pwords, err)
-      if (err /= CAPNP_OK) then
-         call capnp_message_free(tmp)
-         return
-      end if
-      call fill_struct(cx, schema, idx, q, env, gdisc, jv, depth, .true., err)
-      cx%n = saved
-      if (err == CAPNP_OK) then
-         call capnp_dyn_setp(schema, owner, p, nm, q, err, adopt=.true.)
-      end if
-      call capnp_message_free(tmp)
-   end subroutine adopt_plain_group
+   end subroutine adopt_group
 
    recursive subroutine fill_field(cx, schema, owner, f, p, env, jv, depth, err)
       type(json_dec_t), intent(inout) :: cx
@@ -2066,24 +2033,19 @@ contains
          call read_disc_opts(al, gdisc, err)
          if (err /= CAPNP_OK) return
          if (jv%k == JK_OBJ) then
-            if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
-               ! 1.4.0 decodes this object into a temporary and adopts it.
-               ! init() clears discriminant 0 and the fields outside the union.
-               ! A nested group uses that same clear, so its non-zero arm keeps
-               ! its bits and its pointer. A scalar arm at discriminant 0 does
-               ! not stay. The copy writes the temporary's active arm. 1 earlier
-               ! key of a nested union is not copied. Another arm of this union
-               ! keeps its bits and its pointer.
-               call adopt_union_group(cx, schema, owner, idx, f, p, env, gdisc, &
-                  jv, depth, err)
-            else
-               ! This group has no union. 1.4.0 decodes the object into a
-               ! temporary and adopts it. init() clears discriminant 0 and
-               ! the fields outside the union. The copy keeps the temporary's
-               ! active arm. Another arm of the destination stays.
-               call adopt_plain_group(cx, schema, owner, idx, f, p, env, gdisc, &
-                  jv, depth, err)
-            end if
+            ! 1.4.0 decodes this object into a temporary and adopts it.
+            ! The temporary is freed. init() clears discriminant 0 and the
+            ! fields outside the union. A nested group uses that same clear,
+            ! so its non-zero arm keeps its bits and its pointer. A scalar
+            ! arm at discriminant 0 does not stay. The copy writes the
+            ! temporary's active arm and the fields outside the union. A
+            ! null active arm with a schema default copies that default.
+            ! A null struct arm with no default uses the schema size. A
+            ! null text, data, or list stays null. Another arm
+            ! of a union keeps its bits and its pointer. 1 earlier key of
+            ! a nested union is not copied.
+            call adopt_group(cx, schema, owner, idx, f, p, env, gdisc, jv, &
+               depth, err)
             return
          end if
          call clear_field(schema, f, p, env, err, disc0_only=.true.)
