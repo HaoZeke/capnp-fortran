@@ -1723,7 +1723,7 @@ contains
       real(real64) :: fv
       real(real32) :: f32v
       integer :: tw, ord, parens, mark, n_item
-      logical :: bv, sole_empty
+      logical :: bv, sole_empty, had_paren
       err = CAPNP_OK
       parens = 0
       call skip_ws(sc)
@@ -1749,6 +1749,7 @@ contains
          parens = parens + 1
          call skip_ws(sc)
       end do
+      had_paren = parens > 0
       call mark_dot_name(sc)
       if (sc%hard) then
          ! 2 items inside () are a soft type mismatch. The name is not resolved.
@@ -1820,7 +1821,7 @@ contains
             call capnp_parse_u64(tok, iv, err, allow_octal=.true.)
             if (err /= CAPNP_OK) then
                call mark_unrecognized(sc, tok)
-               if (minus_word(tok)) sc%syntax = .true.
+               if (minus_word(tok) .and. .not. had_paren) sc%syntax = .true.
                return
             end if
             if (tok(1:1) == '-') then
@@ -1875,7 +1876,7 @@ contains
                end if
             end if
             call mark_unrecognized(sc, tok)
-            if (minus_word(tok)) sc%syntax = .true.
+            if (minus_word(tok) .and. .not. had_paren) sc%syntax = .true.
             return
          end if
          ! [2^63, 2^64) is above every narrower unsigned maximum.
@@ -1921,7 +1922,7 @@ contains
                   err = CAPNP_ERR_ARG
                end if
             end if
-            if (minus_word(tok)) sc%syntax = .true.
+            if (minus_word(tok) .and. .not. had_paren) sc%syntax = .true.
             return
          end if
          if (in_list) then
@@ -1954,7 +1955,7 @@ contains
                   err = CAPNP_ERR_ARG
                end if
             end if
-            if (minus_word(tok)) sc%syntax = .true.
+            if (minus_word(tok) .and. .not. had_paren) sc%syntax = .true.
             return
          end if
          if (in_list) then
