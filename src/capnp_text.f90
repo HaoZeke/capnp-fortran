@@ -1686,6 +1686,8 @@ contains
                sc%struct_ok = .false.
                return
             end if
+            ! `(([1]), scores = [2])` keeps scores. The inner list is not that field.
+            call drop_lists_through(sc)
             slots = slots + 1
             slot_ok = .false.
             held = .true.
