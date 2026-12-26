@@ -2376,16 +2376,52 @@ contains
       type(scan_t), intent(inout) :: sc
       integer(int64), intent(in) :: ix
       integer, intent(out) :: err
-      character(len=:), allocatable :: tok
       integer(int64) :: iv
+      integer :: n, nread, mark
       type(capnp_ptr_t) :: dv
+      character(len=1) :: c
       err = CAPNP_OK
-      if (.not. take_plain_dec(sc, tok)) then
+      n = sc%n
+      do while (sc%i <= n)
+         c = sc%s(sc%i:sc%i)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         sc%i = sc%i + 1
+      end do
+      mark = sc%i
+      if (sc%i > n) then
          err = CAPNP_ERR_ARG
          return
       end if
-      call capnp_parse_i64(tok, iv, err, allow_octal=.true.)
-      if (err /= CAPNP_OK) return
+      c = sc%s(sc%i:sc%i)
+      if (c < '1' .or. c > '9') then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      iv = ichar(c) - ichar('0')
+      sc%i = sc%i + 1
+      nread = 1
+      do while (sc%i <= n)
+         c = sc%s(sc%i:sc%i)
+         if (c < '0' .or. c > '9') exit
+         nread = nread + 1
+         if (nread > 18) then
+            sc%i = mark
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         iv = iv*10_int64 + int(ichar(c) - ichar('0'), int64)
+         sc%i = sc%i + 1
+      end do
+      if (sc%i <= n) then
+         c = sc%s(sc%i:sc%i)
+         if (c /= ',' .and. c /= ')' .and. c /= ']' .and. c /= ' ' .and. &
+             c /= achar(9) .and. c /= achar(10) .and. c /= achar(13)) then
+            sc%i = mark
+            err = CAPNP_ERR_ARG
+            return
+         end if
+      end if
       dv = capnp_ptr_t()
       call capnp_put_signed(p, 0_int64, type_which(t), iv, .true., ix, dv, err)
       if (err == CAPNP_OK .or. err == CAPNP_ERR_ARG) then
