@@ -3361,7 +3361,10 @@ contains
             'struct FArm { u :union { a @0 :Int32;' &
             //' g :group { v @1 :Float64; } } tag @2 :Int32; }'//achar(10)// &
             'struct Fg { g :group { v @0 :Float64 = 2.5; }' &
-            //' tag @1 :Int32; }'//achar(10)
+            //' tag @1 :Int32; }'//achar(10)// &
+            'struct IU2 { u :union { a @0 :Int32;' &
+            //' g :group { z @1 :Int32 = 9; } } }'//achar(10)// &
+            'struct Out2 { inner @0 :IU2; tag @1 :Int32; }'//achar(10)
       call spit(tmp//'/parity.capnp', src, err)
       if (err /= CAPNP_OK) then
          call test_failed(error, 'parity schema')
@@ -3822,6 +3825,13 @@ contains
          'cmp_in text:canonical Arm "(u = (g = (.5.foo)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (.5.e2), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [(.5.e2), 5])"'//achar(10)// &
+         'cmp_in text:canonical FArm "(u = (g = ((v = -inf,,))), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Deep "(mid = (inner = (v = .5(x))), tag = 2)"'//achar(10)// &
+         'cmp_in text:canonical Deep "(mid = (inner = (.5(x))), tag = 2)"'//achar(10)// &
+         'cmp_in text:canonical Out2 "(inner = (u = (a = 1,,)), tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Out2 "(inner = (u = (g = (z = 4,,))), tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Out2 "(inner = (u = (g = (.5(x)))), tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Out2 "(inner = (u = (g = (,,1))), tag = 1)"'//achar(10)// &
          'cmp_in text:canonical Sig "((foo))"'//achar(10)// &
          'cmp_in text:canonical Sig "((0X10), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [((foo).bar)], tag = 4)"'//achar(10)// &

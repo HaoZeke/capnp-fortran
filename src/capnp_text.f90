@@ -2028,8 +2028,24 @@ contains
                   end if
                   ! An unstored value is not a parsed item. 1 such item
                   ! leaves the struct unattached.
+                  ! `(inner = (.5(x)))` still adopts the outer struct.
+                  ! `(v = (1+) junk)` does not. Junk after the group stays out.
                   if (.not. sc%hit) then
                      slot_ok = .false.
+                     if (.not. dirty .and. .not. sc%hard .and. &
+                         value_opens_paren(sc, vmark, at)) then
+                        kept = sc%i
+                        was_hard = sc%hard
+                        sc%i = at
+                        if (parse_expr(sc, mark, 0)) then
+                           call skip_ws(sc)
+                           if (peek(sc) == ',' .or. peek(sc) == ')' .or. &
+                               peek(sc) == ']' .or. peek(sc) == achar(0)) &
+                              sc%shaped = .true.
+                        end if
+                        sc%hard = was_hard
+                        sc%i = kept
+                     end if
                      dirty = .true.
                   end if
                   held = .true.
@@ -2080,7 +2096,7 @@ contains
       type(capnp_brand_env_t) :: cenv
       integer :: tw, idx, dw, pw, fate, at
       integer(int64) :: off
-      logical :: soft, closed, grouped, dotf
+      logical :: soft, closed, grouped, dotf, kept_group
       character(len=1) :: ch
       err = CAPNP_OK
       if (field_which(f) == FIELD_GROUP) then
@@ -2127,6 +2143,8 @@ contains
                call take_paren_group(sc)
                call drop_lists_through(sc)
                err = CAPNP_ERR_ARG
+               ! The cleared group is the struct. A pointer to it stays set.
+               if (.not. sc%hard) sc%wrote = .true.
                return
             end if
          end if
@@ -2149,6 +2167,7 @@ contains
                ! The bracket inside the group is not the next list field.
                call drop_lists_through(sc)
                err = CAPNP_ERR_ARG
+               if (.not. sc%hard) sc%wrote = .true.
                return
             end if
          end if
@@ -2190,6 +2209,7 @@ contains
          else
             call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
          end if
+         kept_group = .true.
          if (.not. sc%hard .and. (err == CAPNP_OK .or. err == CAPNP_ERR_ARG)) then
             call skip_ws(sc)
             ch = peek(sc)
@@ -2201,10 +2221,13 @@ contains
                return
             end if
             if (ch /= ',' .and. ch /= ')' .and. ch /= ']' .and. ch /= achar(0)) then
+               ! Junk after the group drops it. The struct pointer stays unset.
                call clear_inline_group(schema, idx, p, env, err, all_arms=.true.)
                if (err == CAPNP_OK) err = CAPNP_ERR_ARG
+               kept_group = .false.
             end if
          end if
+         if (.not. sc%hard .and. kept_group) sc%wrote = .true.
          return
       end if
       raw_t = field_slot_type(f, err)
@@ -8401,6 +8424,28 @@ contains
       if (j > sc%n) return
       y = sigil_char(sc%s(j:j))
    end function sigil_value_at
+
+   !> True when the value at `at` opens with `(`. The cursor stays put.
+   function value_opens_paren(sc, at, open_at) result(y)
+      type(scan_t), intent(in) :: sc
+      integer, intent(in) :: at
+      integer, intent(out), optional :: open_at
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      if (present(open_at)) open_at = at
+      j = at
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > sc%n) return
+      y = sc%s(j:j) == '('
+      if (y .and. present(open_at)) open_at = j
+   end function value_opens_paren
 
    function value_closed(sc) result(y)
       type(scan_t), intent(inout) :: sc
