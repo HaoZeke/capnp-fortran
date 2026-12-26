@@ -963,8 +963,8 @@ Those two modules are the ones you call for a struct.
 | =capnp_parse_f32= | =(tok, x, err)= | |
 | =capnp_parse_i64= | =(tok, v, err [, allow_octal])= | |
 | =capnp_parse_u64= | =(tok, v, err [, allow_octal])= | |
-| =capnp_cescape_text= | =(str, out, err)= | |
-| =capnp_cescape_data= | =(bytes, out, err)= | |
+| =capnp_cescape_text= | =(str, out [, err])= | |
+| =capnp_cescape_data= | =(bytes, out [, err])= | |
 | =capnp_cunescape= | =(src, out, err)= | |
 | =capnp_quiet_nan= | =() result(real64)= | |
 | =capnp_dec_digit= | =(c) result(integer)= | 0 through 9, or -1 |
