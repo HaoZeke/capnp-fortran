@@ -419,6 +419,12 @@ recovered value is Int64 min. ={"ubig":18446744073709551615}= and
 Uint64 field is still stored as 18446744073709551615, and both tools
 then print a recovered message and exit 1. capnp 1.4.0 reports
 =Value out-of-range=. This decoder reports =json decode failed=.
+A field narrower than 64 bits stores the low bits of a quoted
+integer. ={"i8":"128"}= stores -128 and ={"u8":"256"}= stores 0, and
+each decode reports a recoverable failure. An unquoted JSON number
+of at least 2^63 stores 127, 32767, or 2147483647 in an Int8, Int16,
+or Int32 field and 255, 65535, or 4294967295 in a Uint8, Uint16, or
+Uint32 field, and both tools exit 1.
 
 * capnpf
 

@@ -26,7 +26,10 @@
 !> 18446744073709551615 when the double equals 2^64. An integer or
 !> float value stores 0 when an unquoted exponent has no digits, and
 !> the decode reports a recoverable failure.
-!> A quoted integer keeps every digit.
+!> A quoted 64-bit integer keeps every digit. A field narrower
+!> than 64 bits stores the low bits of a quoted integer, and the
+!> decode reports a recoverable failure when those bits differ.
+!> {"i8":"128"} stores -128 and {"u8":"256"} stores 0.
 module capnp_json
    use capnp
    use capnp_schema
