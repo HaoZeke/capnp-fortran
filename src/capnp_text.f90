@@ -49,6 +49,9 @@ module capnp_text
       integer :: list_next = 1
       !> An unresolved name throws in capnp before a message is printed.
       logical :: hard = .false.
+      !> This name is external only when the enclosing list is finished.
+      !> Junk after that list still prints the message.
+      logical :: defer = .false.
       !> A scalar store happened inside the current shorthand value.
       logical :: hit = .false.
       !> True after a value is stored. A union slot moves only then.
@@ -1719,9 +1722,11 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: lst, et
       integer :: n, i, at, parens
-      logical :: held
+      logical :: held, name_hard
+      character(len=1) :: ch
       err = CAPNP_OK
       held = .false.
+      name_hard = .false.
       if (depth > depth_cap(parent)) then
          err = CAPNP_ERR_DEPTH
          return
@@ -1738,6 +1743,10 @@ contains
                call skip_ws(sc)
                if (peek(sc) == '(') then
                   call take_paren_group(sc)
+                  if (sc%hard) then
+                     err = CAPNP_ERR_ARG
+                     return
+                  end if
                   call skip_ws(sc)
                   if (peek(sc) == '.') then
                      sc%i = sc%i + 1
@@ -1748,6 +1757,13 @@ contains
                            sc%i = sc%i + 1
                         end do
                      end if
+                  end if
+                  ! Junk after the group still reads the next field.
+                  ! A list stored earlier in this slot stays.
+                  call skip_ws(sc)
+                  if (peek(sc) /= ',' .and. peek(sc) /= ')' .and. &
+                      peek(sc) /= ']' .and. peek(sc) /= achar(0)) then
+                     call skip_to_delim(sc)
                   end if
                   err = CAPNP_ERR_ARG
                   return
@@ -1786,12 +1802,18 @@ contains
       do i = 0, n - 1
          call parse_element(schema, et, lst, int(i, int64), env, sc, depth + 1, err)
          if (err /= CAPNP_OK) then
-            if (sc%hard .or. err /= CAPNP_ERR_ARG) return
-            call skip_ws(sc)
-            if (peek(sc) == '.' .and. member_closed(sc)) then
-               sc%hard = .true.
-               return
+            ! A finished name is fatal only when this list itself is finished.
+            if (sc%hard) then
+               if (.not. sc%defer) return
+               sc%hard = .false.
+               sc%defer = .false.
+               name_hard = .true.
+               err = CAPNP_ERR_ARG
             end if
+            if (err /= CAPNP_ERR_ARG) return
+            call skip_ws(sc)
+            ! `.foo` in a list is external only when the list is finished.
+            if (peek(sc) == '.' .and. member_closed(sc)) name_hard = .true.
             if (peek(sc) /= ',' .and. peek(sc) /= ']') then
                call skip_to_delim(sc)
                if (sc%hard) return
@@ -1819,7 +1841,18 @@ contains
          return
       end if
       if (parens > 0) call close_parens(sc, parens, err)
-      if (err == CAPNP_OK .and. held) err = CAPNP_ERR_ARG
+      if (err /= CAPNP_OK) return
+      if (name_hard) then
+         call skip_ws(sc)
+         ch = peek(sc)
+         if (ch == ',' .or. ch == ')' .or. ch == ']' .or. ch == achar(0)) then
+            sc%hard = .true.
+            sc%defer = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+      end if
+      if (held) err = CAPNP_ERR_ARG
    end subroutine parse_list
 
    recursive subroutine parse_element(schema, et, lst, i, env, sc, depth, err)
@@ -1909,6 +1942,7 @@ contains
       ! `+(1)` and `-(1)` are parse errors, so the message stays.
       if (external_primary(sc)) then
          sc%hard = .true.
+         sc%defer = .true.
          err = CAPNP_ERR_ARG
          return
       end if
@@ -2007,7 +2041,9 @@ contains
       case (TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) then
-            call release_parens(sc, parens)
+            call reject_dot_group(sc, parens)
+            if (.not. sc%hard .and. plus_paren(sc, parens)) sc%shaped = .true.
+            if (.not. sc%hard) call release_parens(sc, parens)
             return
          end if
          if (has_alpha_non_hex(tok)) then
@@ -2065,12 +2101,15 @@ contains
       case (TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) then
-            call release_parens(sc, parens)
+            call reject_dot_group(sc, parens)
+            if (.not. sc%hard .and. plus_paren(sc, parens)) sc%shaped = .true.
+            if (.not. sc%hard) call release_parens(sc, parens)
             return
          end if
          if (has_alpha_non_hex(tok)) then
             if (bare_exponent(tok)) then
                err = CAPNP_ERR_ARG
+               if (.not. sc%hard) sc%shaped = .true.
                call release_parens(sc, parens)
                return
             end if
@@ -2096,6 +2135,9 @@ contains
          neg_min = .false.
          if (err /= CAPNP_OK) then
             if (.not. neg_magnitude_ok(tok, uv)) then
+               ! A finished float, name, or out-of-range token still
+               ! leaves a 1-field struct attached.
+               if (.not. sc%hard) sc%shaped = .true.
                if (parens > 0 .and. .not. sc%hard) call close_parens(sc, parens, perr)
                return
             end if
@@ -2112,7 +2154,8 @@ contains
       case (TYPE_FLOAT32)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) then
-            call release_parens(sc, parens)
+            call reject_dot_group(sc, parens)
+            if (.not. sc%hard) call release_parens(sc, parens)
             return
          end if
          if (parens == 0) then
@@ -2157,7 +2200,8 @@ contains
       case (TYPE_FLOAT64)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) then
-            call release_parens(sc, parens)
+            call reject_dot_group(sc, parens)
+            if (.not. sc%hard) call release_parens(sc, parens)
             return
          end if
          if (parens == 0) then
@@ -2245,8 +2289,10 @@ contains
             if (len(tok) > 0) then
                ! A finished name that is not an enumerant is an external constant.
                ! A comma inside `(true, false)` is a tuple, so the message stays.
-               if (name_finished(sc)) then
-                  if (parens == 0 .or. peek(sc) == ')') sc%hard = .true.
+               if (parens > 0) then
+                  if (external_group(sc, parens)) call mark_external(sc)
+               else if (name_finished(sc)) then
+                  call mark_external(sc)
                end if
                if (parens > 0 .and. .not. sc%hard) call release_parens(sc, parens)
             else
@@ -3468,7 +3514,8 @@ contains
          return
       end if
       if (c == '(') then
-         y = wrapped_call(sc) .or. wrapped_member(sc)
+         if (wrapped_call(sc) .or. wrapped_member(sc)) y = group_finished(sc)
+         sc%hard = was
          sc%i = mark
          return
       end if
@@ -4416,15 +4463,171 @@ contains
       call skip_field_value(sc, clean)
    end subroutine skip_bad_slot
 
+   !> An external name throws only when the enclosing list is finished.
+   subroutine mark_external(sc)
+      type(scan_t), intent(inout) :: sc
+      sc%hard = .true.
+      sc%defer = .true.
+   end subroutine mark_external
+
+   !> `.name` or `()` after a value that did not parse.
+   subroutine pull_suffixes(sc, broken)
+      type(scan_t), intent(inout) :: sc
+      logical, intent(out) :: broken
+      character(len=1) :: c
+      broken = .false.
+      do
+         call skip_ws(sc)
+         c = peek(sc)
+         if (c == '.') then
+            sc%i = sc%i + 1
+            call skip_ws(sc)
+            if (.not. is_ident_start(peek(sc))) then
+               broken = .true.
+               return
+            end if
+            sc%i = sc%i + 1
+            do while (is_ident_cont(peek(sc)))
+               sc%i = sc%i + 1
+            end do
+         else if (c == '(') then
+            call take_paren_group(sc)
+            if (sc%hard) return
+         else
+            return
+         end if
+      end do
+   end subroutine pull_suffixes
+
+   !> True when this parenthesized group is one external constant.
+   !> A member or a call after the close counts. Junk and a second element do not.
+   function external_group(sc, parens) result(y)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: parens
+      logical :: y, was, broken
+      integer :: mark, k
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      was = sc%hard
+      call pull_suffixes(sc, broken)
+      if (sc%hard) then
+         y = .true.
+         sc%i = mark
+         return
+      end if
+      if (broken) then
+         sc%i = mark
+         return
+      end if
+      do k = 1, parens
+         call skip_ws(sc)
+         if (peek(sc) == ',') then
+            sc%i = sc%i + 1
+            call skip_ws(sc)
+            if (peek(sc) /= ')') then
+               sc%i = mark
+               return
+            end if
+         end if
+         if (peek(sc) /= ')') then
+            sc%i = mark
+            return
+         end if
+         sc%i = sc%i + 1
+      end do
+      call pull_suffixes(sc, broken)
+      if (sc%hard) then
+         y = .true.
+         sc%i = mark
+         return
+      end if
+      if (.not. broken) then
+         call skip_ws(sc)
+         c = peek(sc)
+         y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      end if
+      if (.not. was) sc%hard = .false.
+      sc%i = mark
+   end function external_group
+
+   !> True when `(+1)` closes and a separator follows.
+   function plus_paren(sc, parens) result(y)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: parens
+      logical :: y
+      integer :: mark, k
+      character(len=1) :: c
+      y = .false.
+      if (parens <= 0) return
+      if (peek(sc) /= '+') return
+      mark = sc%i
+      sc%i = sc%i + 1
+      call skip_ws(sc)
+      if (capnp_dec_digit(peek(sc)) < 0) then
+         sc%i = mark
+         return
+      end if
+      do while (capnp_dec_digit(peek(sc)) >= 0)
+         sc%i = sc%i + 1
+      end do
+      call skip_ws(sc)
+      do k = 1, parens
+         if (peek(sc) /= ')') then
+            sc%i = mark
+            return
+         end if
+         sc%i = sc%i + 1
+         call skip_ws(sc)
+      end do
+      c = peek(sc)
+      y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      sc%i = mark
+   end function plus_paren
+
+   !> `.foo` inside parentheses is an external constant when the group is finished.
+   subroutine reject_dot_group(sc, parens)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: parens
+      if (parens > 0 .and. .not. sc%hard .and. peek(sc) == '.') then
+         if (external_group(sc, parens)) call mark_external(sc)
+      end if
+   end subroutine reject_dot_group
+
+   !> True when a call or a member group ends at a separator.
+   function group_finished(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y, was, broken
+      integer :: mark
+      character(len=1) :: c
+      y = .false.
+      broken = .false.
+      mark = sc%i
+      was = sc%hard
+      call take_paren_group(sc)
+      if (.not. (sc%hard .and. .not. was)) call pull_suffixes(sc, broken)
+      if (.not. sc%hard .and. .not. broken) then
+         call skip_ws(sc)
+         c = peek(sc)
+         y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      end if
+      sc%hard = was
+      sc%i = mark
+   end function group_finished
+
    !> A finished other name is hard, unless that name starts with `-`.
    !> A literal, or junk after a name, is soft.
    subroutine miss_name(sc, tok, parens)
       type(scan_t), intent(inout) :: sc
       character(len=*), intent(in) :: tok
       integer, intent(in) :: parens
-      if (.not. literal_name(tok)) then
+      if (.not. literal_name(tok) .and. .not. sc%hard) then
          if (len(tok) == 0 .or. tok(1:1) /= '-') then
-            if (name_finished(sc)) sc%hard = .true.
+            if (parens > 0) then
+               if (external_group(sc, parens)) call mark_external(sc)
+            else if (name_finished(sc)) then
+               call mark_external(sc)
+            end if
          end if
       end if
       if (.not. sc%hard .and. name_finished(sc)) sc%shaped = .true.
@@ -4439,6 +4642,15 @@ contains
       character(len=1) :: c
       integer :: err, mark
       if (sc%hard) return
+      if (parens > 0) then
+         c = peek(sc)
+         if (c == '.' .or. is_ident_start(c)) then
+            if (external_group(sc, parens)) then
+               call mark_external(sc)
+               return
+            end if
+         end if
+      end if
       if (lex_hard(sc) .or. broken_prefix(sc)) then
          sc%hard = .true.
          return
@@ -4676,6 +4888,15 @@ contains
             if (c == "'") then
                sc%hard = .true.
                return
+            else if (c == '#') then
+               do while (sc%i <= sc%n .and. peek(sc) /= achar(10))
+                  sc%i = sc%i + 1
+               end do
+            else if (c == '`') then
+               do while (sc%i <= sc%n)
+                  if (peek(sc) == achar(10) .or. peek(sc) == achar(13)) exit
+                  sc%i = sc%i + 1
+               end do
             else if (c == '"') then
                q = c
             else if (c == '(' .or. c == '[') then
@@ -4701,7 +4922,8 @@ contains
          do
             c = peek(sc)
             if (c == ',' .or. c == ')' .or. c == ']' .or. c == '(' .or. c == '.' .or. &
-                c == ' ' .or. c == achar(9) .or. c == achar(10) .or. c == achar(0)) return
+                c == '#' .or. c == '`' .or. c == ' ' .or. c == achar(9) .or. &
+                c == achar(10) .or. c == achar(0)) return
             sc%i = sc%i + 1
          end do
       end if

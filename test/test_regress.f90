@@ -3312,7 +3312,11 @@ contains
             //' c @2 :Text; } tag @3 :Int32; }'//achar(10)// &
             'struct SV { s @0 :Text; v @1 :Int32; }'//achar(10)// &
             'struct LSV { items @0 :List(SV); tag @1 :Int32; }'//achar(10)// &
-            'struct LH { items @0 :List(Hold2); tag @1 :Int32; }'//achar(10)
+            'struct LH { items @0 :List(Hold2); tag @1 :Int32; }'//achar(10)// &
+            'struct Cell { v @0 :Int32; tag @1 :Int32; u8 @2 :UInt8;' &
+            //' f @3 :Float64; }'//achar(10)// &
+            'struct Wrap { inner @0 :Cell; tag @1 :Int32;' &
+            //' scores @2 :List(Int32); }'//achar(10)
       call spit(tmp//'/parity.capnp', src, err)
       if (err /= CAPNP_OK) then
          call test_failed(error, 'parity schema')
@@ -3616,6 +3620,25 @@ contains
          'cmp_in text:canonical Txt "(t = \")\", tag = 1)"'//achar(10)// &
          'cmp_in text:canonical LSV "(items = [(s = \")\"), (v = 2)], tag = 3)"'//achar(10)// &
          'cmp_in text:canonical LH "(items = [(u = (c = \"hi\"), tag = 4) junk, (tag = 1)], tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [foo] junk)"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = [[foo] junk, [2]], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (foo, 1), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (foo) junk, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (.foo), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (foo.bar), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [(.foo), 5])"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [(foo, 1), 5])"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = (.foo), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = (foo, 1), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical En "(e = (foo.bar), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = [8], scores = -(1) junk, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = 256`]'//achar(10)// &
+         ', tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = (1 # )'//achar(10)// &
+         '), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (u8 = 1e), tag = 9, scores = [1])"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (v = (+1)), tag = 9, scores = [1])"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = 0x\"61\", tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Tail "(4 = 9, scores = [3], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = (5, tag = 4), tag = 9)"'//achar(10)// &
          'cmp_in text:canonical Flag "(b = 1.2.3, tag = 7)"'//achar(10)// &
