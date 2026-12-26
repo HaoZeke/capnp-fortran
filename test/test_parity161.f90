@@ -246,6 +246,8 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t) :: schema
       type(capnp_message_t) :: msg
+      type(capnp_ptr_t) :: root
+      character(len=:), allocatable :: text
       integer :: err, words, ptrs
       call load_offset(schema, 4294967295_int64, err)
       call check_(error, err == CAPNP_ERR_ARG .and. .not. schema%loaded, 'offset-wrap')
@@ -290,6 +292,21 @@ contains
       if (schema%loaded) then
          call capnp_text_decode(schema, 1, '(g = ())', msg, err)
          call check_(error, err == CAPNP_ERR_DEPTH, 'cycle-text')
+         call capnp_message_free(msg)
+      end if
+      call capnp_dyn_free(schema)
+      call load_cycle_pad(schema, 6000, err)
+      call check_(error, err == CAPNP_OK .and. schema%loaded, 'cycle-pad-load')
+      if (schema%loaded) then
+         call capnp_message_init_builder(msg, err)
+         if (err == CAPNP_OK) root = capnp_dyn_new_root(schema, 1, msg, err)
+         if (err == CAPNP_OK) then
+            call capnp_text_encode(schema, 1, root, text, err, pretty=.false.)
+         end if
+         call check_(error, err == CAPNP_ERR_DEPTH, 'cycle-pad-encode')
+         call capnp_message_free(msg)
+         call capnp_text_decode(schema, 1, '(g = ())', msg, err)
+         call check_(error, err == CAPNP_ERR_DEPTH, 'cycle-pad-text')
          call capnp_message_free(msg)
       end if
       call capnp_dyn_free(schema)
@@ -463,6 +480,33 @@ contains
       if (err /= CAPNP_OK) return
       call finish(msg, schema, err)
    end subroutine load_cycle
+
+   !> The 2-group cycle plus unrelated structs. Encode and text assignment
+   !> return a depth error at the repeated group.
+   subroutine load_cycle_pad(schema, nfill, err)
+      type(capnp_dyn_schema_t), intent(out) :: schema
+      integer, intent(in) :: nfill
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: nodes, node
+      integer :: i
+      call new_cgr(msg, nodes, nfill + 2, err)
+      if (err /= CAPNP_OK) return
+      call fill_node(nodes, 0, ID_ROOT, 'A', 1, 0, err)
+      if (err == CAPNP_OK) call mark_group(nodes, 0, ID_GROUP, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 0, err)
+      if (err == CAPNP_OK) call add_group_field(msg, node, ID_GROUP, err)
+      if (err == CAPNP_OK) call fill_node(nodes, 1, ID_GROUP, 'B', 1, 0, err)
+      if (err == CAPNP_OK) call mark_group(nodes, 1, ID_ROOT, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 1, err)
+      if (err == CAPNP_OK) call add_group_field(msg, node, ID_ROOT, err)
+      do i = 0, nfill - 1
+         if (err /= CAPNP_OK) exit
+         call fill_node(nodes, i + 2, 10000_int64 + int(i, int64), 'F', 1, 0, err)
+      end do
+      if (err /= CAPNP_OK) return
+      call finish(msg, schema, err)
+   end subroutine load_cycle_pad
 
    subroutine load_self(schema, err)
       type(capnp_dyn_schema_t), intent(out) :: schema

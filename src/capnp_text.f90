@@ -356,6 +356,34 @@ contains
       type(capnp_brand_env_t), intent(in) :: env
       character(len=:), allocatable, intent(out) :: out
       integer, intent(out) :: err
+      logical, allocatable :: seen(:)
+      integer :: stat
+      err = CAPNP_OK
+      out = ''
+      if (.not. allocated(schema%nodes)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      allocate (seen(size(schema%nodes)), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      seen = .false.
+      call enc_group(flags, schema, idx, p, env, indent, mode, depth, gdepth, seen, out, err)
+   end subroutine enc_struct
+
+   recursive subroutine enc_group(flags, schema, idx, p, env, indent, mode, depth, gdepth, seen, &
+                                  out, err)
+      type(enc_flags_t), intent(inout) :: flags
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx, indent, mode, depth, gdepth
+      type(capnp_ptr_t), intent(in) :: p
+      type(capnp_brand_env_t), intent(in) :: env
+      !> Group nodes already on this walk. A repeated node is a scope cycle.
+      logical, intent(inout) :: seen(:)
+      character(len=:), allocatable, intent(out) :: out
+      integer, intent(out) :: err
       type(piece_t), allocatable :: items(:)
       type(capnp_ptr_t) :: fl, f
       character(len=:), allocatable :: nm, val, body
@@ -363,14 +391,19 @@ contains
       logical :: show
       err = CAPNP_OK
       out = ''
-      if (depth > depth_cap(p) .or. gdepth > size(schema%nodes)) then
+      if (depth > depth_cap(p) .or. gdepth > size(seen)) then
          err = CAPNP_ERR_DEPTH
          return
       end if
-      if (idx < 1 .or. idx > size(schema%nodes)) then
+      if (idx < 1 .or. idx > size(seen)) then
          err = CAPNP_ERR_ARG
          return
       end if
+      if (seen(idx)) then
+         err = CAPNP_ERR_DEPTH
+         return
+      end if
+      seen(idx) = .true.
       active = -1
       if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
          if (p%kind == CAPNP_PK_NULL) then
@@ -380,41 +413,45 @@ contains
          end if
       end if
       fl = node_struct_fields(schema%nodes(idx), err)
-      if (err /= CAPNP_OK) return
+      if (err /= CAPNP_OK) goto 90
       nf = int(capnp_list_len(fl))
       n = 0
       do i = 0, nf - 1
          f = capnp_list_get_struct(fl, i, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) goto 90
          fd = field_discriminant(f)
          if (fd /= NO_DISCRIMINANT) then
             if (fd /= active) cycle
             show = capnp_codec_field_present(f, p, err)
-            if (err /= CAPNP_OK) return
+            if (err /= CAPNP_OK) goto 90
             if (fd == 0 .and. .not. show) cycle
          else
             show = capnp_codec_field_present(f, p, err)
-            if (err /= CAPNP_OK) return
+            if (err /= CAPNP_OK) goto 90
             if (.not. show) cycle
          end if
          call field_name(f, nm, err)
-         if (err /= CAPNP_OK) return
-         call enc_field_value(flags, schema, f, p, env, next_ind(indent), MODE_PREF, depth, gdepth, val, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) goto 90
+         call enc_field_value(flags, schema, f, p, env, next_ind(indent), MODE_PREF, depth, &
+                              gdepth, seen, val, err)
+         if (err /= CAPNP_OK) goto 90
          call push(items, n, nm//' = '//val, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) goto 90
       end do
       call join_items(items, n, indent, mode, .true., body, err)
-      if (err /= CAPNP_OK) return
+      if (err /= CAPNP_OK) goto 90
       out = '('//body//')'
-   end subroutine enc_struct
+90    seen(idx) = .false.
+   end subroutine enc_group
 
-   recursive subroutine enc_field_value(flags, schema, f, p, env, indent, mode, depth, gdepth, out, err)
+   recursive subroutine enc_field_value(flags, schema, f, p, env, indent, mode, depth, gdepth, &
+                                        seen, out, err)
       type(enc_flags_t), intent(inout) :: flags
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_ptr_t), intent(in) :: f, p
       type(capnp_brand_env_t), intent(in) :: env
       integer, intent(in) :: indent, mode, depth, gdepth
+      logical, intent(inout) :: seen(:)
       character(len=:), allocatable, intent(out) :: out
       integer, intent(out) :: err
       type(capnp_ptr_t) :: raw_t, t, q, et, dv
@@ -431,7 +468,7 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         call enc_struct(flags, schema, idx, p, env, indent, mode, depth, gdepth + 1, out, err)
+         call enc_group(flags, schema, idx, p, env, indent, mode, depth, gdepth + 1, seen, out, err)
          return
       end if
       raw_t = field_slot_type(f, err)
@@ -713,57 +750,75 @@ contains
    end subroutine enc_element
 
    !> Zero one inline group so a later assignment replaces it. Wire zeros
-   !> read back as schema defaults. depth counts group steps. A scope cycle
-   !> would otherwise recurse without bound; one step per node is enough.
-   recursive subroutine clear_inline_group(schema, idx, p, env, err, depth)
+   !> read back as schema defaults. seen marks group nodes already on this
+   !> walk. A repeated node is a scope cycle. Nodes the walk does not enter
+   !> do not extend it.
+   subroutine clear_inline_group(schema, idx, p, env, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p
       type(capnp_brand_env_t), intent(in) :: env
       integer, intent(out) :: err
-      integer, intent(in), optional :: depth
-      type(capnp_ptr_t) :: fl, f, t
-      integer :: i, nf, tw, gidx, d
-      integer(int64) :: off
+      logical, allocatable :: seen(:)
+      integer :: stat
       err = CAPNP_OK
-      d = 0
-      if (present(depth)) d = depth
       if (.not. allocated(schema%nodes)) then
          err = CAPNP_ERR_ARG
          return
       end if
-      if (d > size(schema%nodes)) then
-         err = CAPNP_ERR_DEPTH
+      allocate (seen(size(schema%nodes)), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
          return
       end if
-      if (idx < 1 .or. idx > size(schema%nodes)) then
+      seen = .false.
+      call clear_inline_group_in(schema, idx, p, env, seen, err)
+   end subroutine clear_inline_group
+
+   recursive subroutine clear_inline_group_in(schema, idx, p, env, seen, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      type(capnp_ptr_t), intent(in) :: p
+      type(capnp_brand_env_t), intent(in) :: env
+      logical, intent(inout) :: seen(:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: fl, f, t
+      integer :: i, nf, tw, gidx
+      integer(int64) :: off
+      err = CAPNP_OK
+      if (idx < 1 .or. idx > size(seen)) then
          err = CAPNP_ERR_ARG
          return
       end if
+      if (seen(idx)) then
+         err = CAPNP_ERR_DEPTH
+         return
+      end if
+      seen(idx) = .true.
       fl = node_struct_fields(schema%nodes(idx), err)
-      if (err /= CAPNP_OK) return
+      if (err /= CAPNP_OK) goto 90
       nf = int(capnp_list_len(fl))
       if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
          call capnp_set_which(p, &
             int(node_struct_discriminant_offset(schema%nodes(idx))), 0, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) goto 90
       end if
       do i = 0, nf - 1
          f = capnp_list_get_struct(fl, i, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) goto 90
          if (field_which(f) == FIELD_GROUP) then
             gidx = capnp_codec_find_id(schema, field_group_type_id(f))
             if (gidx == 0) then
                err = CAPNP_ERR_ARG
-               return
+               goto 90
             end if
-            call clear_inline_group(schema, gidx, p, env, err, d + 1)
-            if (err /= CAPNP_OK) return
+            call clear_inline_group_in(schema, gidx, p, env, seen, err)
+            if (err /= CAPNP_OK) goto 90
             cycle
          end if
          if (field_which(f) /= FIELD_SLOT) cycle
          t = field_slot_type(f, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) goto 90
          t = capnp_brand_resolve(env, t)
          tw = type_which(t)
          off = field_slot_offset(f)
@@ -798,9 +853,10 @@ contains
          case default
             err = CAPNP_ERR_KIND
          end select
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) goto 90
       end do
-   end subroutine clear_inline_group
+90    seen(idx) = .false.
+   end subroutine clear_inline_group_in
 
    !> Assign the struct or group's first field from one un-named value.
    recursive subroutine parse_first_field(schema, idx, p, env, sc, depth, err)
