@@ -406,10 +406,21 @@ contains
       end if
       lim = old
       lim%rlim_cur = int(limit_kib, c_long)*1024_c_long
-      if (lim%rlim_cur > old%rlim_max) lim%rlim_cur = old%rlim_max
+      ! rlim_max is unsigned. -1 is RLIM_INFINITY, and a signed compare
+      ! would store that unlimited value as the soft limit.
+      if (old%rlim_max >= 0_c_long .and. lim%rlim_cur > old%rlim_max) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       rc = c_setrlimit(rlimit_stack, lim)
       if (rc /= 0) then
          err = CAPNP_ERR_ARG
+         return
+      end if
+      rc = c_getrlimit(rlimit_stack, lim)
+      if (rc /= 0 .or. lim%rlim_cur /= int(limit_kib, c_long)*1024_c_long) then
+         err = CAPNP_ERR_ARG
+         rc = c_setrlimit(rlimit_stack, old)
          return
       end if
       call capnp_text_decode(schema, 1, '(g0 = ())', msg, err)
