@@ -209,6 +209,30 @@ contains
       call match(error, '(i32 = 1,, u8 = 2)', 'text:binary', 'empty struct slot keeps tail', &
                  .true.)
       call match(error, '(, i32 = 2)', 'text:binary', 'leading struct comma', .true.)
+      call match(error, '(box = (nope = 1, n = 08))', 'text:binary', &
+                 'unknown and failed field keeps struct', .true.)
+      call match(error, '(box = (n = 08, nope = 1))', 'text:binary', &
+                 'failed field and unknown keeps struct', .true.)
+      call match(error, '(box = (nope = 08))', 'text:binary', &
+                 'unknown broken value leaves struct unset', .true.)
+      call match(error, '(box = (,))', 'text:binary', &
+                 'one empty slot leaves struct unset', .true.)
+      call match(error, '(box = (,,))', 'text:binary', &
+                 'two empty slots keep struct', .true.)
+      call match(error, '(box = (n = 08,,))', 'text:binary', &
+                 'failed field plus empty slot keeps struct', .true.)
+      call match(error, '(box = (5, 6))', 'text:binary', &
+                 'two positional items keep defaults', .true.)
+      call match(error, '(box = (5, m = 6))', 'text:binary', &
+                 'positional item does not set the first field', .true.)
+      call match(error, '(box = (5, 6), i32 = 4)', 'text:binary', &
+                 'positional tuple keeps the later field', .true.)
+      call match(error, '(box = (true))', 'text:binary', &
+                 'literal shorthand leaves struct unset', .true.)
+      call match(error, '(box = (n = true))', 'text:binary', &
+                 'literal field keeps struct', .true.)
+      call match(error, '(i32 = true)', 'text:binary', &
+                 'literal type miss stays soft', .true.)
       call match(error, '(li32 = [1,,2])', 'text:binary', 'empty list item keeps tail', &
                  .true.)
       call match(error, '(li32 = [,1])', 'text:binary', 'empty list lead', .true.)

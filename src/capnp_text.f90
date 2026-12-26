@@ -5,7 +5,7 @@ module capnp_text
    use capnp
    use capnp_schema
    use capnp_codec
-   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_dyn_select
+   use capnp_dynamic, only: capnp_dyn_schema_t
    implicit none
    private
 
@@ -75,8 +75,10 @@ module capnp_text
       integer :: list_next = 1
       !> An unresolved name throws in capnp before a message is printed.
       logical :: hard = .false.
-      !> A bare token failed. One such field leaves its struct unset.
+      !> The item under the scanner is not a named assignment.
       logical :: syntax = .false.
+      !> The current item stored a value.
+      logical :: wrote = .false.
       !> 0 is CAPNP_OK. The first soft error stays here while later items run.
       integer :: fault = 0
    end type scan_t
@@ -1062,7 +1064,6 @@ contains
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err
       type(capnp_ptr_t) :: fl, f, slot
-      character(len=:), allocatable :: name
       integer :: fd, tw
       err = CAPNP_OK
       fl = node_struct_fields(schema%nodes(idx), err)
@@ -1098,12 +1099,12 @@ contains
       end select
       fd = field_discriminant(f)
       if (fd /= NO_DISCRIMINANT) then
-         call field_name(f, name, err)
-         if (err /= CAPNP_OK) return
-         call capnp_dyn_select(schema, idx, p, name, err)
+         ! setInUnion writes the discriminant and leaves the previous bits.
+         call capnp_set_which(p, int(node_struct_discriminant_offset( &
+            schema%nodes(idx))), fd, err)
          if (err /= CAPNP_OK) return
       end if
-      call parse_field_value(schema, f, p, env, sc, depth, err)
+      call parse_field_value(schema, idx, f, p, env, sc, depth, err)
    end subroutine parse_first_field
 
    recursive subroutine parse_struct(schema, idx, p, env, sc, depth, err, allow_short)
@@ -1114,13 +1115,14 @@ contains
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err
       logical, intent(in) :: allow_short
-      type(capnp_ptr_t) :: f
+      type(capnp_ptr_t) :: f, slot_t
       character(len=:), allocatable :: name
-      integer :: fd, parens, mark, n_assign, n_syntax
-      logical :: saw_named
+      integer :: fd, parens, mark, n_items, n_named, tw
+      logical :: saw_named, positional_ok, named_ok, defer
       err = CAPNP_OK
-      n_assign = 0
-      n_syntax = 0
+      n_items = 0
+      n_named = 0
+      positional_ok = .false.
       if (depth > depth_cap(p)) then
          err = CAPNP_ERR_DEPTH
          return
@@ -1145,72 +1147,83 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         ! An empty slot is a soft error. The next field still decodes.
+         ! An empty slot is one failed item. A trailing comma is not an item.
          if (peek(sc) == ',') then
             if (sc%fault == CAPNP_OK) sc%fault = CAPNP_ERR_ARG
             sc%i = sc%i + 1
+            n_items = n_items + 1
             cycle
          end if
+         n_items = n_items + 1
+         sc%wrote = .false.
          mark = sc%i
+         named_ok = .false.
          call read_ident(sc, name, err)
          if (err == CAPNP_OK) then
             call skip_ws(sc)
-            if (peek(sc) /= '=') then
-               err = CAPNP_ERR_ARG
-            else
+            if (peek(sc) == '=') then
                sc%i = sc%i + 1
+               named_ok = .true.
+            else
+               sc%i = mark
             end if
-         end if
-         if (err /= CAPNP_OK) then
-            ! A single positional value, with an optional trailing comma.
-            ! The root message and any later value still need a field name.
-            if (.not. allow_short .or. saw_named) then
-               err = CAPNP_ERR_ARG
-               return
-            end if
+         else
             sc%i = mark
             err = CAPNP_OK
-            sc%syntax = .false.
-            call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
-            call keep_soft(sc, err)
-            if (err /= CAPNP_OK) return
-            n_assign = 1
-            if (sc%syntax) n_syntax = 1
-            call skip_ws(sc)
-            if (peek(sc) == ',') then
-               sc%i = sc%i + 1
-               call skip_ws(sc)
+         end if
+         if (.not. named_ok) then
+            ! 1 unnamed value sets the first field. A later item does not.
+            if (allow_short .and. .not. saw_named .and. n_items == 1 .and. sole_item(sc)) then
+               sc%syntax = .false.
+               call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
+               call keep_soft(sc, err)
+               if (err /= CAPNP_OK) return
+               positional_ok = sc%wrote
+            else
+               call skip_to_delim(sc, err)
+               if (err /= CAPNP_OK) return
+               if (sc%fault == CAPNP_OK) sc%fault = CAPNP_ERR_ARG
             end if
-            if (peek(sc) /= ')') then
+         else
+            saw_named = .true.
+            ! `=-1` is one operator, not an equals sign and a unary minus.
+            if (is_op_char(peek(sc))) then
                err = CAPNP_ERR_ARG
                return
             end if
-            sc%i = sc%i + 1
-            exit
-         end if
-         saw_named = .true.
-         ! `=-1` is one operator, not an equals sign and a unary minus.
-         if (is_op_char(peek(sc))) then
-            err = CAPNP_ERR_ARG
-            return
-         end if
-         call capnp_codec_find_field(schema, idx, name, f, err)
-         if (err /= CAPNP_OK) then
-            ! An unknown name leaves this field unset. Later fields still decode.
-            call keep_soft(sc, err)
-            if (err /= CAPNP_OK) return
-         else
-            fd = field_discriminant(f)
-            if (fd /= NO_DISCRIMINANT) then
-               call capnp_dyn_select(schema, idx, p, name, err)
+            call capnp_codec_find_field(schema, idx, name, f, err)
+            if (err /= CAPNP_OK) then
+               if (err /= CAPNP_ERR_ARG .or. sc%hard) return
+               ! An unknown name leaves this field unset. The value must be
+               ! 1 expression, or this item did not parse.
+               call unknown_expr(sc, named_ok, err)
                if (err /= CAPNP_OK) return
+               if (named_ok) n_named = n_named + 1
+               if (sc%fault == CAPNP_OK) sc%fault = CAPNP_ERR_ARG
+            else
+               defer = .false.
+               if (field_which(f) /= FIELD_GROUP) then
+                  slot_t = field_slot_type(f, err)
+                  if (err /= CAPNP_OK) return
+                  tw = type_which(slot_t)
+                  defer = tw == TYPE_STRUCT
+               end if
+               fd = field_discriminant(f)
+               sc%syntax = .false.
+               sc%wrote = .false.
+               call parse_field_value(schema, idx, f, p, env, sc, depth + 1, err)
+               call keep_soft(sc, err)
+               if (err /= CAPNP_OK) return
+               ! A second token means this item did not parse.
+               if (.not. sc%syntax) n_named = n_named + 1
+               ! setInUnion writes the discriminant and leaves the previous bits.
+               ! A struct arm is selected in parse_field_value, when it is stored.
+               if (fd /= NO_DISCRIMINANT .and. .not. defer .and. sc%wrote) then
+                  call capnp_set_which(p, int(node_struct_discriminant_offset( &
+                     schema%nodes(idx))), fd, err)
+                  if (err /= CAPNP_OK) return
+               end if
             end if
-            sc%syntax = .false.
-            call parse_field_value(schema, f, p, env, sc, depth + 1, err)
-            call keep_soft(sc, err)
-            if (err /= CAPNP_OK) return
-            n_assign = n_assign + 1
-            if (sc%syntax) n_syntax = n_syntax + 1
          end if
          call skip_ws(sc)
          if (peek(sc) == ',') then
@@ -1225,16 +1238,18 @@ contains
          end if
       end do
       if (parens > 0) call close_parens(sc, parens, err)
-      ! 1 assignment whose expression did not parse is not a struct value.
-      if (err == CAPNP_OK .and. n_assign == 1 .and. n_syntax == 1) then
+      ! 1 item that is not a named assignment is not a struct value.
+      if (err == CAPNP_OK .and. n_items == 1 .and. n_named == 0 .and. &
+          .not. positional_ok) then
          sc%syntax = .true.
       else if (err == CAPNP_OK) then
          sc%syntax = .false.
       end if
    end subroutine parse_struct
 
-   recursive subroutine parse_field_value(schema, f, p, env, sc, depth, err)
+   recursive subroutine parse_field_value(schema, owner, f, p, env, sc, depth, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: owner
       type(capnp_ptr_t), intent(in) :: f, p
       type(capnp_brand_env_t), intent(in) :: env
       type(scan_t), intent(inout) :: sc
@@ -1260,6 +1275,8 @@ contains
          else
             call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
          end if
+         ! init() already cleared the group. The assignment itself is stored.
+         if (err == CAPNP_OK) sc%wrote = .true.
          return
       end if
       raw_t = field_slot_type(f, err)
@@ -1272,6 +1289,7 @@ contains
          et = type_list_element(t, err)
          if (err /= CAPNP_OK) return
          call parse_list(schema, et, p, int(off), env, sc, depth, err)
+         if (err == CAPNP_OK) sc%wrote = .true.
       case (TYPE_STRUCT)
          idx = capnp_codec_find_id(schema, type_type_id(t))
          if (idx == 0) then
@@ -1291,13 +1309,20 @@ contains
             call parse_first_field(schema, idx, q, cenv, sc, depth + 1, err)
          end if
          if (err /= CAPNP_OK) return
-         ! 1 failed expression in 1 field leaves the struct unset.
+         ! 1 failed item leaves the struct unset.
          if (sc%syntax) then
             sc%syntax = .false.
             return
          end if
          ! A shorthand that does not match leaves the field at its default.
+         if (field_discriminant(f) /= NO_DISCRIMINANT) then
+            ! setInUnion writes the discriminant and leaves the previous bits.
+            call capnp_set_which(p, int(node_struct_discriminant_offset( &
+               schema%nodes(owner))), field_discriminant(f), err)
+            if (err /= CAPNP_OK) return
+         end if
          call capnp_setp(p, int(off), q, err)
+         if (err == CAPNP_OK) sc%wrote = .true.
       case default
          dv = field_slot_default(f, err)
          if (err /= CAPNP_OK) return
@@ -1451,7 +1476,8 @@ contains
          end if
          if (tok /= 'void') then
             ! An unrecognized name is an external constant.
-            sc%hard = .true.
+            ! true, false, void, nan, and inf are literals, so a miss stays soft.
+            if (.not. literal_name(tok)) sc%hard = .true.
             err = CAPNP_ERR_ARG
          else
             call seal_parens(sc, parens, mark, err)
@@ -1505,7 +1531,10 @@ contains
             end if
             iv = 9223372036854775807_int64
             call capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)
-            if (err == CAPNP_OK) err = CAPNP_ERR_ARG
+            if (err == CAPNP_OK) then
+               sc%wrote = .true.
+               err = CAPNP_ERR_ARG
+            end if
             return
          end if
          call capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)
@@ -1526,7 +1555,10 @@ contains
                   if (err == CAPNP_OK .and. uv /= 0_int64) then
                      uv = 0_int64
                      call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
-                     if (err == CAPNP_OK) err = CAPNP_ERR_ARG
+                     if (err == CAPNP_OK) then
+                        sc%wrote = .true.
+                        err = CAPNP_ERR_ARG
+                     end if
                      return
                   end if
                   err = CAPNP_ERR_ARG
@@ -1556,7 +1588,10 @@ contains
                   call capnp_set_f32(p, off*4_int64, f32v, err, &
                                      default=capnp_def_f32(dv))
                end if
-               if (err == CAPNP_OK) err = CAPNP_ERR_ARG
+               if (err == CAPNP_OK) then
+                  sc%wrote = .true.
+                  err = CAPNP_ERR_ARG
+               end if
             end if
             return
          end if
@@ -1585,7 +1620,10 @@ contains
                   call capnp_set_f64(p, off*8_int64, fv, err, &
                                      default=capnp_def_f64(dv))
                end if
-               if (err == CAPNP_OK) err = CAPNP_ERR_ARG
+               if (err == CAPNP_OK) then
+                  sc%wrote = .true.
+                  err = CAPNP_ERR_ARG
+               end if
             end if
             return
          end if
@@ -1636,6 +1674,7 @@ contains
       case default
          err = CAPNP_ERR_KIND
       end select
+      if (err == CAPNP_OK) sc%wrote = .true.
    end subroutine store_scalar
 
    !> Close value parentheses before the scalar is stored.
@@ -2328,6 +2367,254 @@ contains
       err = CAPNP_ERR_ARG
    end subroutine stop_second_token
 
+   !> True when the item at the scanner is the only item left in this struct.
+   !> A trailing comma still counts as one item.
+   function sole_item(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: i, depth, commas, last
+      character(len=1) :: c
+      logical :: in_str, in_raw, in_cmt
+      y = .false.
+      i = sc%i
+      depth = 0
+      commas = 0
+      last = 0
+      in_str = .false.
+      in_raw = .false.
+      in_cmt = .false.
+      do
+         if (i > sc%n) return
+         c = sc%s(i:i)
+         if (in_cmt) then
+            i = i + 1
+            if (c == achar(10)) in_cmt = .false.
+            cycle
+         end if
+         if (in_str) then
+            if (in_raw) then
+               i = i + 1
+               if (c == achar(10) .or. c == achar(13)) in_str = .false.
+               cycle
+            end if
+            if (c == '\') then
+               i = i + 2
+               cycle
+            end if
+            i = i + 1
+            if (c == '"') in_str = .false.
+            cycle
+         end if
+         if (depth == 0 .and. c == ')') exit
+         if (depth == 0 .and. c == ',') then
+            commas = commas + 1
+            last = i
+         else if (c == '#') then
+            in_cmt = .true.
+         else if (c == '"' .or. c == '`') then
+            in_str = .true.
+            in_raw = c == '`'
+         else if (c == '(' .or. c == '[') then
+            depth = depth + 1
+         else if ((c == ')' .or. c == ']') .and. depth > 0) then
+            depth = depth - 1
+         end if
+         i = i + 1
+      end do
+      if (commas == 0) then
+         y = .true.
+      else if (commas == 1) then
+         y = gap_only(sc%s, last + 1, i - 1)
+      end if
+   end function sole_item
+
+   pure function gap_only(s, a, b) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: a, b
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .true.
+      j = a
+      do while (j <= b)
+         c = s(j:j)
+         if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. &
+             c == achar(11) .or. c == achar(12) .or. c == achar(13)) then
+            j = j + 1
+         else if (c == '#') then
+            do
+               j = j + 1
+               if (j > b) return
+               if (s(j:j) == achar(10)) exit
+            end do
+            j = j + 1
+         else
+            y = .false.
+            return
+         end if
+      end do
+   end function gap_only
+
+   !> An unknown name is one item when its value is one expression.
+   !> Otherwise the item failed, and the scan stops on the next delimiter.
+   subroutine unknown_expr(sc, ok, err)
+      type(scan_t), intent(inout) :: sc
+      logical, intent(out) :: ok
+      integer, intent(out) :: err
+      integer :: mark
+      character(len=1) :: c
+      err = CAPNP_OK
+      ok = .false.
+      mark = sc%i
+      call take_expr(sc, ok, err)
+      if (err /= CAPNP_OK) return
+      if (ok) then
+         call skip_ws(sc)
+         c = peek(sc)
+         if (c == achar(0) .or. c == ',' .or. c == ')' .or. c == ']') return
+         ok = .false.
+      end if
+      sc%i = mark
+      call skip_to_delim(sc, err)
+   end subroutine unknown_expr
+
+   subroutine take_expr(sc, ok, err)
+      type(scan_t), intent(inout) :: sc
+      logical, intent(out) :: ok
+      integer, intent(out) :: err
+      character(len=:), allocatable :: tok
+      character(len=1) :: c
+      err = CAPNP_OK
+      ok = .false.
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == '(' .or. c == '[') then
+         call take_wrapped(sc, err)
+         if (err /= CAPNP_OK) return
+         ok = .true.
+      else if (c == '"' .or. c == '`') then
+         call read_string(sc, tok, err)
+         if (err /= CAPNP_OK) return
+         ok = .true.
+      else if (c == '.') then
+         call take_dot(sc, ok, err)
+         if (err /= CAPNP_OK .or. .not. ok) return
+      else if (c == '-' .or. (c >= '0' .and. c <= '9') .or. is_ident_start(c)) then
+         call read_numeric(sc, tok, err)
+         if (err /= CAPNP_OK) then
+            ! 0x"..." is one binary literal. The number scan stops on the quote.
+            if (.not. sc%hard .and. peek(sc) == '"') then
+               err = CAPNP_OK
+               call read_string(sc, tok, err)
+               if (err /= CAPNP_OK) return
+               ok = .true.
+            else
+               return
+            end if
+         else
+            ok = .true.
+         end if
+      else
+         return
+      end if
+      do
+         call skip_ws(sc)
+         c = peek(sc)
+         if (c == '.') then
+            sc%i = sc%i + 1
+            call read_ident(sc, tok, err)
+            if (err /= CAPNP_OK) return
+         else if (c == '(') then
+            call take_wrapped(sc, err)
+            if (err /= CAPNP_OK) return
+         else
+            exit
+         end if
+      end do
+   end subroutine take_expr
+
+   subroutine take_dot(sc, ok, err)
+      type(scan_t), intent(inout) :: sc
+      logical, intent(out) :: ok
+      integer, intent(out) :: err
+      character(len=1) :: c
+      err = CAPNP_OK
+      ok = .false.
+      if (peek(sc) /= '.') return
+      sc%i = sc%i + 1
+      c = peek(sc)
+      ! .5 is '.' then a number, so the item does not parse. .name is one name.
+      if (is_ident_start(c)) then
+         sc%i = sc%i + 1
+         do while (is_ident_cont(peek(sc)))
+            sc%i = sc%i + 1
+         end do
+         ok = .true.
+      end if
+   end subroutine take_dot
+
+   subroutine take_wrapped(sc, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: err
+      integer :: depth
+      character(len=1) :: c
+      logical :: in_str, in_raw, in_cmt
+      err = CAPNP_OK
+      c = peek(sc)
+      if (c /= '(' .and. c /= '[') then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      sc%i = sc%i + 1
+      depth = 1
+      in_str = .false.
+      in_raw = .false.
+      in_cmt = .false.
+      do
+         if (sc%i > sc%n) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         c = sc%s(sc%i:sc%i)
+         if (in_cmt) then
+            sc%i = sc%i + 1
+            if (c == achar(10)) in_cmt = .false.
+            cycle
+         end if
+         if (in_str) then
+            if (in_raw) then
+               sc%i = sc%i + 1
+               if (c == achar(10) .or. c == achar(13)) in_str = .false.
+               cycle
+            end if
+            if (c == '\') then
+               sc%i = sc%i + 2
+               cycle
+            end if
+            sc%i = sc%i + 1
+            if (c == '"') in_str = .false.
+            cycle
+         end if
+         if (c == '#') then
+            in_cmt = .true.
+            sc%i = sc%i + 1
+         else if (c == '"' .or. c == '`') then
+            in_str = .true.
+            in_raw = c == '`'
+            sc%i = sc%i + 1
+         else if (c == '(' .or. c == '[') then
+            depth = depth + 1
+            sc%i = sc%i + 1
+         else if (c == ')' .or. c == ']') then
+            depth = depth - 1
+            sc%i = sc%i + 1
+            if (depth == 0) return
+         else
+            sc%i = sc%i + 1
+         end if
+      end do
+   end subroutine take_wrapped
+
    !> Record the first soft error and parse the next item. A value the
    !> caller stored stays. A bare exponent is signed 0, and a second
    !> token stays unset. Later list elements and later fields stay.
@@ -2507,8 +2794,18 @@ contains
       type(scan_t), intent(inout) :: sc
       character(len=*), intent(in) :: tok
       if (len(tok) == 0) return
-      if (is_ident_start(tok(1:1))) sc%hard = .true.
+      if (is_ident_start(tok(1:1))) then
+         if (.not. literal_name(tok)) sc%hard = .true.
+      end if
    end subroutine mark_unrecognized
+
+   !> true, false, void, nan, and inf are literals, not external constants.
+   pure function literal_name(tok) result(y)
+      character(len=*), intent(in) :: tok
+      logical :: y
+      y = tok == 'true' .or. tok == 'false' .or. tok == 'void' .or. &
+          tok == 'nan' .or. tok == 'inf'
+   end function literal_name
 
    subroutine read_string(sc, out, err)
       type(scan_t), intent(inout) :: sc
