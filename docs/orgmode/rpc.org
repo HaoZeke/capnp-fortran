@@ -323,14 +323,18 @@ call rpc_stream_finish(cli, stream, err)
 The window counts message body bytes, with no framing. If you pass
 =window=, that size stays fixed and is at least 1. If you do not, the
 window is =SO_SNDBUF= from =px_sndbuf= when the connection has a
-descriptor, and 65536 otherwise. =rpc_stream_send= blocks only while
-the window is full, and then only until the oldest call returns.
-=rpc_stream_finish= waits for every outstanding call. The first call
+descriptor, and 65536 otherwise. =rpc_stream_send= sends while the
+bytes in flight are at most the largest body sent on this stream, or
+are below the window plus that size. Past that point it waits for
+the oldest call to return, then sends. A body larger than the window
+still goes out, and 1 more body of that size can follow it before
+the next send waits. =rpc_stream_finish= waits for every outstanding
+call. The first call
 error is the error it returns. A later =rpc_stream_send= on a failed
 stream returns =RPC_ERR_EXCEPTION= and does not send.
 =rpc_stream_cancel= requests cancellation of every call still in the
 window. =test/test_stream.f90= sends 5 chunks through a window of 2
-bytes. Run it with:
+bytes. The first 2 stay in flight. Run it with:
 
 #+begin_src console
 $ fpm test tester -- stream
