@@ -3120,6 +3120,8 @@ contains
       byte = p%off + bit_off/8_int64
       bit = int(mod(bit_off, 8_int64))
       call capnp_message_table(p%msg, capnp__s1)
+      if (.not. associated(capnp__s1)) return
+      if (p%seg < 1 .or. p%seg > size(capnp__s1)) return
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       v = btest(capnp__sb1(byte), bit) .neqv. d
    end function capnp_get_bool
@@ -3157,13 +3159,19 @@ contains
       byte = p%off + bit_off/8_int64
       bit = int(mod(bit_off, 8_int64))
       w = v .neqv. d
+      call capnp_message_table(p%msg, capnp__s1)
+      if (.not. associated(capnp__s1)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       if (w) then
-         call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
          capnp__sb1(byte) = ibset(capnp__sb1(byte), bit)
       else
-         call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
          capnp__sb1(byte) = ibclr(capnp__sb1(byte), bit)
       end if
    end subroutine capnp_set_bool
@@ -3198,6 +3206,8 @@ contains
       end if
       byte = p%off + i/8_int64
       call capnp_message_table(p%msg, capnp__s1)
+      if (.not. associated(capnp__s1)) return
+      if (p%seg < 1 .or. p%seg > size(capnp__s1)) return
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       v = btest(capnp__sb1(byte), int(mod(i, 8_int64)))
    end function capnp_list_get_bool
@@ -3229,13 +3239,19 @@ contains
          return
       end if
       byte = p%off + i/8_int64
+      call capnp_message_table(p%msg, capnp__s1)
+      if (.not. associated(capnp__s1)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       if (v) then
-         call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
          capnp__sb1(byte) = ibset(capnp__sb1(byte), int(mod(i, 8_int64)))
       else
-         call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
          capnp__sb1(byte) = ibclr(capnp__sb1(byte), int(mod(i, 8_int64)))
       end if
    end subroutine capnp_list_set_bool

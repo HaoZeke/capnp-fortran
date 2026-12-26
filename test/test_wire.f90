@@ -3350,12 +3350,14 @@ contains
    !> A 0 byte decode replaces the builder with a size 0 table.
    !> A struct pointer from before that decode must not index the table.
    !> The load returns the caller default. The store returns a bounds error.
+   !> The struct bit and a 1 element bit list from before that decode do the same.
    subroutine test_empty_deserialize_stale(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
-      type(capnp_ptr_t) :: root
+      type(capnp_ptr_t) :: root, bits
       integer(int8) :: none(0)
       integer :: err
+      logical :: on
       call capnp_message_init_builder(msg, err)
       call check(error, err == CAPNP_OK .and. msg%table_slot == 3 .and. &
                  msg%bump_cap == 8192_int64, 'stale: default builder')
@@ -3364,8 +3366,17 @@ contains
       call check(error, err == CAPNP_OK .and. root%seg == 1, 'stale: struct on segment 1')
       if (allocated(error)) return
       call capnp_set_i64(root, 0_int64, 42_int64, err)
-      call check(error, err == CAPNP_OK .and. capnp_get_i64(root, 0_int64) == 42_int64, &
-                 'stale: live load is 42')
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(root, 0_int64) == 42_int64 .and. &
+                 capnp_get_bool(root, 1_int64), 'stale: live load is 42')
+      if (allocated(error)) return
+      bits = capnp_new_list(msg, CAPNP_SZ_BIT, 1_int64, err)
+      call check(error, err == CAPNP_OK .and. bits%seg == 1, 'stale: bit list on segment 1')
+      if (allocated(error)) return
+      call capnp_list_set_bool(bits, 0_int64, .true., err)
+      call check(error, err == CAPNP_OK, 'stale: live bit store')
+      if (allocated(error)) return
+      on = capnp_list_get_bool(bits, 0_int64, err)
+      call check(error, err == CAPNP_OK .and. on, 'stale: live bit is true')
       if (allocated(error)) return
       call capnp_deserialize_bytes(none, msg, err)
       call check(error, err == CAPNP_OK .and. msg%nsegs == 0 .and. &
@@ -3382,6 +3393,21 @@ contains
       if (allocated(error)) return
       call check(error, capnp_get_i64(root, 0_int64) == 0_int64, &
                  'stale: failed store leaves the default')
+      if (allocated(error)) return
+      call check(error, .not. capnp_get_bool(root, 1_int64), 'stale: bool load is the default')
+      if (allocated(error)) return
+      call check(error, capnp_get_bool(root, 1_int64, .true.), &
+                 'stale: bool load keeps the caller default')
+      if (allocated(error)) return
+      call capnp_set_bool(root, 1_int64, .true., err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: bool store is an error')
+      if (allocated(error)) return
+      on = capnp_list_get_bool(bits, 0_int64, err)
+      call check(error, err == CAPNP_OK .and. .not. on, &
+                 'stale: bit list load is the default')
+      if (allocated(error)) return
+      call capnp_list_set_bool(bits, 0_int64, .true., err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: bit list store is an error')
       call capnp_message_free(msg)
    end subroutine test_empty_deserialize_stale
 
