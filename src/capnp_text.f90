@@ -1392,7 +1392,12 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         if (.not. scalar_ready(sc, parens)) then
+         if (parens == 0) then
+            if (.not. value_closed(sc)) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         else if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1412,7 +1417,12 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         if (.not. scalar_ready(sc, parens)) then
+         if (parens == 0) then
+            if (.not. value_closed(sc)) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         else if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1439,7 +1449,12 @@ contains
                return
             end if
          end if
-         if (.not. scalar_ready(sc, parens)) then
+         if (parens == 0) then
+            if (.not. value_closed(sc)) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         else if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1490,7 +1505,12 @@ contains
                return
             end if
          end if
-         if (.not. scalar_ready(sc, parens)) then
+         if (parens == 0) then
+            if (.not. value_closed(sc)) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         else if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1520,7 +1540,12 @@ contains
             call release_parens(sc, parens)
             return
          end if
-         if (.not. scalar_ready(sc, parens)) then
+         if (parens == 0) then
+            if (.not. value_closed(sc)) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         else if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1557,7 +1582,12 @@ contains
             call release_parens(sc, parens)
             return
          end if
-         if (.not. scalar_ready(sc, parens)) then
+         if (parens == 0) then
+            if (.not. value_closed(sc)) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         else if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1594,7 +1624,12 @@ contains
             call miss_other(sc, parens)
             return
          end if
-         if (.not. scalar_ready(sc, parens)) then
+         if (parens == 0) then
+            if (.not. value_closed(sc)) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         else if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1609,7 +1644,12 @@ contains
             call miss_other(sc, parens)
             return
          end if
-         if (.not. scalar_ready(sc, parens)) then
+         if (parens == 0) then
+            if (.not. value_closed(sc)) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         else if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1631,7 +1671,12 @@ contains
             end if
             return
          end if
-         if (.not. scalar_ready(sc, parens)) then
+         if (parens == 0) then
+            if (.not. value_closed(sc)) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         else if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
