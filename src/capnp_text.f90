@@ -1541,7 +1541,8 @@ contains
             return
          end if
          if (tok /= 'void') then
-            ! A finished name other than a literal is hard. Junk after it is soft.
+            ! A finished name other than a literal is hard, unless it starts with `-`.
+            ! Junk after that name is soft.
             call miss_name(sc, tok, parens)
             err = CAPNP_ERR_ARG
             return
@@ -2913,8 +2914,9 @@ contains
           tok == 'nan' .or. tok == 'inf' .or. tok == '-inf'
    end function literal_name
 
-   !> A name other than a literal. capnp 1.4.0 resolves that name as an
-   !> external constant and throws before printing.
+   !> A name other than a literal. A finished name is an external constant
+   !> unless it starts with `-`. capnp 1.4.0 throws before printing that
+   !> name. Junk after a name still prints the message.
    function external_name(tok) result(y)
       character(len=*), intent(in) :: tok
       logical :: y
@@ -3747,7 +3749,8 @@ contains
       call skip_field_value(sc, clean)
    end subroutine skip_bad_slot
 
-   !> A finished other name is hard. A literal, or junk after a name, is soft.
+   !> A finished other name is hard, unless that name starts with `-`.
+   !> A literal, or junk after a name, is soft.
    subroutine miss_name(sc, tok, parens)
       type(scan_t), intent(inout) :: sc
       character(len=*), intent(in) :: tok
