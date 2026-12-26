@@ -913,6 +913,32 @@ contains
                  'enum list tuple keeps the later field', .true.)
       call match(error, '(li32 = (.foo))', 'text:binary', &
                  'parenthesized list absolute name', .true.)
+      call match(error, '(li32 = (foo,))', 'text:binary', &
+                 'list name comma writes nothing', .true.)
+      call match(error, '(li32 = (foo,), i32 = 4)', 'text:binary', &
+                 'list name comma drops the later field', .true.)
+      call match(error, '(li32 = ( foo , ))', 'text:binary', &
+                 'spaced list name comma writes nothing', .true.)
+      call match(error, '(li32 = ((foo,)))', 'text:binary', &
+                 'wrapped list name comma writes nothing', .true.)
+      call match(error, '(li32 = (foo # c'//achar(10)//'))', 'text:binary', &
+                 'list name comment writes nothing', .true.)
+      call match(error, '(lt = (foo,))', 'text:binary', &
+                 'text list name comma writes nothing', .true.)
+      call match(error, '(le = (red,))', 'text:binary', &
+                 'enum list name comma writes nothing', .true.)
+      call match(error, '(fss = (foo,))', 'text:binary', &
+                 'struct list name comma writes nothing', .true.)
+      call match(error, '(ll = (foo,))', 'text:binary', &
+                 'nested list name comma writes nothing', .true.)
+      call match(error, '(fl = (li = (foo,)))', 'text:binary', &
+                 'nested field name comma writes nothing', .true.)
+      call match(error, '(li32 = (true,))', 'text:binary', &
+                 'list literal comma writes the default', .true.)
+      call match(error, '(li32 = (foo, bar), i32 = 4)', 'text:binary', &
+                 'list name tuple keeps the later field', .true.)
+      call match(error, '(col = (red,))', 'text:binary', &
+                 'enum name comma still stores', .true.)
       call match(error, '(i32 = import "x")', 'text:binary', &
                  'import expression writes nothing', .true.)
       call match(error, '(txt = embed "x")', 'text:binary', &

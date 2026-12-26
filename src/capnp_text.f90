@@ -3902,6 +3902,7 @@ contains
    end function literal_here
 
    !> True when parens wrap 1 non-literal name and nothing else.
+   !> A trailing comma adds no item. A comment is a gap.
    function lone_external_name(sc, parens) result(y)
       type(scan_t), intent(in) :: sc
       integer, intent(in) :: parens
@@ -3923,26 +3924,18 @@ contains
       tok = sc%s(a:j - 1)
       if (literal_name(tok)) return
       do k = 1, parens
-         do while (j <= n)
-            c = sc%s(j:j)
-            if (is_lex_ws(c)) then
+         call adv_gap(sc%s, j)
+         if (j <= n) then
+            if (sc%s(j:j) == ',') then
                j = j + 1
-            else
-               exit
+               call adv_gap(sc%s, j)
             end if
-         end do
+         end if
          if (j > n) return
          if (sc%s(j:j) /= ')') return
          j = j + 1
       end do
-      do while (j <= n)
-         c = sc%s(j:j)
-         if (is_lex_ws(c)) then
-            j = j + 1
-         else
-            exit
-         end if
-      end do
+      call adv_gap(sc%s, j)
       if (j > n) then
          y = .true.
          return
