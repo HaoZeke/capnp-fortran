@@ -46,7 +46,7 @@ LIB_SOURCES=(
   src/rpc_capnp.f90
   src/rpc_twoparty_capnp.f90
   src/rpc_threeparty_capnp.f90
-  src/capnp_rpc.f90
+  src/capnp_rpc.F90
   src/capnp_schema.f90
   src/capnp_dynamic.f90
   src/capnp_codec.f90
@@ -116,6 +116,7 @@ TEST_MODULES=(
 # Standalone test programs, run after the suites.
 TEST_PROGRAMS=(
   test/reentrancy.f90
+  test/rpc_extend_echo.F90
 )
 
 # Run one command with retries (qemu/gfortran occasional SIGSEGV).
@@ -298,7 +299,9 @@ for suite in "${SUITES[@]}"; do
 done
 
 for prog in "${TEST_PROGRAMS[@]}"; do
-  name=$(basename "${prog%.f90}")
+  name=$(basename "$prog")
+  name="${name%.f90}"
+  name="${name%.F90}"
   link_exe "$OUT/test/$name" "$prog" "$OUT/rpc_frame_io.o" "${LIB_OBJS[@]}" -lpthread
   echo "== $name"
   if ! "$OUT/test/$name"; then

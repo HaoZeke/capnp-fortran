@@ -28,7 +28,7 @@ capnp_fsrc = files(
   'src/rpc_capnp.f90',
   'src/rpc_twoparty_capnp.f90',
   'src/rpc_threeparty_capnp.f90',
-  'src/capnp_rpc.f90',
+  'src/capnp_rpc.F90',
   'src/capnp_schema.f90',
   'src/capnp_dynamic.f90',
   'src/capnp_codec.f90',

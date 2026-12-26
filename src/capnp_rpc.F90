@@ -7,6 +7,9 @@
 !> processes exactly one incoming message, so a process can run both
 !> sides of a socketpair deterministically (the tests do), and a plain
 !> server is `do while (ok); call rpc_pump_once(conn, err); end do`.
+#if defined(__GFORTRAN__) || defined(__LFORTRAN__)
+#define CAPNP_CLASS_SERVER 1
+#endif
 module capnp_rpc
    use capnp
    use capnp_any, only: capability_client_t
@@ -149,17 +152,34 @@ module capnp_rpc
 
    !> A server, a membrane wrapper, or a pipe proxy. raw addresses the
    !> whole object. dispatch and free are c_funptr so flang 18.1.3 never
-   !> lowers a polymorphic argument.
+   !> lowers a polymorphic argument. gfortran and LFortran also keep the
+   !> server and call type-bound dispatch when that pointer is null.
    integer, parameter :: RPC_KIND_NONE = 0
    integer, parameter :: RPC_KIND_SERVER = 1
    integer, parameter :: RPC_KIND_MEMBRANE = 2
    integer, parameter :: RPC_KIND_PIPE = 3
+
+   !> A capability implementation hosted by this vat.
+   !> dispatch_fp receives c_loc of the whole server. gfortran and
+   !> LFortran call an overriding type-bound dispatch when it is null.
+   type :: rpc_server_t
+      integer :: kind = RPC_KIND_SERVER
+      type(c_funptr) :: dispatch_fp = c_null_funptr
+      type(c_funptr) :: free_fp = c_null_funptr
+#ifdef CAPNP_CLASS_SERVER
+   contains
+      procedure :: dispatch => rpc_server_dispatch_default
+#endif
+   end type rpc_server_t
 
    type :: rpc_held_t
       type(c_ptr) :: raw = c_null_ptr
       integer :: kind = RPC_KIND_NONE
       type(c_funptr) :: dispatch_fp = c_null_funptr
       type(c_funptr) :: free_fp = c_null_funptr
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), pointer :: poly => null()
+#endif
    end type rpc_held_t
 
    !> Policy shared by every wrapper belonging to one membrane.
@@ -222,14 +242,6 @@ module capnp_rpc
       integer :: exc_type = EXCEPTION_TYPE_FAILED_E
       character(len=:), allocatable :: exc_reason
    end type rpc_call_ctx_t
-
-   !> A capability implementation hosted by this vat. dispatch is a
-   !> c_funptr to a procedure that receives c_loc of the whole server.
-   type :: rpc_server_t
-      integer :: kind = RPC_KIND_SERVER
-      type(c_funptr) :: dispatch_fp = c_null_funptr
-      type(c_funptr) :: free_fp = c_null_funptr
-   end type rpc_server_t
 
    !> Server capability crossing a membrane. Calls are checked in the
    !> crossing direction. A pass-through call wraps capabilities staged
@@ -806,13 +818,28 @@ contains
 
    subroutine held_from_server(h, srv)
       type(rpc_held_t), intent(out) :: h
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), target :: srv
+#else
       type(rpc_server_t), intent(in), target :: srv
-      h%raw = c_loc(srv)
+#endif
+      call server_c_loc(srv, h%raw)
       h%kind = srv%kind
       if (h%kind == RPC_KIND_NONE) h%kind = RPC_KIND_SERVER
       h%dispatch_fp = srv%dispatch_fp
       h%free_fp = srv%free_fp
+#ifdef CAPNP_CLASS_SERVER
+      h%poly => srv
+#endif
    end subroutine held_from_server
+
+   !> c_loc rejects a polymorphic argument, so take the address of the
+   !> rpc_server_t part.
+   subroutine server_c_loc(srv, raw)
+      type(rpc_server_t), intent(in), target :: srv
+      type(c_ptr), intent(out) :: raw
+      raw = c_loc(srv)
+   end subroutine server_c_loc
 
    !> Record the procedures that answer calls on this server and free it.
    !> The parent component is the whole object's address.
@@ -845,13 +872,30 @@ contains
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       procedure(rpc_dispatch_raw), pointer :: p
-      if (.not. c_associated(h%dispatch_fp)) then
-         err = CAPNP_ERR_KIND
+      if (c_associated(h%dispatch_fp)) then
+         call c_f_procpointer(h%dispatch_fp, p)
+         call p(h%raw, ctx, err)
          return
       end if
-      call c_f_procpointer(h%dispatch_fp, p)
-      call p(h%raw, ctx, err)
+#ifdef CAPNP_CLASS_SERVER
+      if (associated(h%poly)) then
+         call h%poly%dispatch(ctx, err)
+         return
+      end if
+#endif
+      err = CAPNP_ERR_KIND
    end subroutine held_dispatch
+
+#ifdef CAPNP_CLASS_SERVER
+   !> Used when an extended server does not override dispatch.
+   subroutine rpc_server_dispatch_default(self, ctx, err)
+      class(rpc_server_t), intent(inout) :: self
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      err = CAPNP_ERR_KIND
+      if (self%kind == RPC_KIND_NONE .or. ctx%method_id < 0) err = CAPNP_ERR_KIND
+   end subroutine rpc_server_dispatch_default
+#endif
 
    function held_same(a, b) result(yes)
       type(rpc_held_t), intent(in) :: a, b
@@ -904,7 +948,11 @@ contains
    subroutine rpc_conn_init(conn, fd, bootstrap)
       type(rpc_conn_t), intent(inout), target :: conn
       integer, intent(in) :: fd
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), optional, target :: bootstrap
+#else
       type(rpc_server_t), intent(in), optional, target :: bootstrap
+#endif
       if (associated(conn%transport)) call rpc_conn_close(conn)
       conn%fd = fd
       call rpc_byte_stream_init(conn%own_transport, fd, .true.)
@@ -935,7 +983,11 @@ contains
    subroutine rpc_conn_init_fdstream(conn, stream, bootstrap)
       type(rpc_conn_t), intent(inout), target :: conn
       type(rpc_fd_stream_t), intent(inout), target :: stream
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), optional, target :: bootstrap
+#else
       type(rpc_server_t), intent(in), optional, target :: bootstrap
+#endif
       if (associated(conn%transport)) call rpc_conn_close(conn)
       conn%own_transport = as_byte_stream(stream)
       call rpc_conn_init_bytestream(conn, conn%own_transport, bootstrap)
@@ -944,7 +996,11 @@ contains
    subroutine rpc_conn_init_bytestream(conn, stream, bootstrap)
       type(rpc_conn_t), intent(inout), target :: conn
       type(rpc_byte_stream_t), intent(inout), target :: stream
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), optional, target :: bootstrap
+#else
       type(rpc_server_t), intent(in), optional, target :: bootstrap
+#endif
       if (associated(conn%transport)) call rpc_conn_close(conn)
       conn%fd = stream%fd
       conn%transport => stream
@@ -1066,7 +1122,11 @@ contains
    !> wrapper and every result capability exported through it.
    subroutine rpc_membrane_server_init(wrapper, inner, policy, reverse, inner_owned)
       type(rpc_membrane_server_t), intent(out) :: wrapper
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), target :: inner
+#else
       type(rpc_server_t), intent(in), target :: inner
+#endif
       type(rpc_membrane_policy_t), intent(in), target :: policy
       logical, intent(in), optional :: reverse
       logical, intent(in), optional :: inner_owned
@@ -1522,6 +1582,9 @@ contains
       srv%raw = c_loc(wrapper)
       srv%kind = RPC_KIND_MEMBRANE
       srv%dispatch_fp = wrapper%dispatch_fp
+#ifdef CAPNP_CLASS_SERVER
+      srv%poly => null()
+#endif
    end subroutine membrane_wrap_server_ref
 
    subroutine membrane_owned_final(self)
@@ -5786,7 +5849,11 @@ contains
 
    function rpc_ctx_export_cap(ctx, srv, err, owned) result(idx)
       type(rpc_call_ctx_t), intent(inout) :: ctx
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), target :: srv
+#else
       type(rpc_server_t), intent(in), target :: srv
+#endif
       integer, intent(out) :: err
       logical, intent(in), optional :: owned
       type(rpc_held_t) :: held = rpc_held_t()
@@ -5905,7 +5972,11 @@ contains
    subroutine rpc_call_export_cap(conn, m, srv, err)
       type(rpc_conn_t), intent(inout), target :: conn
       type(capnp_message_t), intent(inout), target :: m
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), target :: srv
+#else
       type(rpc_server_t), intent(in), target :: srv
+#endif
       integer, intent(out) :: err
       type(message_t) :: msg
       type(call_t) :: c
@@ -9080,7 +9151,11 @@ contains
       type(rpc_conn_t), intent(inout), target :: conn
       integer(int64), intent(in) :: nonce
       type(rpc_conn_t), intent(inout), target :: introduced
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), optional, target :: bootstrap
+#else
       type(rpc_server_t), intent(in), optional, target :: bootstrap
+#endif
       integer, intent(out) :: err
       integer :: fd, i
       logical :: allow

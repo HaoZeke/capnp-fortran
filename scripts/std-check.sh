@@ -26,7 +26,7 @@ SOURCES=(
   src/rpc_capnp.f90
   src/rpc_twoparty_capnp.f90
   src/rpc_threeparty_capnp.f90
-  src/capnp_rpc.f90
+  src/capnp_rpc.F90
   src/capnp_schema.f90
   src/capnp_dynamic.f90
   src/capnp_codec.f90
@@ -53,6 +53,7 @@ SOURCES=(
   test/rpc_adder_impl.f90
   test/rpc_writer_impl.f90
   test/reentrancy.f90
+  test/rpc_extend_echo.F90
   interop/rpc_client.f90
 )
 

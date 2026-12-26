@@ -45,7 +45,7 @@ LIB_SOURCES=(
   capnp_union.f90 capnp_stream.f90 capnp_canonical.f90 capnp.f90
   capnp_cabi.f90
   capnp_posix.f90 capnp_rpc_transport.f90 rpc_capnp.f90
-  rpc_twoparty_capnp.f90 rpc_threeparty_capnp.f90 capnp_rpc.f90
+  rpc_twoparty_capnp.f90 rpc_threeparty_capnp.f90 capnp_rpc.F90
 )
 for f in "$SRC"/src/*.f90; do
   b=$(basename "$f")
