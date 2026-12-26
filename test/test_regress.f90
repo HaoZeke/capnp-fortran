@@ -3812,9 +3812,9 @@ contains
          'cmp_in text:canonical Nest "(inner = ((,),,), tag = 9)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = ((n = 7,,)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = ((n = 7,,))), tag = 4)"'//achar(10)// &
-         'cmp_in text:canonical Pg "(g = ((c = "z",,)), tag = 4)"'//achar(10)// &
-         'cmp_in text:canonical Hold "(u = ((b = "z",,)))"'//achar(10)// &
-         'cmp_in text:canonical Hold2 "(u = ((c = "z",,)), tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Pg "(g = ((c = \"z\",,)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Hold "(u = ((b = \"z\",,)))"'//achar(10)// &
+         'cmp_in text:canonical Hold2 "(u = ((c = \"z\",,)), tag = 1)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = ((n = 7,,), z = 1), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = ((n = 8,,))), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical GArm "(u = (g = ((b = 8,,))), tag = 4)"'//achar(10)// &
