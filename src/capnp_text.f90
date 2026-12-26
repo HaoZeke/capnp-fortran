@@ -58,7 +58,8 @@ module capnp_text
       logical :: wrote = .false.
       !> True when this finished struct is not 1 failed item.
       logical :: struct_ok = .false.
-      !> A finished value of the wrong type. The struct still attaches.
+      !> A named value of the wrong type still attaches the struct.
+      !> A shorthand miss does not.
       logical :: shaped = .false.
    end type scan_t
 
