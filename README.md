@@ -52,7 +52,7 @@ The package named `flang` does not put a program named `flang` on `PATH`.
 fpm 0.13.0 classifies `flang` and `flang-new` as LLVM flang, then executes the name you pass.
 
 ```console
-$ fpm test --compiler flang-new
+$ fpm test --compiler flang-new < /dev/null
 ```
 
 flang 18.1.3 does not lower a polymorphic procedure, so this tree calls `rpc_server_bind` for that compiler.
