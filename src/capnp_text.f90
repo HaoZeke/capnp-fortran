@@ -1287,8 +1287,9 @@ contains
             end if
          end if
          ! A recovered integer still attaches the struct. A shorthand value
-         ! of the wrong type does not. Trailing junk does not adopt, so the
-         ! previous pointer stays. A member suffix writes 0 bytes.
+         ! of the wrong type does not. 1 failed item leaves the pointer unset.
+         ! Junk after a finished struct does not adopt it, so the previous
+         ! pointer stays. A member suffix writes 0 bytes.
          if (err /= CAPNP_OK) then
             if (sc%hard .or. err /= CAPNP_ERR_ARG .or. .not. closed) return
             if (.not. grouped .and. .not. sc%hit) return
