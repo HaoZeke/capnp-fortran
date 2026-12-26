@@ -49,7 +49,7 @@ module capnp_text
       integer :: list_next = 1
       !> An unresolved name throws in capnp before a message is printed.
       logical :: hard = .false.
-      !> This struct literal was read through its closing parenthesis.
+      !> True when this finished struct is not 1 failed item.
       logical :: struct_ok = .false.
    end type scan_t
 
