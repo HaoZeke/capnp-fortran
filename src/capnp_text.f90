@@ -2154,8 +2154,14 @@ contains
          else
             call parse_first_field(schema, idx, el, cenv, sc, depth + 1, err)
          end if
+      case (TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64)
+         if (plain_dec_ahead(sc)) then
+            call store_plain_int(et, lst, sc, i, err)
+         else
+            dummy = capnp_ptr_t()
+            call store_scalar(schema, et, lst, 0_int64, sc, .true., i, dummy, err)
+         end if
       case (TYPE_TEXT, TYPE_DATA, TYPE_VOID, TYPE_BOOL, TYPE_ENUM, &
-            TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64, &
             TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64, &
             TYPE_FLOAT32, TYPE_FLOAT64)
          dummy = capnp_ptr_t()
@@ -2164,6 +2170,31 @@ contains
          err = CAPNP_ERR_KIND
       end select
    end subroutine parse_element
+
+   !> A list element whose token is a short plain decimal.
+   !> At most 18 digits, so the value fits in Int64 before the width clamp.
+   subroutine store_plain_int(t, p, sc, ix, err)
+      type(capnp_ptr_t), intent(in) :: t, p
+      type(scan_t), intent(inout) :: sc
+      integer(int64), intent(in) :: ix
+      integer, intent(out) :: err
+      character(len=:), allocatable :: tok
+      integer(int64) :: iv
+      type(capnp_ptr_t) :: dv
+      err = CAPNP_OK
+      if (.not. take_plain_dec(sc, tok)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_parse_i64(tok, iv, err, allow_octal=.true.)
+      if (err /= CAPNP_OK) return
+      dv = capnp_ptr_t()
+      call capnp_put_signed(p, 0_int64, type_which(t), iv, .true., ix, dv, err)
+      if (err == CAPNP_OK .or. err == CAPNP_ERR_ARG) then
+         sc%wrote = .true.
+         sc%hit = .true.
+      end if
+   end subroutine store_plain_int
 
    subroutine store_scalar(schema, t, p, off, sc, in_list, ix, dv, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
@@ -2186,11 +2217,14 @@ contains
       ch = peek(sc)
       ! `1 (x)` and `1.5 (x)` are calls. capnp 1.4.0 prints nothing.
       ! `+(1)` and `-(1)` are parse errors, so the message stays.
-      if (external_primary(sc)) then
-         sc%hard = .true.
-         sc%defer = .true.
-         err = CAPNP_ERR_ARG
-         return
+      ! A plain decimal has no call after it, so the check is skipped.
+      if (.not. plain_dec_ahead(sc)) then
+         if (external_primary(sc)) then
+            sc%hard = .true.
+            sc%defer = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
       end if
       if (ch == "'" .or. ch == '{' .or. ch == '}' .or. ch == ';' .or. ch == achar(92)) then
          sc%hard = .true.
@@ -3015,6 +3049,43 @@ contains
       logical :: y
       y = index('!$%&*+-./:<=>?@^|~', ch) > 0
    end function is_op_char
+
+   !> True when the next token is a plain decimal and a separator follows.
+   !> `1(x)` is false. The cursor stays put.
+   function plain_dec_ahead(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j, n, nread
+      character(len=1) :: c
+      y = .false.
+      n = sc%n
+      j = sc%i
+      do while (j <= n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > n) return
+      c = sc%s(j:j)
+      if (c < '1' .or. c > '9') return
+      j = j + 1
+      nread = 1
+      do while (j <= n)
+         c = sc%s(j:j)
+         if (c < '0' .or. c > '9') exit
+         j = j + 1
+         nread = nread + 1
+         if (nread > 18) return
+      end do
+      if (j > n) then
+         y = .true.
+         return
+      end if
+      c = sc%s(j:j)
+      y = c == ',' .or. c == ')' .or. c == ']' .or. c == ' ' .or. &
+          c == achar(9) .or. c == achar(10) .or. c == achar(13)
+   end function plain_dec_ahead
 
    !> A decimal with no sign and a separator after it.
    function take_plain_dec(sc, tok) result(y)
