@@ -3551,10 +3551,14 @@ contains
 
    subroutine test_default_self_assign(error)
       type(error_type), allocatable, intent(out) :: error
-      type(capnp_message_t), target :: msg, dst, fresh
+      type(capnp_message_t), target :: msg, dst, fresh, reader, viewed
+      type(capnp_segment_t), pointer :: segs(:)
       type(capnp_ptr_t) :: root, got
-      type(c_ptr) :: arena, dst_arena, fresh_arena
-      integer(c_intptr_t) :: id
+      type(c_ptr) :: arena, dst_arena, fresh_arena, raw, seg_at
+      integer(int8), allocatable :: bytes(:)
+      integer(int8), allocatable, target :: owned(:)
+      integer(int8), pointer :: view(:)
+      integer(c_intptr_t) :: id, rid
       integer :: err
       call capnp_message_init_builder(msg, err)
       call check(error, err == CAPNP_OK .and. msg%table_slot == 3 .and. &
@@ -3628,9 +3632,63 @@ contains
                  allocated(fresh%arena_a) .and. &
                  c_associated(fresh_arena, c_loc(fresh%arena_a)), &
                  'self: fresh msg = msg')
+      if (allocated(error)) return
+      call capnp_serialize_bytes(msg, bytes, err)
+      call check(error, err == CAPNP_OK .and. size(bytes) > 0, 'self: frame')
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(bytes, reader, err)
+      got = capnp_root(reader, err)
+      rid = reader%assign_id
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 rid /= 0_c_intptr_t .and. rid /= msg%assign_id, &
+                 'self: reader stamped')
+      if (allocated(error)) return
+      call capnp_message_table(reader, segs)
+      call check(error, associated(segs), 'self: reader table')
+      if (allocated(error)) return
+      seg_at = c_loc(segs(1))
+      call capnp_seg_view(segs(1), view, reader)
+      call check(error, associated(view), 'self: reader bytes')
+      if (allocated(error)) return
+      raw = c_loc(view(0))
+      reader = reader
+      got = capnp_root(reader, err)
+      call capnp_message_table(reader, segs)
+      call capnp_seg_view(segs(1), view, reader)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 reader%assign_id == rid .and. associated(segs) .and. associated(view) .and. &
+                 c_associated(seg_at, c_loc(segs(1))) .and. &
+                 c_associated(raw, c_loc(view(0))), 'self: reader msg = msg')
+      if (allocated(error)) return
+      owned = bytes
+      call capnp_deserialize_view(owned, viewed, err)
+      got = capnp_root(viewed, err)
+      rid = viewed%assign_id
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 rid /= 0_c_intptr_t .and. rid /= reader%assign_id, &
+                 'self: view stamped')
+      if (allocated(error)) return
+      call capnp_message_table(viewed, segs)
+      call check(error, associated(segs), 'self: view table')
+      if (allocated(error)) return
+      seg_at = c_loc(segs(1))
+      call capnp_seg_view(segs(1), view, viewed)
+      call check(error, associated(view), 'self: view bytes')
+      if (allocated(error)) return
+      raw = c_loc(view(0))
+      viewed = viewed
+      got = capnp_root(viewed, err)
+      call capnp_message_table(viewed, segs)
+      call capnp_seg_view(segs(1), view, viewed)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 viewed%assign_id == rid .and. associated(segs) .and. associated(view) .and. &
+                 c_associated(seg_at, c_loc(segs(1))) .and. &
+                 c_associated(raw, c_loc(view(0))), 'self: view msg = msg')
       call capnp_message_free(msg)
       call capnp_message_free(dst)
       call capnp_message_free(fresh)
+      call capnp_message_free(reader)
+      call capnp_message_free(viewed)
    end subroutine test_default_self_assign
 
 end module test_wire
