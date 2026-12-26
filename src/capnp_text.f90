@@ -5473,7 +5473,12 @@ contains
          return
       end if
       if (j >= sc%n) return
-      if (sc%s(j:j + 1) /= '0x' .and. sc%s(j:j + 1) /= '0X') return
+      if (sc%s(j:j + 1) == '0X') then
+         ! Uppercase 0X is not a token. 0X10 still writes 0 bytes.
+         y = .true.
+         return
+      end if
+      if (sc%s(j:j + 1) /= '0x') return
       j = j + 2
       if (j > sc%n .or. capnp_hex_digit(sc%s(j:j)) < 0) then
          if (j <= sc%n .and. sc%s(j:j) == '"') then

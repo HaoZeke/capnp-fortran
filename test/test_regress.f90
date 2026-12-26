@@ -3638,6 +3638,9 @@ contains
          'cmp_in text:canonical LInn "(items = [(v = 1) (x), (v = 2)], tag = 3)"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [foo] junk)"'//achar(10)// &
          'cmp_in text:canonical Grid "(grid = [[foo] junk, [2]], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(0X10, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(0X10 junk, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(0x10, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (foo, 1), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (foo) junk, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (.foo), tag = 4)"'//achar(10)// &
