@@ -3050,8 +3050,8 @@ contains
       y = index('!$%&*+-./:<=>?@^|~', ch) > 0
    end function is_op_char
 
-   !> True when the next token is a plain decimal and a separator follows.
-   !> `1(x)` is false. The cursor stays put.
+   !> True when the next token is a plain decimal and a comma or a closer follows.
+   !> A space does not count: `1 (x)` is a call. The cursor stays put.
    function plain_dec_ahead(sc) result(y)
       type(scan_t), intent(in) :: sc
       logical :: y
@@ -3083,8 +3083,7 @@ contains
          return
       end if
       c = sc%s(j:j)
-      y = c == ',' .or. c == ')' .or. c == ']' .or. c == ' ' .or. &
-          c == achar(9) .or. c == achar(10) .or. c == achar(13)
+      y = c == ',' .or. c == ')' .or. c == ']'
    end function plain_dec_ahead
 
    !> A decimal with no sign and a separator after it.
