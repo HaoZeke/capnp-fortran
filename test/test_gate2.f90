@@ -500,7 +500,7 @@ contains
          achar(39) // &
          ')x"' // &
          achar(10) // &
-         '(cd "$d" && "$P" "$long") > /dev/null 2>&1; r=$?' // &
+         '(cd "$d" && "$P" "$long" < /dev/null) > /dev/null 2>&1; r=$?' // &
          achar(10) // &
          'test $r -ne 0 && test ! -e "$d/schema/box_capnp.f90"; r=$?' // &
          achar(10) // &
