@@ -45,7 +45,9 @@ module capnp_json
    !> Mirror of the last decode's soft failure for capnp_json_number_failed
    !> only. Pass number_failed to capnp_json_decode to stay reentrant.
    logical, save :: last_number_failed = .false.
-   !$omp threadprivate(last_number_failed)
+   !> A JSON number token did not parse. The value is 0 and the message stays.
+   logical, save :: lex_number_bad = .false.
+   !$omp threadprivate(last_number_failed, lex_number_bad)
    integer, parameter :: JN_TAG = 1, JN_VALUE = 2, JN_NORMAL = 3
    integer, parameter :: JN_FLAT = 4, JN_FLAT_U = 5
    integer, parameter :: JK_NULL = 0, JK_BOOL = 1, JK_NUM = 2, JK_STR = 3
@@ -212,6 +214,7 @@ contains
       integer :: dw, pw, nul
       err = CAPNP_OK
       last_number_failed = .false.
+      lex_number_bad = .false.
       if (present(number_failed)) number_failed = .false.
       if (.not. schema%loaded) then
          err = CAPNP_ERR_ARG
@@ -256,6 +259,7 @@ contains
       ! A later type error drops the recoverable number flag, so the
       ! caller prints nothing for this message.
       if (err /= CAPNP_OK) return
+      if (lex_number_bad) cx%number_bad = .true.
       if (cx%number_bad .or. cx%value_bad) then
          err = CAPNP_ERR_ARG
          last_number_failed = .true.
@@ -3126,8 +3130,12 @@ contains
       if (jpeek(sc) == 'e' .or. jpeek(sc) == 'E') then
          sc%i = sc%i + 1
          if (jpeek(sc) == '+' .or. jpeek(sc) == '-') sc%i = sc%i + 1
+         ! 1.4.0 keeps a bare exponent in the token. The float parse then
+         ! fails, the value is 0, and the message is still written.
          if (capnp_dec_digit(jpeek(sc)) < 0) then
-            err = CAPNP_ERR_ARG
+            jv%str = sc%s(a:sc%i - 1)
+            jv%num = 0.0_real64
+            lex_number_bad = .true.
             return
          end if
          do while (capnp_dec_digit(jpeek(sc)) >= 0)
@@ -3136,6 +3144,11 @@ contains
       end if
       jv%str = sc%s(a:sc%i - 1)
       call capnp_parse_f64(jv%str, jv%num, err)
+      if (err /= CAPNP_OK) then
+         jv%num = 0.0_real64
+         err = CAPNP_OK
+         lex_number_bad = .true.
+      end if
    end subroutine parse_number
 
    subroutine bytes_from_array(jv, raw, err)
