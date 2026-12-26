@@ -319,6 +319,12 @@ module capnp_message
       end subroutine capnp_list_set_items_bool
    end interface
 
+   ! bind(C) in the submodule needs this interface in the ancestor module.
+   interface
+      module subroutine capnp_list_copy_tail() bind(C)
+      end subroutine capnp_list_copy_tail
+   end interface
+
 contains
 
    !> Handle assignment copies the message pointer and does not walk it.
@@ -6589,7 +6595,7 @@ submodule (capnp_message) capnp_message_walk
 contains
 
    ! The volatile local is incremented so each store stays in the procedure.
-   subroutine capnp_list_copy_tail() bind(C)
+   module subroutine capnp_list_copy_tail() bind(C)
       integer, volatile :: x
       x = 0
 #:for ipad in range(170)
