@@ -5,7 +5,10 @@ You build capnp-fortran with a Fortran 2018 compiler and
 [[https://fpm.fortran-lang.org][fpm]] 0.13 or newer. The package name in =fpm.toml= is =capnp=.
 The executables are =capnpc-fortran= and =capnpf=.
 
-This tree builds with 3 compilers: gfortran, LLVM flang, and LFortran.
+gfortran builds this tree and runs the tests. LLVM flang 18.1.3 and
+LFortran 0.71.0 each stop in =src/=. The sections below name the
+driver and the stop.
+
 =pixi.toml= pins gfortran 13 or newer, fpm 0.13 or newer, fypp, and
 capnproto on =linux-64=. That pin is what CI runs. You can point fpm
 at another compiler with =--compiler=. The default is gfortran.
@@ -49,11 +52,18 @@ the flags fpm passes.
 
 ** flang
 
-fpm 0.13 treats the compiler name =flang= as LLVM Flang (=flang-new=).
+Ubuntu 24.04 installs flang 18.1.3 as =flang-new=. The package named
+=flang= does not put a program named =flang= on =PATH=. fpm 0.13.0
+classifies =flang= and =flang-new= as LLVM flang, then executes the
+name you pass. It does not replace =flang= with =flang-new=.
 
 #+begin_src console
-$ fpm test --compiler flang
+$ fpm test --compiler flang-new
 #+end_src
+
+That test stops in =src/capnp_rpc_transport.f90= on 1 polymorphic type,
+so it does not finish on this compiler. =fpm build --compiler flang-new=
+does finish. That build leaves the RPC sources out of the library.
 
 flang rejects =-ffree-line-length-none=. CMake passes =-std=f2018=
 when =CMAKE_Fortran_COMPILER_ID= matches =GNU=, =LLVMFlang=, or =Flang=.
@@ -234,12 +244,12 @@ Select the compiler with =CMAKE_Fortran_COMPILER=:
 #+begin_src console
 $ cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=gfortran
 $ cmake --build build-cmake
-$ cmake -S . -B build-flang -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=flang
+$ cmake -S . -B build-flang -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=flang-new
 $ cmake --build build-flang
 #+end_src
 
-flang 18.1.3, identified as LLVMFlang, stops on 1 polymorphic type in
-=src/capnp_rpc_transport.f90=, so the flang build above does not finish
+=flang-new= 18.1.3, identified as LLVMFlang, stops on 1 polymorphic type
+in =src/capnp_rpc_transport.f90=, so the build above does not finish
 on that compiler.
 
 The products of a top-level build are:

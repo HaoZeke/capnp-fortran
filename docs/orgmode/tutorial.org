@@ -11,10 +11,11 @@ repository root, in 1 shell, in the order shown.
 =pixi.toml= installs gfortran 13 or newer, fpm, and the =capnp= tool.
 The commands on this page use that gfortran.
 
-flang builds the library as well. flang rejects the empty structure
-constructor =rpc_question_slot_t()= when a component has no default
-initializer. The sources clear those RPC slots field by field. The note
-is in =CHANGELOG.md= under 0.2.3.
+=flang-new= 18.1.3 builds the fpm library. Ubuntu 24.04 installs that
+driver as =flang-new= and does not install a program named =flang=.
+flang rejects the empty structure constructor =rpc_question_slot_t()=
+when a component has no default initializer. The sources clear those
+RPC slots field by field. The note is in =CHANGELOG.md= under 0.2.3.
 
 With LFortran you select that compiler and pass this flag string:
 =fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null=.
