@@ -2490,7 +2490,7 @@ contains
    end subroutine note_or_expr
 
    !> read_one_number may keep a partial token, so a bare value returns to mark.
-   !> Inside (), the scan stays put so a member suffix can set the hard flag.
+   !> Inside (), the scan stays on that token until the suffix check.
    !> 1 expression of the wrong type, such as "a" or [1], is still 1 item.
    subroutine note_number_fault(sc, parens, mark)
       type(scan_t), intent(inout) :: sc
@@ -2500,7 +2500,8 @@ contains
    end subroutine note_number_fault
 
    !> A hard error leaves the scan where it is.
-   !> A soft failure inside () returns the scan to '(' and sets syntax false.
+   !> A suffix after a soft failure inside () sets hard and leaves the scan.
+   !> Any other soft failure inside () returns the scan to '(' and sets syntax false.
    !> A bare soft failure sets syntax true.
    subroutine note_token_fault(sc, parens, mark)
       type(scan_t), intent(inout) :: sc
