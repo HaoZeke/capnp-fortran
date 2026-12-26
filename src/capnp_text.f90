@@ -34,6 +34,23 @@ module capnp_text
       character(len=:), allocatable :: s
    end type piece_t
 
+   !> One inline group. The chain keeps these on the heap.
+   type :: gwalk_t
+      integer :: idx = 0
+      integer :: gdepth = 0
+      integer :: indent = 0
+      integer :: mode = 0
+      integer :: i = 0
+      integer :: n = 0
+      integer :: nf = 0
+      integer :: active = -1
+      integer :: phase = 0
+      type(capnp_ptr_t) :: fl
+      type(piece_t), allocatable :: items(:)
+      character(len=:), allocatable :: nm
+      character(len=:), allocatable :: body
+   end type gwalk_t
+
    type :: buf_t
       character(len=:), allocatable :: s
       integer :: n = 0
@@ -380,6 +397,30 @@ contains
       call enc_group(flags, schema, idx, p, env, indent, mode, depth, gdepth, seen, out, err)
    end subroutine enc_struct
 
+   !> Double the heap frames of one group walk. The old frames stay put
+   !> until the copy has succeeded.
+   subroutine grow_gwalk(stk, cap, err)
+      type(gwalk_t), pointer, intent(inout) :: stk(:)
+      integer, intent(inout) :: cap
+      integer, intent(out) :: err
+      type(gwalk_t), pointer :: tmp(:)
+      integer :: n, stat
+      err = CAPNP_OK
+      n = cap*2
+      allocate (tmp(n), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      tmp(1:cap) = stk(1:cap)
+      deallocate (stk)
+      stk => tmp
+      cap = n
+   end subroutine grow_gwalk
+
+   !> Frames of this walk live on the heap, so a long chain of groups does
+   !> not add one call frame per group. seen marks group nodes already
+   !> entered. A repeated node is a scope cycle.
    recursive subroutine enc_group(flags, schema, idx, p, env, indent, mode, depth, gdepth, seen, &
                                   out, err)
       type(enc_flags_t), intent(inout) :: flags
@@ -391,64 +432,130 @@ contains
       logical, intent(inout) :: seen(:)
       character(len=:), allocatable, intent(out) :: out
       integer, intent(out) :: err
-      type(piece_t), allocatable :: items(:)
-      type(capnp_ptr_t) :: fl, f
-      character(len=:), allocatable :: nm, val, body
-      integer :: i, n, nf, active, fd
-      logical :: show
+      type(gwalk_t), pointer :: stk(:)
+      type(capnp_ptr_t) :: f
+      character(len=:), allocatable :: brought, val
+      integer :: sp, cap, stat, fd, gidx, k
+      logical :: show, down, done
       err = CAPNP_OK
       out = ''
-      if (depth > depth_cap(p) .or. gdepth > size(seen)) then
-         err = CAPNP_ERR_DEPTH
+      done = .false.
+      nullify (stk)
+      allocate (stk(8), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
          return
       end if
-      if (idx < 1 .or. idx > size(seen)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (seen(idx)) then
-         err = CAPNP_ERR_DEPTH
-         return
-      end if
-      seen(idx) = .true.
-      active = -1
-      if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
-         if (p%kind == CAPNP_PK_NULL) then
-            active = 0
-         else
-            active = capnp_which(p, int(node_struct_discriminant_offset(schema%nodes(idx))))
+      cap = 8
+      sp = 1
+      stk(1)%idx = idx
+      stk(1)%gdepth = gdepth
+      stk(1)%indent = indent
+      stk(1)%mode = mode
+      stk(1)%phase = 0
+      walk: do
+         down = .false.
+         if (stk(sp)%phase == 0) then
+            if (depth > depth_cap(p) .or. stk(sp)%gdepth > size(seen)) then
+               err = CAPNP_ERR_DEPTH
+               exit walk
+            end if
+            if (stk(sp)%idx < 1 .or. stk(sp)%idx > size(seen)) then
+               err = CAPNP_ERR_ARG
+               exit walk
+            end if
+            if (seen(stk(sp)%idx)) then
+               err = CAPNP_ERR_DEPTH
+               exit walk
+            end if
+            seen(stk(sp)%idx) = .true.
+            stk(sp)%phase = 1
+            stk(sp)%active = -1
+            if (node_struct_discriminant_count(schema%nodes(stk(sp)%idx)) > 0) then
+               if (p%kind == CAPNP_PK_NULL) then
+                  stk(sp)%active = 0
+               else
+                  stk(sp)%active = capnp_which(p, int(node_struct_discriminant_offset( &
+                                                     schema%nodes(stk(sp)%idx))))
+               end if
+            end if
+            stk(sp)%fl = node_struct_fields(schema%nodes(stk(sp)%idx), err)
+            if (err /= CAPNP_OK) exit walk
+            stk(sp)%nf = int(capnp_list_len(stk(sp)%fl))
+            stk(sp)%i = 0
+            stk(sp)%n = 0
+            if (allocated(stk(sp)%items)) deallocate (stk(sp)%items)
          end if
-      end if
-      fl = node_struct_fields(schema%nodes(idx), err)
-      if (err /= CAPNP_OK) goto 90
-      nf = int(capnp_list_len(fl))
-      n = 0
-      do i = 0, nf - 1
-         f = capnp_list_get_struct(fl, i, err)
-         if (err /= CAPNP_OK) goto 90
-         fd = field_discriminant(f)
-         if (fd /= NO_DISCRIMINANT) then
-            if (fd /= active) cycle
-            show = capnp_codec_field_present(f, p, err)
-            if (err /= CAPNP_OK) goto 90
-            if (fd == 0 .and. .not. show) cycle
-         else
-            show = capnp_codec_field_present(f, p, err)
-            if (err /= CAPNP_OK) goto 90
-            if (.not. show) cycle
+         fields: do while (stk(sp)%i < stk(sp)%nf)
+            f = capnp_list_get_struct(stk(sp)%fl, stk(sp)%i, err)
+            stk(sp)%i = stk(sp)%i + 1
+            if (err /= CAPNP_OK) exit walk
+            fd = field_discriminant(f)
+            if (fd /= NO_DISCRIMINANT) then
+               if (fd /= stk(sp)%active) cycle fields
+               show = capnp_codec_field_present(f, p, err)
+               if (err /= CAPNP_OK) exit walk
+               if (fd == 0 .and. .not. show) cycle fields
+            else
+               show = capnp_codec_field_present(f, p, err)
+               if (err /= CAPNP_OK) exit walk
+               if (.not. show) cycle fields
+            end if
+            call field_name(f, stk(sp)%nm, err)
+            if (err /= CAPNP_OK) exit walk
+            if (field_which(f) == FIELD_GROUP) then
+               gidx = capnp_codec_find_id(schema, field_group_type_id(f))
+               if (gidx == 0) then
+                  err = CAPNP_ERR_ARG
+                  exit walk
+               end if
+               if (sp == cap) then
+                  call grow_gwalk(stk, cap, err)
+                  if (err /= CAPNP_OK) exit walk
+               end if
+               stk(sp + 1)%idx = gidx
+               stk(sp + 1)%gdepth = stk(sp)%gdepth + 1
+               stk(sp + 1)%indent = next_ind(stk(sp)%indent)
+               stk(sp + 1)%mode = MODE_PREF
+               stk(sp + 1)%phase = 0
+               stk(sp + 1)%n = 0
+               stk(sp + 1)%i = 0
+               if (allocated(stk(sp + 1)%items)) deallocate (stk(sp + 1)%items)
+               if (allocated(stk(sp + 1)%nm)) deallocate (stk(sp + 1)%nm)
+               if (allocated(stk(sp + 1)%body)) deallocate (stk(sp + 1)%body)
+               sp = sp + 1
+               down = .true.
+               exit fields
+            end if
+            call enc_field_value(flags, schema, f, p, env, next_ind(stk(sp)%indent), &
+                                 MODE_PREF, depth, stk(sp)%gdepth, seen, val, err)
+            if (err /= CAPNP_OK) exit walk
+            call push(stk(sp)%items, stk(sp)%n, stk(sp)%nm//' = '//val, err)
+            if (err /= CAPNP_OK) exit walk
+         end do fields
+         if (down) cycle walk
+         call join_items(stk(sp)%items, stk(sp)%n, stk(sp)%indent, stk(sp)%mode, .true., &
+                         stk(sp)%body, err)
+         if (err /= CAPNP_OK) exit walk
+         brought = '('//stk(sp)%body//')'
+         seen(stk(sp)%idx) = .false.
+         if (allocated(stk(sp)%items)) deallocate (stk(sp)%items)
+         if (allocated(stk(sp)%body)) deallocate (stk(sp)%body)
+         if (sp == 1) then
+            out = brought
+            done = .true.
+            exit walk
          end if
-         call field_name(f, nm, err)
-         if (err /= CAPNP_OK) goto 90
-         call enc_field_value(flags, schema, f, p, env, next_ind(indent), MODE_PREF, depth, &
-                              gdepth, seen, val, err)
-         if (err /= CAPNP_OK) goto 90
-         call push(items, n, nm//' = '//val, err)
-         if (err /= CAPNP_OK) goto 90
-      end do
-      call join_items(items, n, indent, mode, .true., body, err)
-      if (err /= CAPNP_OK) goto 90
-      out = '('//body//')'
-90    seen(idx) = .false.
+         sp = sp - 1
+         call push(stk(sp)%items, stk(sp)%n, stk(sp)%nm//' = '//brought, err)
+         if (err /= CAPNP_OK) exit walk
+      end do walk
+      if (.not. done) then
+         do k = sp, 1, -1
+            if (stk(k)%phase /= 0) seen(stk(k)%idx) = .false.
+         end do
+      end if
+      if (associated(stk)) deallocate (stk)
    end subroutine enc_group
 
    recursive subroutine enc_field_value(flags, schema, f, p, env, indent, mode, depth, gdepth, &

@@ -331,6 +331,43 @@ contains
          call capnp_message_free(msg)
       end if
       call capnp_dyn_free(schema)
+      call load_group_chain(schema, 2, err)
+      call check_(error, err == CAPNP_OK .and. schema%loaded, 'group-chain-2-load')
+      if (schema%loaded) then
+         call capnp_message_init_builder(msg, err)
+         if (err == CAPNP_OK) root = capnp_dyn_new_root(schema, 1, msg, err)
+         if (err == CAPNP_OK) then
+            call capnp_text_encode(schema, 1, root, text, err, pretty=.false.)
+         end if
+         call check_(error, err == CAPNP_OK .and. text == '(g0 = (g1 = (v = 0)))', &
+                     'group-chain-2')
+         call capnp_message_free(msg)
+      end if
+      call capnp_dyn_free(schema)
+      call load_group_chain(schema, 5000, err)
+      call check_(error, err == CAPNP_OK .and. schema%loaded, 'group-chain-5000-load')
+      if (schema%loaded) then
+         words = size_of(schema, ID_ROOT, .true.)
+         call check_(error, words == 1 .and. size(schema%nodes) == 5001, &
+                     'group-chain-5000-nodes')
+         call capnp_message_init_builder(msg, err)
+         if (err == CAPNP_OK) root = capnp_dyn_new_root(schema, 1, msg, err)
+         if (err == CAPNP_OK) then
+            call capnp_text_encode(schema, 1, root, text, err, pretty=.false.)
+         end if
+         call check_(error, err == CAPNP_OK .and. len(text) == 48897, 'group-chain-5000')
+         if (err == CAPNP_OK .and. len(text) == 48897) then
+            call check_(error, text(1:12) == '(g0 = (g1 = ' .and. &
+                        text(43891:43897) == '(v = 0)' .and. &
+                        text(43898:48897) == repeat(')', 5000), &
+                        'group-chain-5000-text')
+         end if
+         call capnp_message_free(msg)
+         call capnp_text_decode(schema, 1, '(g0 = ())', msg, err)
+         call check_(error, err == CAPNP_OK, 'group-chain-5000-empty')
+         call capnp_message_free(msg)
+      end if
+      call capnp_dyn_free(schema)
    end subroutine run_schema
 
    function size_of(schema, id, data_words) result(n)
@@ -664,6 +701,85 @@ contains
       if (err == CAPNP_OK) call capnp_set_u16(val, 0_int64, int(TYPE_TEXT, int32), err)
       if (err == CAPNP_OK) call capnp_setp(f, 3, val, err)
    end subroutine add_text
+
+   !> n inline groups under one struct. Field names are g0, g1, and so on.
+   !> Cap'n Proto 1.4.0 prints the same names. The innermost group holds v.
+   subroutine load_group_chain(schema, n, err)
+      type(capnp_dyn_schema_t), intent(out) :: schema
+      integer, intent(in) :: n
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: nodes, node
+      integer :: i
+      integer(int64) :: id, parent
+      character(len=:), allocatable :: nm
+      call new_cgr(msg, nodes, n + 1, err)
+      if (err /= CAPNP_OK) return
+      call fill_node(nodes, 0, ID_ROOT, 'Deep', 0, 0, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 0, err)
+      if (err == CAPNP_OK) call group_name(0, nm)
+      if (err == CAPNP_OK) call add_named_group(msg, node, nm, ID_ROOT + 1_int64, err)
+      do i = 1, n - 1
+         if (err /= CAPNP_OK) exit
+         id = ID_ROOT + int(i, int64)
+         parent = ID_ROOT + int(i - 1, int64)
+         call fill_node(nodes, i, id, 'G', 0, 0, err)
+         if (err == CAPNP_OK) call mark_group(nodes, i, parent, err)
+         if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, i, err)
+         if (err == CAPNP_OK) call group_name(i, nm)
+         if (err == CAPNP_OK) call add_named_group(msg, node, nm, id + 1_int64, err)
+      end do
+      if (err == CAPNP_OK) call fill_node(nodes, n, ID_ROOT + int(n, int64), 'G', 1, 0, err)
+      if (err == CAPNP_OK) call mark_group(nodes, n, ID_ROOT + int(n - 1, int64), err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, n, err)
+      if (err == CAPNP_OK) call add_u32(msg, node, err)
+      if (err /= CAPNP_OK) return
+      call finish(msg, schema, err)
+   end subroutine load_group_chain
+
+   subroutine group_name(i, name)
+      integer, intent(in) :: i
+      character(len=:), allocatable, intent(out) :: name
+      character(len=16) :: buf
+      write (buf, '(i0)') i
+      name = 'g'//trim(buf)
+   end subroutine group_name
+
+   subroutine add_named_group(msg, node, name, gid, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_ptr_t), intent(in) :: node
+      character(len=*), intent(in) :: name
+      integer(int64), intent(in) :: gid
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: fields, f
+      fields = capnp_new_composite_list(msg, 1_int64, 3, 4, err)
+      if (err == CAPNP_OK) call capnp_setp(node, 3, fields, err)
+      if (err /= CAPNP_OK) return
+      f = capnp_list_get_struct(fields, 0, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_text(f, 0, name, err)
+      if (err == CAPNP_OK) call capnp_set_u16(f, 8_int64, int(FIELD_GROUP, int32), err)
+      if (err == CAPNP_OK) call capnp_set_i64(f, 16_int64, gid, err)
+   end subroutine add_named_group
+
+   subroutine add_u32(msg, node, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_ptr_t), intent(in) :: node
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: fields, f, typ, val
+      fields = capnp_new_composite_list(msg, 1_int64, 3, 4, err)
+      if (err == CAPNP_OK) call capnp_setp(node, 3, fields, err)
+      if (err /= CAPNP_OK) return
+      f = capnp_list_get_struct(fields, 0, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_text(f, 0, 'v', err)
+      if (err == CAPNP_OK) typ = capnp_new_struct(msg, 3, 1, err)
+      if (err == CAPNP_OK) call capnp_set_u16(typ, 0_int64, int(TYPE_UINT32, int32), err)
+      if (err == CAPNP_OK) call capnp_setp(f, 2, typ, err)
+      if (err == CAPNP_OK) val = capnp_new_struct(msg, 2, 1, err)
+      if (err == CAPNP_OK) call capnp_set_u16(val, 0_int64, int(TYPE_UINT32, int32), err)
+      if (err == CAPNP_OK) call capnp_setp(f, 3, val, err)
+   end subroutine add_u32
 
    subroutine finish(msg, schema, err)
       type(capnp_message_t), intent(inout) :: msg
