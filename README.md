@@ -61,9 +61,9 @@ A flang build writes module files under `build/flang-new_*` or `build/flang_*`.
 A later `fpm test` runs cases that search `build`.
 `canonical-release` exits 1 on `capnp_arena.mod` under `build/flang-new_*`.
 `unloaded-guard` and `json-unloaded-guard` exit 1 on `capnp.mod` there.
-7 codegen cases compile with `-I` on the directory of the newest `capnp.mod` and exit 1 on that file.
+8 codegen cases compile with `-I` on the directory of the newest `capnp.mod` and exit 1 on that file.
 4 of the cases are `codegen-suffix-clamp`, `codegen-long-annotation-text`, `codegen-void-const`, and `codegen-implicit-roundtrip`.
-3 more cases are `codegen-box-default`, `codegen-box-const`, and `codegen-box-any-tag`.
+4 more cases are `codegen-box-default`, `codegen-box-const`, `codegen-box-any-tag`, and `codegen-rpc-name`.
 gfortran reports that the file is not a GNU Fortran module file.
 Remove `build/flang-new_*` before that test.
 
