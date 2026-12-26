@@ -2037,6 +2037,10 @@ contains
          err = CAPNP_ERR_KIND
          return
       end select
+      if (.not. span_ok(p%msg, p%seg, slot, 8_int64)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       call write_ptr_slot(p%msg, p%seg, slot, q, err)
    end subroutine capnp_setp
 
@@ -2436,13 +2440,16 @@ contains
       else
       capnp__sg => null()
       if (${msg}$%table_slot == 3) then
-         if (${idx}$ >= 1 .and. ${idx}$ <= size(${msg}$%fix_a)) &
+         if (${idx}$ >= 1 .and. ${idx}$ <= ${msg}$%nsegs .and. &
+             ${idx}$ <= size(${msg}$%fix_a)) &
             capnp__sg => ${msg}$%fix_a(${idx}$)
       else if (${msg}$%table_slot == 1 .and. allocated(${msg}$%slot_a)) then
-         if (${idx}$ >= 1 .and. ${idx}$ <= size(${msg}$%slot_a)) &
+         if (${idx}$ >= 1 .and. ${idx}$ <= ${msg}$%nsegs .and. &
+             ${idx}$ <= size(${msg}$%slot_a)) &
             capnp__sg => ${msg}$%slot_a(${idx}$)
       else if (${msg}$%table_slot == 2 .and. allocated(${msg}$%slot_b)) then
-         if (${idx}$ >= 1 .and. ${idx}$ <= size(${msg}$%slot_b)) &
+         if (${idx}$ >= 1 .and. ${idx}$ <= ${msg}$%nsegs .and. &
+             ${idx}$ <= size(${msg}$%slot_b)) &
             capnp__sg => ${msg}$%slot_b(${idx}$)
       end if
       if (associated(capnp__sg)) then
@@ -2460,13 +2467,18 @@ contains
                                      capnp__sg%pool_at + (${off}$))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, ${msg}$)
-            ${dst}$ = cp_get_i${W}$ (capnp__sb1, ${off}$)
+            if (associated(capnp__sb1)) then
+               ${dst}$ = cp_get_i${W}$ (capnp__sb1, ${off}$)
+            else
+               ${dst}$ = 0_int${W}$
+            end if
          end if
       else
          call capnp_message_table(${msg}$, capnp__s1)
          if (.not. associated(capnp__s1)) then
             ${dst}$ = 0_int${W}$
-         else if (${idx}$ < 1 .or. ${idx}$ > size(capnp__s1)) then
+         else if (${idx}$ < 1 .or. ${idx}$ > ${msg}$%nsegs .or. &
+                  ${idx}$ > size(capnp__s1)) then
             ${dst}$ = 0_int${W}$
          else
             call capnp_seg_view(capnp__s1(${idx}$), capnp__sb1, ${msg}$)
@@ -2494,13 +2506,16 @@ contains
       else
       capnp__sg => null()
       if (${msg}$%table_slot == 3) then
-         if (${idx}$ >= 1 .and. ${idx}$ <= size(${msg}$%fix_a)) &
+         if (${idx}$ >= 1 .and. ${idx}$ <= ${msg}$%nsegs .and. &
+             ${idx}$ <= size(${msg}$%fix_a)) &
             capnp__sg => ${msg}$%fix_a(${idx}$)
       else if (${msg}$%table_slot == 1 .and. allocated(${msg}$%slot_a)) then
-         if (${idx}$ >= 1 .and. ${idx}$ <= size(${msg}$%slot_a)) &
+         if (${idx}$ >= 1 .and. ${idx}$ <= ${msg}$%nsegs .and. &
+             ${idx}$ <= size(${msg}$%slot_a)) &
             capnp__sg => ${msg}$%slot_a(${idx}$)
       else if (${msg}$%table_slot == 2 .and. allocated(${msg}$%slot_b)) then
-         if (${idx}$ >= 1 .and. ${idx}$ <= size(${msg}$%slot_b)) &
+         if (${idx}$ >= 1 .and. ${idx}$ <= ${msg}$%nsegs .and. &
+             ${idx}$ <= size(${msg}$%slot_b)) &
             capnp__sg => ${msg}$%slot_b(${idx}$)
       end if
       if (associated(capnp__sg)) then
@@ -2518,13 +2533,18 @@ contains
                                 ${val}$)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, ${msg}$)
-            call cp_put_i${W}$ (capnp__sb1, ${off}$, ${val}$)
+            if (associated(capnp__sb1)) then
+               call cp_put_i${W}$ (capnp__sb1, ${off}$, ${val}$)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(${msg}$, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (${idx}$ < 1 .or. ${idx}$ > size(capnp__s1)) then
+         else if (${idx}$ < 1 .or. ${idx}$ > ${msg}$%nsegs .or. &
+                  ${idx}$ > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(${idx}$), capnp__sb1, ${msg}$)
@@ -3121,8 +3141,9 @@ contains
       bit = int(mod(bit_off, 8_int64))
       call capnp_message_table(p%msg, capnp__s1)
       if (.not. associated(capnp__s1)) return
-      if (p%seg < 1 .or. p%seg > size(capnp__s1)) return
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. p%seg > size(capnp__s1)) return
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      if (.not. associated(capnp__sb1)) return
       v = btest(capnp__sb1(byte), bit) .neqv. d
    end function capnp_get_bool
 
@@ -3164,11 +3185,15 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. p%seg > size(capnp__s1)) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      if (.not. associated(capnp__sb1)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (w) then
          capnp__sb1(byte) = ibset(capnp__sb1(byte), bit)
       else
@@ -3207,8 +3232,9 @@ contains
       byte = p%off + i/8_int64
       call capnp_message_table(p%msg, capnp__s1)
       if (.not. associated(capnp__s1)) return
-      if (p%seg < 1 .or. p%seg > size(capnp__s1)) return
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. p%seg > size(capnp__s1)) return
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      if (.not. associated(capnp__sb1)) return
       v = btest(capnp__sb1(byte), int(mod(i, 8_int64)))
    end function capnp_list_get_bool
 
@@ -3244,11 +3270,15 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. p%seg > size(capnp__s1)) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      if (.not. associated(capnp__sb1)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (v) then
          capnp__sb1(byte) = ibset(capnp__sb1(byte), int(mod(i, 8_int64)))
       else
@@ -4935,7 +4965,7 @@ contains
       call capnp_message_table(msg, capnp__s1)
       ok = associated(capnp__s1)
       if (.not. ok) return
-      ok = seg >= 1 .and. seg <= size(capnp__s1)
+      ok = seg >= 1 .and. seg <= msg%nsegs .and. seg <= size(capnp__s1)
    end function seg_in_table
 
    !> Copy the bytes of a plain list. One span when the elements are packed.
@@ -5743,7 +5773,7 @@ contains
                      slotw = cur%off + int(cur%dwords, int64)*8_int64 + int(jj, int64)*8_int64
                      call capnp_message_table(cur%msg, capnp__s1)
                      if (.not. associated(capnp__s1) .or. cur%seg < 1 .or. &
-                         cur%seg > size(capnp__s1)) then
+                         cur%seg > cur%msg%nsegs .or. cur%seg > size(capnp__s1)) then
                         err = CAPNP_ERR_BOUNDS
                         exit copy_scan
                      end if

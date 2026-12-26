@@ -2145,6 +2145,10 @@ contains
          err = CAPNP_ERR_KIND
          return
       end select
+      if (.not. span_ok(p%msg, p%seg, slot, 8_int64)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       call write_ptr_slot(p%msg, p%seg, slot, q, err)
    end subroutine capnp_setp
 
@@ -2558,13 +2562,16 @@ contains
       else
       capnp__sg => null()
       if (msg%table_slot == 3) then
-         if (seg >= 1 .and. seg <= size(msg%fix_a)) &
+         if (seg >= 1 .and. seg <= msg%nsegs .and. &
+             seg <= size(msg%fix_a)) &
             capnp__sg => msg%fix_a(seg)
       else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
-         if (seg >= 1 .and. seg <= size(msg%slot_a)) &
+         if (seg >= 1 .and. seg <= msg%nsegs .and. &
+             seg <= size(msg%slot_a)) &
             capnp__sg => msg%slot_a(seg)
       else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
-         if (seg >= 1 .and. seg <= size(msg%slot_b)) &
+         if (seg >= 1 .and. seg <= msg%nsegs .and. &
+             seg <= size(msg%slot_b)) &
             capnp__sg => msg%slot_b(seg)
       end if
       if (associated(capnp__sg)) then
@@ -2582,13 +2589,18 @@ contains
                                      capnp__sg%pool_at + (slot))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, msg)
-            w = cp_get_i64 (capnp__sb1, slot)
+            if (associated(capnp__sb1)) then
+               w = cp_get_i64 (capnp__sb1, slot)
+            else
+               w = 0_int64
+            end if
          end if
       else
          call capnp_message_table(msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             w = 0_int64
-         else if (seg < 1 .or. seg > size(capnp__s1)) then
+         else if (seg < 1 .or. seg > msg%nsegs .or. &
+                  seg > size(capnp__s1)) then
             w = 0_int64
          else
             call capnp_seg_view(capnp__s1(seg), capnp__sb1, msg)
@@ -2670,13 +2682,16 @@ contains
       else
       capnp__sg => null()
       if (msg%table_slot == 3) then
-         if (sseg >= 1 .and. sseg <= size(msg%fix_a)) &
+         if (sseg >= 1 .and. sseg <= msg%nsegs .and. &
+             sseg <= size(msg%fix_a)) &
             capnp__sg => msg%fix_a(sseg)
       else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
-         if (sseg >= 1 .and. sseg <= size(msg%slot_a)) &
+         if (sseg >= 1 .and. sseg <= msg%nsegs .and. &
+             sseg <= size(msg%slot_a)) &
             capnp__sg => msg%slot_a(sseg)
       else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
-         if (sseg >= 1 .and. sseg <= size(msg%slot_b)) &
+         if (sseg >= 1 .and. sseg <= msg%nsegs .and. &
+             sseg <= size(msg%slot_b)) &
             capnp__sg => msg%slot_b(sseg)
       end if
       if (associated(capnp__sg)) then
@@ -2694,13 +2709,18 @@ contains
                                 capnp__w)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, msg)
-            call cp_put_i64 (capnp__sb1, slot, capnp__w)
+            if (associated(capnp__sb1)) then
+               call cp_put_i64 (capnp__sb1, slot, capnp__w)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (sseg < 1 .or. sseg > size(capnp__s1)) then
+         else if (sseg < 1 .or. sseg > msg%nsegs .or. &
+                  sseg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(sseg), capnp__sb1, msg)
@@ -2900,13 +2920,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -2924,13 +2947,18 @@ contains
                                      capnp__sg%pool_at + (p%off + off))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
+            if (associated(capnp__sb1)) then
+               capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
+            else
+               capnp__w = 0_int8
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             capnp__w = 0_int8
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             capnp__w = 0_int8
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -2988,13 +3016,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -3012,13 +3043,18 @@ contains
                                 capnp__w)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
+            if (associated(capnp__sb1)) then
+               call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -3062,13 +3098,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -3086,13 +3125,18 @@ contains
                                      capnp__sg%pool_at + (base))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            v = cp_get_i8 (capnp__sb1, base)
+            if (associated(capnp__sb1)) then
+               v = cp_get_i8 (capnp__sb1, base)
+            else
+               v = 0_int8
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             v = 0_int8
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             v = 0_int8
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -3139,13 +3183,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -3163,13 +3210,18 @@ contains
                                 v)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            call cp_put_i8 (capnp__sb1, base, v)
+            if (associated(capnp__sb1)) then
+               call cp_put_i8 (capnp__sb1, base, v)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -3357,13 +3409,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -3381,13 +3436,18 @@ contains
                                      capnp__sg%pool_at + (p%off + off))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
+            if (associated(capnp__sb1)) then
+               capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
+            else
+               capnp__w = 0_int16
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             capnp__w = 0_int16
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             capnp__w = 0_int16
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -3445,13 +3505,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -3469,13 +3532,18 @@ contains
                                 capnp__w)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
+            if (associated(capnp__sb1)) then
+               call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -3519,13 +3587,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -3543,13 +3614,18 @@ contains
                                      capnp__sg%pool_at + (base))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            v = cp_get_i16 (capnp__sb1, base)
+            if (associated(capnp__sb1)) then
+               v = cp_get_i16 (capnp__sb1, base)
+            else
+               v = 0_int16
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             v = 0_int16
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             v = 0_int16
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -3596,13 +3672,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -3620,13 +3699,18 @@ contains
                                 v)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            call cp_put_i16 (capnp__sb1, base, v)
+            if (associated(capnp__sb1)) then
+               call cp_put_i16 (capnp__sb1, base, v)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -3806,13 +3890,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -3830,13 +3917,18 @@ contains
                                      capnp__sg%pool_at + (p%off + off))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+            if (associated(capnp__sb1)) then
+               capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+            else
+               capnp__w = 0_int32
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             capnp__w = 0_int32
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             capnp__w = 0_int32
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -3894,13 +3986,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -3918,13 +4013,18 @@ contains
                                 capnp__w)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+            if (associated(capnp__sb1)) then
+               call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -3968,13 +4068,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -3992,13 +4095,18 @@ contains
                                      capnp__sg%pool_at + (base))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            v = cp_get_i32 (capnp__sb1, base)
+            if (associated(capnp__sb1)) then
+               v = cp_get_i32 (capnp__sb1, base)
+            else
+               v = 0_int32
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             v = 0_int32
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             v = 0_int32
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -4045,13 +4153,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -4069,13 +4180,18 @@ contains
                                 v)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            call cp_put_i32 (capnp__sb1, base, v)
+            if (associated(capnp__sb1)) then
+               call cp_put_i32 (capnp__sb1, base, v)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -4245,13 +4361,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -4269,13 +4388,18 @@ contains
                                      capnp__sg%pool_at + (p%off + off))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
+            if (associated(capnp__sb1)) then
+               capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
+            else
+               capnp__w = 0_int64
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             capnp__w = 0_int64
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             capnp__w = 0_int64
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -4333,13 +4457,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -4357,13 +4484,18 @@ contains
                                 capnp__w)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
+            if (associated(capnp__sb1)) then
+               call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -4407,13 +4539,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -4431,13 +4566,18 @@ contains
                                      capnp__sg%pool_at + (base))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            v = cp_get_i64 (capnp__sb1, base)
+            if (associated(capnp__sb1)) then
+               v = cp_get_i64 (capnp__sb1, base)
+            else
+               v = 0_int64
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             v = 0_int64
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             v = 0_int64
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -4484,13 +4624,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -4508,13 +4651,18 @@ contains
                                 v)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            call cp_put_i64 (capnp__sb1, base, v)
+            if (associated(capnp__sb1)) then
+               call cp_put_i64 (capnp__sb1, base, v)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -4687,13 +4835,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -4711,13 +4862,18 @@ contains
                                      capnp__sg%pool_at + (p%off + off))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
+            if (associated(capnp__sb1)) then
+               capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
+            else
+               capnp__w = 0_int8
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             capnp__w = 0_int8
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             capnp__w = 0_int8
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -4780,13 +4936,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -4804,13 +4963,18 @@ contains
                                 capnp__w)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
+            if (associated(capnp__sb1)) then
+               call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -4855,13 +5019,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -4879,13 +5046,18 @@ contains
                                      capnp__sg%pool_at + (p%off + off))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
+            if (associated(capnp__sb1)) then
+               capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
+            else
+               capnp__w = 0_int16
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             capnp__w = 0_int16
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             capnp__w = 0_int16
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -4948,13 +5120,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -4972,13 +5147,18 @@ contains
                                 capnp__w)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
+            if (associated(capnp__sb1)) then
+               call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -5023,13 +5203,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -5047,13 +5230,18 @@ contains
                                      capnp__sg%pool_at + (p%off + off))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+            if (associated(capnp__sb1)) then
+               capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+            else
+               capnp__w = 0_int32
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             capnp__w = 0_int32
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             capnp__w = 0_int32
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -5116,13 +5304,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -5140,13 +5331,18 @@ contains
                                 capnp__w)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+            if (associated(capnp__sb1)) then
+               call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -5192,13 +5388,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -5216,13 +5415,18 @@ contains
                                      capnp__sg%pool_at + (p%off + off))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+            if (associated(capnp__sb1)) then
+               capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+            else
+               capnp__w = 0_int32
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             capnp__w = 0_int32
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             capnp__w = 0_int32
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -5280,13 +5484,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -5304,13 +5511,18 @@ contains
                                 capnp__w)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+            if (associated(capnp__sb1)) then
+               call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -5372,13 +5584,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -5396,13 +5611,18 @@ contains
                                      capnp__sg%pool_at + (p%off + off))
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
+            if (associated(capnp__sb1)) then
+               capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
+            else
+               capnp__w = 0_int64
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             capnp__w = 0_int64
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             capnp__w = 0_int64
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -5460,13 +5680,16 @@ contains
       else
       capnp__sg => null()
       if (p%msg%table_slot == 3) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%fix_a)) &
             capnp__sg => p%msg%fix_a(p%seg)
       else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
-         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. &
+             p%seg <= size(p%msg%slot_b)) &
             capnp__sg => p%msg%slot_b(p%seg)
       end if
       if (associated(capnp__sg)) then
@@ -5484,13 +5707,18 @@ contains
                                 capnp__w)
          else
             call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
-            call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
+            if (associated(capnp__sb1)) then
+               call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       else
          call capnp_message_table(p%msg, capnp__s1)
          if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
-         else if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+         else if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. &
+                  p%seg > size(capnp__s1)) then
             err = CAPNP_ERR_BOUNDS
          else
             call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
@@ -5544,8 +5772,9 @@ contains
       bit = int(mod(bit_off, 8_int64))
       call capnp_message_table(p%msg, capnp__s1)
       if (.not. associated(capnp__s1)) return
-      if (p%seg < 1 .or. p%seg > size(capnp__s1)) return
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. p%seg > size(capnp__s1)) return
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      if (.not. associated(capnp__sb1)) return
       v = btest(capnp__sb1(byte), bit) .neqv. d
    end function capnp_get_bool
 
@@ -5587,11 +5816,15 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. p%seg > size(capnp__s1)) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      if (.not. associated(capnp__sb1)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (w) then
          capnp__sb1(byte) = ibset(capnp__sb1(byte), bit)
       else
@@ -5630,8 +5863,9 @@ contains
       byte = p%off + i/8_int64
       call capnp_message_table(p%msg, capnp__s1)
       if (.not. associated(capnp__s1)) return
-      if (p%seg < 1 .or. p%seg > size(capnp__s1)) return
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. p%seg > size(capnp__s1)) return
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      if (.not. associated(capnp__sb1)) return
       v = btest(capnp__sb1(byte), int(mod(i, 8_int64)))
    end function capnp_list_get_bool
 
@@ -5667,11 +5901,15 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      if (p%seg < 1 .or. p%seg > size(capnp__s1)) then
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. p%seg > size(capnp__s1)) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      if (.not. associated(capnp__sb1)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (v) then
          capnp__sb1(byte) = ibset(capnp__sb1(byte), int(mod(i, 8_int64)))
       else
@@ -7376,7 +7614,7 @@ contains
       call capnp_message_table(msg, capnp__s1)
       ok = associated(capnp__s1)
       if (.not. ok) return
-      ok = seg >= 1 .and. seg <= size(capnp__s1)
+      ok = seg >= 1 .and. seg <= msg%nsegs .and. seg <= size(capnp__s1)
    end function seg_in_table
 
    !> Copy the bytes of a plain list. One span when the elements are packed.
@@ -8184,7 +8422,7 @@ contains
                      slotw = cur%off + int(cur%dwords, int64)*8_int64 + int(jj, int64)*8_int64
                      call capnp_message_table(cur%msg, capnp__s1)
                      if (.not. associated(capnp__s1) .or. cur%seg < 1 .or. &
-                         cur%seg > size(capnp__s1)) then
+                         cur%seg > cur%msg%nsegs .or. cur%seg > size(capnp__s1)) then
                         err = CAPNP_ERR_BOUNDS
                         exit copy_scan
                      end if

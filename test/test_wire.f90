@@ -12,7 +12,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(66))
+      allocate (testsuite(67))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -145,6 +145,8 @@ contains
       testsuite(65)%test => test_default_self_assign
       testsuite(66)%name = "clear-assign-id"
       testsuite(66)%test => test_clear_assign_id
+      testsuite(67)%name = "reinit-stale-segment"
+      testsuite(67)%test => test_reinit_stale_segment
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -3550,6 +3552,50 @@ contains
       call capnp_message_free(copy_dst)
       call capnp_message_free(msg)
    end subroutine test_empty_deserialize_stale
+
+   !> A default builder keeps 2 inline segment slots with nsegs 1.
+   !> A handle into segment 2 of the previous message names the second slot.
+   subroutine test_reinit_stale_segment(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_message_t) :: copy_dst
+      type(capnp_ptr_t) :: first, root, copied
+      integer :: err
+      call capnp_message_init_builder(msg, err, first_words=2_int64)
+      first = capnp_new_struct(msg, 1, 0, err)
+      root = capnp_new_struct(msg, 2, 1, err)
+      call check(error, err == CAPNP_OK .and. first%seg == 1 .and. root%seg == 2 .and. &
+                 msg%nsegs == 2, 'reinit: struct on segment 2')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      call capnp_set_bool(root, 64_int64, .true., err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(root, 0_int64) == 42_int64 .and. &
+                 capnp_get_bool(root, 64_int64), 'reinit: live segment 2 fields')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%table_slot == 3 .and. msg%nsegs == 1, &
+                 'reinit: default builder')
+      if (allocated(error)) return
+      call check(error, capnp_get_i64(root, 0_int64) == 0_int64 .and. &
+                 capnp_get_i64(root, 0_int64, 5_int64) == 5_int64, 'reinit: load is the default')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 7_int64, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'reinit: store is an error')
+      if (allocated(error)) return
+      call check(error, .not. capnp_get_bool(root, 64_int64), 'reinit: bool load is the default')
+      if (allocated(error)) return
+      call capnp_set_bool(root, 64_int64, .true., err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'reinit: bool store is an error')
+      if (allocated(error)) return
+      call capnp_set_text(root, 0, 'hi', err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'reinit: pointer store is an error')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, root, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'reinit: copy is an error')
+      call capnp_message_free(copy_dst)
+      call capnp_message_free(msg)
+   end subroutine test_reinit_stale_segment
 
    !> msg = msg on a default builder keeps table_slot 3, bump_cap 8192, bump_gen 1, and arena_a.
    !> A decoded reader and a view keep assign_id, the segment object, and the byte pointer.
