@@ -1,6 +1,7 @@
 !> Wire / codec unit tests using fortran-lang test-drive.
 module test_wire
    use testdrive, only: unittest_type, error_type, check
+   use, intrinsic :: iso_c_binding, only: c_associated, c_intptr_t, c_loc, c_ptr
    use capnp
    implicit none
    private
@@ -11,7 +12,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(64))
+      allocate (testsuite(65))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -140,6 +141,8 @@ contains
       testsuite(63)%test => test_alloc_pad_cap
       testsuite(64)%name = "empty-deserialize-stale"
       testsuite(64)%test => test_empty_deserialize_stale
+      testsuite(65)%name = "default-self-assign"
+      testsuite(65)%test => test_default_self_assign
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -3410,5 +3413,74 @@ contains
       call check(error, err == CAPNP_ERR_BOUNDS, 'stale: bit list store is an error')
       call capnp_message_free(msg)
    end subroutine test_empty_deserialize_stale
+
+   subroutine test_default_self_assign(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg, dst
+      type(capnp_ptr_t) :: root, got
+      type(c_ptr) :: arena, dst_arena
+      integer(c_intptr_t) :: id
+      integer :: err
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%table_slot == 3 .and. &
+                 msg%bump_cap == 8192_int64 .and. msg%bump_gen == 1_int64 .and. &
+                 msg%assign_id /= 0_c_intptr_t, 'self: default builder')
+      if (allocated(error)) return
+      root = capnp_new_struct(msg, 1, 0, err)
+      if (err /= CAPNP_OK) then
+         call check(error, .false., 'self: struct')
+         return
+      end if
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      call capnp_set_root(msg, root, err)
+      call check(error, err == CAPNP_OK, 'self: root')
+      if (allocated(error)) return
+      arena = c_loc(msg%arena_a)
+      id = msg%assign_id
+      msg = msg
+      got = capnp_root(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%table_slot == 3 .and. &
+                 msg%bump_cap == 8192_int64 .and. msg%bump_gen == 1_int64 .and. &
+                 msg%fix_a(1)%bump_at == 1_int64 .and. bump_fast(msg) .and. &
+                 msg%assign_id == id .and. &
+                 c_associated(arena, c_loc(msg%arena_a)) .and. &
+                 capnp_get_i64(got, 0_int64) == 42_int64, 'self: msg = msg')
+      if (allocated(error)) return
+      call capnp_message_init_builder(dst, err)
+      call check(error, err == CAPNP_OK .and. dst%assign_id /= id, &
+                 'self: second builder')
+      if (allocated(error)) return
+      dst = msg
+      got = capnp_root(dst, err)
+      call check(error, err == CAPNP_OK .and. &
+                 capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 msg%table_slot == 3 .and. msg%bump_cap == 8192_int64 .and. &
+                 c_associated(arena, c_loc(msg%arena_a)) .and. &
+                 .not. c_associated(c_loc(dst%arena_a), c_loc(msg%arena_a)), &
+                 'self: distinct messages copy')
+      if (allocated(error)) return
+      root = capnp_new_struct(dst, 1, 0, err)
+      call capnp_set_i64(root, 0_int64, 7_int64, err)
+      call capnp_set_root(dst, root, err)
+      got = capnp_root(dst, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 7_int64, &
+                 'self: dst holds 7')
+      if (allocated(error)) return
+      dst%assign_id = msg%assign_id
+      dst_arena = c_loc(dst%arena_a)
+      dst = msg
+      got = capnp_root(dst, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 .not. c_associated(dst_arena, c_loc(dst%arena_a)) .and. &
+                 .not. c_associated(c_loc(dst%arena_a), c_loc(msg%arena_a)), &
+                 'self: same id with different bytes still copies')
+      if (allocated(error)) return
+      got = capnp_root(msg, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 msg%table_slot == 3 .and. msg%bump_cap == 8192_int64, &
+                 'self: source stays')
+      call capnp_message_free(msg)
+      call capnp_message_free(dst)
+   end subroutine test_default_self_assign
 
 end module test_wire
