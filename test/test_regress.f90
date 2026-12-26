@@ -3658,6 +3658,9 @@ contains
          'cmp_in text:canonical Sig "(u16 = ((\"a\").foo), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [(foo() junk), 5])"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [((foo).bar), 5])"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = ((foo).bar))"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = ((foo).bar junk))"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = ((foo).bar), tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [(.foo), 5])"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [(foo, 1), 5])"'//achar(10)// &
          'cmp_in text:canonical Flag "(b = (.foo), tag = 7)"'//achar(10)// &
@@ -3716,6 +3719,16 @@ contains
          'cmp_in text:canonical Nest "(tag = 1) junk"'//achar(10)// &
          'cmp_in text:canonical Wrap "(inner = (f = (+1)), tag = 9, scores = [1])"'//achar(10)// &
          'cmp_in text:canonical Wrap "(inner = (f = (+)), tag = 9, scores = [1])"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (v = (+)), tag = 9, scores = [1])"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (v = ()), tag = 9, scores = [1])"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (v = (+ junk)), tag = 9, scores = [1])"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (f = (1,) junk), tag = 9, scores = [1])"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (f = (-foo) junk), tag = 9, scores = [1])"' &
+         //achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (f = (-nan(x)) junk), tag = 9, scores = [1])"' &
+         //achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (v = (1+) junk), tag = 9, scores = [1])"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = (+)), tag = 9)"'//achar(10)// &
          'cmp_in text:canonical Wrap "(inner = (f = ()), tag = 9, scores = [1])"'//achar(10)// &
          'cmp_in text:canonical Wrap "(inner = (f = (1+)), tag = 9, scores = [1])"'//achar(10)// &
          'cmp_in text:canonical Wrap "(inner = (f = (-nan(x))), tag = 9, scores = [1])"' &

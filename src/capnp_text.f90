@@ -2407,7 +2407,7 @@ contains
       real(real64) :: fv
       real(real32) :: f32v
       integer :: tw, ord, parens, perr
-      logical :: bv, neg_min
+      logical :: bv, neg_min, attaches
       character(len=1) :: ch
       err = CAPNP_OK
       parens = 0
@@ -2521,7 +2521,8 @@ contains
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) then
             call reject_dot_group(sc, parens)
-            if (.not. sc%hard .and. plus_paren(sc, parens)) sc%shaped = .true.
+            ! `(+)` and `(+ junk)` close on a separator, so the struct stays.
+            if (.not. sc%hard .and. group_attaches(sc, parens)) sc%shaped = .true.
             if (.not. sc%hard) call release_parens(sc, parens)
             return
          end if
@@ -2543,11 +2544,15 @@ contains
                call unfinished_value(sc, err)
                return
             end if
-         else if (.not. scalar_ready(sc, parens)) then
+         else
             ! `(08(x))` is not one token. The closed group still attaches.
-            if (.not. sc%hard .and. group_attaches(sc, parens)) sc%shaped = .true.
-            err = CAPNP_ERR_ARG
-            return
+            ! Junk after the group leaves the pointer unset.
+            attaches = group_attaches(sc, parens)
+            if (.not. scalar_ready(sc, parens)) then
+               if (.not. sc%hard .and. attaches) sc%shaped = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
          end if
          call capnp_parse_i64(tok, iv, err, allow_octal=.true.)
          if (err /= CAPNP_OK) then
@@ -2584,7 +2589,8 @@ contains
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) then
             call reject_dot_group(sc, parens)
-            if (.not. sc%hard .and. plus_paren(sc, parens)) sc%shaped = .true.
+            ! `(+)` and `(+ junk)` close on a separator, so the struct stays.
+            if (.not. sc%hard .and. group_attaches(sc, parens)) sc%shaped = .true.
             if (.not. sc%hard) call release_parens(sc, parens)
             return
          end if
@@ -2606,9 +2612,13 @@ contains
                call unfinished_value(sc, err)
                return
             end if
-         else if (.not. scalar_ready(sc, parens)) then
-            err = CAPNP_ERR_ARG
-            return
+         else
+            attaches = group_attaches(sc, parens)
+            if (.not. scalar_ready(sc, parens)) then
+               if (.not. sc%hard .and. attaches) sc%shaped = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
          end if
          ! A minus sign keeps the wrapped magnitude. 1..2^63 becomes 0.
          ! A magnitude above 2^63 is too big to be negative and is unset.
@@ -2641,7 +2651,8 @@ contains
             return
          end if
          if (soft_signed_name(tok)) then
-            if (parens > 0 .and. .not. sc%hard) sc%shaped = .true.
+            ! Junk after the group does not attach the struct.
+            if (.not. sc%hard .and. group_attaches(sc, parens)) sc%shaped = .true.
             if (parens > 0 .and. .not. sc%hard) call finish_open_parens(sc, parens)
             err = CAPNP_ERR_ARG
             return
@@ -2651,10 +2662,13 @@ contains
                call unfinished_value(sc, err)
                return
             end if
-         else if (.not. scalar_ready(sc, parens)) then
-            if (.not. sc%hard) sc%shaped = .true.
-            err = CAPNP_ERR_ARG
-            return
+         else
+            attaches = group_attaches(sc, parens)
+            if (.not. scalar_ready(sc, parens)) then
+               if (.not. sc%hard .and. attaches) sc%shaped = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
          end if
          if (neg_rejected(tok)) then
             if (.not. sc%hard) sc%shaped = .true.
@@ -2697,7 +2711,8 @@ contains
             return
          end if
          if (soft_signed_name(tok)) then
-            if (parens > 0 .and. .not. sc%hard) sc%shaped = .true.
+            ! Junk after the group does not attach the struct.
+            if (.not. sc%hard .and. group_attaches(sc, parens)) sc%shaped = .true.
             if (parens > 0 .and. .not. sc%hard) call finish_open_parens(sc, parens)
             err = CAPNP_ERR_ARG
             return
@@ -2707,10 +2722,13 @@ contains
                call unfinished_value(sc, err)
                return
             end if
-         else if (.not. scalar_ready(sc, parens)) then
-            if (.not. sc%hard) sc%shaped = .true.
-            err = CAPNP_ERR_ARG
-            return
+         else
+            attaches = group_attaches(sc, parens)
+            if (.not. scalar_ready(sc, parens)) then
+               if (.not. sc%hard .and. attaches) sc%shaped = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
          end if
          if (neg_rejected(tok)) then
             if (.not. sc%hard) sc%shaped = .true.
@@ -5664,15 +5682,76 @@ contains
          end if
       end do
       close_at = j - 1
+      if (close_at < 2) return
+      ! `((foo).bar)` is one member. Junk after that member stays soft.
+      if (member_chain_closed(body(j:n))) then
+         y = .true.
+         return
+      end if
       do while (j <= n)
          c = body(j:j)
          if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
              c /= achar(13)) return
          j = j + 1
       end do
-      if (close_at < 2) return
       y = external_body(body(2:close_at - 1))
    end function wrapped_external_body
+
+   !> `.name` and `(...)` through the end of the text. Junk stays false.
+   function member_chain_closed(body) result(y)
+      character(len=*), intent(in) :: body
+      logical :: y
+      integer :: j, n, close_at
+      character(len=1) :: c
+      y = .false.
+      n = len(body)
+      j = 1
+      do
+         do while (j <= n)
+            c = body(j:j)
+            if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+                c /= achar(13)) exit
+            j = j + 1
+         end do
+         if (j <= n .and. body(j:j) == '#') then
+            do while (j <= n .and. body(j:j) /= achar(10))
+               j = j + 1
+            end do
+            cycle
+         end if
+         if (j > n) return
+         c = body(j:j)
+         if (c == '.') then
+            j = j + 1
+            do while (j <= n)
+               c = body(j:j)
+               if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+                   c /= achar(13)) exit
+               j = j + 1
+            end do
+            if (j > n .or. .not. is_ident_start(body(j:j))) then
+               y = .false.
+               return
+            end if
+            j = j + 1
+            do while (j <= n .and. is_ident_cont(body(j:j)))
+               j = j + 1
+            end do
+            y = .true.
+         else if (c == '(') then
+            close_at = match_body_paren(body, j)
+            if (close_at == 0) then
+               y = .false.
+               return
+            end if
+            j = close_at + 1
+            y = .true.
+         else
+            y = .false.
+            return
+         end if
+      end do
+   end function member_chain_closed
 
    !> A finished call or member after one 1.4.0 number token.
    !> `1 .foo` and `1 (x)` are external. `08(x)` is the token 0, then 8.
@@ -6311,70 +6390,6 @@ contains
       sc%i = mark
       sc%hard = was
    end function group_attaches
-
-   !> True when `(+1)` closes and a separator follows.
-   function plus_paren(sc, parens) result(y)
-      type(scan_t), intent(inout) :: sc
-      integer, intent(in) :: parens
-      logical :: y
-      integer :: mark, k
-      character(len=1) :: c
-      y = .false.
-      if (parens <= 0) return
-      if (peek(sc) /= '+') return
-      mark = sc%i
-      sc%i = sc%i + 1
-      call skip_ws(sc)
-      if (capnp_dec_digit(peek(sc)) >= 0) then
-         do while (capnp_dec_digit(peek(sc)) >= 0)
-            sc%i = sc%i + 1
-         end do
-         call skip_ws(sc)
-         if (peek(sc) == '(') then
-            call take_paren_group(sc)
-            if (sc%hard) then
-               sc%hard = .false.
-               sc%i = mark
-               return
-            end if
-            call skip_ws(sc)
-         else if (peek(sc) == '.') then
-            sc%i = sc%i + 1
-            call skip_ws(sc)
-            if (.not. is_ident_start(peek(sc))) then
-               sc%i = mark
-               return
-            end if
-            sc%i = sc%i + 1
-            do while (is_ident_cont(peek(sc)))
-               sc%i = sc%i + 1
-            end do
-            call skip_ws(sc)
-         end if
-      else if (peek(sc) == '(') then
-         call take_paren_group(sc)
-         if (sc%hard) then
-            sc%hard = .false.
-            sc%i = mark
-            return
-         end if
-         call skip_ws(sc)
-      else
-         sc%i = mark
-         return
-      end if
-      do k = 1, parens
-         if (peek(sc) /= ')') then
-            sc%i = mark
-            return
-         end if
-         sc%i = sc%i + 1
-         call skip_ws(sc)
-      end do
-      c = peek(sc)
-      y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
-      sc%i = mark
-   end function plus_paren
 
    !> `.foo` inside parentheses is an external constant when the group is finished.
    subroutine reject_dot_group(sc, parens)
