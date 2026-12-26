@@ -1974,8 +1974,8 @@ contains
    !> data, or list stays null. Another arm of a union
    !> keeps its bits and its pointer. 1 earlier key of a nested union
    !> is not copied.
-   subroutine adopt_group(cx, schema, owner, idx, f, p, env, gdisc, jv, &
-                           depth, err)
+   recursive subroutine adopt_group(cx, schema, owner, idx, f, p, env, gdisc, jv, &
+                                     depth, err)
       type(json_dec_t), intent(inout) :: cx
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: owner, idx, depth
