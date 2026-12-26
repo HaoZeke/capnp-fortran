@@ -161,6 +161,361 @@ contains
       call enum_text(schema, tid, ord, text, err)
    end subroutine capnp_text_encode_enum
 
+   !> True when the 1.4.0 lexer accepts every byte of this text.
+   recursive function text_lexes(text) result(ok)
+      character(len=*), intent(in) :: text
+      logical :: ok
+      integer :: i
+      i = 1
+      ok = lex_seq(text, i)
+      if (.not. ok) return
+      call lex_gap(text, i)
+      ok = i > len(text)
+   end function text_lexes
+
+   recursive subroutine lex_gap(text, i)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      character(len=1) :: c
+      do
+         do while (i <= len(text))
+            c = text(i:i)
+            if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+                c /= achar(11) .and. c /= achar(12) .and. c /= achar(13)) exit
+            i = i + 1
+         end do
+         if (i + 2 <= len(text)) then
+            if (text(i:i) == achar(239) .and. text(i + 1:i + 1) == achar(187) .and. &
+                text(i + 2:i + 2) == achar(191)) then
+               i = i + 3
+               cycle
+            end if
+         end if
+         if (i <= len(text) .and. text(i:i) == '#') then
+            i = i + 1
+            do while (i <= len(text) .and. text(i:i) /= achar(10))
+               i = i + 1
+            end do
+            if (i <= len(text)) i = i + 1
+            cycle
+         end if
+         exit
+      end do
+   end subroutine lex_gap
+
+   recursive function lex_seq(text, i) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      logical :: ok
+      character(len=1) :: c
+      ok = .true.
+      do
+         call lex_gap(text, i)
+         if (i > len(text)) return
+         c = text(i:i)
+         if (c == ',' .or. c == ')' .or. c == ']') return
+         if (.not. lex_one(text, i)) then
+            ok = .false.
+            return
+         end if
+      end do
+   end function lex_seq
+
+   recursive function lex_one(text, i) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      logical :: ok
+      integer :: mark
+      mark = i
+      ok = lex_ident(text, i)
+      if (ok) return
+      i = mark
+      ok = lex_dquote(text, i)
+      if (ok) return
+      i = mark
+      ok = lex_tick(text, i)
+      if (ok) return
+      i = mark
+      ok = lex_hexbin(text, i)
+      if (ok) return
+      i = mark
+      ok = lex_integer(text, i)
+      if (ok) return
+      i = mark
+      ok = lex_number(text, i)
+      if (ok) return
+      i = mark
+      ok = lex_operator(text, i)
+      if (ok) return
+      i = mark
+      ok = lex_group(text, i, '(')
+      if (ok) return
+      i = mark
+      ok = lex_group(text, i, '[')
+   end function lex_one
+
+   recursive function lex_ident(text, i) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      logical :: ok
+      ok = .false.
+      if (i > len(text)) return
+      if (.not. is_ident_start(text(i:i))) return
+      i = i + 1
+      do while (i <= len(text))
+         if (.not. is_ident_cont(text(i:i))) exit
+         i = i + 1
+      end do
+      ok = .true.
+   end function lex_ident
+
+   recursive function lex_dquote(text, i) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      logical :: ok
+      integer :: j
+      character(len=1) :: c
+      ok = .false.
+      if (i > len(text) .or. text(i:i) /= '"') return
+      j = i + 1
+      do
+         if (j > len(text)) return
+         c = text(j:j)
+         if (c == '"') then
+            i = j + 1
+            ok = .true.
+            return
+         end if
+         if (c == achar(10)) return
+         if (c == achar(92)) then
+            if (.not. lex_escape(text, j)) return
+         else
+            j = j + 1
+         end if
+      end do
+   end function lex_dquote
+
+   recursive function lex_escape(text, j) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: j
+      logical :: ok
+      character(len=1) :: c
+      ok = .false.
+      if (j >= len(text)) return
+      c = text(j + 1:j + 1)
+      if (index('abfnrtv''"\?', c) > 0) then
+         j = j + 2
+         ok = .true.
+         return
+      end if
+      if (c == 'x') then
+         if (j + 3 <= len(text)) then
+            if (capnp_hex_digit(text(j + 2:j + 2)) >= 0 .and. &
+                capnp_hex_digit(text(j + 3:j + 3)) >= 0) then
+               j = j + 4
+               ok = .true.
+            end if
+         end if
+         return
+      end if
+      if (capnp_oct_digit(c) < 0) return
+      j = j + 2
+      if (j <= len(text)) then
+         if (capnp_oct_digit(text(j:j)) >= 0) j = j + 1
+      end if
+      if (j <= len(text)) then
+         if (capnp_oct_digit(text(j:j)) >= 0) j = j + 1
+      end if
+      ok = .true.
+   end function lex_escape
+
+   recursive function lex_tick(text, i) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      logical :: ok
+      ok = .false.
+      if (i > len(text) .or. text(i:i) /= '`') return
+      i = i + 1
+      do while (i <= len(text))
+         if (text(i:i) == achar(10) .or. text(i:i) == achar(13)) exit
+         i = i + 1
+      end do
+      ok = .true.
+   end function lex_tick
+
+   recursive function lex_hexbin(text, i) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      logical :: ok
+      integer :: j, nhex
+      character(len=1) :: c
+      ok = .false.
+      if (i + 2 > len(text)) return
+      if (text(i:i + 2) /= '0x"' .and. text(i:i + 2) /= '0X"') return
+      j = i + 3
+      nhex = 0
+      do
+         do while (j <= len(text))
+            c = text(j:j)
+            if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+                c /= achar(11) .and. c /= achar(12) .and. c /= achar(13)) exit
+            j = j + 1
+         end do
+         if (j <= len(text) .and. text(j:j) == '"') then
+            if (nhex == 0) return
+            i = j + 1
+            ok = .true.
+            return
+         end if
+         if (j + 1 > len(text)) return
+         if (capnp_hex_digit(text(j:j)) < 0 .or. capnp_hex_digit(text(j + 1:j + 1)) < 0) return
+         nhex = nhex + 1
+         j = j + 2
+      end do
+   end function lex_hexbin
+
+   recursive function lex_looking(text, j) result(bad)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: j
+      logical :: bad
+      character(len=1) :: c
+      bad = .false.
+      if (j > len(text)) return
+      c = text(j:j)
+      bad = (c >= 'A' .and. c <= 'Z') .or. (c >= 'a' .and. c <= 'z') .or. &
+            c == '_' .or. c == '.'
+   end function lex_looking
+
+   recursive function lex_integer(text, i) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      logical :: ok
+      integer :: j
+      ok = .false.
+      if (i > len(text)) return
+      if (i < len(text)) then
+         if (text(i:i + 1) == '0x' .or. text(i:i + 1) == '0X') then
+            j = i + 2
+            if (j <= len(text) .and. capnp_hex_digit(text(j:j)) >= 0) then
+               do while (j <= len(text))
+                  if (capnp_hex_digit(text(j:j)) < 0) exit
+                  j = j + 1
+               end do
+               if (.not. lex_looking(text, j)) then
+                  i = j
+                  ok = .true.
+                  return
+               end if
+            end if
+         end if
+      end if
+      if (text(i:i) == '0') then
+         j = i + 1
+         do while (j <= len(text))
+            if (capnp_oct_digit(text(j:j)) < 0) exit
+            j = j + 1
+         end do
+         if (.not. lex_looking(text, j)) then
+            i = j
+            ok = .true.
+            return
+         end if
+      end if
+      if (text(i:i) >= '1' .and. text(i:i) <= '9') then
+         j = i + 1
+         do while (j <= len(text))
+            if (capnp_dec_digit(text(j:j)) < 0) exit
+            j = j + 1
+         end do
+         if (.not. lex_looking(text, j)) then
+            i = j
+            ok = .true.
+         end if
+      end if
+   end function lex_integer
+
+   recursive function lex_number(text, i) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      logical :: ok
+      integer :: j
+      character(len=1) :: c
+      ok = .false.
+      if (i > len(text)) return
+      if (capnp_dec_digit(text(i:i)) < 0) return
+      j = i
+      do while (j <= len(text))
+         if (capnp_dec_digit(text(j:j)) < 0) exit
+         j = j + 1
+      end do
+      if (j <= len(text) .and. text(j:j) == '.') then
+         j = j + 1
+         do while (j <= len(text))
+            if (capnp_dec_digit(text(j:j)) < 0) exit
+            j = j + 1
+         end do
+      end if
+      if (j <= len(text)) then
+         c = text(j:j)
+         if (c == 'e' .or. c == 'E') then
+            j = j + 1
+            if (j <= len(text)) then
+               if (text(j:j) == '+' .or. text(j:j) == '-') j = j + 1
+            end if
+            do while (j <= len(text))
+               if (capnp_dec_digit(text(j:j)) < 0) exit
+               j = j + 1
+            end do
+         end if
+      end if
+      if (lex_looking(text, j)) return
+      i = j
+      ok = .true.
+   end function lex_number
+
+   recursive function lex_operator(text, i) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      logical :: ok
+      ok = .false.
+      if (i > len(text)) return
+      if (index('!$%&*+-./:<=>?@^|~', text(i:i)) == 0) return
+      i = i + 1
+      do while (i <= len(text))
+         if (index('!$%&*+-./:<=>?@^|~', text(i:i)) == 0) exit
+         i = i + 1
+      end do
+      ok = .true.
+   end function lex_operator
+
+   recursive function lex_group(text, i, open) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      character, intent(in) :: open
+      logical :: ok
+      character :: close
+      ok = .false.
+      if (i > len(text) .or. text(i:i) /= open) return
+      if (open == '(') then
+         close = ')'
+      else
+         close = ']'
+      end if
+      i = i + 1
+      do
+         if (.not. lex_seq(text, i)) return
+         call lex_gap(text, i)
+         if (i > len(text)) return
+         if (text(i:i) == close) then
+            i = i + 1
+            ok = .true.
+            return
+         end if
+         if (text(i:i) /= ',') return
+         i = i + 1
+      end do
+   end function lex_group
+
    subroutine capnp_text_decode(schema, idx, text, msg, err, brand_env, hard_failed)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
@@ -201,6 +556,14 @@ contains
       sc%s => text
       sc%n = len(text)
       sc%i = 1
+      ! The 1.4.0 lexer rejects the whole input before a message exists.
+      if (.not. text_lexes(text)) then
+         sc%hard = .true.
+         last_hard = .true.
+         err = CAPNP_ERR_ARG
+         if (present(hard_failed)) hard_failed = .true.
+         return
+      end if
       ! A ) inside a string, then a group at the outer depth, is not a
       ! token list. capnp 1.4.0 prints nothing.
       if (text_paren_rejected(text)) then
@@ -980,7 +1343,7 @@ contains
       logical, intent(in) :: allow_short
       type(capnp_ptr_t) :: f
       character(len=:), allocatable :: name
-      integer :: parens, mark, slots, parsed
+      integer :: parens, mark, slots, parsed, vmark
       logical :: saw_named, held, dirty, slot_ok, shaped_saved
       err = CAPNP_OK
       held = .false.
@@ -1153,19 +1516,23 @@ contains
                   return
                end if
             else
+               vmark = sc%i
                call parse_assigned(schema, idx, f, p, env, sc, depth + 1, err)
                if (err /= CAPNP_OK) then
                   ! A recovered value still leaves the comma or the close paren.
                   ! Trailing junk leaves that field unset. A member suffix throws.
+                  ! `-(1).junk` is a parse error, so the next field stays.
                   if (sc%hard .or. err /= CAPNP_ERR_ARG) then
                      sc%struct_ok = .false.
                      return
                   end if
                   call skip_ws(sc)
-                  if (peek(sc) == '.' .and. member_closed(sc)) then
-                     sc%hard = .true.
-                     sc%struct_ok = .false.
-                     return
+                  if (.not. sign_group_at(sc, vmark)) then
+                     if ((peek(sc) == '.' .or. peek(sc) == '(') .and. closed_suffix(sc)) then
+                        sc%hard = .true.
+                        sc%struct_ok = .false.
+                        return
+                     end if
                   end if
                   if (peek(sc) /= ',' .and. peek(sc) /= ')') then
                      call skip_to_delim(sc)
@@ -1240,6 +1607,8 @@ contains
          ! `b = 1` is not a value, so the previous group stays.
          call skip_ws(sc)
          if (peek(sc) /= '(' .and. shorthand_rejected(sc)) then
+            ! `"a".foo` is a member. capnp 1.4.0 throws before it prints.
+            if (external_primary(sc)) sc%hard = .true.
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1253,6 +1622,13 @@ contains
          if (.not. sc%hard .and. (err == CAPNP_OK .or. err == CAPNP_ERR_ARG)) then
             call skip_ws(sc)
             ch = peek(sc)
+            ! `"a".foo` is a member. capnp 1.4.0 throws before it prints.
+            if ((ch == '(' .and. closed_suffix(sc)) .or. &
+                (ch == '.' .and. member_closed(sc))) then
+               sc%hard = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
             if (ch /= ',' .and. ch /= ')' .and. ch /= ']' .and. ch /= achar(0)) then
                call clear_inline_group(schema, idx, p, env, err, all_arms=.true.)
                if (err == CAPNP_OK) err = CAPNP_ERR_ARG
@@ -1320,7 +1696,7 @@ contains
             return
          end if
          if (.not. value_closed(sc)) then
-            err = CAPNP_ERR_ARG
+            call unfinished_value(sc, err)
             return
          end if
          call capnp_setp(p, int(off), q, err)
@@ -1355,12 +1731,23 @@ contains
       if (peek(sc) /= '[') then
          if (.not. opens_list(sc)) then
             ! `-(1)` is a soft miss. `1 (x)`, `foo`, and `0x` are not.
-            if (peek(sc) == '-') then
+            if (peek(sc) == '-' .or. peek(sc) == '+') then
                at = sc%i
                sc%i = sc%i + 1
                call skip_ws(sc)
                if (peek(sc) == '(') then
                   call take_paren_group(sc)
+                  call skip_ws(sc)
+                  if (peek(sc) == '.') then
+                     sc%i = sc%i + 1
+                     call skip_ws(sc)
+                     if (is_ident_start(peek(sc))) then
+                        sc%i = sc%i + 1
+                        do while (is_ident_cont(peek(sc)))
+                           sc%i = sc%i + 1
+                        end do
+                     end if
+                  end if
                   err = CAPNP_ERR_ARG
                   return
                end if
@@ -1452,6 +1839,8 @@ contains
          inner = type_list_element(et, err)
          if (err /= CAPNP_OK) return
          call parse_list(schema, inner, lst, int(i), env, sc, depth, err)
+         ! A blob where a list is expected is a type mismatch. The slot
+         ! stays null, which canonical form records as a zero pointer.
          if (.not. sc%hard .and. (err == CAPNP_OK .or. err == CAPNP_ERR_ARG)) then
             call skip_ws(sc)
             if (peek(sc) /= ',' .and. peek(sc) /= ']') then
@@ -1512,6 +1901,13 @@ contains
       parens = 0
       call skip_ws(sc)
       ch = peek(sc)
+      ! `(1(x))`, `(1).foo`, and `"a".foo` are external values.
+      ! `+(1)` and `-(1)` are parse errors, so the message stays.
+      if (external_primary(sc)) then
+         sc%hard = .true.
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (ch == "'" .or. ch == '{' .or. ch == '}' .or. ch == ';' .or. ch == achar(92)) then
          sc%hard = .true.
          err = CAPNP_ERR_ARG
@@ -1567,7 +1963,7 @@ contains
          end if
          if (parens == 0) then
             if (.not. value_closed(sc)) then
-               err = CAPNP_ERR_ARG
+               call unfinished_value(sc, err)
                return
             end if
          else if (.not. scalar_ready(sc, parens)) then
@@ -1592,7 +1988,7 @@ contains
          end if
          if (parens == 0) then
             if (.not. value_closed(sc)) then
-               err = CAPNP_ERR_ARG
+               call unfinished_value(sc, err)
                return
             end if
          else if (.not. scalar_ready(sc, parens)) then
@@ -1624,7 +2020,7 @@ contains
          end if
          if (parens == 0) then
             if (.not. value_closed(sc)) then
-               err = CAPNP_ERR_ARG
+               call unfinished_value(sc, err)
                return
             end if
          else if (.not. scalar_ready(sc, parens)) then
@@ -1682,7 +2078,7 @@ contains
          end if
          if (parens == 0) then
             if (.not. value_closed(sc)) then
-               err = CAPNP_ERR_ARG
+               call unfinished_value(sc, err)
                return
             end if
          else if (.not. scalar_ready(sc, parens)) then
@@ -1717,7 +2113,7 @@ contains
          end if
          if (parens == 0) then
             if (.not. value_closed(sc)) then
-               err = CAPNP_ERR_ARG
+               call unfinished_value(sc, err)
                return
             end if
          else if (.not. scalar_ready(sc, parens)) then
@@ -1762,7 +2158,7 @@ contains
          end if
          if (parens == 0) then
             if (.not. value_closed(sc)) then
-               err = CAPNP_ERR_ARG
+               call unfinished_value(sc, err)
                return
             end if
          else if (.not. scalar_ready(sc, parens)) then
@@ -1807,7 +2203,7 @@ contains
          end if
          if (parens == 0) then
             if (.not. value_closed(sc)) then
-               err = CAPNP_ERR_ARG
+               call unfinished_value(sc, err)
                return
             end if
          else if (.not. scalar_ready(sc, parens)) then
@@ -1827,7 +2223,7 @@ contains
          end if
          if (parens == 0) then
             if (.not. value_closed(sc)) then
-               err = CAPNP_ERR_ARG
+               call unfinished_value(sc, err)
                return
             end if
          else if (.not. scalar_ready(sc, parens)) then
@@ -1844,8 +2240,10 @@ contains
          if (err /= CAPNP_OK) then
             if (len(tok) > 0) then
                ! A finished name that is not an enumerant is an external constant.
-               ! Junk after that name still reads the next field.
-               if (name_finished(sc)) sc%hard = .true.
+               ! A comma inside `(true, false)` is a tuple, so the message stays.
+               if (name_finished(sc)) then
+                  if (parens == 0 .or. peek(sc) == ')') sc%hard = .true.
+               end if
                if (parens > 0 .and. .not. sc%hard) call release_parens(sc, parens)
             else
                call miss_other(sc, parens)
@@ -1854,7 +2252,7 @@ contains
          end if
          if (parens == 0) then
             if (.not. value_closed(sc)) then
-               err = CAPNP_ERR_ARG
+               call unfinished_value(sc, err)
                return
             end if
          else if (.not. scalar_ready(sc, parens)) then
@@ -2322,8 +2720,20 @@ contains
       end if
       a = sc%i
       ! `-(1)` is not an integer token. The group is skipped and the message stays.
+      ! `-(1).junk` is the same parse error, not a member access.
       if (neg .and. peek(sc) == '(') then
          call take_paren_group(sc)
+         call skip_ws(sc)
+         if (peek(sc) == '.') then
+            sc%i = sc%i + 1
+            call skip_ws(sc)
+            if (is_ident_start(peek(sc))) then
+               sc%i = sc%i + 1
+               do while (is_ident_cont(peek(sc)))
+                  sc%i = sc%i + 1
+               end do
+            end if
+         end if
          err = CAPNP_ERR_ARG
          return
       end if
@@ -3027,24 +3437,172 @@ contains
       y = .true.
    end function hex_open
 
-   !> A primary followed by `(` or `.` is an external application.
-   function applied_value(sc) result(y)
+   !> `(1(x))`, `(1).foo`, `1(x)`, and `"a".foo` throw before a message.
+   !> `+(1)` and `-(1)` are parse errors, so this stays false.
+   function external_primary(sc) result(y)
       type(scan_t), intent(inout) :: sc
-      logical :: y
-      integer :: mark
+      logical :: y, was
+      integer :: mark, err
       character(len=1) :: c
       y = .false.
       mark = sc%i
+      was = sc%hard
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == '+' .or. c == '-') then
+         sc%i = mark
+         return
+      end if
+      if (capnp_dec_digit(c) >= 0 .and. .not. blob_at(sc)) then
+         call scan_number(sc, err)
+         if (.not. sc%hard) then
+            call skip_ws(sc)
+            if (peek(sc) == '(') y = closed_suffix(sc)
+         end if
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
+      if (c == '(') then
+         y = wrapped_call(sc) .or. wrapped_member(sc)
+         sc%i = mark
+         return
+      end if
       call consume_primary(sc)
       call skip_ws(sc)
       c = peek(sc)
-      if (c == '.') then
+      if (c == '(' .or. c == '.') y = closed_suffix(sc)
+      sc%hard = was
+      sc%i = mark
+   end function external_primary
+
+   function blob_at(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      y = .false.
+      if (sc%i + 2 > sc%n) return
+      y = sc%s(sc%i:sc%i + 2) == '0x"' .or. sc%s(sc%i:sc%i + 2) == '0X"'
+   end function blob_at
+
+   !> True when `(...)` contains `name(` or `1(` before its close.
+   function wrapped_call(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j, depth
+      character(len=1) :: c, prev
+      y = .false.
+      j = sc%i
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > sc%n .or. sc%s(j:j) /= '(') return
+      depth = 0
+      prev = ' '
+      do
+         if (j > sc%n) return
+         c = sc%s(j:j)
+         if (c == '(') then
+            if (depth == 1 .and. (is_ident_cont(prev) .or. prev == ')')) then
+               y = .true.
+               return
+            end if
+            depth = depth + 1
+            prev = ' '
+         else if (c == ')') then
+            depth = depth - 1
+            prev = ')'
+            if (depth == 0) return
+         else if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. c /= achar(13)) then
+            prev = c
+         end if
+         j = j + 1
+      end do
+   end function wrapped_call
+
+   !> True when `(...)` is followed by `.name`.
+   function wrapped_member(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j, depth
+      character(len=1) :: c
+      y = .false.
+      j = sc%i
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > sc%n .or. sc%s(j:j) /= '(') return
+      depth = 0
+      do
+         if (j > sc%n) return
+         c = sc%s(j:j)
+         if (c == '(') then
+            depth = depth + 1
+         else if (c == ')') then
+            depth = depth - 1
+            if (depth == 0) then
+               j = j + 1
+               exit
+            end if
+         else if (c == '"') then
+            j = j + 1
+            do while (j <= sc%n .and. sc%s(j:j) /= '"')
+               if (sc%s(j:j) == achar(92)) j = j + 1
+               j = j + 1
+            end do
+         end if
+         j = j + 1
+      end do
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > sc%n .or. sc%s(j:j) /= '.') return
+      j = j + 1
+      if (j > sc%n) return
+      y = is_ident_start(sc%s(j:j))
+   end function wrapped_member
+
+   !> A primary followed by `(` or `.` is an external application.
+   !> `+(1)` and `-(1)` are parse errors, not applications.
+   function applied_value(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y, was
+      integer :: mark, err
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      was = sc%hard
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == '+' .or. c == '-') then
          sc%i = sc%i + 1
-         c = peek(sc)
-         y = is_ident_start(c)
-      else
-         y = c == '('
+         call skip_ws(sc)
+         if (peek(sc) == '(') then
+            sc%i = mark
+            return
+         end if
+         sc%i = mark
       end if
+      if (capnp_dec_digit(peek(sc)) >= 0 .and. .not. blob_at(sc)) then
+         call scan_number(sc, err)
+         if (.not. sc%hard) then
+            call skip_ws(sc)
+            if (peek(sc) == '(') y = closed_suffix(sc)
+         end if
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
+      call consume_primary(sc)
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == '.' .or. c == '(') y = closed_suffix(sc)
+      sc%hard = was
       sc%i = mark
    end function applied_value
 
@@ -3069,9 +3627,12 @@ contains
       end if
       if (j < sc%n) then
          if (sc%s(j:j + 1) == '0x' .or. sc%s(j:j + 1) == '0X') then
-            if (j + 2 > sc%n .or. capnp_hex_digit(sc%s(j + 2:j + 2)) < 0) then
-               y = .true.
-               return
+            ! `0x"..."` is a blob. `0x` and `0xG` are not tokens.
+            if (.not. (j + 2 <= sc%n .and. sc%s(j + 2:j + 2) == '"')) then
+               if (j + 2 > sc%n .or. capnp_hex_digit(sc%s(j + 2:j + 2)) < 0) then
+                  y = .true.
+                  return
+               end if
             end if
          end if
       end if
@@ -3083,7 +3644,18 @@ contains
          j = j + 1
       end do
       if (literal_name(sc%s(a:j - 1))) return
-      y = .true.
+      ! `foo junk` is a parse error. A finished `foo` is an external name.
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > sc%n) then
+         y = .true.
+         return
+      end if
+      c = sc%s(j:j)
+      y = c == ',' .or. c == ')' .or. c == ']'
    end function hard_value
 
    !> Junk after a finished pointer value unsets that pointer.
@@ -3191,9 +3763,8 @@ contains
    end subroutine take_tick
 
    !> Move to the comma, close paren, or close bracket at this depth.
-   !> A finished parenthesized group at this depth is an external value.
-   !> capnp 1.4.0 throws before it prints. More junk after that group is
-   !> a parse error, and the next field is still read.
+   !> Move to the next separator. A parenthesized group here is a parse
+   !> error, so the next field stays. An external call is rejected earlier.
    subroutine skip_to_delim(sc)
       type(scan_t), intent(inout) :: sc
       integer :: depth, mark
@@ -3249,12 +3820,7 @@ contains
                return
             end if
             call skip_ws(sc)
-            c = peek(sc)
-            if (c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)) then
-               sc%hard = .true.
-               call drop_skipped_lists(sc, mark)
-               return
-            end if
+            ! `-(1) (x)` is a parse error. The next field stays.
             cycle
          end if
          if (c == '"') then
@@ -3462,12 +4028,23 @@ contains
    subroutine release_parens(sc, parens)
       type(scan_t), intent(inout) :: sc
       integer, intent(in) :: parens
+      integer :: mark
       character(len=1) :: c
       if (parens <= 0 .or. sc%hard) return
       call finish_open_parens(sc, parens)
       if (sc%hard) return
       call skip_ws(sc)
       c = peek(sc)
+      ! `(1) (x)` is an application when a separator follows the group.
+      if (c == '(') then
+         mark = sc%i
+         if (closed_suffix(sc)) then
+            sc%hard = .true.
+            return
+         end if
+         sc%i = mark
+         c = '('
+      end if
       if (c /= ',' .and. c /= ')' .and. c /= ']' .and. c /= achar(0)) then
          call skip_to_delim(sc)
       end if
@@ -3879,6 +4456,17 @@ contains
          call skip_ws(sc)
          if (peek(sc) == '(') then
             call take_paren_group(sc)
+            call skip_ws(sc)
+            if (peek(sc) == '.') then
+               sc%i = sc%i + 1
+               call skip_ws(sc)
+               if (is_ident_start(peek(sc))) then
+                  sc%i = sc%i + 1
+                  do while (is_ident_cont(peek(sc)))
+                     sc%i = sc%i + 1
+                  end do
+               end if
+            end if
             if (parens > 0 .and. .not. sc%hard) call release_parens(sc, parens)
             return
          end if
@@ -4117,6 +4705,96 @@ contains
 
    !> True when a comma, a closing parenthesis, or a closing bracket follows.
    !> Whitespace is skipped when the next character is not already one of those.
+   !> True when `.name` or `(...)` ends at a separator.
+   function closed_suffix(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark
+      logical :: was
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      was = sc%hard
+      c = peek(sc)
+      if (c == '.') then
+         sc%i = sc%i + 1
+         call skip_ws(sc)
+         if (is_ident_start(peek(sc))) then
+            sc%i = sc%i + 1
+            do while (is_ident_cont(peek(sc)))
+               sc%i = sc%i + 1
+            end do
+         else
+            sc%hard = was
+            sc%i = mark
+            return
+         end if
+      else if (c == '(') then
+         call take_paren_group(sc)
+         if (sc%hard .and. .not. was) then
+            sc%i = mark
+            return
+         end if
+      else
+         sc%i = mark
+         return
+      end if
+      call skip_ws(sc)
+      c = peek(sc)
+      y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      sc%hard = was
+      sc%i = mark
+   end function closed_suffix
+
+   !> A finished value followed by a closed `(` is an application.
+   !> More tokens after that group are a parse error, so the message stays.
+   subroutine unfinished_value(sc, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: err
+      integer :: mark
+      logical :: was
+      character(len=1) :: c
+      err = CAPNP_ERR_ARG
+      if (peek(sc) /= '(') return
+      mark = sc%i
+      was = sc%hard
+      if (closed_suffix(sc)) then
+         sc%hard = .true.
+         return
+      end if
+      sc%hard = was
+      sc%i = mark
+   end subroutine unfinished_value
+
+   !> True when the value at `at` is `+(` or `-(`.
+   function sign_group_at(sc, at) result(y)
+      type(scan_t), intent(in) :: sc
+      integer, intent(in) :: at
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      j = at
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > sc%n) return
+      c = sc%s(j:j)
+      if (c /= '+' .and. c /= '-') return
+      j = j + 1
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > sc%n) return
+      y = sc%s(j:j) == '('
+   end function sign_group_at
+
    function value_closed(sc) result(y)
       type(scan_t), intent(inout) :: sc
       logical :: y

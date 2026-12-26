@@ -3625,6 +3625,23 @@ contains
          'cmp_in text:canonical Sig "(u16 = (1|2), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Vd "(v = +(1), tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [(1,) junk, 5])"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = +(1), i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = -(1) (x), i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = -(1).junk, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 08.5 (x), i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 08.5.junk, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 1.2.3, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = 1.2.3)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = foo junk)"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = [0x\"ab\", 0x\"cd\"], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical En "(e = (true, false), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical En "(e = (foo), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = (1(x)), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = (1).foo, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Txt "(t = \"a\".foo, tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical G "(box = \"a\".foo, tag = 3)"'//achar(10)// &
+         'cmp_in text:canonical Vd "(v = (1(x)), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Num $''(u8 = 1 \x80, i8 = 3)'''//achar(10)// &
          'cmp_in json:canonical Hold2 "{\"u\":{\"c\":\"a\"},\"u\":{\"b\":4},\"tag\":7}"'//achar(10)// &
          'cmp_in json:text Num "{\"scores\":null}"'//achar(10)// &
          'cmp_in json:text Num "{\"people\":{}}"'//achar(10)// &
