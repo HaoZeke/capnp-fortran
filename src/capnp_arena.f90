@@ -669,12 +669,14 @@ contains
          end associate
       end if
       ! The new segment leads with the far-pointer landing pad, then the
-      ! object. The segment is sized for both, as capnp 1.4.0 does.
-      if (nwords < MAX_SEGMENT_WORDS) then
-         cap = next_segment_bytes(msg, need + CAPNP_WORD_BYTES)
-      else
-         cap = next_segment_bytes(msg, need)
+      ! object. layout.c++ allocate() checks amount + 1 against the 29-bit
+      ! cap and refuses it before calloc. 536870911 words would need
+      ! 536870912 words with that pad.
+      if (nwords >= MAX_SEGMENT_WORDS) then
+         err = CAPNP_ERR_ALLOC
+         return
       end if
+      cap = next_segment_bytes(msg, need + CAPNP_WORD_BYTES)
       call msg_append_segment(msg, cap, err)
       if (err /= CAPNP_OK) return
       if (msg%alloc_strategy /= CAPNP_ALLOC_FIXED_SIZE) then
@@ -683,24 +685,26 @@ contains
       seg_idx = msg%nsegs
       call capnp_message_table(msg, capnp__s1)
       call capnp_seg_view(capnp__s1(seg_idx), capnp__sb2, msg)
-      if (nwords < MAX_SEGMENT_WORDS .and. &
-          size(capnp__sb2, kind=int64) >= need + CAPNP_WORD_BYTES) then
-         byte_off = CAPNP_WORD_BYTES
-         call capnp_message_table(msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(seg_idx), capnp__sb2, msg)
-         capnp__sb2(0:need + CAPNP_WORD_BYTES - 1) = 0_int8
-         call capnp_message_table(msg, capnp__s1)
-         capnp__s1(seg_idx)%len = need + CAPNP_WORD_BYTES
-         call capnp_message_table(msg, capnp__s1)
-         capnp__s1(seg_idx)%far_pad = .true.
-      else
-         byte_off = 0_int64
-         call capnp_message_table(msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(seg_idx), capnp__sb2, msg)
-         capnp__sb2(0:need - 1) = 0_int8
-         call capnp_message_table(msg, capnp__s1)
-         capnp__s1(seg_idx)%len = need
+      if (.not. associated(capnp__sb2)) then
+         msg%nsegs = msg%nsegs - 1
+         seg_idx = 0
+         err = CAPNP_ERR_ALLOC
+         return
       end if
+      if (size(capnp__sb2, kind=int64) < need + CAPNP_WORD_BYTES) then
+         msg%nsegs = msg%nsegs - 1
+         seg_idx = 0
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      byte_off = CAPNP_WORD_BYTES
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(seg_idx), capnp__sb2, msg)
+      capnp__sb2(0:need + CAPNP_WORD_BYTES - 1) = 0_int8
+      call capnp_message_table(msg, capnp__s1)
+      capnp__s1(seg_idx)%len = need + CAPNP_WORD_BYTES
+      call capnp_message_table(msg, capnp__s1)
+      capnp__s1(seg_idx)%far_pad = .true.
    end subroutine capnp_arena_alloc
 
    !> Allocate nwords zeroed words inside a specific segment, growing it when

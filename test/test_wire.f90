@@ -11,7 +11,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(62))
+      allocate (testsuite(63))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -136,6 +136,8 @@ contains
       testsuite(61)%test => test_total_size_alias
       testsuite(62)%name = "packed-empty-tail"
       testsuite(62)%test => test_packed_empty_tail
+      testsuite(63)%name = "alloc-pad-cap"
+      testsuite(63)%test => test_alloc_pad_cap
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -3059,6 +3061,42 @@ contains
       call check(error, err == CAPNP_ERR_ALLOC .and. capnp__s1(1)%len == len0, 'alloc-in: full cap does not fit beside the object')
       call capnp_message_free(msg)
    end subroutine test_alloc_in_bounds
+
+   !> An object that does not fit needs one landing-pad word.
+   !> 536870912 words is past the 29-bit cap. 536870911 words would make
+   !> the padded segment 536870912 words, so allocate() refuses it
+   !> before any multi-gigabyte allocate. The used length stays put.
+   subroutine test_alloc_pad_cap(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst
+      integer(int64) :: off, len0
+      integer :: err, seg, nsegs0
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK, 'pad-cap: builder')
+      if (allocated(error)) return
+      call capnp_message_table(msg, capnp__s1)
+      len0 = capnp__s1(1)%len
+      nsegs0 = msg%nsegs
+      call capnp_arena_alloc(msg, 536870912_int64, seg, off, err)
+      call capnp_message_table(msg, capnp__s1)
+      call check(error, err == CAPNP_ERR_ARG .and. msg%nsegs == nsegs0 .and. &
+                 capnp__s1(1)%len == len0, 'pad-cap: 536870912 words is rejected')
+      if (allocated(error)) return
+      call capnp_arena_alloc(msg, 536870911_int64, seg, off, err)
+      call capnp_message_table(msg, capnp__s1)
+      call check(error, err == CAPNP_ERR_ALLOC .and. msg%nsegs == nsegs0 .and. &
+                 capnp__s1(1)%len == len0, &
+                 'pad-cap: 536870911 words is rejected before a new segment')
+      if (allocated(error)) return
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 536870911_int64, err)
+      call capnp_message_table(msg, capnp__s1)
+      call check(error, err == CAPNP_ERR_ALLOC .and. msg%nsegs == nsegs0 .and. &
+                 capnp__s1(1)%len == len0 .and. capnp_list_len(lst) == 0_int64, &
+                 'pad-cap: 536870911 word elements are rejected')
+      call capnp_message_free(msg)
+   end subroutine test_alloc_pad_cap
 
    !> capnp_root must return CAPNP_ERR_BOUNDS on an uninitialized or empty
    !> message without indexing an unallocated segment table.
