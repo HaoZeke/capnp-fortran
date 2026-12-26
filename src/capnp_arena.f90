@@ -882,12 +882,18 @@ contains
    end subroutine duplicate_unpooled_bytes
 
    subroutine capnp_message_free(msg)
-      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_message_t), intent(inout) :: msg
-      integer :: i, nseg
       ! A reader calls this and does not call init, so assign_id is still 0.
       ! flang 20 and LFortran 0.71 then replace the segment table on reader = reader.
       if (msg%assign_id == 0_c_intptr_t) call stamp_assign_id(msg)
+      call release_message(msg)
+   end subroutine capnp_message_free
+
+   subroutine release_message(msg)
+      !GCC$ ATTRIBUTES NOINLINE :: release_message
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_message_t), intent(inout) :: msg
+      integer :: i, nseg
       if (bump_fast(msg) .and. msg%npad == 0 .and. msg%nsegs <= 1) then
          if (msg%table_slot == 3) call reset_fix(msg)
          if (allocated(msg%slot_a)) deallocate (msg%slot_a)
@@ -946,7 +952,7 @@ contains
       if (allocated(msg%pad_seg)) deallocate (msg%pad_seg)
       if (allocated(msg%pad_word)) deallocate (msg%pad_word)
       msg%npad = 0
-   end subroutine capnp_message_free
+   end subroutine release_message
 
    ! Zero nbytes at byte_off when the segment is a pooled arena run.
    ! Loose bytes, views, and overflow chunks return false.
