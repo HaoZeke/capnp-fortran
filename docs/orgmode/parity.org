@@ -24,9 +24,11 @@ A call that is allowed through wraps result capabilities in the same
 policy. A wrapper that crosses back through that policy is unwrapped.
 Wrappers that share one policy object share one =revoked= flag.
 =rpc_membrane_revoke= sets that flag. The next call with no redirect
-fails with =revoke_reason=. A redirect chain walks at most 8 hops.
-The policy on the last hop is still asked, and a redirect it returns
-is forwarded.
+fails with =revoke_reason=. The counted redirect walk stops after 8
+hops. The policy on that hop is still asked, and a redirect it
+returns is forwarded. When that redirect has a membrane, the walk
+continues past those 8 hops. A repeated policy object on that
+continuation fails the call.
 
 On a server dispatch, name a local server. A redirect that names an
 import, a local export, or a pipeline capability returns
