@@ -458,6 +458,7 @@ contains
    end subroutine capnp_message_table
 
    subroutine stamp_assign_id(msg)
+      !GCC$ ATTRIBUTES NOINLINE :: stamp_assign_id
       type(capnp_message_t), intent(inout), target :: msg
       type(c_ptr) :: p
       integer(c_intptr_t) :: id
