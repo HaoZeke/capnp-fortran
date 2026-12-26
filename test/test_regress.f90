@@ -3798,6 +3798,15 @@ contains
          'cmp_in text:canonical LInn "(items = [(1,,2)], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Wrap "(inner = ([1]), tag = 9, scores = [1])"'//achar(10)// &
          'cmp_in text:canonical Wrap "(([1]), scores = [2], tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = ((v = 1,,)), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (((v = 1,,))), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = ((v = 1,, 2)), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (((,,))), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = ((,),,), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = ((n = 7,,)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = ((n = 8,,))), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = ((b = 8,,))), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = ((v = 1,, 2)), scores = [9], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Sig "((foo))"'//achar(10)// &
          'cmp_in text:canonical Sig "((0X10), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [((foo).bar)], tag = 4)"'//achar(10)// &

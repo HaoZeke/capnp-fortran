@@ -4899,17 +4899,151 @@ contains
       if (present(named_out)) named_out = named
    end function read_group
 
+   !> True when one unnamed element is itself a parenthesized value.
+   !> `((v = 1,,))` unwraps to `(v = 1,,)`. `(A,,)` does not.
+   function sole_inner(s, open_at, n, inner) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: open_at, n
+      integer, intent(out) :: inner
+      logical :: y
+      integer :: i, depth, brackets, seen, nest, k, first_at
+      logical :: blank, item_paren, first_paren, esc
+      character(len=1) :: c, q
+      y = .false.
+      inner = 0
+      if (open_at < 1 .or. open_at > n) return
+      if (s(open_at:open_at) /= '(') return
+      i = open_at + 1
+      depth = 1
+      brackets = 0
+      seen = 0
+      blank = .true.
+      item_paren = .false.
+      first_paren = .false.
+      first_at = 0
+      q = achar(0)
+      esc = .false.
+      do while (i <= n .and. depth > 0)
+         c = s(i:i)
+         if (q /= achar(0)) then
+            if (esc) then
+               esc = .false.
+            else if (c == achar(92) .and. q == '"') then
+               esc = .true.
+            else if (c == q) then
+               q = achar(0)
+            end if
+            i = i + 1
+            cycle
+         end if
+         if (c == '#') then
+            do while (i <= n .and. s(i:i) /= achar(10))
+               i = i + 1
+            end do
+            if (i <= n) i = i + 1
+            cycle
+         end if
+         if (c == '`') then
+            i = i + 1
+            do while (i <= n .and. s(i:i) /= achar(10) .and. &
+                      s(i:i) /= achar(13))
+               i = i + 1
+            end do
+            blank = .false.
+            item_paren = .false.
+            cycle
+         end if
+         if (c == '"') then
+            q = '"'
+            blank = .false.
+            item_paren = .false.
+            i = i + 1
+            cycle
+         end if
+         if (depth == 1 .and. brackets == 0 .and. c == ',') then
+            if (.not. blank) then
+               seen = seen + 1
+               if (seen == 1) first_paren = item_paren
+            end if
+            blank = .true.
+            item_paren = .false.
+            i = i + 1
+            cycle
+         end if
+         if (c == '(') then
+            if (depth == 1 .and. brackets == 0 .and. blank) then
+               item_paren = .true.
+               if (seen == 0) first_at = i
+            end if
+            depth = depth + 1
+            blank = .false.
+         else if (c == ')') then
+            depth = depth - 1
+            if (depth == 0) exit
+         else if (c == '[') then
+            brackets = brackets + 1
+            blank = .false.
+            item_paren = .false.
+         else if (c == ']' .and. brackets > 0) then
+            brackets = brackets - 1
+         else if (depth == 1 .and. brackets == 0 .and. .not. span_ws(c)) then
+            blank = .false.
+            item_paren = .false.
+         end if
+         i = i + 1
+      end do
+      if (depth /= 0) return
+      if (.not. blank) then
+         seen = seen + 1
+         if (seen == 1) first_paren = item_paren
+      end if
+      if (seen /= 1 .or. .not. first_paren .or. first_at < 1) return
+      nest = 0
+      k = first_at
+      do while (k <= n)
+         c = s(k:k)
+         if (c == '"' .or. c == '`') return
+         if (c == '(') then
+            nest = nest + 1
+         else if (c == ')') then
+            nest = nest - 1
+            if (nest == 0) exit
+         end if
+         k = k + 1
+      end do
+      if (nest /= 0) return
+      k = k + 1
+      do while (k <= i)
+         c = s(k:k)
+         if (c == ',' .or. c == ')') exit
+         if (c == '#') then
+            do while (k <= i .and. s(k:k) /= achar(10))
+               k = k + 1
+            end do
+            if (k <= i) k = k + 1
+            cycle
+         end if
+         if (.not. span_ws(c)) return
+         k = k + 1
+      end do
+      inner = first_at
+      y = .true.
+   end function sole_inner
+
    !> True when `name =` sits in this group, outside nested groups and lists.
    !> The cursor stays put. `(,,1, n = 8)` is true. `(,,1)` is false.
    function paren_names_field(sc) result(y)
       type(scan_t), intent(in) :: sc
       logical :: y
-      integer :: j, depth, brackets
+      integer :: j, depth, brackets, inner
       character(len=1) :: c, q
       logical :: esc
       y = .false.
       if (sc%i > sc%n .or. sc%s(sc%i:sc%i) /= '(') return
       j = sc%i
+      do while (sole_inner(sc%s, j, sc%n, inner))
+         j = inner
+      end do
       depth = 0
       brackets = 0
       q = achar(0)
@@ -4976,13 +5110,21 @@ contains
    !> 2 is an unnamed tuple, or a group that did not close.
    !> 3 is a parse error. 4 is junk after an unnamed group.
    !> The cursor stays put.
-   function paren_fate(sc) result(fate)
+   recursive function paren_fate(sc) result(fate)
       type(scan_t), intent(inout) :: sc
       integer :: fate
-      integer :: mark, n, kind
+      integer :: mark, n, kind, inner
       logical :: was, ok, failed, named, trailed
       character(len=1) :: c
       fate = 0
+      ! `((v = 1,,))` is `(v = 1,,)`. One unnamed element unwraps.
+      if (sole_inner(sc%s, sc%i, sc%n, inner)) then
+         mark = sc%i
+         sc%i = inner
+         fate = paren_fate(sc)
+         sc%i = mark
+         return
+      end if
       mark = sc%i
       was = sc%hard
       n = 0
