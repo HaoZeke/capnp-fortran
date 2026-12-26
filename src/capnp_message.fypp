@@ -70,6 +70,38 @@ module capnp_message
       '40414243444546474849505152535455565758596061626364656667686970717273747576777879' // &
       '8081828384858687888990919293949596979899'
 
+   !> Little-endian ASCII pairs for 00..99.
+   integer(int16), parameter :: dec_dig2(0:99) = int([ &
+      int(z'3030'), int(z'3130'), int(z'3230'), int(z'3330'), int(z'3430'), &
+      int(z'3530'), int(z'3630'), int(z'3730'), int(z'3830'), int(z'3930'), &
+      int(z'3031'), int(z'3131'), int(z'3231'), int(z'3331'), int(z'3431'), &
+      int(z'3531'), int(z'3631'), int(z'3731'), int(z'3831'), int(z'3931'), &
+      int(z'3032'), int(z'3132'), int(z'3232'), int(z'3332'), int(z'3432'), &
+      int(z'3532'), int(z'3632'), int(z'3732'), int(z'3832'), int(z'3932'), &
+      int(z'3033'), int(z'3133'), int(z'3233'), int(z'3333'), int(z'3433'), &
+      int(z'3533'), int(z'3633'), int(z'3733'), int(z'3833'), int(z'3933'), &
+      int(z'3034'), int(z'3134'), int(z'3234'), int(z'3334'), int(z'3434'), &
+      int(z'3534'), int(z'3634'), int(z'3734'), int(z'3834'), int(z'3934'), &
+      int(z'3035'), int(z'3135'), int(z'3235'), int(z'3335'), int(z'3435'), &
+      int(z'3535'), int(z'3635'), int(z'3735'), int(z'3835'), int(z'3935'), &
+      int(z'3036'), int(z'3136'), int(z'3236'), int(z'3336'), int(z'3436'), &
+      int(z'3536'), int(z'3636'), int(z'3736'), int(z'3836'), int(z'3936'), &
+      int(z'3037'), int(z'3137'), int(z'3237'), int(z'3337'), int(z'3437'), &
+      int(z'3537'), int(z'3637'), int(z'3737'), int(z'3837'), int(z'3937'), &
+      int(z'3038'), int(z'3138'), int(z'3238'), int(z'3338'), int(z'3438'), &
+      int(z'3538'), int(z'3638'), int(z'3738'), int(z'3838'), int(z'3938'), &
+      int(z'3039'), int(z'3139'), int(z'3239'), int(z'3339'), int(z'3439'), &
+      int(z'3539'), int(z'3639'), int(z'3739'), int(z'3839'), int(z'3939')], int16)
+   !> 10**k for k = 1..18. 10**19 does not fit in int64.
+   integer(int64), parameter :: dec_pow10(18) = [ &
+      10_int64, 100_int64, 1000_int64, 10000_int64, 100000_int64, &
+      1000000_int64, 10000000_int64, 100000000_int64, 1000000000_int64, &
+      10000000000_int64, 100000000000_int64, 1000000000000_int64, &
+      10000000000000_int64, 100000000000000_int64, 1000000000000000_int64, &
+      10000000000000000_int64, 100000000000000000_int64, &
+      1000000000000000000_int64]
+
+
 
    interface
       subroutine capnp_memcpy(dst, src, n) bind(c, name="memcpy")
@@ -3154,21 +3186,6 @@ contains
       w = wp
    end function load_word
 
-   subroutine store_pair(bytes, off, bits)
-      integer(int8), intent(inout), target :: bytes(0:)
-      integer(int64), intent(in) :: off
-      integer(int16), intent(in) :: bits
-      integer(int16), pointer :: hp
-      call c_f_pointer(c_loc(bytes(off)), hp)
-      hp = bits
-   end subroutine store_pair
-
-   pure function digpair(d) result(bits)
-      integer, intent(in) :: d
-      integer(int16) :: bits
-      bits = transfer(dig2s(d*2 + 1:d*2 + 2), 0_int16)
-   end function digpair
-
    subroutine copy_words_to_char(dst, bytes, off, n)
       character(len=*), intent(inout) :: dst
       integer(int8), intent(in), target :: bytes(0:)
@@ -3191,25 +3208,6 @@ contains
       end do
    end subroutine copy_words_to_char
 
-   subroutine zero_tail(bytes, off, n, need)
-      integer(int8), intent(inout), target :: bytes(0:)
-      integer(int64), intent(in) :: off, n, need
-      integer(int64) :: k, b
-      k = off + n
-      b = off + need
-      do while (k < b .and. iand(k, 7_int64) /= 0_int64)
-         bytes(k) = 0_int8
-         k = k + 1_int64
-      end do
-      do while (k + 8_int64 <= b)
-         call store_word(bytes, k, 0_int64)
-         k = k + 8_int64
-      end do
-      do while (k < b)
-         bytes(k) = 0_int8
-         k = k + 1_int64
-      end do
-   end subroutine zero_tail
 
    pure function list_ptr_word(off, count) result(w)
       integer(int32), intent(in) :: off
@@ -3241,16 +3239,6 @@ contains
       end do
    end subroutine place_text_bytes
 
-   subroutine copy_exact(bytes, off, str, n)
-      integer(int8), intent(inout) :: bytes(0:)
-      integer(int64), intent(in) :: off, n
-      character(len=*), intent(in) :: str
-      integer(int64) :: i
-      if (n <= 0_int64) return
-      do i = 0_int64, n - 1_int64
-         bytes(off + i) = int(iachar(str(int(i) + 1:int(i) + 1)), int8)
-      end do
-   end subroutine copy_exact
 
    pure function dec_digits(v) result(nd)
       integer(int64), intent(in) :: v
@@ -3264,33 +3252,7 @@ contains
       end do
    end function dec_digits
 
-   subroutine write_dec_bytes(bytes, off, n, need, lead, num, nd, trail)
-      integer(int8), intent(inout), target :: bytes(0:)
-      integer(int64), intent(in) :: off, n, need, num
-      integer, intent(in) :: nd
-      character(len=*), intent(in) :: lead, trail
-      integer :: nlead, ntrail, k, d
-      integer(int64) :: v, pos
-      nlead = len(lead)
-      ntrail = len(trail)
-      if (nlead > 0) call copy_exact(bytes, off, lead, int(nlead, int64))
-      pos = off + int(nlead, int64)
-      v = num
-      k = nd
-      do while (k >= 2)
-         d = int(mod(v, 100_int64))
-         v = v/100_int64
-         call store_pair(bytes, pos + int(k - 2, int64), digpair(d))
-         k = k - 2
-      end do
-      if (k == 1) then
-         bytes(pos) = int(iachar('0') + int(mod(v, 10_int64)), int8)
-      end if
-      if (ntrail > 0) then
-         call copy_exact(bytes, pos + int(nd, int64), trail, int(ntrail, int64))
-      end if
-      call zero_tail(bytes, off, n, need)
-   end subroutine write_dec_bytes
+
 
 
    !> Text in an empty slot. A fit in p's segment is a near list pointer.
@@ -3816,6 +3778,73 @@ contains
       call capnp_list_set_text(p, i, buf(1:n), err)
    end subroutine capnp_list_set_text_dec
 
+   subroutine place_dec_bytes(bytes, off, lbytes, num, nd, tbytes, n, need)
+      integer(int8), intent(inout), target :: bytes(0:)
+      integer(int64), intent(in) :: off, num, n, need
+      integer(int8), intent(in) :: lbytes(:), tbytes(:)
+      integer, intent(in) :: nd
+      integer :: nlead, ntrail, left, pair
+      integer(int32) :: v32
+      integer(int64) :: v64, pos, at
+      nlead = size(lbytes)
+      ntrail = size(tbytes)
+      if (nlead > 0) bytes(off:off + nlead - 1) = lbytes
+      pos = off + int(nlead, int64) + int(nd, int64)
+      left = nd
+      if (num <= 2147483647_int64) then
+         v32 = int(num, int32)
+         do while (left >= 2)
+            pair = mod(v32, 100)
+            v32 = v32/100
+            left = left - 2
+            pos = pos - 2_int64
+            bytes(pos:pos + 1) = transfer(dec_dig2(pair), bytes(pos:pos + 1))
+         end do
+         if (left == 1) bytes(pos - 1) = int(ichar('0') + v32, int8)
+      else
+         v64 = num
+         do while (left >= 2)
+            pair = int(mod(v64, 100_int64))
+            v64 = v64/100_int64
+            left = left - 2
+            pos = pos - 2_int64
+            bytes(pos:pos + 1) = transfer(dec_dig2(pair), bytes(pos:pos + 1))
+         end do
+         if (left == 1) bytes(pos - 1) = int(ichar('0') + int(v64), int8)
+      end if
+      if (ntrail > 0) then
+         at = off + int(nlead, int64) + int(nd, int64)
+         bytes(at:at + ntrail - 1) = tbytes
+      end if
+      do pos = n, need - 1_int64
+         bytes(off + pos) = 0_int8
+      end do
+   end subroutine place_dec_bytes
+
+   pure function dec_nd(num, width) result(nd)
+      integer(int64), intent(in) :: num
+      integer, intent(in) :: width
+      integer :: nd
+      integer(int64) :: v
+      if (width >= 19) then
+         nd = width
+         return
+      end if
+      if (num < dec_pow10(width)) then
+         nd = width
+         return
+      end if
+      v = num
+      nd = 1
+      do while (v >= 10_int64)
+         v = v/10_int64
+         nd = nd + 1
+      end do
+   end function dec_nd
+
+   !> that fits in a segment tail when every number fits in width digits.
+   !> An occupied slot, a composite element, or a wider number uses
+   !> capnp_list_set_text_dec.
    recursive subroutine capnp_list_set_text_decs(p, lead, nums, width, trail, err)
       type(capnp_ptr_t), intent(in) :: p
       character(len=*), intent(in) :: lead, trail
@@ -3823,9 +3852,11 @@ contains
       integer, intent(in) :: width
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
-      integer :: lb, nd, nlead, ntrail, n, last
-      integer(int64) :: count, k, nwords, idx, nfit, left, off, room, nb
-      logical :: one_by_one, same
+      integer(int8) :: lbuf(256), tbuf(256)
+      integer :: lb, nlead, ntrail, nd, last
+      integer(int64) :: n64, nwords, need, count, idx, nfit, left, off, cap
+      integer(int64) :: room, k, mx, nb
+      logical :: wider, one_by_one
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -3841,80 +3872,86 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (width < 1 .or. width > 20) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
       count = size(nums, kind=int64)
-      if (count /= p%nelem .or. count > int(huge(0), int64)) then
+      if (count /= p%nelem) then
          err = CAPNP_ERR_ARG
          return
       end if
+      if (count > int(huge(0), int64)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      one_by_one = p%esize /= CAPNP_SZ_PTR
       if (p%esize /= CAPNP_SZ_PTR .and. p%esize /= CAPNP_SZ_COMPOSITE) then
          err = CAPNP_ERR_KIND
          return
       end if
+      nlead = len(lead)
+      ntrail = len(trail)
+      if (width < 1 .or. width > 20) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (count == 0_int64) return
       lb = lbound(nums, 1)
+      wider = .false.
+      mx = 0_int64
       do k = 0_int64, count - 1_int64
          if (nums(lb + int(k)) < 0_int64) then
             err = CAPNP_ERR_ARG
             return
          end if
+         if (nums(lb + int(k)) > mx) mx = nums(lb + int(k))
       end do
-      one_by_one = p%esize /= CAPNP_SZ_PTR
-      same = .not. one_by_one
-      if (same .and. .not. ptr_slots_clear(p)) same = .false.
-      if (same .and. .not. is_contiguous(nums)) same = .false.
-      nlead = len(lead)
-      ntrail = len(trail)
-      nd = width
-      if (same) then
-         do k = 0_int64, count - 1_int64
-            if (dec_digits(nums(lb + int(k))) > width) then
-               same = .false.
-               exit
-            end if
-         end do
-      end if
+      nd = dec_nd(mx, width)
+      if (nd > width) wider = .true.
       nb = int(nlead, int64) + int(nd, int64) + int(ntrail, int64)
-      if (same .and. (nb < 1_int64 .or. nb > 256_int64)) same = .false.
-      if (.not. same) then
-         do k = 0_int64, count - 1_int64
-            call capnp_list_set_text_dec(p, int(k), lead, nums(lb + int(k)), &
-                                         width, trail, err)
-            if (err /= CAPNP_OK) return
-         end do
+      if (nb < 1_int64 .or. nb > 256_int64) then
+         err = CAPNP_ERR_ARG
          return
       end if
-      n = int(nb)
-      nwords = (8_int64*(int(n, int64) + 1_int64) + 63_int64)/64_int64
+      if (one_by_one .or. wider .or. .not. cp_host_le .or. &
+          .not. ptr_slots_clear(p)) then
+         call set_decs_one(p, lead, nums, lb, count, width, trail, err)
+         return
+      end if
+      n64 = nb
+      if (nlead > 0) lbuf(1:nlead) = transfer(lead, lbuf(1:nlead))
+      if (ntrail > 0) tbuf(1:ntrail) = transfer(trail, tbuf(1:ntrail))
+      nwords = (8_int64*(n64 + 1_int64) + 63_int64)/64_int64
+      need = nwords*8_int64
       idx = 0_int64
       do while (idx < count)
          left = count - idx
-         room = seg_tail_words(p%msg%segs(p%seg))
          nfit = 0_int64
-         if (nwords > 0_int64) nfit = room/nwords
-         if (nfit > left) nfit = left
-         if (nfit > 0_int64) then
-            if (capnp_arena_bump(p%msg, p%seg, nfit*nwords, off, zero=.false.)) then
-               call write_dec_near_run(p, idx, nfit, off, nwords, int(n, int64), &
-                                       lead, nums, lb, nd, trail)
+         if (associated(p%msg%segs(p%seg)%bytes)) then
+            off = p%msg%segs(p%seg)%len
+            cap = size(p%msg%segs(p%seg)%bytes, kind=int64)
+            if (off >= 0_int64 .and. iand(off, 7_int64) == 0_int64 .and. &
+                off <= cap .and. need <= cap - off) then
+               room = cap - off
+               nfit = room/need
+               if (nfit > left) nfit = left
+               p%msg%segs(p%seg)%len = off + nfit*need
+               call write_dec_near(p, idx, nfit, off, need, n64, nums, lb, &
+                                   lbuf(1:nlead), nd, tbuf(1:ntrail))
                idx = idx + nfit
                cycle
             end if
          end if
          last = p%msg%nsegs
          if (last /= p%seg .and. last >= 1) then
-            room = seg_tail_words(p%msg%segs(last))
-            nfit = 0_int64
-            if (nwords < 536870912_int64) nfit = room/(nwords + 1_int64)
-            if (nfit > left) nfit = left
-            if (nfit > 0_int64) then
-               if (capnp_arena_bump(p%msg, last, nfit*(nwords + 1_int64), off, &
-                                    zero=.false.)) then
-                  call write_dec_far_run(p, last, idx, nfit, off, nwords, &
-                                         int(n, int64), lead, nums, lb, nd, trail)
+            if (associated(p%msg%segs(last)%bytes)) then
+               off = p%msg%segs(last)%len
+               cap = size(p%msg%segs(last)%bytes, kind=int64)
+               if (off >= 0_int64 .and. iand(off, 7_int64) == 0_int64 .and. &
+                   off <= cap .and. need + 8_int64 <= cap - off) then
+                  room = cap - off
+                  nfit = room/(need + 8_int64)
+                  if (nfit > left) nfit = left
+                  p%msg%segs(last)%len = off + nfit*(need + 8_int64)
+                  call write_dec_far(p, last, idx, nfit, off, need, n64, &
+                                     nums, lb, lbuf(1:nlead), nd, tbuf(1:ntrail))
                   idx = idx + nfit
                   cycle
                end if
@@ -3927,48 +3964,65 @@ contains
       end do
    end subroutine capnp_list_set_text_decs
 
-   subroutine write_dec_near_run(p, i0, nfit, obj, nwords, n, lead, nums, lb, nd, trail)
+   subroutine set_decs_one(p, lead, nums, lb, count, width, trail, err)
       type(capnp_ptr_t), intent(in) :: p
-      integer(int64), intent(in) :: i0, nfit, obj, nwords, n
       character(len=*), intent(in) :: lead, trail
       integer(int64), intent(in) :: nums(:)
+      integer, intent(in) :: lb, width
+      integer(int64), intent(in) :: count
+      integer, intent(out) :: err
+      integer(int64) :: k
+      do k = 0_int64, count - 1_int64
+         call capnp_list_set_text_dec(p, int(k), lead, nums(lb + int(k)), &
+                                      width, trail, err)
+         if (err /= CAPNP_OK) return
+      end do
+   end subroutine set_decs_one
+
+   subroutine write_dec_near(p, i0, nfit, obj, need, n, nums, lb, lbytes, nd, &
+                             tbytes)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: i0, nfit, obj, need, n
+      integer(int64), intent(in) :: nums(:)
       integer, intent(in) :: lb, nd
+      integer(int8), intent(in) :: lbytes(:), tbytes(:)
       integer(int8), pointer :: bytes(:)
       integer(int64) :: k, slot, off
       integer(int32) :: rel
       bytes => p%msg%segs(p%seg)%bytes
       do k = 0_int64, nfit - 1_int64
          slot = p%off + (i0 + k)*8_int64
-         off = obj + k*nwords*CAPNP_WORD_BYTES
-         rel = int(off/CAPNP_WORD_BYTES - (slot/CAPNP_WORD_BYTES + 1_int64), int32)
-         call cp_put_i64(bytes, slot, wp_make_list(rel, CAPNP_SZ_BYTE, n + 1_int64))
-         call write_dec_bytes(bytes, off, n, nwords*CAPNP_WORD_BYTES, lead, &
-                              nums(lb + int(i0 + k)), nd, trail)
+         off = obj + k*need
+         rel = int(off/8_int64 - (slot/8_int64 + 1_int64), int32)
+         call place_dec_bytes(bytes, off, lbytes, nums(lb + int(i0 + k)), nd, &
+                              tbytes, n, need)
+         call store_word(bytes, slot, list_ptr_word(rel, n + 1_int64))
       end do
-   end subroutine write_dec_near_run
+   end subroutine write_dec_near
 
-   subroutine write_dec_far_run(p, last, i0, nfit, obj, nwords, n, lead, nums, lb, nd, trail)
+   subroutine write_dec_far(p, last, i0, nfit, obj, need, n, nums, lb, lbytes, &
+                            nd, tbytes)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: last
-      integer(int64), intent(in) :: i0, nfit, obj, nwords, n
-      character(len=*), intent(in) :: lead, trail
+      integer(int64), intent(in) :: i0, nfit, obj, need, n
       integer(int64), intent(in) :: nums(:)
       integer, intent(in) :: lb, nd
+      integer(int8), intent(in) :: lbytes(:), tbytes(:)
       integer(int8), pointer :: listb(:), bodyb(:)
       integer(int64) :: k, slot, pad, body
       listb => p%msg%segs(p%seg)%bytes
       bodyb => p%msg%segs(last)%bytes
       do k = 0_int64, nfit - 1_int64
-         pad = obj + k*(nwords + 1_int64)*CAPNP_WORD_BYTES
-         body = pad + CAPNP_WORD_BYTES
+         pad = obj + k*(need + 8_int64)
+         body = pad + 8_int64
          slot = p%off + (i0 + k)*8_int64
-         call cp_put_i64(bodyb, pad, wp_make_list(0_int32, CAPNP_SZ_BYTE, n + 1_int64))
-         call cp_put_i64(listb, slot, &
-                         wp_make_far(.false., pad/CAPNP_WORD_BYTES, int(last - 1, int64)))
-         call write_dec_bytes(bodyb, body, n, nwords*CAPNP_WORD_BYTES, lead, &
-                              nums(lb + int(i0 + k)), nd, trail)
+         call place_dec_bytes(bodyb, body, lbytes, nums(lb + int(i0 + k)), nd, &
+                              tbytes, n, need)
+         call store_word(bodyb, pad, list_ptr_word(0_int32, n + 1_int64))
+         call store_word(listb, slot, &
+                         far_ptr_word(pad/8_int64, int(last - 1, int64)))
       end do
-   end subroutine write_dec_far_run
+   end subroutine write_dec_far
 
    subroutine poke_word(raw, i, w)
       integer(int8), pointer, intent(in) :: raw(:)
