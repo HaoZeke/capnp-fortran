@@ -3353,7 +3353,8 @@ contains
    !> A 0 byte decode replaces the builder with a size 0 table.
    !> A struct pointer from before that decode must not index the table.
    !> The load returns the caller default. The store returns a bounds error.
-   !> The struct bit and a 1 element bit list from before that decode do the same.
+   !> The struct bit load returns the caller default, and the struct bit store returns a bounds error.
+   !> A 1 element bit list load returns false, and the bit list store returns a bounds error.
    !> A copy of that struct, a word list, a bit list, or a composite list
    !> returns a bounds error.
    subroutine test_empty_deserialize_stale(error)
