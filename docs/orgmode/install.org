@@ -74,8 +74,11 @@ flang rejects =-ffree-line-length-none=. CMake passes =-std=f2018=
 when =CMAKE_Fortran_COMPILER_ID= matches =GNU=, =LLVMFlang=, or =Flang=.
 It passes =-ffree-line-length-none= only when the id matches =GNU=.
 You do not pass a further flag for the RPC slot types. The sources
-clear each field of an =rpc_question_slot_t=. flang rejects an empty
-=rpc_question_slot_t()= constructor.
+clear each field of an =rpc_question_slot_t=. =retmsg= there is a
+pointer with a default initializer, and =flang-new= 18.1.3 accepts
+the empty constructor. That compiler rejects an empty constructor
+when a component is a derived type by value and that component has
+no default initializer. =rpc_answer_slot_t= stores =retmsg= by value.
 
 ** LFortran
 
