@@ -3572,6 +3572,12 @@ contains
          'cmp_in text:canonical Wide "(f64 = (-1.5,))"'//achar(10)// &
          'cmp_in text:text Wide "(f64 = 1e)"'//achar(10)// &
          'cmp_in text:text Wide "(f64 = -1e)"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = 1e+)"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = 1.5e+)"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = 1E)"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = -1e-)"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = (1e,))"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = 1e junk)"'//achar(10)// &
          'cmp_in text:canonical Unk "(foo = [1, 2], scores = [3, 4], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (-(1)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [(-(1)), 5])"'//achar(10)// &
