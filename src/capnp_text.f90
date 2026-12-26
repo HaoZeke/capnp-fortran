@@ -1780,6 +1780,13 @@ contains
                ! `$4` and `@4` are not names. `(1 junk, b = 2)` keeps b.
                ! The comma stays, so `(1,, b = 2)` still reads b.
                if (value_slot(sc)) then
+                  ! `0X10` is not a token. capnp 1.4.0 prints nothing.
+                  if (broken_prefix(sc)) then
+                     sc%hard = .true.
+                     err = CAPNP_ERR_ARG
+                     sc%struct_ok = .false.
+                     return
+                  end if
                   call skip_to_delim(sc)
                   if (sc%hard) then
                      err = CAPNP_ERR_ARG
