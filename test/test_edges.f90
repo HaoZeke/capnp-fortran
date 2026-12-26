@@ -870,6 +870,24 @@ contains
                  'hash comment in a string drops the later object', .true.)
       call match(error, '{"txt":"a/#b"} {"i32":2}', 'json:binary', &
                  'hash after a slash in a string drops the later object', .true.)
+      call match(error, '{"txt":"a/b/c"}{"i32":2}', 'json:binary', &
+                 'a later slash in a string drops the later object', .true.)
+      call match(error, '{"txt":"a/b/c"}'//achar(10)//'{"i32":2}', 'json:binary', &
+                 'a later slash through a line feed drops the later object', .true.)
+      call match(error, '{"txt":"/a/"}{"i32":2}', 'json:binary', &
+                 '2 slashes in a string drop the later object', .true.)
+      call match(error, '{"txt":"a/'//achar(10)//'/b"} {"i32":1}', 'json:binary', &
+                 'a slash, a line feed, then a slash drops the later object', .true.)
+      call match(error, '{"txt":"a/b"}{"i32":2}', 'json:binary', &
+                 '1 slash in a string keeps both messages', .true.)
+      call match(error, '{"txt":"a/b/c"}'//achar(0)//'{"i32":2}', 'json:binary', &
+                 'a later slash then NUL keeps the first message', .true.)
+      call match(error, '{"i32":1}'//achar(0)//'{"i32":2}', 'json:binary', &
+                 'NUL between objects keeps both messages', .true.)
+      call match(error, '{"txt":"{x"}{"i32":2}', 'json:binary', &
+                 'an open brace in a string drops the later object', .true.)
+      call match(error, '{"txt":"x}"}{"i32":2}', 'json:binary', &
+                 '1 close brace in a string keeps both messages', .true.)
       call match(error, '(txt = "a)", (i32 = 3))', 'text:binary', &
                  'open paren after a string close paren writes nothing', .true.)
       call match(error, '(txt = "a)", i32 = (3))', 'text:binary', &

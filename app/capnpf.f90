@@ -1615,17 +1615,18 @@ contains
             return
          end if
          if (beg == 0) exit
-         ! 1.4.0 counts '{' and starts a comment at '#' or '//' inside a string.
-         ! 1 '}' decreases a positive depth by 1. After a group has returned
-         ! the depth to 0, 1 later '{' ends this frame. When that '{' is at
-         ! or before the end of this value, the cut string does not parse,
-         ! so this message and every later message write 0 bytes.
+         ! 1.4.0 counts '{' and starts a comment at '#'. 1 '/' stays pending,
+         ! so a later '/' starts a comment too. 1 '}' decreases a positive
+         ! depth by 1. After a group has returned the depth to 0, 1 later
+         ! '{' ends this frame. When that '{' is at or before the end of
+         ! this value, the cut string does not parse, so this message and
+         ! every later message write 0 bytes.
          call json_blind_end(text, from, frame)
          if (frame <= topos) then
             call fail('json decode failed', rc)
             return
          end if
-         ! A # or // comment, including one that starts inside a string, can
+         ! A '#' comment, or 1 '/' that stays pending until a later '/', can
          ! swallow this value's closer. 1.4.0 then keeps the later bytes in
          ! this frame. The JSON parser stops at NUL. Any other non-space byte
          ! after the value is input remains, so this message and every later
@@ -1649,7 +1650,8 @@ contains
                call capnp_message_free(msg)
                soft = .true.
                count = count + 1
-               from = topos + 1
+               ! Bytes after a NUL stay in this readOneJson frame.
+               from = frame
                cycle
             end if
             call capnp_message_free(msg)
@@ -1666,7 +1668,9 @@ contains
          call capnp_message_free(msg)
          if (rc /= 0) return
          count = count + 1
-         from = topos + 1
+         ! The next message starts at the readOneJson cut, not at the
+         ! value's last byte. A NUL inside the frame drops the rest.
+         from = frame
       end do
       if (soft) then
          call fail('json decode failed', rc)
@@ -1675,9 +1679,9 @@ contains
       if (count == 0) call fail('empty input', rc)
    end subroutine json_to_out
 
-   !> 1.4.0 readOneJson. '{' and '}' count. '#' and '//' start a comment
-   !> through the next line feed, including inside a string. endpos is the
-   !> next top-level '{' or len+1.
+   !> 1.4.0 readOneJson. '{' and '}' count. '#' starts a comment. 1 '/'
+   !> stays pending, so a later '/' starts a comment too. A comment runs
+   !> through the next line feed. endpos is the next top-level '{' or len+1.
    subroutine json_blind_end(text, from, endpos)
       character(len=*), intent(in) :: text
       integer, intent(in) :: from
@@ -1695,20 +1699,24 @@ contains
       do while (i <= n)
          c = text(i:i)
          if (in_cmt) then
-            if (c == achar(10)) in_cmt = .false.
+            if (c == achar(10)) then
+               in_cmt = .false.
+               slash = .false.
+            end if
             i = i + 1
             cycle
          end if
-         if (slash) then
+         ! 1 '/' stays pending across later bytes. '{' and '}' still count.
+         ! A later '/' starts the comment.
+         if (slash .and. c == '/') then
+            in_cmt = .true.
             slash = .false.
-            if (c == '/') then
-               in_cmt = .true.
-               i = i + 1
-               cycle
-            end if
+            i = i + 1
+            cycle
          end if
          if (c == '#') then
             in_cmt = .true.
+            slash = .false.
          else if (c == '/') then
             slash = .true.
          else if (c == '{') then

@@ -2553,9 +2553,8 @@ contains
       call capnp_dyn_free(schema)
    end subroutine run_json_nest_limit
 
-   !> JSON stream splitting recognizes punctuation inside quoted strings.
-   !> Cap'n Proto 1.4.0 readOneJson does not enter its quote state and
-   !> rejects these valid streams.
+   !> 1.4.0 readOneJson does not enter a quote state. A '#' comment, or
+   !> 1 '/' that stays pending until a later '/', rejects that frame.
    subroutine run_cli_json_stream(error)
       type(error_type), allocatable, intent(out) :: error
       if (.not. have_capnp()) then
@@ -2566,14 +2565,16 @@ contains
          call test_failed(error, 'mkdir')
          return
       end if
-      ! 1.4.0 starts a comment at // or # inside a string, and counts '{'.
-      ! Those 3 rows are 1 frame that does not parse, so both tools write
-      ! 0 bytes. A later object after a finished value is a second message.
+      ! 1.4.0 starts a comment at '#' or at a later '/' after a pending '/'.
+      ! '{' still counts. A comment that swallows the closer is 1 frame
+      ! that does not parse, so both tools write 0 bytes. A later object
+      ! after a finished value is a second message.
       call check_stream('url', '{"display_name":"http://x"}'//achar(10)//'{"big":"3"}')
       call check_stream('hash', '{"display_name":"#x"}'//achar(10)//'{"big":"3"}')
       call check_stream('brace', '{"display_name":"{"}'//achar(10)//'{"big":"3"}')
       call check_stream('plain', '{"display_name":"ok"}'//achar(10)//'{"big":"3"}')
       call check_stream('one slash', '{"display_name":"http:/x"}'//achar(10)//'{"big":"3"}')
+      call check_stream('later slash', '{"display_name":"a/b/c"}'//achar(10)//'{"big":"3"}')
    contains
       subroutine check_stream(label, payload)
          character(len=*), intent(in) :: label, payload
