@@ -1509,7 +1509,11 @@ contains
          if (.not. take_ident(text, i, n)) return
          call skip_tail(text, i, n)
       end do
-      if (i > n .or. text(i:i) == '(') member_chain = .true.
+      if (i > n) then
+         member_chain = .true.
+      else if (text(i:i) == '(') then
+         member_chain = .true.
+      end if
    end function member_chain
 
    !> Consume 1 ASCII identifier. i is left on the following character.
