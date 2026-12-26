@@ -3632,7 +3632,7 @@ contains
          'cmp_in text:canonical Flag "(b = (foo, 1), tag = 7)"'//achar(10)// &
          'cmp_in text:canonical En "(e = (foo.bar), tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Tail "(scores = [8], scores = -(1) junk, tag = 7)"'//achar(10)// &
-         'cmp_in text:canonical Tail "(scores = 256`]'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = 256'//achar(92)//achar(96)//']'//achar(10)// &
          ', tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Tail "(scores = (1 # )'//achar(10)// &
          '), tag = 7)"'//achar(10)// &
