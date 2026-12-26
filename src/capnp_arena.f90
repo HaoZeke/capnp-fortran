@@ -195,6 +195,10 @@ module capnp_arena
       integer, allocatable :: pad_seg(:)
       integer(int64), allocatable :: pad_word(:)
       integer :: npad = 0
+      ! Address of this value. flang 20 and LFortran 0.71 copy dst = dst,
+      ! so the arena address differs and the shallow return does not run.
+      ! The copy carries this integer. A match returns before the duplicate.
+      integer(c_intptr_t) :: assign_id = 0_c_intptr_t
    end type capnp_message_t
 
    ! Scalar fields and allocation flags around an overflow allocate.
@@ -224,6 +228,7 @@ module capnp_arena
       logical :: has_arena_b = .false.
       logical :: has_pad_seg = .false.
       logical :: has_pad_word = .false.
+      integer(c_intptr_t) :: assign_id = 0_c_intptr_t
    end type spare_fields_t
 
 
@@ -280,6 +285,7 @@ contains
       msg%bump_len = CAPNP_WORD_BYTES
       call note_bump(msg)
       msg%arena_a(0_int64:CAPNP_WORD_BYTES - 1_int64) = 0_int8
+      call stamp_assign_id(msg)
    end subroutine init_default_builder
 
    !> Start a builder message. Word 0 of segment 1 is reserved and zeroed for
@@ -377,6 +383,7 @@ contains
          call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
          capnp__sb1(0:CAPNP_WORD_BYTES - 1) = 0_int8
       end if
+      call stamp_assign_id(msg)
    end subroutine capnp_message_init_builder
 
    ! capnp_segment_view has no message argument.
@@ -450,11 +457,163 @@ contains
       end if
    end subroutine capnp_message_table
 
+   subroutine stamp_assign_id(msg)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(c_ptr) :: p
+      integer(c_intptr_t) :: id
+      if (msg%assign_id /= 0_c_intptr_t) return
+      p = c_loc(msg)
+      if (storage_size(p) /= storage_size(id)) then
+         id = 1_c_intptr_t
+      else
+         id = transfer(p, id)
+      end if
+      if (id == 0_c_intptr_t) id = 1_c_intptr_t
+      msg%assign_id = id
+   end subroutine stamp_assign_id
+
+   function bytes_same(a, b) result(yes)
+      integer(int8), allocatable, intent(in) :: a(:), b(:)
+      logical :: yes
+      integer(int64) :: i
+      yes = allocated(a) .eqv. allocated(b)
+      if (.not. yes .or. .not. allocated(a)) return
+      if (size(a, kind=int64) /= size(b, kind=int64)) then
+         yes = .false.
+         return
+      end if
+      if (lbound(a, 1) /= lbound(b, 1)) then
+         yes = .false.
+         return
+      end if
+      do i = lbound(a, 1, kind=int64), ubound(a, 1, kind=int64)
+         if (a(i) /= b(i)) then
+            yes = .false.
+            return
+         end if
+      end do
+   end function bytes_same
+
+   function seg_same(a, b) result(yes)
+      type(capnp_segment_t), intent(in) :: a, b
+      logical :: yes
+      yes = a%len == b%len .and. a%cap == b%cap .and. &
+            (a%owned .eqv. b%owned) .and. a%pool_at == b%pool_at .and. &
+            a%pool_chunk == b%pool_chunk .and. a%bump_at == b%bump_at .and. &
+            (a%far_pad .eqv. b%far_pad) .and. bytes_same(a%loose, b%loose)
+   end function seg_same
+
+   function table_same(dst, src) result(yes)
+      type(capnp_message_t), intent(in) :: dst, src
+      logical :: yes
+      integer :: i
+      yes = .false.
+      if (dst%table_slot == 3 .and. src%table_slot == 3) then
+         yes = seg_same(dst%fix_a(1), src%fix_a(1)) .and. &
+               seg_same(dst%fix_a(2), src%fix_a(2))
+      else if (dst%table_slot == 1 .and. src%table_slot == 1) then
+         if (.not. allocated(dst%slot_a) .or. .not. allocated(src%slot_a)) return
+         if (size(dst%slot_a) /= size(src%slot_a)) return
+         yes = .true.
+         do i = 1, size(dst%slot_a)
+            if (.not. seg_same(dst%slot_a(i), src%slot_a(i))) then
+               yes = .false.
+               return
+            end if
+         end do
+      else if (dst%table_slot == 2 .and. src%table_slot == 2) then
+         if (.not. allocated(dst%slot_b) .or. .not. allocated(src%slot_b)) return
+         if (size(dst%slot_b) /= size(src%slot_b)) return
+         yes = .true.
+         do i = 1, size(dst%slot_b)
+            if (.not. seg_same(dst%slot_b(i), src%slot_b(i))) then
+               yes = .false.
+               return
+            end if
+         end do
+      else if (dst%table_slot == 0 .and. src%table_slot == 0) then
+         yes = .true.
+      end if
+   end function table_same
+
+   function pads_same(dst, src) result(yes)
+      type(capnp_message_t), intent(in) :: dst, src
+      logical :: yes
+      yes = bytes_same_pad(dst%pad_seg, src%pad_seg) .and. &
+            bytes_same_i64(dst%pad_word, src%pad_word)
+   end function pads_same
+
+   function bytes_same_pad(a, b) result(yes)
+      integer, allocatable, intent(in) :: a(:), b(:)
+      logical :: yes
+      integer :: i
+      yes = allocated(a) .eqv. allocated(b)
+      if (.not. yes .or. .not. allocated(a)) return
+      if (size(a) /= size(b) .or. lbound(a, 1) /= lbound(b, 1)) then
+         yes = .false.
+         return
+      end if
+      do i = lbound(a, 1), ubound(a, 1)
+         if (a(i) /= b(i)) then
+            yes = .false.
+            return
+         end if
+      end do
+   end function bytes_same_pad
+
+   function bytes_same_i64(a, b) result(yes)
+      integer(int64), allocatable, intent(in) :: a(:), b(:)
+      logical :: yes
+      integer(int64) :: i
+      yes = allocated(a) .eqv. allocated(b)
+      if (.not. yes .or. .not. allocated(a)) return
+      if (size(a, kind=int64) /= size(b, kind=int64)) then
+         yes = .false.
+         return
+      end if
+      if (lbound(a, 1) /= lbound(b, 1)) then
+         yes = .false.
+         return
+      end if
+      do i = lbound(a, 1, kind=int64), ubound(a, 1, kind=int64)
+         if (a(i) /= b(i)) then
+            yes = .false.
+            return
+         end if
+      end do
+   end function bytes_same_i64
+
+   function same_snapshot(dst, src) result(yes)
+      type(capnp_message_t), intent(in) :: dst, src
+      logical :: yes
+      yes = dst%table_slot == src%table_slot .and. &
+            dst%arena_slot == src%arena_slot .and. &
+            dst%arena_end == src%arena_end .and. &
+            dst%bump_len == src%bump_len .and. &
+            dst%bump_cap == src%bump_cap .and. &
+            dst%bump_gen == src%bump_gen .and. &
+            dst%nsegs == src%nsegs .and. dst%npad == src%npad .and. &
+            (dst%is_builder .eqv. src%is_builder) .and. &
+            dst%depth_limit == src%depth_limit .and. &
+            dst%alloc_strategy == src%alloc_strategy .and. &
+            dst%segment_words == src%segment_words .and. &
+            dst%next_words == src%next_words .and. &
+            dst%traversal_words == src%traversal_words .and. &
+            dst%traversal_limit == src%traversal_limit
+      if (.not. yes) return
+      yes = table_same(dst, src) .and. pads_same(dst, src) .and. &
+            bytes_same(dst%arena_a, src%arena_a) .and. &
+            bytes_same(dst%arena_b, src%arena_b) .and. &
+            bytes_same(dst%overflow_spare, src%overflow_spare)
+   end function same_snapshot
+
    subroutine capnp_message_assign(dst, src)
       type(capnp_message_t), intent(inout), target :: dst
       type(capnp_message_t), intent(in), target :: src
       type(capnp_message_t), target :: tmp
       integer :: stat
+      integer(c_intptr_t) :: kept_id
+      kept_id = dst%assign_id
       if (c_associated(c_loc(dst), c_loc(src))) return
       ! gfortran 13 passes a shallow temporary for dst = dst.
       ! fix_a is a component, so that temporary has a different address.
@@ -482,6 +641,11 @@ contains
             if (c_associated(c_loc(dst%slot_b), c_loc(src%slot_b))) return
          end if
       end if
+      ! flang 20 and LFortran 0.71 pass a deep temporary for dst = dst.
+      ! The temporary copies assign_id and the arena bytes, not the address.
+      if (kept_id /= 0_c_intptr_t .and. kept_id == src%assign_id) then
+         if (same_snapshot(dst, src)) return
+      end if
       call message_duplicate(tmp, src, stat)
       if (stat /= 0) then
          call capnp_message_free(tmp)
@@ -491,6 +655,7 @@ contains
       ! When the duplicate fails, the return above leaves dst unchanged.
       call capnp_desc_move(c_loc(dst), c_loc(tmp), int(storage_size(dst)/8, c_int64_t))
       call capnp_message_free(tmp)
+      dst%assign_id = kept_id
    end subroutine capnp_message_assign
 
    subroutine message_duplicate(dst, src, stat)
@@ -1774,6 +1939,7 @@ contains
       snap%has_arena_b = allocated(msg%arena_b)
       snap%has_pad_seg = allocated(msg%pad_seg)
       snap%has_pad_word = allocated(msg%pad_word)
+      snap%assign_id = msg%assign_id
    end subroutine spare_fields_save
 
    ! True when allocate of overflow_spare left every other field alone.
@@ -1803,7 +1969,8 @@ contains
              (snap%has_arena_a .eqv. allocated(msg%arena_a)) .and. &
              (snap%has_arena_b .eqv. allocated(msg%arena_b)) .and. &
              (snap%has_pad_seg .eqv. allocated(msg%pad_seg)) .and. &
-             (snap%has_pad_word .eqv. allocated(msg%pad_word))
+             (snap%has_pad_word .eqv. allocated(msg%pad_word)) .and. &
+             snap%assign_id == msg%assign_id
    end function spare_fields_same
 
    ! Swap the whole descriptor of msg%overflow_spare with the whole
