@@ -2505,8 +2505,12 @@ contains
 
    !> Zero the object currently addressed by a slot, unless `q` is that
    !> object (or lives inside it). layout.c++ allocate() line 485.
+
+
+
    subroutine zero_slot_target(msg, seg, slot, q)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: seg
@@ -2514,9 +2518,36 @@ contains
       type(capnp_ptr_t), intent(in) :: q
       integer(int64) :: w
       if (.not. span_ok(msg, seg, slot, 8_int64)) return
-      call capnp_message_table(msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(seg), capnp__sb1, msg)
-      w = cp_get_i64(capnp__sb1, slot)
+            capnp__sg => null()
+      if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+         if (seg >= 1 .and. seg <= size(msg%slot_a)) &
+            capnp__sg => msg%slot_a(seg)
+      else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+         if (seg >= 1 .and. seg <= size(msg%slot_b)) &
+            capnp__sg => msg%slot_b(seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            w = cp_get_i64 (capnp__sg%loose, slot)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
+            w = cp_get_i64 (msg%arena_a, &
+                                     capnp__sg%pool_at + (slot))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
+            w = cp_get_i64 (msg%arena_b, &
+                                     capnp__sg%pool_at + (slot))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, msg)
+            w = cp_get_i64 (capnp__sb1, slot)
+         end if
+      else
+         call capnp_message_table(msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(seg), capnp__sb1, msg)
+         w = cp_get_i64 (capnp__sb1, slot)
+      end if
       if (w == 0_int64) return
       call zero_pointer_word(msg, seg, slot, w, 0, q)
    end subroutine zero_slot_target
@@ -2530,7 +2561,8 @@ contains
       type(capnp_ptr_t), intent(in) :: q
       integer, intent(out) :: err
       logical, intent(in), optional :: adopt
-      integer(int64) :: pad_off
+      integer(int64) :: pad_off, capnp__w
+      type(capnp_segment_t), pointer :: capnp__sg
       logical :: clear
       err = CAPNP_OK
       if (.not. msg%is_builder) then
@@ -2572,9 +2604,37 @@ contains
          return
       end if
       if (q%seg == sseg) then
+         capnp__w = local_ptr_word(q, slot/8_int64)
+               capnp__sg => null()
+      if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+         if (sseg >= 1 .and. sseg <= size(msg%slot_a)) &
+            capnp__sg => msg%slot_a(sseg)
+      else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+         if (sseg >= 1 .and. sseg <= size(msg%slot_b)) &
+            capnp__sg => msg%slot_b(sseg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i64 (capnp__sg%loose, slot, capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
+            call cp_put_i64 (msg%arena_a, capnp__sg%pool_at + (slot), &
+                                capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
+            call cp_put_i64 (msg%arena_b, capnp__sg%pool_at + (slot), &
+                                capnp__w)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, msg)
+            call cp_put_i64 (capnp__sb1, slot, capnp__w)
+         end if
+      else
          call capnp_message_table(msg, capnp__s1)
          call capnp_seg_view(capnp__s1(sseg), capnp__sb1, msg)
-         call cp_put_i64(capnp__sb1, slot, local_ptr_word(q, slot/8_int64))
+         call cp_put_i64 (capnp__sb1, slot, capnp__w)
+      end if
       else
          ! A pad reserved in front of the object is used first. Otherwise
          ! word 0 of a segment opened for this object is that pad. Any
@@ -2732,13 +2792,15 @@ contains
    ! the data section are errors. Defaults XOR onto the wire.
    ! ------------------------------------------------------------------
 
+
    recursive function capnp_get_i8 (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int8), intent(in), optional :: default
-      integer(int8) :: v, d
+      integer(int8) :: v, d, capnp__w
       if (p%esize == unread_esize) then
          v = capnp_get_i8 (opened(p), off, default)
          return
@@ -2748,20 +2810,49 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 1_int64)*8_int64 > data_bits(p)) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = ieor(cp_get_i8 (capnp__sb1, p%off + off), d)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            capnp__w = cp_get_i8 (capnp__sg%loose, p%off + off)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            capnp__w = cp_get_i8 (p%msg%arena_a, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            capnp__w = cp_get_i8 (p%msg%arena_b, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
+      end if
+      v = ieor(capnp__w, d)
    end function capnp_get_i8
 
    recursive subroutine capnp_set_i8 (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int8), intent(in) :: v
       integer, intent(out) :: err
       integer(int8), intent(in), optional :: default
-      integer(int8) :: d
+      integer(int8) :: d, capnp__w
       if (p%esize == unread_esize) then
          call capnp_set_i8 (opened(p), off, v, err, default)
          return
@@ -2781,13 +2872,42 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i8 (capnp__sb1, p%off + off, ieor(v, d))
+      capnp__w = ieor(v, d)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i8 (capnp__sg%loose, p%off + off, capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            call cp_put_i8 (p%msg%arena_a, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            call cp_put_i8 (p%msg%arena_b, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
+      end if
    end subroutine capnp_set_i8
 
    recursive function capnp_list_get_i8 (p, i, err) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
@@ -2802,13 +2922,41 @@ contains
       v = 0_int8
       base = list_elem_base(p, i, 8, err)
       if (err /= CAPNP_OK) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = cp_get_i8 (capnp__sb1, base)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            v = cp_get_i8 (capnp__sg%loose, base)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            v = cp_get_i8 (p%msg%arena_a, &
+                                     capnp__sg%pool_at + (base))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            v = cp_get_i8 (p%msg%arena_b, &
+                                     capnp__sg%pool_at + (base))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            v = cp_get_i8 (capnp__sb1, base)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         v = cp_get_i8 (capnp__sb1, base)
+      end if
    end function capnp_list_get_i8
 
    recursive subroutine capnp_list_set_i8 (p, i, v, err)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
@@ -2826,9 +2974,36 @@ contains
       end if
       base = list_elem_base(p, i, 8, err)
       if (err /= CAPNP_OK) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i8 (capnp__sb1, base, v)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i8 (capnp__sg%loose, base, v)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            call cp_put_i8 (p%msg%arena_a, capnp__sg%pool_at + (base), &
+                                v)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            call cp_put_i8 (p%msg%arena_b, capnp__sg%pool_at + (base), &
+                                v)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            call cp_put_i8 (capnp__sb1, base, v)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         call cp_put_i8 (capnp__sb1, base, v)
+      end if
    end subroutine capnp_list_set_i8
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
@@ -2977,11 +3152,12 @@ contains
 
    recursive function capnp_get_i16 (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int16), intent(in), optional :: default
-      integer(int16) :: v, d
+      integer(int16) :: v, d, capnp__w
       if (p%esize == unread_esize) then
          v = capnp_get_i16 (opened(p), off, default)
          return
@@ -2991,20 +3167,49 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 2_int64)*8_int64 > data_bits(p)) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = ieor(cp_get_i16 (capnp__sb1, p%off + off), d)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            capnp__w = cp_get_i16 (capnp__sg%loose, p%off + off)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            capnp__w = cp_get_i16 (p%msg%arena_a, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            capnp__w = cp_get_i16 (p%msg%arena_b, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
+      end if
+      v = ieor(capnp__w, d)
    end function capnp_get_i16
 
    recursive subroutine capnp_set_i16 (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int16), intent(in) :: v
       integer, intent(out) :: err
       integer(int16), intent(in), optional :: default
-      integer(int16) :: d
+      integer(int16) :: d, capnp__w
       if (p%esize == unread_esize) then
          call capnp_set_i16 (opened(p), off, v, err, default)
          return
@@ -3024,13 +3229,42 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i16 (capnp__sb1, p%off + off, ieor(v, d))
+      capnp__w = ieor(v, d)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i16 (capnp__sg%loose, p%off + off, capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            call cp_put_i16 (p%msg%arena_a, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            call cp_put_i16 (p%msg%arena_b, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
+      end if
    end subroutine capnp_set_i16
 
    recursive function capnp_list_get_i16 (p, i, err) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
@@ -3045,13 +3279,41 @@ contains
       v = 0_int16
       base = list_elem_base(p, i, 16, err)
       if (err /= CAPNP_OK) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = cp_get_i16 (capnp__sb1, base)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            v = cp_get_i16 (capnp__sg%loose, base)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            v = cp_get_i16 (p%msg%arena_a, &
+                                     capnp__sg%pool_at + (base))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            v = cp_get_i16 (p%msg%arena_b, &
+                                     capnp__sg%pool_at + (base))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            v = cp_get_i16 (capnp__sb1, base)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         v = cp_get_i16 (capnp__sb1, base)
+      end if
    end function capnp_list_get_i16
 
    recursive subroutine capnp_list_set_i16 (p, i, v, err)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
@@ -3069,9 +3331,36 @@ contains
       end if
       base = list_elem_base(p, i, 16, err)
       if (err /= CAPNP_OK) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i16 (capnp__sb1, base, v)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i16 (capnp__sg%loose, base, v)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            call cp_put_i16 (p%msg%arena_a, capnp__sg%pool_at + (base), &
+                                v)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            call cp_put_i16 (p%msg%arena_b, capnp__sg%pool_at + (base), &
+                                v)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            call cp_put_i16 (capnp__sb1, base, v)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         call cp_put_i16 (capnp__sb1, base, v)
+      end if
    end subroutine capnp_list_set_i16
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
@@ -3212,11 +3501,12 @@ contains
 
    recursive function capnp_get_i32 (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int32), intent(in), optional :: default
-      integer(int32) :: v, d
+      integer(int32) :: v, d, capnp__w
       if (p%esize == unread_esize) then
          v = capnp_get_i32 (opened(p), off, default)
          return
@@ -3226,20 +3516,49 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = ieor(cp_get_i32 (capnp__sb1, p%off + off), d)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            capnp__w = cp_get_i32 (capnp__sg%loose, p%off + off)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            capnp__w = cp_get_i32 (p%msg%arena_a, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            capnp__w = cp_get_i32 (p%msg%arena_b, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+      end if
+      v = ieor(capnp__w, d)
    end function capnp_get_i32
 
    recursive subroutine capnp_set_i32 (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int32), intent(in) :: v
       integer, intent(out) :: err
       integer(int32), intent(in), optional :: default
-      integer(int32) :: d
+      integer(int32) :: d, capnp__w
       if (p%esize == unread_esize) then
          call capnp_set_i32 (opened(p), off, v, err, default)
          return
@@ -3259,13 +3578,42 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i32 (capnp__sb1, p%off + off, ieor(v, d))
+      capnp__w = ieor(v, d)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i32 (capnp__sg%loose, p%off + off, capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            call cp_put_i32 (p%msg%arena_a, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            call cp_put_i32 (p%msg%arena_b, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+      end if
    end subroutine capnp_set_i32
 
    recursive function capnp_list_get_i32 (p, i, err) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
@@ -3280,13 +3628,41 @@ contains
       v = 0_int32
       base = list_elem_base(p, i, 32, err)
       if (err /= CAPNP_OK) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = cp_get_i32 (capnp__sb1, base)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            v = cp_get_i32 (capnp__sg%loose, base)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            v = cp_get_i32 (p%msg%arena_a, &
+                                     capnp__sg%pool_at + (base))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            v = cp_get_i32 (p%msg%arena_b, &
+                                     capnp__sg%pool_at + (base))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            v = cp_get_i32 (capnp__sb1, base)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         v = cp_get_i32 (capnp__sb1, base)
+      end if
    end function capnp_list_get_i32
 
    recursive subroutine capnp_list_set_i32 (p, i, v, err)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
@@ -3304,9 +3680,36 @@ contains
       end if
       base = list_elem_base(p, i, 32, err)
       if (err /= CAPNP_OK) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i32 (capnp__sb1, base, v)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i32 (capnp__sg%loose, base, v)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            call cp_put_i32 (p%msg%arena_a, capnp__sg%pool_at + (base), &
+                                v)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            call cp_put_i32 (p%msg%arena_b, capnp__sg%pool_at + (base), &
+                                v)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            call cp_put_i32 (capnp__sb1, base, v)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         call cp_put_i32 (capnp__sb1, base, v)
+      end if
    end subroutine capnp_list_set_i32
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
@@ -3437,11 +3840,12 @@ contains
 
    recursive function capnp_get_i64 (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int64), intent(in), optional :: default
-      integer(int64) :: v, d
+      integer(int64) :: v, d, capnp__w
       if (p%esize == unread_esize) then
          v = capnp_get_i64 (opened(p), off, default)
          return
@@ -3451,20 +3855,49 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 8_int64)*8_int64 > data_bits(p)) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = ieor(cp_get_i64 (capnp__sb1, p%off + off), d)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            capnp__w = cp_get_i64 (capnp__sg%loose, p%off + off)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            capnp__w = cp_get_i64 (p%msg%arena_a, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            capnp__w = cp_get_i64 (p%msg%arena_b, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
+      end if
+      v = ieor(capnp__w, d)
    end function capnp_get_i64
 
    recursive subroutine capnp_set_i64 (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int64), intent(in) :: v
       integer, intent(out) :: err
       integer(int64), intent(in), optional :: default
-      integer(int64) :: d
+      integer(int64) :: d, capnp__w
       if (p%esize == unread_esize) then
          call capnp_set_i64 (opened(p), off, v, err, default)
          return
@@ -3484,13 +3917,42 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i64 (capnp__sb1, p%off + off, ieor(v, d))
+      capnp__w = ieor(v, d)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i64 (capnp__sg%loose, p%off + off, capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            call cp_put_i64 (p%msg%arena_a, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            call cp_put_i64 (p%msg%arena_b, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
+      end if
    end subroutine capnp_set_i64
 
    recursive function capnp_list_get_i64 (p, i, err) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
@@ -3505,13 +3967,41 @@ contains
       v = 0_int64
       base = list_elem_base(p, i, 64, err)
       if (err /= CAPNP_OK) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = cp_get_i64 (capnp__sb1, base)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            v = cp_get_i64 (capnp__sg%loose, base)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            v = cp_get_i64 (p%msg%arena_a, &
+                                     capnp__sg%pool_at + (base))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            v = cp_get_i64 (p%msg%arena_b, &
+                                     capnp__sg%pool_at + (base))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            v = cp_get_i64 (capnp__sb1, base)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         v = cp_get_i64 (capnp__sb1, base)
+      end if
    end function capnp_list_get_i64
 
    recursive subroutine capnp_list_set_i64 (p, i, v, err)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
@@ -3529,9 +4019,36 @@ contains
       end if
       base = list_elem_base(p, i, 64, err)
       if (err /= CAPNP_OK) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i64 (capnp__sb1, base, v)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i64 (capnp__sg%loose, base, v)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            call cp_put_i64 (p%msg%arena_a, capnp__sg%pool_at + (base), &
+                                v)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            call cp_put_i64 (p%msg%arena_b, capnp__sg%pool_at + (base), &
+                                v)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            call cp_put_i64 (capnp__sb1, base, v)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         call cp_put_i64 (capnp__sb1, base, v)
+      end if
    end subroutine capnp_list_set_i64
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
@@ -3664,11 +4181,13 @@ contains
    ! the full unsigned range is representable.
    recursive function capnp_get_u8 (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int16), intent(in), optional :: default
       integer(int16) :: v, d
+      integer(int8) :: capnp__w
       if (p%esize == unread_esize) then
          v = capnp_get_u8 (opened(p), off, default)
          return
@@ -3678,14 +4197,42 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 1_int64)*8_int64 > data_bits(p)) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = ieor(iand(int(cp_get_i8 (capnp__sb1, p%off + off), int16), &
-                    255_int16), d)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            capnp__w = cp_get_i8 (capnp__sg%loose, p%off + off)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            capnp__w = cp_get_i8 (p%msg%arena_a, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            capnp__w = cp_get_i8 (p%msg%arena_b, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
+      end if
+      v = ieor(iand(int(capnp__w, int16), 255_int16), d)
    end function capnp_get_u8
 
    recursive subroutine capnp_set_u8 (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
@@ -3693,6 +4240,7 @@ contains
       integer, intent(out) :: err
       integer(int16), intent(in), optional :: default
       integer(int16) :: d, x
+      integer(int8) :: capnp__w
       integer(int64) :: u
       if (p%esize == unread_esize) then
          call capnp_set_u8 (opened(p), off, v, err, default)
@@ -3716,18 +4264,48 @@ contains
       x = iand(ieor(v, d), 255_int16)
       u = int(x, int64)
       if (u > 127_int64) u = u - 256_int64
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i8 (capnp__sb1, p%off + off, int(u, int8))
+      capnp__w = int(u, int8)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i8 (capnp__sg%loose, p%off + off, capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            call cp_put_i8 (p%msg%arena_a, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            call cp_put_i8 (p%msg%arena_b, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
+      end if
    end subroutine capnp_set_u8
 
    recursive function capnp_get_u16 (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int32), intent(in), optional :: default
       integer(int32) :: v, d
+      integer(int16) :: capnp__w
       if (p%esize == unread_esize) then
          v = capnp_get_u16 (opened(p), off, default)
          return
@@ -3737,14 +4315,42 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 2_int64)*8_int64 > data_bits(p)) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = ieor(iand(int(cp_get_i16 (capnp__sb1, p%off + off), int32), &
-                    65535_int32), d)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            capnp__w = cp_get_i16 (capnp__sg%loose, p%off + off)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            capnp__w = cp_get_i16 (p%msg%arena_a, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            capnp__w = cp_get_i16 (p%msg%arena_b, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
+      end if
+      v = ieor(iand(int(capnp__w, int32), 65535_int32), d)
    end function capnp_get_u16
 
    recursive subroutine capnp_set_u16 (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
@@ -3752,6 +4358,7 @@ contains
       integer, intent(out) :: err
       integer(int32), intent(in), optional :: default
       integer(int32) :: d, x
+      integer(int16) :: capnp__w
       integer(int64) :: u
       if (p%esize == unread_esize) then
          call capnp_set_u16 (opened(p), off, v, err, default)
@@ -3775,18 +4382,48 @@ contains
       x = iand(ieor(v, d), 65535_int32)
       u = int(x, int64)
       if (u > 32767_int64) u = u - 65536_int64
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i16 (capnp__sb1, p%off + off, int(u, int16))
+      capnp__w = int(u, int16)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i16 (capnp__sg%loose, p%off + off, capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            call cp_put_i16 (p%msg%arena_a, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            call cp_put_i16 (p%msg%arena_b, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
+      end if
    end subroutine capnp_set_u16
 
    recursive function capnp_get_u32 (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int64), intent(in), optional :: default
       integer(int64) :: v, d
+      integer(int32) :: capnp__w
       if (p%esize == unread_esize) then
          v = capnp_get_u32 (opened(p), off, default)
          return
@@ -3796,14 +4433,42 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = ieor(iand(int(cp_get_i32 (capnp__sb1, p%off + off), int64), &
-                    4294967295_int64), d)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            capnp__w = cp_get_i32 (capnp__sg%loose, p%off + off)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            capnp__w = cp_get_i32 (p%msg%arena_a, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            capnp__w = cp_get_i32 (p%msg%arena_b, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+      end if
+      v = ieor(iand(int(capnp__w, int64), 4294967295_int64), d)
    end function capnp_get_u32
 
    recursive subroutine capnp_set_u32 (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
@@ -3811,6 +4476,7 @@ contains
       integer, intent(out) :: err
       integer(int64), intent(in), optional :: default
       integer(int64) :: d, x
+      integer(int32) :: capnp__w
       integer(int64) :: u
       if (p%esize == unread_esize) then
          call capnp_set_u32 (opened(p), off, v, err, default)
@@ -3834,20 +4500,49 @@ contains
       x = iand(ieor(v, d), 4294967295_int64)
       u = int(x, int64)
       if (u > 2147483647_int64) u = u - 4294967296_int64
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i32 (capnp__sb1, p%off + off, int(u, int32))
+      capnp__w = int(u, int32)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i32 (capnp__sg%loose, p%off + off, capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            call cp_put_i32 (p%msg%arena_a, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            call cp_put_i32 (p%msg%arena_b, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+      end if
    end subroutine capnp_set_u32
 
    ! Floats: default XOR applies to the IEEE bit pattern.
    recursive function capnp_get_f32 (p, off, default) result(x)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       real(real32), intent(in), optional :: default
       real(real32) :: x
-      integer(int32) :: d
+      integer(int32) :: d, capnp__w
       if (p%esize == unread_esize) then
          x = capnp_get_f32 (opened(p), off, default)
          return
@@ -3857,20 +4552,49 @@ contains
       x = cp_bits_f32 (d)
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      x = cp_bits_f32 (ieor(cp_get_i32 (capnp__sb1, p%off + off), d))
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            capnp__w = cp_get_i32 (capnp__sg%loose, p%off + off)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            capnp__w = cp_get_i32 (p%msg%arena_a, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            capnp__w = cp_get_i32 (p%msg%arena_b, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
+      end if
+      x = cp_bits_f32 (ieor(capnp__w, d))
    end function capnp_get_f32
 
    recursive subroutine capnp_set_f32 (p, off, x, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       real(real32), intent(in) :: x
       integer, intent(out) :: err
       real(real32), intent(in), optional :: default
-      integer(int32) :: d
+      integer(int32) :: d, capnp__w
       if (p%esize == unread_esize) then
          call capnp_set_f32 (opened(p), off, x, err, default)
          return
@@ -3890,9 +4614,37 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i32 (capnp__sb1, p%off + off, ieor(cp_f32_bits(x), d))
+      capnp__w = ieor(cp_f32_bits(x), d)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i32 (capnp__sg%loose, p%off + off, capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            call cp_put_i32 (p%msg%arena_a, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            call cp_put_i32 (p%msg%arena_b, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
+      end if
    end subroutine capnp_set_f32
 
    function capnp_list_get_f32 (p, i, err) result(x)
@@ -3914,12 +4666,13 @@ contains
 
    recursive function capnp_get_f64 (p, off, default) result(x)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       real(real64), intent(in), optional :: default
       real(real64) :: x
-      integer(int64) :: d
+      integer(int64) :: d, capnp__w
       if (p%esize == unread_esize) then
          x = capnp_get_f64 (opened(p), off, default)
          return
@@ -3929,20 +4682,49 @@ contains
       x = cp_bits_f64 (d)
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 8_int64)*8_int64 > data_bits(p)) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      x = cp_bits_f64 (ieor(cp_get_i64 (capnp__sb1, p%off + off), d))
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            capnp__w = cp_get_i64 (capnp__sg%loose, p%off + off)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            capnp__w = cp_get_i64 (p%msg%arena_a, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            capnp__w = cp_get_i64 (p%msg%arena_b, &
+                                     capnp__sg%pool_at + (p%off + off))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
+      end if
+      x = cp_bits_f64 (ieor(capnp__w, d))
    end function capnp_get_f64
 
    recursive subroutine capnp_set_f64 (p, off, x, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       real(real64), intent(in) :: x
       integer, intent(out) :: err
       real(real64), intent(in), optional :: default
-      integer(int64) :: d
+      integer(int64) :: d, capnp__w
       if (p%esize == unread_esize) then
          call capnp_set_f64 (opened(p), off, x, err, default)
          return
@@ -3962,9 +4744,37 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i64 (capnp__sb1, p%off + off, ieor(cp_f64_bits(x), d))
+      capnp__w = ieor(cp_f64_bits(x), d)
+            capnp__sg => null()
+      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
+            capnp__sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_b)) &
+            capnp__sg => p%msg%slot_b(p%seg)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i64 (capnp__sg%loose, p%off + off, capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+            call cp_put_i64 (p%msg%arena_a, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  p%msg%arena_slot == 2 .and. allocated(p%msg%arena_b)) then
+            call cp_put_i64 (p%msg%arena_b, capnp__sg%pool_at + (p%off + off), &
+                                capnp__w)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, p%msg)
+            call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
+         end if
+      else
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
+      end if
    end subroutine capnp_set_f64
 
    function capnp_list_get_f64 (p, i, err) result(x)

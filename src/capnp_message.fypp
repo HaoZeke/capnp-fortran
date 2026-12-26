@@ -2397,8 +2397,76 @@ contains
 
    !> Zero the object currently addressed by a slot, unless `q` is that
    !> object (or lives inside it). layout.c++ allocate() line 485.
+#:def wire_load(dst, msg, idx, off, W)
+      capnp__sg => null()
+      if (${msg}$%table_slot == 1 .and. allocated(${msg}$%slot_a)) then
+         if (${idx}$ >= 1 .and. ${idx}$ <= size(${msg}$%slot_a)) &
+            capnp__sg => ${msg}$%slot_a(${idx}$)
+      else if (${msg}$%table_slot == 2 .and. allocated(${msg}$%slot_b)) then
+         if (${idx}$ >= 1 .and. ${idx}$ <= size(${msg}$%slot_b)) &
+            capnp__sg => ${msg}$%slot_b(${idx}$)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            ${dst}$ = cp_get_i${W}$ (capnp__sg%loose, ${off}$)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  ${msg}$%arena_slot == 1 .and. allocated(${msg}$%arena_a)) then
+            ${dst}$ = cp_get_i${W}$ (${msg}$%arena_a, &
+                                     capnp__sg%pool_at + (${off}$))
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  ${msg}$%arena_slot == 2 .and. allocated(${msg}$%arena_b)) then
+            ${dst}$ = cp_get_i${W}$ (${msg}$%arena_b, &
+                                     capnp__sg%pool_at + (${off}$))
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, ${msg}$)
+            ${dst}$ = cp_get_i${W}$ (capnp__sb1, ${off}$)
+         end if
+      else
+         call capnp_message_table(${msg}$, capnp__s1)
+         call capnp_seg_view(capnp__s1(${idx}$), capnp__sb1, ${msg}$)
+         ${dst}$ = cp_get_i${W}$ (capnp__sb1, ${off}$)
+      end if
+#:enddef
+
+#:def wire_store(msg, idx, off, val, W)
+      capnp__sg => null()
+      if (${msg}$%table_slot == 1 .and. allocated(${msg}$%slot_a)) then
+         if (${idx}$ >= 1 .and. ${idx}$ <= size(${msg}$%slot_a)) &
+            capnp__sg => ${msg}$%slot_a(${idx}$)
+      else if (${msg}$%table_slot == 2 .and. allocated(${msg}$%slot_b)) then
+         if (${idx}$ >= 1 .and. ${idx}$ <= size(${msg}$%slot_b)) &
+            capnp__sg => ${msg}$%slot_b(${idx}$)
+      end if
+      if (associated(capnp__sg)) then
+         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
+            call cp_put_i${W}$ (capnp__sg%loose, ${off}$, ${val}$)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  ${msg}$%arena_slot == 1 .and. allocated(${msg}$%arena_a)) then
+            call cp_put_i${W}$ (${msg}$%arena_a, capnp__sg%pool_at + (${off}$), &
+                                ${val}$)
+         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
+                  capnp__sg%pool_at >= 0_int64 .and. &
+                  ${msg}$%arena_slot == 2 .and. allocated(${msg}$%arena_b)) then
+            call cp_put_i${W}$ (${msg}$%arena_b, capnp__sg%pool_at + (${off}$), &
+                                ${val}$)
+         else
+            call capnp_seg_view(capnp__sg, capnp__sb1, ${msg}$)
+            call cp_put_i${W}$ (capnp__sb1, ${off}$, ${val}$)
+         end if
+      else
+         call capnp_message_table(${msg}$, capnp__s1)
+         call capnp_seg_view(capnp__s1(${idx}$), capnp__sb1, ${msg}$)
+         call cp_put_i${W}$ (capnp__sb1, ${off}$, ${val}$)
+      end if
+#:enddef
+
+
    subroutine zero_slot_target(msg, seg, slot, q)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: seg
@@ -2406,9 +2474,7 @@ contains
       type(capnp_ptr_t), intent(in) :: q
       integer(int64) :: w
       if (.not. span_ok(msg, seg, slot, 8_int64)) return
-      call capnp_message_table(msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(seg), capnp__sb1, msg)
-      w = cp_get_i64(capnp__sb1, slot)
+      @{wire_load(w, msg, seg, slot, 64)}@
       if (w == 0_int64) return
       call zero_pointer_word(msg, seg, slot, w, 0, q)
    end subroutine zero_slot_target
@@ -2422,7 +2488,8 @@ contains
       type(capnp_ptr_t), intent(in) :: q
       integer, intent(out) :: err
       logical, intent(in), optional :: adopt
-      integer(int64) :: pad_off
+      integer(int64) :: pad_off, capnp__w
+      type(capnp_segment_t), pointer :: capnp__sg
       logical :: clear
       err = CAPNP_OK
       if (.not. msg%is_builder) then
@@ -2464,9 +2531,8 @@ contains
          return
       end if
       if (q%seg == sseg) then
-         call capnp_message_table(msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(sseg), capnp__sb1, msg)
-         call cp_put_i64(capnp__sb1, slot, local_ptr_word(q, slot/8_int64))
+         capnp__w = local_ptr_word(q, slot/8_int64)
+         @{wire_store(msg, sseg, slot, capnp__w, 64)}@
       else
          ! A pad reserved in front of the object is used first. Otherwise
          ! word 0 of a segment opened for this object is that pad. Any
@@ -2624,15 +2690,17 @@ contains
    ! the data section are errors. Defaults XOR onto the wire.
    ! ------------------------------------------------------------------
 
+
 #:for W, N in INTS
 #:set NB = W // 8
    recursive function capnp_get_${N}$ (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int${W}$), intent(in), optional :: default
-      integer(int${W}$) :: v, d
+      integer(int${W}$) :: v, d, capnp__w
       if (p%esize == unread_esize) then
          v = capnp_get_${N}$ (opened(p), off, default)
          return
@@ -2642,20 +2710,20 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + ${NB}$_int64)*8_int64 > data_bits(p)) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = ieor(cp_get_i${W}$ (capnp__sb1, p%off + off), d)
+      @{wire_load(capnp__w, p%msg, p%seg, p%off + off, ${W}$)}@
+      v = ieor(capnp__w, d)
    end function capnp_get_${N}$
 
    recursive subroutine capnp_set_${N}$ (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int${W}$), intent(in) :: v
       integer, intent(out) :: err
       integer(int${W}$), intent(in), optional :: default
-      integer(int${W}$) :: d
+      integer(int${W}$) :: d, capnp__w
       if (p%esize == unread_esize) then
          call capnp_set_${N}$ (opened(p), off, v, err, default)
          return
@@ -2675,13 +2743,13 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i${W}$ (capnp__sb1, p%off + off, ieor(v, d))
+      capnp__w = ieor(v, d)
+      @{wire_store(p%msg, p%seg, p%off + off, capnp__w, ${W}$)}@
    end subroutine capnp_set_${N}$
 
    recursive function capnp_list_get_${N}$ (p, i, err) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
@@ -2696,13 +2764,12 @@ contains
       v = 0_int${W}$
       base = list_elem_base(p, i, ${W}$, err)
       if (err /= CAPNP_OK) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = cp_get_i${W}$ (capnp__sb1, base)
+      @{wire_load(v, p%msg, p%seg, base, ${W}$)}@
    end function capnp_list_get_${N}$
 
    recursive subroutine capnp_list_set_${N}$ (p, i, v, err)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
@@ -2720,9 +2787,7 @@ contains
       end if
       base = list_elem_base(p, i, ${W}$, err)
       if (err /= CAPNP_OK) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i${W}$ (capnp__sb1, base, v)
+      @{wire_store(p%msg, p%seg, base, v, ${W}$)}@
    end subroutine capnp_list_set_${N}$
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
@@ -2821,11 +2886,13 @@ contains
 #:set MASK = 2**W - 1
    recursive function capnp_get_${N}$ (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       integer(int${WW}$), intent(in), optional :: default
       integer(int${WW}$) :: v, d
+      integer(int${W}$) :: capnp__w
       if (p%esize == unread_esize) then
          v = capnp_get_${N}$ (opened(p), off, default)
          return
@@ -2835,14 +2902,13 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + ${NB}$_int64)*8_int64 > data_bits(p)) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      v = ieor(iand(int(cp_get_i${W}$ (capnp__sb1, p%off + off), int${WW}$), &
-                    ${MASK}$_int${WW}$), d)
+      @{wire_load(capnp__w, p%msg, p%seg, p%off + off, ${W}$)}@
+      v = ieor(iand(int(capnp__w, int${WW}$), ${MASK}$_int${WW}$), d)
    end function capnp_get_${N}$
 
    recursive subroutine capnp_set_${N}$ (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
@@ -2850,6 +2916,7 @@ contains
       integer, intent(out) :: err
       integer(int${WW}$), intent(in), optional :: default
       integer(int${WW}$) :: d, x
+      integer(int${W}$) :: capnp__w
       integer(int64) :: u
       if (p%esize == unread_esize) then
          call capnp_set_${N}$ (opened(p), off, v, err, default)
@@ -2873,9 +2940,8 @@ contains
       x = iand(ieor(v, d), ${MASK}$_int${WW}$)
       u = int(x, int64)
       if (u > ${2**(W - 1) - 1}$_int64) u = u - ${2**W}$_int64
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i${W}$ (capnp__sb1, p%off + off, int(u, int${W}$))
+      capnp__w = int(u, int${W}$)
+      @{wire_store(p%msg, p%seg, p%off + off, capnp__w, ${W}$)}@
    end subroutine capnp_set_${N}$
 
 #:endfor
@@ -2884,12 +2950,13 @@ contains
 #:set NB = W // 8
    recursive function capnp_get_${N}$ (p, off, default) result(x)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       real(${R}$), intent(in), optional :: default
       real(${R}$) :: x
-      integer(int${W}$) :: d
+      integer(int${W}$) :: d, capnp__w
       if (p%esize == unread_esize) then
          x = capnp_get_${N}$ (opened(p), off, default)
          return
@@ -2899,20 +2966,20 @@ contains
       x = cp_bits_f${W}$ (d)
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + ${NB}$_int64)*8_int64 > data_bits(p)) return
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      x = cp_bits_f${W}$ (ieor(cp_get_i${W}$ (capnp__sb1, p%off + off), d))
+      @{wire_load(capnp__w, p%msg, p%seg, p%off + off, ${W}$)}@
+      x = cp_bits_f${W}$ (ieor(capnp__w, d))
    end function capnp_get_${N}$
 
    recursive subroutine capnp_set_${N}$ (p, off, x, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       real(${R}$), intent(in) :: x
       integer, intent(out) :: err
       real(${R}$), intent(in), optional :: default
-      integer(int${W}$) :: d
+      integer(int${W}$) :: d, capnp__w
       if (p%esize == unread_esize) then
          call capnp_set_${N}$ (opened(p), off, x, err, default)
          return
@@ -2932,9 +2999,8 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
-      call cp_put_i${W}$ (capnp__sb1, p%off + off, ieor(cp_f${W}$_bits(x), d))
+      capnp__w = ieor(cp_f${W}$_bits(x), d)
+      @{wire_store(p%msg, p%seg, p%off + off, capnp__w, ${W}$)}@
    end subroutine capnp_set_${N}$
 
    function capnp_list_get_${N}$ (p, i, err) result(x)
