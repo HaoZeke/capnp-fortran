@@ -1311,10 +1311,11 @@ contains
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
       integer :: beg, topos, from, count, err, nbeg, nto, last
-      logical :: hard
+      logical :: hard, failed
       rc = 0
       from = 1
       count = 0
+      failed = .false.
       do
          call capnp_text_span(text, from, beg, topos, err)
          if (err /= CAPNP_OK) then
@@ -1339,11 +1340,15 @@ contains
             if (.not. hard) then
                root = capnp_root(msg, err)
                if (err == CAPNP_OK .and. root_is_struct(root)) then
+                  ! A recovered message is printed, and the next message
+                  ! is still read. capnp 1.4.0 does the same.
                   call emit_one(sch, idx, benv, msg, root, to, pretty, seg_words, rc)
                   call capnp_message_free(msg)
                   if (rc /= 0) return
-                  call fail('text decode failed', rc)
-                  return
+                  failed = .true.
+                  count = count + 1
+                  from = topos + 1
+                  cycle
                end if
             end if
             call capnp_message_free(msg)
@@ -1362,6 +1367,10 @@ contains
          count = count + 1
          from = topos + 1
       end do
+      if (failed) then
+         call fail('text decode failed', rc)
+         return
+      end if
       if (count == 0) call fail('empty input', rc)
    end subroutine text_to_out
 

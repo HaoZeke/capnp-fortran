@@ -689,6 +689,23 @@ contains
       if (.not. sc%hard .and. sc%struct_ok) then
          call skip_ws(sc)
          if (sc%i <= sc%n) then
+            ! `(tag = 1).foo` is one member expression, not a tuple.
+            ! capnp 1.4.0 writes the empty struct and exits 1.
+            ! Other trailing tokens throw before a message is printed.
+            if (root_member_tail(sc)) then
+               call capnp_message_free(msg)
+               call capnp_message_init_builder(msg, err)
+               if (err /= CAPNP_OK) return
+               root = capnp_new_struct(msg, dw, pw, err)
+               if (err /= CAPNP_OK) return
+               call capnp_set_root(msg, root, err)
+               if (err /= CAPNP_OK) return
+               err = CAPNP_ERR_ARG
+               sc%hard = .false.
+               last_hard = .false.
+               if (present(hard_failed)) hard_failed = .false.
+               return
+            end if
             sc%hard = .true.
             if (err == CAPNP_OK) err = CAPNP_ERR_ARG
          end if
@@ -885,6 +902,29 @@ contains
          end if
       end do
    end subroutine absorb_text_tail
+
+   !> True when the unread tail is only `.name` chains.
+   !> Whitespace and comments are skipped. The cursor stays put on failure.
+   function root_member_tail(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y, saw
+      integer :: mark
+      y = .false.
+      saw = .false.
+      mark = sc%i
+      do
+         call skip_ws(sc)
+         if (peek(sc) /= '.') exit
+         if (.not. take_member(sc)) then
+            sc%i = mark
+            return
+         end if
+         saw = .true.
+      end do
+      call skip_ws(sc)
+      if (saw .and. sc%i > sc%n) y = .true.
+      if (.not. y) sc%i = mark
+   end function root_member_tail
 
    recursive subroutine enc_struct(flags, schema, idx, p, env, indent, mode, depth, gdepth, out, err)
       type(enc_flags_t), intent(inout) :: flags
@@ -1535,12 +1575,13 @@ contains
                sc%struct_ok = .false.
                return
             else if ((.not. allow_short .or. saw_named) .and. peek(sc) == ')') then
-               ! A closer with a tail writes 0 bytes.
+               ! A closer with a tail writes 0 bytes at the root.
+               ! A nested group still belongs to the parent message.
                err = CAPNP_ERR_ARG
                sc%struct_ok = .false.
                sc%i = sc%i + 1
                call skip_ws(sc)
-               if (sc%i <= sc%n) sc%hard = .true.
+               if (depth == 0 .and. sc%i <= sc%n) sc%hard = .true.
                return
             else if (allow_short .and. .not. saw_named) then
                sc%i = mark
@@ -1563,8 +1604,16 @@ contains
                sc%hit = .false.
                call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
                if (sc%hard) then
-                  sc%struct_ok = .false.
-                  return
+                  ! `(foo, 1)` is a tuple. The name is not one external constant.
+                  call skip_ws(sc)
+                  if (sc%defer .and. peek(sc) == ',') then
+                     sc%hard = .false.
+                     sc%defer = .false.
+                     err = CAPNP_ERR_ARG
+                  else
+                     sc%struct_ok = .false.
+                     return
+                  end if
                end if
                if (err /= CAPNP_OK) then
                   call skip_to_delim(sc)
@@ -2353,7 +2402,14 @@ contains
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) then
             call reject_dot_group(sc, parens)
+            if (.not. sc%hard .and. group_attaches(sc, parens)) sc%shaped = .true.
             if (.not. sc%hard) call release_parens(sc, parens)
+            return
+         end if
+         if (soft_signed_name(tok)) then
+            if (parens > 0 .and. .not. sc%hard) sc%shaped = .true.
+            if (parens > 0 .and. .not. sc%hard) call finish_open_parens(sc, parens)
+            err = CAPNP_ERR_ARG
             return
          end if
          if (parens == 0) then
@@ -2362,10 +2418,12 @@ contains
                return
             end if
          else if (.not. scalar_ready(sc, parens)) then
+            if (.not. sc%hard) sc%shaped = .true.
             err = CAPNP_ERR_ARG
             return
          end if
          if (neg_rejected(tok)) then
+            if (.not. sc%hard) sc%shaped = .true.
             call close_open(sc, parens)
             err = CAPNP_ERR_ARG
             return
@@ -2378,7 +2436,8 @@ contains
             else
                if (external_name(tok)) call miss_name(sc, tok, 0)
                if (.not. sc%hard) then
-                  sc%shaped = .true.
+                  if (parens > 0 .or. len(tok) < 1 .or. tok(1:1) /= '-') &
+                     sc%shaped = .true.
                   call close_open(sc, parens)
                end if
                err = CAPNP_ERR_ARG
@@ -2399,7 +2458,14 @@ contains
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) then
             call reject_dot_group(sc, parens)
+            if (.not. sc%hard .and. group_attaches(sc, parens)) sc%shaped = .true.
             if (.not. sc%hard) call release_parens(sc, parens)
+            return
+         end if
+         if (soft_signed_name(tok)) then
+            if (parens > 0 .and. .not. sc%hard) sc%shaped = .true.
+            if (parens > 0 .and. .not. sc%hard) call finish_open_parens(sc, parens)
+            err = CAPNP_ERR_ARG
             return
          end if
          if (parens == 0) then
@@ -2408,10 +2474,12 @@ contains
                return
             end if
          else if (.not. scalar_ready(sc, parens)) then
+            if (.not. sc%hard) sc%shaped = .true.
             err = CAPNP_ERR_ARG
             return
          end if
          if (neg_rejected(tok)) then
+            if (.not. sc%hard) sc%shaped = .true.
             call close_open(sc, parens)
             err = CAPNP_ERR_ARG
             return
@@ -2424,7 +2492,8 @@ contains
             else
                if (external_name(tok)) call miss_name(sc, tok, 0)
                if (.not. sc%hard) then
-                  sc%shaped = .true.
+                  if (parens > 0 .or. len(tok) < 1 .or. tok(1:1) /= '-') &
+                     sc%shaped = .true.
                   call close_open(sc, parens)
                end if
                err = CAPNP_ERR_ARG
@@ -3647,6 +3716,22 @@ contains
       err = CAPNP_ERR_ARG
    end subroutine match_close
 
+   !> `-foo` and `-nan` are names. `-inf` and `-1` are not.
+   function soft_signed_name(tok) result(y)
+      character(len=*), intent(in) :: tok
+      logical :: y
+      integer :: i
+      y = .false.
+      if (len(tok) < 2) return
+      if (tok(1:1) /= '-') return
+      if (tok == '-inf') return
+      if (.not. is_ident_start(tok(2:2))) return
+      do i = 3, len(tok)
+         if (.not. is_ident_cont(tok(i:i))) return
+      end do
+      y = .true.
+   end function soft_signed_name
+
    !> true, false, void, nan, inf, and -inf are literals.
    function literal_name(tok) result(y)
       character(len=*), intent(in) :: tok
@@ -3763,7 +3848,30 @@ contains
       was = sc%hard
       call skip_ws(sc)
       c = peek(sc)
-      if (c == '+' .or. c == '-') then
+      if (c == '+') then
+         ! `+1(x)` is not an application.
+         sc%i = mark
+         return
+      end if
+      if (c == '-') then
+         ! `-1(x)` and `-inf(x)` are applications. `-(1)` and `-foo(x)` are not.
+         sc%i = sc%i + 1
+         call skip_ws(sc)
+         c = peek(sc)
+         if (c == 'i' .and. sc%i + 2 <= sc%n .and. sc%s(sc%i:sc%i + 2) == 'inf' &
+             .and. (sc%i + 3 > sc%n .or. &
+                    .not. is_ident_cont(sc%s(sc%i + 3:sc%i + 3)))) then
+            sc%i = sc%i + 3
+            call skip_ws(sc)
+            if (peek(sc) == '(') y = closed_suffix(sc)
+         else if (capnp_dec_digit(c) >= 0) then
+            call scan_number(sc, err)
+            if (.not. sc%hard) then
+               call skip_ws(sc)
+               if (peek(sc) == '(') y = closed_suffix(sc)
+            end if
+         end if
+         sc%hard = was
          sc%i = mark
          return
       end if
@@ -5039,6 +5147,33 @@ contains
       if (i > b) return
       if (index(body(i:b), '=') > 0) return
       c = body(i:i)
+      if (c == '+' ) return
+      if (c == '-') then
+         i = i + 1
+         if (i > b) return
+         c = body(i:i)
+         if (c == '(') return
+         if (c >= '0' .and. c <= '9') then
+            do while (i <= b .and. body(i:i) >= '0' .and. body(i:i) <= '9')
+               i = i + 1
+            end do
+            y = i <= b .and. body(i:i) == '('
+            return
+         end if
+         if (is_ident_start(c)) then
+            a = i
+            i = i + 1
+            do while (i <= b .and. is_ident_cont(body(i:i)))
+               i = i + 1
+            end do
+            y = i <= b .and. body(i:i) == '(' .and. body(a:i - 1) == 'inf'
+         end if
+         return
+      end if
+      if (c == '"' .or. c == '`') then
+         y = quote_member_body(body(i:b))
+         return
+      end if
       if (c == '.') then
          y = .true.
          return
@@ -5071,11 +5206,104 @@ contains
          sc%hard = .true.
          return
       end if
-      if (hard_value(sc) .or. applied_value(sc) .or. paren_closed_miss(sc)) then
+      if (hard_value(sc) .or. applied_value(sc) .or. paren_closed_miss(sc) .or. &
+          finished_member_value(sc)) then
          sc%hard = .true.
          sc%defer = .true.
       end if
    end subroutine note_list_miss
+
+   !> `.name` or `"text".name` finished at a separator. Junk stays soft.
+   function finished_member_value(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == '.') then
+         if (.not. take_member(sc)) then
+            sc%i = mark
+            return
+         end if
+      else if (c == '"' .or. c == '`') then
+         if (.not. take_text(sc)) then
+            sc%i = mark
+            return
+         end if
+         call skip_ws(sc)
+         if (peek(sc) /= '.') then
+            sc%i = mark
+            return
+         end if
+         if (.not. take_member(sc)) then
+            sc%i = mark
+            return
+         end if
+      else
+         sc%i = mark
+         return
+      end if
+      do while (peek(sc) == '.')
+         if (.not. take_member(sc)) then
+            sc%i = mark
+            return
+         end if
+      end do
+      call skip_ws(sc)
+      c = peek(sc)
+      y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      sc%i = mark
+   end function finished_member_value
+
+   !> `"text".name` fills the whole body.
+   function quote_member_body(body) result(y)
+      character(len=*), intent(in) :: body
+      logical :: y
+      integer :: i, n
+      character(len=1) :: q, c
+      y = .false.
+      n = len(body)
+      if (n < 1) return
+      q = body(1:1)
+      if (q /= '"' .and. q /= '`') return
+      i = 2
+      if (q == '`') then
+         do while (i <= n)
+            c = body(i:i)
+            if (c == achar(10) .or. c == achar(13)) return
+            i = i + 1
+         end do
+         return
+      end if
+      do
+         if (i > n) return
+         c = body(i:i)
+         i = i + 1
+         if (c == '"') exit
+         if (c == achar(10)) return
+         if (c == achar(92)) then
+            if (i > n) return
+            i = i + 1
+         end if
+      end do
+      if (i > n .or. body(i:i) /= '.') return
+      do
+         i = i + 1
+         if (i > n .or. .not. is_ident_start(body(i:i))) return
+         i = i + 1
+         do while (i <= n .and. is_ident_cont(body(i:i)))
+            i = i + 1
+         end do
+         if (i > n) then
+            y = .true.
+            return
+         end if
+         if (body(i:i) /= '.') return
+      end do
+   end function quote_member_body
 
    !> True when this '(' group is the whole remaining struct body.
    function paren_wraps_rest(sc) result(y)
@@ -5369,6 +5597,28 @@ contains
       if (.not. was) sc%hard = .false.
       sc%i = mark
    end function external_group
+
+   !> A parenthesized miss that closes on a separator still attaches the struct.
+   !> The cursor stays put, and a hard flag from the scan is put back.
+   function group_attaches(sc, parens) result(y)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: parens
+      logical :: y, was
+      integer :: mark
+      character(len=1) :: c
+      y = .false.
+      if (parens <= 0 .or. sc%hard) return
+      mark = sc%i
+      was = sc%hard
+      call finish_open_parens(sc, parens)
+      if (.not. sc%hard) then
+         call skip_ws(sc)
+         c = peek(sc)
+         y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      end if
+      sc%i = mark
+      sc%hard = was
+   end function group_attaches
 
    !> True when `(+1)` closes and a separator follows.
    function plus_paren(sc, parens) result(y)

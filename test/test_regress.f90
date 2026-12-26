@@ -3693,6 +3693,26 @@ contains
          'cmp_in text:canonical Vd "(v = (1(x)), tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Num $''(u8 = 1 \x80, i8 = 3)'''//achar(10)// &
          'cmp_in json:canonical Hold2 "{\"u\":{\"c\":\"a\"},\"u\":{\"b\":4},\"tag\":7}"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = 1)).foo"'//achar(10)// &
+         'cmp_in text:canonical Nest "(tag = 1).foo"'//achar(10)// &
+         'cmp_in text:canonical Nest "(tag = 1) junk"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (f = (+1)), tag = 9, scores = [1])"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (f = (+)), tag = 9, scores = [1])"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (f = ()), tag = 9, scores = [1])"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (f = (1+)), tag = 9, scores = [1])"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (f = (-nan(x))), tag = 9, scores = [1])"' &
+         //achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (f = -9223372036854775809), tag = 9, scores = [1])"' &
+         //achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = (f = -foo), tag = 9, scores = [1])"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = .foo, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = (\"a\".foo), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = (-1(x)), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = (+1(x)), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = -1(x), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical G "(box = (foo, 1), n = 4)"'//achar(10)// &
+         'cmp_in text:canonical Pg "(g = (foo, 1), tag = 3)"'//achar(10)// &
+         'cmp_in text:canonical Pg "(g = (b = 1, foo), tag = 3)"'//achar(10)// &
          'cmp_in json:text Num "{\"scores\":null}"'//achar(10)// &
          'cmp_in json:text Num "{\"people\":{}}"'//achar(10)// &
          'cmp_in json:text Num "{\"big\":{}}"'//achar(10)// &
