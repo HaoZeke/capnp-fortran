@@ -5,7 +5,7 @@
         <img src="{{ pathto('_static/badges/antics-badge.svg', 1) }}" alt="Stats by Antics"
              width="172" height="36" loading="lazy">
       </a>
-      <a href="{{ pathto('stats') }}">
+      <a href="{{ 'https://scimap.rgoswami.me/reports/capnp-fortran#adoption' if pagename == 'stats' else pathto('stats') }}">
         <img src="{{ pathto('_static/badges/meerkat-badge.svg', 1) }}" alt="Tracked with Meerkat"
              width="188" height="36" loading="lazy">
       </a>
@@ -13,7 +13,7 @@
         <img src="{{ pathto('_static/badges/snapper-badge.svg', 1) }}" alt="Read with Snapper"
              width="172" height="36" loading="lazy">
       </a>
-      <a href="{{ pathto('citing') }}">
+      <a href="{{ 'https://scimap.rgoswami.me/reports/capnp-fortran#citation' if pagename == 'citing' else pathto('citing') }}">
         <img src="{{ pathto('_static/badges/ookcite-badge.svg', 1) }}" alt="Cite with OokCite"
              width="172" height="36" loading="lazy">
       </a>
