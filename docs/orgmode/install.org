@@ -120,12 +120,15 @@ that only calls the serialization routines also links when you pass
 the static library and do not add =-lpthread=.
 
 fpm stores the plugin, the =.mod= files, and =libcapnp.a= in separate
-=build/<compiler>_<hash>/= directories. Locate each file by name:
+=build/<compiler>_<hash>/= directories. =fpm build --compiler flang-new=
+writes 1 more =capnp.mod=. =find= with =-quit= returns 1 file, and that
+file can be the flang-new module. =gfortran= then stops because the
+module is not a GNU Fortran module file. Pass the gfortran directories:
 
 #+begin_src console
-$ find build -type f -name capnpc-fortran -print -quit
-$ find build -name capnp.mod -print -quit
-$ find build -name libcapnp.a -print -quit
+$ find build/gfortran_* -type f -name capnpc-fortran -print -quit
+$ find build/gfortran_* -name capnp.mod -print -quit
+$ find build/gfortran_* -name libcapnp.a -print -quit
 #+end_src
 
 * pixi

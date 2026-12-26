@@ -143,15 +143,22 @@ CMake passes `-ffree-line-length-none` only when the compiler id is GNU.
 
 ## Example
 
-Build the library, compile `schema/addressbook.capnp` with `capnpc-fortran`, then compile [docs/examples/readme_roundtrip.f90](docs/examples/readme_roundtrip.f90) against `libcapnp.a`. fpm puts the plugin, the `.mod` files, and the archive in different `build/<compiler>_<hash>/` directories, so the commands locate each file by name. `--src-prefix=schema` writes `addressbook_capnp.f90` in the output directory instead of under `schema/`.
+Build the library, compile `schema/addressbook.capnp` with `capnpc-fortran`,
+then compile [docs/examples/readme_roundtrip.f90](docs/examples/readme_roundtrip.f90) against `libcapnp.a`.
+fpm puts the plugin, the `.mod` files, and the archive in different `build/<compiler>_<hash>/` directories.
+`fpm build --compiler flang-new` writes 1 more `capnp.mod`.
+`find` with `-quit` returns 1 file, and that file can be the flang-new module.
+`gfortran` then stops because the module is not a GNU Fortran module file.
+The commands pass the gfortran directories.
+`--src-prefix=schema` writes `addressbook_capnp.f90` in the output directory instead of under `schema/`.
 
 The commands below use GNU find. Run them from the repository root, with `fpm`, `gfortran`, and `capnp` on `PATH` (`pixi shell` does that).
 
 ```console
 $ fpm build
-$ plugin=$(find build -type f -name capnpc-fortran -print -quit)
-$ mod=$(dirname "$(find build -name capnp.mod -print -quit)")
-$ lib=$(find build -name libcapnp.a -print -quit)
+$ plugin=$(find build/gfortran_* -type f -name capnpc-fortran -print -quit)
+$ mod=$(dirname "$(find build/gfortran_* -name capnp.mod -print -quit)")
+$ lib=$(find build/gfortran_* -name libcapnp.a -print -quit)
 $ out=$(mktemp -d)
 $ capnp compile --src-prefix=schema -o"$plugin:$out" schema/addressbook.capnp
 $ gfortran -std=f2018 -ffree-line-length-none -I"$mod" -J"$out" \

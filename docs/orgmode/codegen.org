@@ -9,7 +9,7 @@ repository root, after =pixi run build=:
 #+begin_src console
 $ pixi install
 $ pixi run build
-$ plugin=$(find build -type f -name capnpc-fortran -print -quit)
+$ plugin=$(find build/gfortran_* -type f -name capnpc-fortran -print -quit)
 $ test -x "$plugin"
 $ work=$(mktemp -d)
 $ pixi run capnp compile -o"$plugin:$work" --src-prefix=schema schema/addressbook.capnp

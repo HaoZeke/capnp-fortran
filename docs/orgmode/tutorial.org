@@ -26,8 +26,10 @@ polymorphic pointer, so that command does not finish on that compiler.
 
 fpm places the =capnpc-fortran= executable, the =capnp.mod= module file,
 and =libcapnp.a= under =build/=. The 3 paths use 3 different directory
-names. =find= selects each file. A glob of =build/gfortran_*= matches
-more than 1 directory.
+names. =find= with =-quit= returns 1 file. A flang-new build writes 1
+more =capnp.mod=, and that file can be the one =find= returns.
+=gfortran= then stops because the module is not a GNU Fortran module
+file. Pass =build/gfortran_*=. That glob matches more than 1 directory.
 
 =--src-prefix=schema= strips =schema/= from the requested path.
 =capnpc-fortran= then writes =addressbook_capnp.f90= in =$work=, and the
@@ -36,9 +38,9 @@ module name is =addressbook_capnp=.
 #+begin_src console
 $ pixi install
 $ pixi run build
-$ plugin=$(find build -type f -name capnpc-fortran -print -quit)
-$ moddir=$(dirname "$(find build -name capnp.mod -print -quit)")
-$ lib=$(find build -name libcapnp.a -print -quit)
+$ plugin=$(find build/gfortran_* -type f -name capnpc-fortran -print -quit)
+$ moddir=$(dirname "$(find build/gfortran_* -name capnp.mod -print -quit)")
+$ lib=$(find build/gfortran_* -name libcapnp.a -print -quit)
 $ test -x "$plugin"
 $ test -f "$moddir/capnp.mod"
 $ test -f "$lib"
@@ -224,11 +226,11 @@ own =include/= directory.
 $ pixi run -- fpm build --no-prune
 $ eval "$(pixi shell-hook)"
 $ CAPNP_INC="$(dirname "$(dirname "$(command -v capnp)")")/include"
-$ plugin=$(find build -type f -name capnpc-fortran -print -quit)
+$ plugin=$(find build/gfortran_* -type f -name capnpc-fortran -print -quit)
 $ capnp compile -I"$CAPNP_INC" -o "$plugin" schema/adder.capnp
-$ gfortran $(find build -name capnp_rpc.mod -printf '-I%h ') \
+$ gfortran $(find build/gfortran_* -name capnp_rpc.mod -printf '-I%h ') \
     schema/adder_capnp.f90 rpc_adder_impl.f90 adder_demo.f90 \
-    $(find build -name libcapnp.a -print -quit) -pthread -o adder_demo
+    $(find build/gfortran_* -name libcapnp.a -print -quit) -pthread -o adder_demo
 $ ./adder_demo
 #+end_src
 

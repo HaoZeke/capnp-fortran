@@ -57,8 +57,8 @@ ones the tutorial uses.
 #+begin_src console
 $ pixi install
 $ pixi run build
-$ moddir=$(dirname "$(find build -name capnp.mod -print -quit)")
-$ lib=$(find build -name libcapnp.a -print -quit)
+$ moddir=$(dirname "$(find build/gfortran_* -name capnp.mod -print -quit)")
+$ lib=$(find build/gfortran_* -name libcapnp.a -print -quit)
 $ test -f "$moddir/capnp.mod"
 $ test -f "$lib"
 $ work=$(mktemp -d)
