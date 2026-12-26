@@ -11,7 +11,8 @@ module capnp_serialize
    use capnp_endian, only: cp_get_i32, cp_put_i32
    use capnp_arena, only: capnp_message_t, capnp_segment_t, &
                           capnp_message_free, capnp_message_table, &
-                          capnp_seg_bytes, capnp_seg_view, capnp_seg_reserve
+                          capnp_seg_bytes, capnp_seg_view, capnp_seg_reserve, &
+                          capnp_seg_len
    implicit none
    private
 
@@ -51,8 +52,7 @@ contains
       header_bytes = ((nsegs64 + 1_int64)*4_int64 + 7_int64)/8_int64*8_int64
       total = header_bytes
       do i = 1, msg%nsegs
-         call capnp_message_table(msg, capnp__s1)
-         n = capnp__s1(i)%len
+         n = capnp_seg_len(msg, i)
          if (n < 0_int64 .or. mod(n, CAPNP_WORD_BYTES) /= 0_int64) then
             err = CAPNP_ERR_ARG
             return
@@ -88,13 +88,12 @@ contains
       bytes(0:header_bytes - 1) = 0_int8
       call cp_put_i32(bytes, 0_int64, u32_wire(nsegs64 - 1_int64))
       do i = 1, msg%nsegs
-         call capnp_message_table(msg, capnp__s1)
-         call cp_put_i32(bytes, int(i, int64)*4_int64, u32_wire(capnp__s1(i)%len/CAPNP_WORD_BYTES))
+         call cp_put_i32(bytes, int(i, int64)*4_int64, &
+                         u32_wire(capnp_seg_len(msg, i)/CAPNP_WORD_BYTES))
       end do
       pos = header_bytes
       do i = 1, msg%nsegs
-         call capnp_message_table(msg, capnp__s1)
-         n = capnp__s1(i)%len
+         n = capnp_seg_len(msg, i)
          call capnp_message_table(msg, capnp__s1)
          call capnp_seg_view(capnp__s1(i), capnp__sb1, msg)
          if (n > 0_int64) bytes(pos:pos + n - 1) = capnp__sb1(0:n - 1)

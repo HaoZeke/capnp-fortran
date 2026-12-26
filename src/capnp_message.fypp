@@ -1503,6 +1503,14 @@ contains
          call write_ptr_slot(msg, 1, 0_int64, r, err)
          return
       end if
+      if (msg%bump_cap >= 0_int64 .and. q%seg == 1 .and. &
+          q%kind == CAPNP_PK_STRUCT .and. associated(q%msg, msg)) then
+         if (cp_get_i64(msg%arena_a, 0_int64) == 0_int64) then
+            call cp_put_i64(msg%arena_a, 0_int64, local_ptr_word(q, 0_int64))
+            err = CAPNP_OK
+            return
+         end if
+      end if
       call write_ptr_slot(msg, 1, 0_int64, q, err)
    end subroutine capnp_set_root
 
@@ -2404,6 +2412,9 @@ contains
    !> Zero the object currently addressed by a slot, unless `q` is that
    !> object (or lives inside it). layout.c++ allocate() line 485.
 #:def wire_load(dst, msg, idx, off, W)
+      if (${idx}$ == 1 .and. ${msg}$%bump_cap >= 0_int64) then
+         ${dst}$ = cp_get_i${W}$ (${msg}$%arena_a, ${off}$)
+      else
       capnp__sg => null()
       if (${msg}$%table_slot == 1 .and. allocated(${msg}$%slot_a)) then
          if (${idx}$ >= 1 .and. ${idx}$ <= size(${msg}$%slot_a)) &
@@ -2434,9 +2445,13 @@ contains
          call capnp_seg_view(capnp__s1(${idx}$), capnp__sb1, ${msg}$)
          ${dst}$ = cp_get_i${W}$ (capnp__sb1, ${off}$)
       end if
+      end if
 #:enddef
 
 #:def wire_store(msg, idx, off, val, W)
+      if (${idx}$ == 1 .and. ${msg}$%bump_cap >= 0_int64) then
+         call cp_put_i${W}$ (${msg}$%arena_a, ${off}$, ${val}$)
+      else
       capnp__sg => null()
       if (${msg}$%table_slot == 1 .and. allocated(${msg}$%slot_a)) then
          if (${idx}$ >= 1 .and. ${idx}$ <= size(${msg}$%slot_a)) &
@@ -2466,6 +2481,7 @@ contains
          call capnp_message_table(${msg}$, capnp__s1)
          call capnp_seg_view(capnp__s1(${idx}$), capnp__sb1, ${msg}$)
          call cp_put_i${W}$ (capnp__sb1, ${off}$, ${val}$)
+      end if
       end if
 #:enddef
 
