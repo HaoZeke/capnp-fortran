@@ -170,7 +170,20 @@ contains
       call match(error, '(col = ((red),))', 'text:text', 'parenthesized enum')
       call match(error, '(li32 = [(1), (2,)])', 'text:text', 'parenthesized list items')
       call match(error, '(i32 = -(5))', 'text:text', 'negated paren fails')
-      call match(error, '(i32 = (5, 6))', 'text:text', 'two-item scalar tuple fails')
+      call match(error, '(i32 = (5, 6))', 'text:binary', 'two-item tuple leaves default', &
+                 .true.)
+      call match(error, '(i32 = (5, 6), u8 = 3)', 'text:binary', 'tuple keeps later field', &
+                 .true.)
+      call match(error, '(f64 = (1.5, 2.5), i32 = 4)', 'text:binary', &
+                 'float tuple keeps later', .true.)
+      call match(error, '(b = (false, true))', 'text:binary', 'bool tuple leaves default', &
+                 .true.)
+      call match(error, '(txt = ("a", "b"))', 'text:binary', 'text tuple leaves default', &
+                 .true.)
+      call match(error, '(li32 = [(1, 2)])', 'text:binary', 'list tuple item is zero', &
+                 .true.)
+      call match(error, '(f64 = (1e, 2))', 'text:binary', 'bare tuple leaves default', &
+                 .true.)
       call match(error, '(nope = 1, i32 = 2)', 'text:binary', 'unknown keeps later field', &
                  .true.)
       call match(error, '(i32 = 1, nope = 2, u8 = 3)', 'text:binary', &

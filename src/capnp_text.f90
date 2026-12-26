@@ -1403,11 +1403,12 @@ contains
       integer(int64) :: iv, uv
       real(real64) :: fv
       real(real32) :: f32v
-      integer :: tw, ord, parens
+      integer :: tw, ord, parens, mark
       logical :: bv
       err = CAPNP_OK
       parens = 0
       call skip_ws(sc)
+      mark = sc%i
       do while (peek(sc) == '(')
          sc%i = sc%i + 1
          parens = parens + 1
@@ -1424,6 +1425,8 @@ contains
             ! An unrecognized name is an external constant.
             sc%hard = .true.
             err = CAPNP_ERR_ARG
+         else
+            call seal_parens(sc, parens, mark, err)
          end if
       case (TYPE_BOOL)
          call reject_glued_number(sc, err)
@@ -1439,6 +1442,8 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
+         call seal_parens(sc, parens, mark, err)
+         if (err /= CAPNP_OK) return
          if (in_list) then
             call capnp_list_set_bool(p, ix, bv, err)
          else
@@ -1446,6 +1451,8 @@ contains
          end if
       case (TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64)
          call read_one_number(sc, tok, err)
+         if (err /= CAPNP_OK) return
+         call seal_parens(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          call capnp_parse_i64(tok, iv, err, allow_octal=.true.)
          if (err /= CAPNP_OK) then
@@ -1468,6 +1475,8 @@ contains
       case (TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
          call read_one_number(sc, tok, err)
          if (err /= CAPNP_OK) return
+         call seal_parens(sc, parens, mark, err)
+         if (err /= CAPNP_OK) return
          call capnp_parse_u64(tok, uv, err, allow_octal=.true.)
          if (err /= CAPNP_OK) then
             call mark_unrecognized(sc, tok)
@@ -1476,6 +1485,8 @@ contains
          call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
       case (TYPE_FLOAT32)
          call read_one_number(sc, tok, err)
+         if (err /= CAPNP_OK) return
+         call seal_parens(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          call parse_text_f32(tok, f32v, err)
          if (err /= CAPNP_OK) then
@@ -1501,6 +1512,8 @@ contains
       case (TYPE_FLOAT64)
          call read_one_number(sc, tok, err)
          if (err /= CAPNP_OK) return
+         call seal_parens(sc, parens, mark, err)
+         if (err /= CAPNP_OK) return
          call parse_text_f64(tok, fv, err)
          if (err /= CAPNP_OK) then
             call mark_unrecognized(sc, tok)
@@ -1525,6 +1538,8 @@ contains
       case (TYPE_TEXT)
          call read_string(sc, s, err)
          if (err /= CAPNP_OK) return
+         call seal_parens(sc, parens, mark, err)
+         if (err /= CAPNP_OK) return
          if (in_list) then
             call capnp_list_set_text(p, int(ix), s, err)
          else
@@ -1532,6 +1547,8 @@ contains
          end if
       case (TYPE_DATA)
          call read_data(sc, raw, err)
+         if (err /= CAPNP_OK) return
+         call seal_parens(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          if (in_list) then
             call capnp_set_data(p, int(ix), raw, err)
@@ -1541,6 +1558,8 @@ contains
       case (TYPE_ENUM)
          call parse_enum(schema, t, sc, ord, err)
          if (err /= CAPNP_OK) return
+         call seal_parens(sc, parens, mark, err)
+         if (err /= CAPNP_OK) return
          if (in_list) then
             call capnp_list_set_i16(p, ix, capnp_as_i16(ord), err)
          else
@@ -1549,8 +1568,25 @@ contains
       case default
          err = CAPNP_ERR_KIND
       end select
-      if (err == CAPNP_OK .and. parens > 0) call close_parens(sc, parens, err)
    end subroutine store_scalar
+
+   !> Close value parentheses before the scalar is stored.
+   !> A second value rewinds to the opening parenthesis and stores nothing.
+   subroutine seal_parens(sc, parens, mark, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(inout) :: parens
+      integer, intent(in) :: mark
+      integer, intent(out) :: err
+      err = CAPNP_OK
+      if (parens <= 0) return
+      call close_parens(sc, parens, err)
+      if (err /= CAPNP_OK) then
+         sc%i = mark
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      parens = 0
+   end subroutine seal_parens
 
    subroutine parse_text_f64(tok, fv, err)
       character(len=*), intent(in) :: tok
