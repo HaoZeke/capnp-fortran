@@ -1602,7 +1602,7 @@ contains
       logical, intent(in) :: allow_short
       type(capnp_ptr_t) :: f
       character(len=:), allocatable :: name
-      integer :: parens, mark, slots, parsed, vmark, kept
+      integer :: parens, mark, slots, parsed, vmark, kept, at
       logical :: saw_named, held, dirty, slot_ok, shaped_saved, was_hard
       err = CAPNP_OK
       held = .false.
@@ -1765,11 +1765,37 @@ contains
                call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
                if (sc%hard) then
                   ! `(foo, 1)` is a tuple. The name is not one external constant.
+                  ! `1 .foo, tag = 3` keeps tag. `(1 .foo)` still writes 0 bytes.
                   call skip_ws(sc)
                   if (sc%defer .and. peek(sc) == ',') then
                      sc%hard = .false.
                      sc%defer = .false.
                      err = CAPNP_ERR_ARG
+                  else if (sc%defer) then
+                     at = sc%i
+                     sc%hard = .false.
+                     call skip_to_delim(sc)
+                     if (.not. sc%hard .and. peek(sc) == ',') then
+                        sc%i = sc%i + 1
+                        call skip_ws(sc)
+                        if (name_assign(sc)) then
+                           sc%hard = .false.
+                           sc%defer = .false.
+                           err = CAPNP_ERR_ARG
+                           sc%i = at
+                           call skip_to_delim(sc)
+                        else
+                           sc%hard = .true.
+                           sc%i = at
+                           sc%struct_ok = .false.
+                           return
+                        end if
+                     else
+                        sc%hard = .true.
+                        sc%i = at
+                        sc%struct_ok = .false.
+                        return
+                     end if
                   else
                      sc%struct_ok = .false.
                      return
