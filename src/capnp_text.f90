@@ -12,7 +12,8 @@ module capnp_text
    public :: capnp_text_encode, capnp_text_decode
    public :: capnp_text_encode_value, capnp_text_encode_list, capnp_text_encode_enum
    public :: capnp_text_span, capnp_text_hard_failed, capnp_text_saw_capability
-   public :: capnp_text_blind_end, capnp_text_paren_groups, capnp_text_lex_ok
+   public :: capnp_text_blind_end, capnp_text_paren_groups
+   public :: capnp_text_lex_ok, capnp_text_depth_ok
 
    integer, parameter :: MODE_BARE = 1
    integer, parameter :: MODE_PREF = 2
@@ -476,6 +477,22 @@ contains
       call lex_glued_numbers(sc, err)
       ok = err == CAPNP_OK
    end subroutine capnp_text_lex_ok
+
+   !> True when no token sits inside 64 parentheses or brackets.
+   !> index_lists sets the hard flag for that token and for a 65th opener.
+   subroutine capnp_text_depth_ok(text, ok)
+      character(len=*), intent(in), target :: text
+      logical, intent(out) :: ok
+      type(scan_t) :: sc
+      integer :: err
+      ok = .false.
+      sc%s => text
+      sc%n = len(text)
+      sc%i = 1
+      call index_lists(sc, err)
+      if (err == CAPNP_ERR_ALLOC) return
+      ok = .not. sc%hard
+   end subroutine capnp_text_depth_ok
 
    subroutine capnp_text_span(text, from, beg, to, err)
       character(len=*), intent(in), target :: text

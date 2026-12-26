@@ -784,6 +784,24 @@ contains
                  'member suffix after a lex error writes 0 bytes', .true.)
       call match(error, '(i32 = 12abc).foo (count = 2)', 'text:binary', &
                  'member suffix after a lex error stops the stream', .true.)
+      call match(error, wrap_n(63, 'i32 = 1')//'.foo', 'text:binary', &
+                 'member suffix inside 63 parentheses matches', .true.)
+      call match(error, wrap_n(64, '')//'.foo', 'text:binary', &
+                 'member suffix on 64 empty parentheses matches', .true.)
+      call match(error, wrap_n(64, ' # x'//achar(10))//'.foo', 'text:binary', &
+                 'comment inside 64 parentheses still matches', .true.)
+      call member_zero(error, wrap_n(64, 'i32 = 1')//'.foo', &
+                       'token inside 64 parentheses writes 0 bytes')
+      call member_zero(error, wrap_n(63, 'li32 = [1]')//'.foo', &
+                       'list token inside 64 brackets writes 0 bytes')
+      call member_zero(error, wrap_n(64, 'txt = "a"')//'.foo', &
+                       'string inside 64 parentheses writes 0 bytes')
+      call member_zero(error, wrap_n(64, 'txt = "a(b"')//' (i32 = 3)', &
+                       'blind frame with a deep token writes 0 bytes')
+      call member_keeps(error, &
+                        '(i32 = 1) '//wrap_n(64, 'i32 = 1')//'.foo (i32 = 2)', &
+                        '(i32 = 1)', &
+                        'deep member suffix keeps the earlier message')
       call match(error, '(count = 1).foo.bar', 'text:binary', &
                  'member chain writes defaults', .true.)
       call match(error, '(count = 1) . foo . bar', 'text:binary', &
@@ -1342,6 +1360,72 @@ contains
          '{"txt":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","li32":[1,2,3,4,5,6,7,8,9]}', &
          '--segment-size=2 json:binary', 'fixed segment size')
    end subroutine run_cpp_match
+
+   !> n parentheses around body.
+   function wrap_n(n, body) result(s)
+      integer, intent(in) :: n
+      character(len=*), intent(in) :: body
+      character(len=:), allocatable :: s
+      integer :: i
+      s = body
+      do i = 1, n
+         s = '('//s//')'
+      end do
+   end function wrap_n
+
+   !> Both tools exit 1. This line writes 0 bytes. 1.4.0 writes the default.
+   subroutine member_zero(error, payload, label)
+      type(error_type), allocatable, intent(inout) :: error
+      character(len=*), intent(in) :: payload, label
+      integer :: err
+      if (allocated(error)) return
+      call spit(tmp//'/in.txt', payload, err)
+      if (err /= 0) then
+         call test_failed(error, 'edges: write '//label)
+         return
+      end if
+      call check_(error, sh(capnpf_setup() &
+         //' && INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
+         //' && capnp convert -I"$INC" text:binary '//tmp//'/all.capnp All < ' &
+         //tmp//'/in.txt > '//tmp//'/ref.out 2>/dev/null; echo $? > '//tmp//'/ref.rc' &
+         //' && "$CAP" convert -I"$INC" text:binary '//tmp//'/all.capnp All < ' &
+         //tmp//'/in.txt > '//tmp//'/ours.out 2>/dev/null; echo $? > '//tmp//'/ours.rc' &
+         //' && grep -qx 1 '//tmp//'/ref.rc && grep -qx 1 '//tmp//'/ours.rc' &
+         //' && ! test -s '//tmp//'/ours.out && test -s '//tmp//'/ref.out'), &
+         'edges: '//label)
+   end subroutine member_zero
+
+   !> full exits 1. ours matches the bytes of first. 1.4.0 writes more.
+   subroutine member_keeps(error, full, first, label)
+      type(error_type), allocatable, intent(inout) :: error
+      character(len=*), intent(in) :: full, first, label
+      integer :: err
+      if (allocated(error)) return
+      call spit(tmp//'/in.txt', full, err)
+      if (err /= 0) then
+         call test_failed(error, 'edges: write '//label)
+         return
+      end if
+      call spit(tmp//'/first.txt', first, err)
+      if (err /= 0) then
+         call test_failed(error, 'edges: write '//label)
+         return
+      end if
+      call check_(error, sh(capnpf_setup() &
+         //' && INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
+         //' && capnp convert -I"$INC" text:binary '//tmp//'/all.capnp All < ' &
+         //tmp//'/first.txt > '//tmp//'/first.out 2>/dev/null; echo $? > ' &
+         //tmp//'/first.rc' &
+         //' && grep -qx 0 '//tmp//'/first.rc' &
+         //' && capnp convert -I"$INC" text:binary '//tmp//'/all.capnp All < ' &
+         //tmp//'/in.txt > '//tmp//'/ref.out 2>/dev/null; echo $? > '//tmp//'/ref.rc' &
+         //' && "$CAP" convert -I"$INC" text:binary '//tmp//'/all.capnp All < ' &
+         //tmp//'/in.txt > '//tmp//'/ours.out 2>/dev/null; echo $? > '//tmp//'/ours.rc' &
+         //' && grep -qx 1 '//tmp//'/ref.rc && grep -qx 1 '//tmp//'/ours.rc' &
+         //' && cmp -s '//tmp//'/first.out '//tmp//'/ours.out' &
+         //' && test $(wc -c < '//tmp//'/ours.out) -lt $(wc -c < '//tmp//'/ref.out)'), &
+         'edges: '//label)
+   end subroutine member_keeps
 
    subroutine match(error, payload, conv, label, same_bytes, root)
       type(error_type), allocatable, intent(inout) :: error

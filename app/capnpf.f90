@@ -1311,7 +1311,7 @@ contains
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
       integer :: beg, topos, from, count, err, resume, last, frame
-      logical :: hard, soft, junk, member, groups, lex_ok
+      logical :: hard, soft, junk, member, groups, lex_ok, depth_ok
       rc = 0
       from = 1
       count = 0
@@ -1351,7 +1351,10 @@ contains
             end if
             call capnp_text_paren_groups(text, resume, frame - 1, groups)
             call capnp_text_lex_ok(text(from:frame - 1), lex_ok)
-            if (.not. groups .or. .not. lex_ok) then
+            ! lex_ok does not count parentheses. A token inside 64 of
+            ! them is the 1.6.1 cap and writes 0 bytes.
+            call capnp_text_depth_ok(text(from:frame - 1), depth_ok)
+            if (.not. groups .or. .not. lex_ok .or. .not. depth_ok) then
                call fail('text decode failed', rc)
                return
             end if
@@ -1391,8 +1394,10 @@ contains
             if (last >= from) then
                ! This span is lexed before '()' is decoded. A rejected token
                ! writes 0 bytes for this message and every later message.
+               ! A token inside 64 parentheses writes 0 bytes too.
                call capnp_text_lex_ok(text(from:last), lex_ok)
-               if (.not. lex_ok) then
+               call capnp_text_depth_ok(text(from:last), depth_ok)
+               if (.not. lex_ok .or. .not. depth_ok) then
                   call fail('text decode failed', rc)
                   return
                end if
