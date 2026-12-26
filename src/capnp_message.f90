@@ -5242,7 +5242,7 @@ contains
             call capnp_list_get_text(p, int(k), one, err)
             if (err /= CAPNP_OK) return
             if (len(one, kind=int64) > n) then
-               err = CAPNP_ERR_BOUNDS
+               err = CAPNP_ERR_ARG
                return
             end if
             texts(lb + int(k)) = one
@@ -5263,7 +5263,7 @@ contains
          end if
          m = cnt - 1_int64
          if (m > n) then
-            err = CAPNP_ERR_BOUNDS
+            err = CAPNP_ERR_ARG
             return
          end if
          if (m < n .or. m == 0_int64) texts(lb + int(k)) = ''
@@ -5317,7 +5317,7 @@ contains
          call capnp_list_get_text(p, int(k), one, err)
          if (err /= CAPNP_OK) return
          if (len(one, kind=int64) > n) then
-            err = CAPNP_ERR_BOUNDS
+            err = CAPNP_ERR_ARG
             return
          end if
          texts(lb + int(k)) = one
