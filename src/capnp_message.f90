@@ -4913,7 +4913,7 @@ contains
             v32 = v32/100
             left = left - 2
             pos = pos - 2_int64
-            bytes(pos:pos + 1) = transfer(dec_dig2(pair), bytes(pos:pos + 1))
+            bytes(pos:pos + 1) = transfer(dec_dig2(pair), 0_int8, 2)
          end do
          if (left == 1) bytes(pos - 1) = int(ichar('0') + v32, int8)
       else
@@ -4923,7 +4923,7 @@ contains
             v64 = v64/100_int64
             left = left - 2
             pos = pos - 2_int64
-            bytes(pos:pos + 1) = transfer(dec_dig2(pair), bytes(pos:pos + 1))
+            bytes(pos:pos + 1) = transfer(dec_dig2(pair), 0_int8, 2)
          end do
          if (left == 1) bytes(pos - 1) = int(ichar('0') + int(v64), int8)
       end if
