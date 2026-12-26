@@ -3244,8 +3244,7 @@ contains
       character(len=:), allocatable, intent(out) :: out
       integer, intent(out) :: err
       character(len=:), allocatable :: buf
-      integer :: i, m, ub, cap, stat
-      character(len=2) :: hh
+      integer :: i, j, m, cap, stat
       character(len=*), parameter :: hexd = '0123456789abcdef'
       err = CAPNP_OK
       out = ''
@@ -3261,32 +3260,72 @@ contains
       end if
       buf(1:1) = '"'
       m = 1
-      do i = 1, len(s)
-         ub = iachar(s(i:i))
-         select case (ub)
-         case (34); buf(m + 1:m + 2) = '\"'; m = m + 2
-         case (92); buf(m + 1:m + 2) = '\\'; m = m + 2
-         case (8); buf(m + 1:m + 2) = '\b'; m = m + 2
-         case (12); buf(m + 1:m + 2) = '\f'; m = m + 2
-         case (10); buf(m + 1:m + 2) = '\n'; m = m + 2
-         case (13); buf(m + 1:m + 2) = '\r'; m = m + 2
-         case (9); buf(m + 1:m + 2) = '\t'; m = m + 2
-         case default
-            if (ub < 32) then
-               hh(1:1) = hexd(ub/16 + 1:ub/16 + 1)
-               hh(2:2) = hexd(mod(ub, 16) + 1:mod(ub, 16) + 1)
-               buf(m + 1:m + 6) = '\u00'//hh
-               m = m + 6
-            else
-               m = m + 1
-               buf(m:m) = s(i:i)
-            end if
-         end select
+      i = 1
+      do while (i + 7 <= len(s))
+         if (.not. json_word_special(transfer(s(i:i + 7), 0_int64))) then
+            buf(m + 1:m + 8) = s(i:i + 7)
+            m = m + 8
+         else
+            do j = 0, 7
+               call json_quote_byte(iachar(s(i + j:i + j)), hexd, buf, m)
+            end do
+         end if
+         i = i + 8
+      end do
+      do while (i <= len(s))
+         call json_quote_byte(iachar(s(i:i)), hexd, buf, m)
+         i = i + 1
       end do
       m = m + 1
       buf(m:m) = '"'
       out = buf(1:m)
    end subroutine json_quote
+
+   function json_zero_byte(v) result(yes)
+      integer(int64), intent(in) :: v
+      integer(int64) :: x
+      logical :: yes
+      x = iand(iand(v - int(z'0101010101010101', int64), not(v)), &
+               int(z'8080808080808080', int64))
+      yes = x /= 0_int64
+   end function json_zero_byte
+
+   function json_word_special(w) result(hit)
+      integer(int64), intent(in) :: w
+      logical :: hit
+      hit = json_zero_byte(iand(w, int(z'E0E0E0E0E0E0E0E0', int64)))
+      if (hit) return
+      hit = json_zero_byte(ieor(w, int(z'2222222222222222', int64)))
+      if (hit) return
+      hit = json_zero_byte(ieor(w, int(z'5C5C5C5C5C5C5C5C', int64)))
+   end function json_word_special
+
+   subroutine json_quote_byte(ub, hexd, buf, m)
+      integer, intent(in) :: ub
+      character(len=*), intent(in) :: hexd
+      character(len=*), intent(inout) :: buf
+      integer, intent(inout) :: m
+      character(len=2) :: hh
+      select case (ub)
+      case (34); buf(m + 1:m + 2) = '\"'; m = m + 2
+      case (92); buf(m + 1:m + 2) = '\\'; m = m + 2
+      case (8); buf(m + 1:m + 2) = '\b'; m = m + 2
+      case (12); buf(m + 1:m + 2) = '\f'; m = m + 2
+      case (10); buf(m + 1:m + 2) = '\n'; m = m + 2
+      case (13); buf(m + 1:m + 2) = '\r'; m = m + 2
+      case (9); buf(m + 1:m + 2) = '\t'; m = m + 2
+      case default
+         if (ub < 32) then
+            hh(1:1) = hexd(ub/16 + 1:ub/16 + 1)
+            hh(2:2) = hexd(mod(ub, 16) + 1:mod(ub, 16) + 1)
+            buf(m + 1:m + 6) = '\u00'//hh
+            m = m + 6
+         else
+            m = m + 1
+            buf(m:m) = achar(ub)
+         end if
+      end select
+   end subroutine json_quote_byte
 
    subroutine b64_encode(raw, s, err)
       integer(int8), intent(in) :: raw(:)

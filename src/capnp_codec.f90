@@ -33,6 +33,11 @@ module capnp_codec
    public :: capnp_put_signed, capnp_put_unsigned
    public :: capnp_brand_env_t, capnp_brand_enter, capnp_brand_resolve
 
+   character(len=*), parameter :: dig2s = &
+      '00010203040506070809101112131415161718192021222324252627282930313233343536373839' // &
+      '40414243444546474849505152535455565758596061626364656667686970717273747576777879' // &
+      '8081828384858687888990919293949596979899'
+
    type :: brand_param_t
       logical :: bound = .false.
       type(capnp_ptr_t) :: typ
@@ -167,25 +172,24 @@ contains
    subroutine capnp_fmt_u64(bits, s)
       integer(int64), intent(in) :: bits
       character(len=:), allocatable, intent(out) :: s
-      character(len=20) :: rev
+      character(len=20) :: buf
       integer(int64) :: x, q
-      integer :: d, n
+      integer :: n, r
       if (bits == 0_int64) then
          s = '0'
          return
       end if
       x = bits
-      n = 0
-      do while (x /= 0_int64)
-         call u64_divmod10(x, q, d)
-         n = n + 1
-         rev(n:n) = achar(iachar('0') + d)
+      n = 20
+      do
+         call u64_divmod100(x, q, r)
+         buf(n - 1:n) = dig2s(r*2 + 1:r*2 + 2)
+         n = n - 2
          x = q
+         if (x == 0_int64) exit
       end do
-      allocate (character(len=n) :: s)
-      do d = 1, n
-         s(d:d) = rev(n - d + 1:n - d + 1)
-      end do
+      if (buf(n + 1:n + 1) == '0') n = n + 1
+      s = buf(n + 1:20)
    end subroutine capnp_fmt_u64
 
    !> The C numeric locale, created once. A null result means newlocale failed.
@@ -710,7 +714,7 @@ contains
       character(len=:), allocatable, intent(out) :: out
       integer, intent(out), optional :: err
       character(len=:), allocatable :: buf
-      integer :: i, m, stat, local
+      integer :: m, stat, local
       local = CAPNP_OK
       out = ''
       if (len(str) == 0) then
@@ -729,9 +733,7 @@ contains
          return
       end if
       m = 0
-      do i = 1, len(str)
-         call escape_byte(iachar(str(i:i)), .false., buf, m)
-      end do
+      call escape_span(str, .false., buf, m)
       if (m == 0) then
          out = ''
       else
@@ -745,7 +747,7 @@ contains
       character(len=:), allocatable, intent(out) :: out
       integer, intent(out), optional :: err
       character(len=:), allocatable :: buf
-      integer :: i, n, m, lb, stat, local
+      integer :: n, m, lb, stat, local
       local = CAPNP_OK
       out = ''
       n = size(bytes)
@@ -766,9 +768,7 @@ contains
       end if
       m = 0
       lb = lbound(bytes, 1)
-      do i = 0, n - 1
-         call escape_byte(capnp_u_of_i8(bytes(lb + i)), .true., buf, m)
-      end do
+      call escape_bytes(bytes, lb, n, buf, m)
       if (m == 0) then
          out = ''
       else
@@ -1617,6 +1617,107 @@ contains
              iand(bb, int(z'7fffffff', int32)) == 0_int32
       end if
    end function f32_same
+
+   subroutine u64_divmod100(bits, q, r)
+      integer(int64), intent(in) :: bits
+      integer(int64), intent(out) :: q
+      integer, intent(out) :: r
+      integer(int64) :: hi, lo, rest, hi_div, lo_div
+      hi = iand(shiftr(bits, 32), 4294967295_int64)
+      lo = iand(bits, 4294967295_int64)
+      hi_div = hi/100_int64
+      rest = mod(hi, 100_int64)*4294967296_int64 + lo
+      lo_div = rest/100_int64
+      r = int(mod(rest, 100_int64))
+      q = ior(shiftl(hi_div, 32), lo_div)
+   end subroutine u64_divmod100
+
+   function zero_byte(v) result(yes)
+      integer(int64), intent(in) :: v
+      integer(int64) :: x
+      logical :: yes
+      x = iand(iand(v - int(z'0101010101010101', int64), not(v)), &
+               int(z'8080808080808080', int64))
+      yes = x /= 0_int64
+   end function zero_byte
+
+   function word_needs_escape(w, binary) result(hit)
+      integer(int64), intent(in) :: w
+      logical, intent(in) :: binary
+      logical :: hit
+      integer(int64), parameter :: m_e0 = int(z'E0E0E0E0E0E0E0E0', int64)
+      integer(int64), parameter :: m_22 = int(z'2222222222222222', int64)
+      integer(int64), parameter :: m_27 = int(z'2727272727272727', int64)
+      integer(int64), parameter :: m_5c = int(z'5C5C5C5C5C5C5C5C', int64)
+      integer(int64), parameter :: m_7f = int(z'7F7F7F7F7F7F7F7F', int64)
+      integer(int64), parameter :: m_80 = int(z'8080808080808080', int64)
+      hit = zero_byte(iand(w, m_e0))
+      if (hit) return
+      hit = zero_byte(ieor(w, m_22))
+      if (hit) return
+      hit = zero_byte(ieor(w, m_5c))
+      if (hit) return
+      hit = zero_byte(ieor(w, m_27))
+      if (hit) return
+      hit = zero_byte(ieor(w, m_7f))
+      if (hit) return
+      if (binary) hit = iand(w, m_80) /= 0_int64
+   end function word_needs_escape
+
+   subroutine escape_span(str, binary, buf, m)
+      character(len=*), intent(in) :: str
+      logical, intent(in) :: binary
+      character(len=*), intent(inout) :: buf
+      integer, intent(inout) :: m
+      integer :: i, j, n
+      integer(int64) :: w
+      n = len(str)
+      i = 1
+      do while (i + 7 <= n)
+         w = transfer(str(i:i + 7), 0_int64)
+         if (.not. word_needs_escape(w, binary)) then
+            buf(m + 1:m + 8) = str(i:i + 7)
+            m = m + 8
+         else
+            do j = 0, 7
+               call escape_byte(iachar(str(i + j:i + j)), binary, buf, m)
+            end do
+         end if
+         i = i + 8
+      end do
+      do while (i <= n)
+         call escape_byte(iachar(str(i:i)), binary, buf, m)
+         i = i + 1
+      end do
+   end subroutine escape_span
+
+   subroutine escape_bytes(bytes, lb, n, buf, m)
+      integer(int8), intent(in) :: bytes(:)
+      integer, intent(in) :: lb, n
+      character(len=*), intent(inout) :: buf
+      integer, intent(inout) :: m
+      integer :: i, j
+      integer(int64) :: w
+      character(len=8) :: chunk
+      i = 0
+      do while (i + 7 < n)
+         chunk = transfer(bytes(lb + i:lb + i + 7), chunk)
+         w = transfer(chunk, 0_int64)
+         if (.not. word_needs_escape(w, .true.)) then
+            buf(m + 1:m + 8) = chunk
+            m = m + 8
+         else
+            do j = 0, 7
+               call escape_byte(capnp_u_of_i8(bytes(lb + i + j)), .true., buf, m)
+            end do
+         end if
+         i = i + 8
+      end do
+      do while (i < n)
+         call escape_byte(capnp_u_of_i8(bytes(lb + i)), .true., buf, m)
+         i = i + 1
+      end do
+   end subroutine escape_bytes
 
    subroutine u64_divmod10(bits, q, r)
       integer(int64), intent(in) :: bits
