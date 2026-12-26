@@ -84,10 +84,15 @@ that fills the 8192-word buffer without completing, and is not yet
 known to exceed 4096 words, fails with
 =stream disconnected prematurely=.
 
-The fixed question table has 64 slots (=MAXQ=). A question id past
-that is still answered, and the answer, including any capability it
-published, is kept until Finish. The export table has 64 slots
-(=MAXE=). A connection holds at most 256 introductions
+The inbound answer array has 64 slots (=MAXQ=). A question id of 64
+or higher is stored in the overflow map and is still answered. The
+answer, including any capability it published, is kept until Finish.
+The overflow map has 64 buckets and no node cap. The outbound
+question table starts at 64 entries and doubles when every slot is
+in use. The export table starts at 64 entries (=MAXE=) and doubles
+when every slot is in use. =max_exports= of 0, the default, leaves
+that table unbounded. A positive =max_exports= rejects the export
+that would pass it. A connection holds at most 256 introductions
 (=MAXINTRO_HELD=). Past that, a descriptor is only its vine.
 
 The library speaks no TLS and checks no certificate. Put
