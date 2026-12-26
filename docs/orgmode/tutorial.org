@@ -61,12 +61,19 @@ Alice
 
 =-I"$work"= is listed before =-I"$moddir"=, and =-J"$work"= writes
 =addressbook_capnp.mod= under =$work=.
-The fpm module directory already contains =addressbook_capnp=, and that
-module's procedures are in =schema__addressbook_capnp=.
+The generated file defines =module addressbook_capnp=, and the
+procedures are in that module.
+After =pixi run build=, =addressbook_capnp.mod= is absent from
+=$moddir=.
+=fpm test= compiles =test/generated/addressbook_capnp.f90= into that
+directory. That file defines =schema__addressbook_capnp=, and module
+=addressbook_capnp= re-exports it.
+Once that module is in =$moddir=, listing =-I"$moddir"= first makes
+the link look for =schema__addressbook_capnp= and exit 1.
 The same compile without =-J=, run from the repository root, writes
 =addressbook_capnp.mod= in that root.
-With that file present, a later =fpm test= can link =tester= against
-that module and exit 1.
+With that file present, a later =fpm test= links =tester= against it
+and exits 1.
 
 * The program
 
