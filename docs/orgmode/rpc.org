@@ -325,10 +325,11 @@ The window counts message body bytes, with no framing. If you pass
 window is =SO_SNDBUF= from =px_sndbuf= when the connection has a
 descriptor, and 65536 otherwise. =rpc_stream_send= sends while the
 bytes in flight are at most the largest body sent on this stream, or
-are below the window plus that size. Past that point it waits for
-the oldest call to return, then sends. A body larger than the window
-still goes out, and 1 more body of that size can follow it before
-the next send waits. =rpc_stream_finish= waits for every outstanding
+are below the window plus that size. Past that point it retires the
+oldest outstanding call and checks again. It sends once the rule
+holds. A body larger than the window still goes out, and 1 more
+body of that size can follow it before the next send waits.
+=rpc_stream_finish= waits for every outstanding
 call. The first call
 error is the error it returns. A later =rpc_stream_send= on a failed
 stream returns =RPC_ERR_EXCEPTION= and does not send.
