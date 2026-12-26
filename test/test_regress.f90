@@ -3641,6 +3641,8 @@ contains
          'cmp_in text:canonical Sig "(0X10, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(0X10 junk, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Flag "(0x10, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(.5 junk, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(.5.foo, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (foo, 1), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (foo) junk, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (.foo), tag = 4)"'//achar(10)// &

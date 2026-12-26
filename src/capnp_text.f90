@@ -6298,12 +6298,64 @@ contains
       sc%i = mark
    end function value_slot
 
+   !> `.5.foo` is a positional member. `.5 junk` and `.foo junk` are not.
+   function dot_pos_hard(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      j = sc%i
+      if (j > sc%n .or. sc%s(j:j) /= '.') return
+      j = j + 1
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > sc%n .or. sc%s(j:j) < '0' .or. sc%s(j:j) > '9') return
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c < '0' .or. c > '9') exit
+         j = j + 1
+      end do
+      if (j <= sc%n .and. (sc%s(j:j) == 'e' .or. sc%s(j:j) == 'E')) then
+         j = j + 1
+         if (j <= sc%n .and. (sc%s(j:j) == '+' .or. sc%s(j:j) == '-')) j = j + 1
+         do while (j <= sc%n)
+            c = sc%s(j:j)
+            if (c < '0' .or. c > '9') exit
+            j = j + 1
+         end do
+      end if
+      if (j > sc%n .or. sc%s(j:j) /= '.') return
+      j = j + 1
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j <= sc%n) y = is_ident_start(sc%s(j:j))
+   end function dot_pos_hard
+
    !> Skip a field whose name is not an identifier, and the value after `=`.
    subroutine skip_bad_slot(sc)
       type(scan_t), intent(inout) :: sc
       character(len=1) :: c
       logical :: clean
       call skip_ws(sc)
+      if (peek(sc) == '.') then
+         ! `.5 junk` and `.foo junk` still read the next name.
+         ! `.5.foo` is a member, so the message stays empty.
+         if (dot_pos_hard(sc)) then
+            sc%hard = .true.
+            return
+         end if
+         call skip_to_delim(sc)
+         return
+      end if
       do
          c = peek(sc)
          if (c == '=' .or. c == ',' .or. c == ')' .or. c == ']' .or. &
