@@ -388,8 +388,12 @@ On 2026-12-26, `refs/heads/master` is
 That `rpc.c++` matches 1.6.1, so Provide, Accept, and Join use the default arm.
 The repository default branch is `v2`, at
 `1215c49738b3cb6249bec5a96a8cc870ae2693d9`.
-That file calls `handleProvide` at line 3704 and `handleAccept` at line 3708.
-A received Join still uses the default arm at line 3716.
+That file's Provide case is line 3704 and calls `handleProvide` at line 3705.
+The Accept case is line 3708 and calls `handleAccept` at line 3709.
+The default arm starts at line 3712 and sends `setUnimplemented` at line 3716.
+A received Join uses that arm.
+v2 `Accept.embargo` is `Disembargo.ThirdPartyEmbargoId` at `c++/src/capnp/rpc.capnp` line 870.
+This library's `schema/rpc.capnp` keeps `Accept.embargo` as a bool and lifts it with `Disembargo.context.provide`.
 `TwoPartyVatNetwork` uses `rpc-twoparty.capnp`, whose ids cannot name
 a third party, so a level 3 handoff against the 1.4.0 release does not
 complete.
