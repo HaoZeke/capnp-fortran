@@ -1506,7 +1506,8 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
-      ! A member, an application, an import, or an embed does not resolve.
+      ! A member, an application, an import, an embed, or an absolute name
+      ! does not resolve.
       if (unresolved_value(sc)) then
          sc%hard = .true.
          err = CAPNP_ERR_ARG
