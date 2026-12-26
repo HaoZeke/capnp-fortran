@@ -3677,6 +3677,11 @@ contains
          'cmp_in text:canonical LInn "(items = [([1].foo)], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [(.foo)], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [((foo).bar) junk], tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical LInn "(items = [(v = foo) junk, (v = 2)], tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = [(0x"ab")], tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = [(red (x))], tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = (0x"ab"), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = [1]), tag = 9)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (foo, 1), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (foo) junk, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (.foo), tag = 4)"'//achar(10)// &

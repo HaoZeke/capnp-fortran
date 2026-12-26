@@ -1934,6 +1934,7 @@ contains
                       .not. minus_name_at(sc, vmark)) then
                      if ((peek(sc) == '.' .or. peek(sc) == '(') .and. closed_suffix(sc)) then
                         sc%hard = .true.
+                        sc%defer = .true.
                         sc%struct_ok = .false.
                         return
                      end if
@@ -2267,6 +2268,25 @@ contains
       call skip_ws(sc)
       ! `([1])` is a list. `(1)`, `foo`, and `0x` are not.
       if (peek(sc) /= '[') then
+         if (peek(sc) == '(' .and. .not. opens_list(sc)) then
+            ! `(red (x))` and `(import "...")` write 0 bytes.
+            ! `(foo() junk)` and `(0x"ab")` keep the message.
+            n = paren_fate(sc)
+            if (n == 1) then
+               sc%hard = .true.
+               err = CAPNP_ERR_ARG
+               return
+            else if (n /= 0) then
+               call take_paren_group(sc)
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         end if
+         if (import_closed(sc)) then
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
          if (.not. opens_list(sc)) then
             ! `-(1)` is a soft miss. `1 (x)`, `foo`, and `0x` are not.
             if (peek(sc) == '-' .or. peek(sc) == '+') then
@@ -2430,7 +2450,7 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: inner, el, dummy
       type(capnp_brand_env_t) :: cenv
-      integer :: tw, idx, at
+      integer :: tw, idx, at, mark
       err = CAPNP_OK
       tw = type_which(et)
       select case (tw)
@@ -2475,7 +2495,27 @@ contains
                   return
                end if
             end if
+            mark = sc%i
             call parse_struct(schema, idx, el, cenv, sc, depth, err, .true.)
+            if (sc%hard .and. sc%defer) then
+               ! `(v = foo) junk` keeps the list. A call after it writes 0 bytes.
+               at = sc%i
+               sc%hard = .false.
+               sc%i = mark
+               call take_paren_group(sc)
+               call skip_ws(sc)
+               if (peek(sc) /= ',' .and. peek(sc) /= ']' .and. &
+                   peek(sc) /= ')' .and. peek(sc) /= achar(0) .and. &
+                   .not. (peek(sc) == '(' .and. closed_suffix(sc))) then
+                  sc%defer = .false.
+                  call skip_to_delim(sc)
+                  err = CAPNP_ERR_ARG
+               else
+                  sc%i = at
+                  sc%hard = .true.
+                  sc%defer = .true.
+               end if
+            end if
             if (.not. sc%hard) then
                call skip_ws(sc)
                if (peek(sc) /= ',' .and. peek(sc) /= ']') then
@@ -2612,6 +2652,14 @@ contains
       tw = type_which(t)
       ! A broken string is not a token on any field. A finished string on
       ! the wrong field is a soft miss, and the next field stays.
+      if (peek(sc) == '[') then
+         ! `[1]` is a list. The struct still attaches and the field stays 0.
+         call skip_to_delim(sc)
+         if (parens > 0) call release_parens(sc, parens)
+         if (.not. sc%hard) sc%shaped = .true.
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (tw /= TYPE_TEXT .and. tw /= TYPE_DATA) then
          if (peek(sc) == '"' .or. peek(sc) == '`') then
             call read_string(sc, s, err)
@@ -5943,7 +5991,8 @@ contains
             y = .not. literal_name(body(a:i - 1))
             return
          end if
-         y = body(i:i) == '.' .or. body(i:i) == '('
+         ! `foo() junk` is a parse error. `red (x)` is a finished call.
+         y = application_tail(body(i:b))
          return
       end if
       if (c >= '0' .and. c <= '9') y = number_suffix_body(body(i:b))
@@ -6221,6 +6270,10 @@ contains
       integer :: i
       y = .false.
       if (len(body) < 1) return
+      ! `0x"ab"` is a blob, not a rejected number.
+      if (len(body) >= 3) then
+         if (body(1:3) == '0x"' .or. body(1:3) == '0X"') return
+      end if
       if (body(1:1) < '0' .or. body(1:1) > '9') return
       i = 1
       y = .not. take_body_number(body, i) .and. .not. take_body_float(body, i)
