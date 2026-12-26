@@ -3015,15 +3015,18 @@ contains
          return
       end if
       n = len(str, kind=int64)
-      ! A short blob stays in the pointer's segment when the tail has room,
-      ! so the pointer is near. A short tail still opens another segment.
-      if (n <= 256_int64) then
-         if (text_near(p, i, str, n)) then
-            err = CAPNP_OK
-            return
-         end if
+      ! The blob stays in the pointer segment when the tail has room.
+      ! A short tail opens another segment.
+      if (text_near(p, i, str, n)) then
+         err = CAPNP_OK
+         return
       end if
-      q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, n + 1_int64, err, zero=.false.)
+      if (p%esize == unread_esize) then
+         q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, n + 1_int64, err, zero=.false.)
+      else
+         q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, n + 1_int64, err, p%seg, &
+                            zero=.false.)
+      end if
       if (err /= CAPNP_OK) return
       if (n > 0_int64) then
          call capnp_memcpy(c_loc(q%msg%segs(q%seg)%bytes(q%off)), c_loc(str), &
@@ -3059,6 +3062,8 @@ contains
       end select
       if (.not. span_ok(p%msg, p%seg, slot, 8_int64)) return
       if (cp_get_i64(p%msg%segs(p%seg)%bytes, slot) /= 0_int64) return
+      ! elementCount is n + 1. 536870912 is rejected by capnp_new_list.
+      if (n >= 536870911_int64) return
       nwords = (8_int64*(n + 1_int64) + 63_int64)/64_int64
       if (.not. capnp_arena_bump(p%msg, p%seg, nwords, off)) return
       if (n > 0_int64) then

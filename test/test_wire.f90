@@ -11,7 +11,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(62))
+      allocate (testsuite(63))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -136,7 +136,115 @@ contains
       testsuite(61)%test => test_total_size_alias
       testsuite(62)%name = "packed-empty-tail"
       testsuite(62)%test => test_packed_empty_tail
+      testsuite(63)%name = "text-placement"
+      testsuite(63)%test => test_text_placement
    end subroutine collect_wire
+
+   !> Text of 256 bytes and longer, and a replacement, stays in the pointer
+   !> segment when that segment has room. The bytes are Cap'n Proto C++ 1.4.0.
+   subroutine test_text_placement(error)
+      type(error_type), allocatable, intent(out) :: error
+      call check_text_tail(error, 'test/fixtures/text-tail-256.bin', 39_int64, 256)
+      if (allocated(error)) return
+      call check_text_tail(error, 'test/fixtures/text-tail-257.bin', 39_int64, 257)
+      if (allocated(error)) return
+      call check_text_tail(error, 'test/fixtures/text-tail-257-short.bin', 8_int64, 257)
+      if (allocated(error)) return
+      call check_text_replace(error)
+      if (allocated(error)) return
+      call check_text_beside_data(error, 'test/fixtures/text-data-256.bin', 256)
+      if (allocated(error)) return
+      call check_text_beside_data(error, 'test/fixtures/text-data-300.bin', 300)
+   end subroutine test_text_placement
+
+   subroutine check_text_tail(error, path, first, tlen)
+      type(error_type), allocatable, intent(out) :: error
+      character(len=*), intent(in) :: path
+      integer(int64), intent(in) :: first
+      integer, intent(in) :: tlen
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: root, xs
+      character(len=:), allocatable :: name
+      integer(int8), allocatable :: got(:), exp(:)
+      integer :: err, i
+      call capnp_read_file(path, exp, err)
+      call check(error, err == CAPNP_OK, 'text placement: '//path)
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err, first_words=first)
+      call check(error, err == CAPNP_OK, 'text placement: builder '//path)
+      if (allocated(error)) return
+      root = capnp_new_struct(msg, 0, 2, err)
+      call capnp_set_root(msg, root, err)
+      xs = capnp_new_list(msg, CAPNP_SZ_FOUR, 80_int64, err)
+      call capnp_setp(root, 0, xs, err)
+      do i = 0, 79
+         call capnp_list_set_i32(xs, int(i, int64), int(1000 + i, int32), err)
+      end do
+      name = repeat('a', tlen)
+      call capnp_set_text(root, 1, name, err)
+      call capnp_serialize_bytes(msg, got, err)
+      call check(error, err == CAPNP_OK, 'text placement: serialize '//path)
+      if (allocated(error)) return
+      call check(error, size(got) == size(exp), 'text placement: length '//path)
+      if (allocated(error)) return
+      call check(error, all(got == exp), 'text placement: bytes '//path)
+      call capnp_message_free(msg)
+   end subroutine check_text_tail
+
+   subroutine check_text_replace(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: root
+      integer(int8), allocatable :: raw(:), got(:), exp(:)
+      integer :: err
+      call capnp_read_file('test/fixtures/text-replace-room2.bin', exp, err)
+      call check(error, err == CAPNP_OK, 'text placement: room2 fixture')
+      if (allocated(error)) return
+      allocate (raw(120))
+      raw = int(iachar('D'), int8)
+      call capnp_message_init_builder(msg, err, first_words=16_int64)
+      root = capnp_new_struct(msg, 0, 2, err)
+      call capnp_set_root(msg, root, err)
+      call capnp_set_data(root, 0, raw, err)
+      call capnp_set_text(root, 1, 'room', err)
+      call capnp_set_text(root, 1, 'room2', err)
+      call capnp_serialize_bytes(msg, got, err)
+      call check(error, err == CAPNP_OK, 'text placement: serialize room2')
+      if (allocated(error)) return
+      call check(error, size(got) == size(exp), 'text placement: length room2')
+      if (allocated(error)) return
+      call check(error, all(got == exp), 'text placement: bytes room2')
+      call capnp_message_free(msg)
+   end subroutine check_text_replace
+
+   subroutine check_text_beside_data(error, path, tlen)
+      type(error_type), allocatable, intent(out) :: error
+      character(len=*), intent(in) :: path
+      integer, intent(in) :: tlen
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: root
+      integer(int8), allocatable :: raw(:), got(:), exp(:)
+      character(len=:), allocatable :: name
+      integer :: err
+      call capnp_read_file(path, exp, err)
+      call check(error, err == CAPNP_OK, 'text placement: '//path)
+      if (allocated(error)) return
+      allocate (raw(392))
+      raw = int(iachar('D'), int8)
+      name = repeat('b', tlen)
+      call capnp_message_init_builder(msg, err, first_words=50_int64)
+      root = capnp_new_struct(msg, 0, 2, err)
+      call capnp_set_root(msg, root, err)
+      call capnp_set_data(root, 0, raw, err)
+      call capnp_set_text(root, 1, name, err)
+      call capnp_serialize_bytes(msg, got, err)
+      call check(error, err == CAPNP_OK, 'text placement: serialize '//path)
+      if (allocated(error)) return
+      call check(error, size(got) == size(exp), 'text placement: length '//path)
+      if (allocated(error)) return
+      call check(error, all(got == exp), 'text placement: bytes '//path)
+      call capnp_message_free(msg)
+   end subroutine check_text_beside_data
 
    subroutine test_endian(error)
       type(error_type), allocatable, intent(out) :: error
