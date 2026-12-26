@@ -165,220 +165,216 @@ contains
       call enum_text(schema, tid, ord, text, err)
    end subroutine capnp_text_encode_enum
 
-   !> True when the 1.4.0 lexer accepts every byte of this text.
-   recursive function text_lexes(text) result(ok)
+   !> 1 when every byte is a plain token, 0 when a plain token fails, -1 to use the full lexer.
+   function lex_plain(text) result(k)
       character(len=*), intent(in) :: text
-      logical :: ok
-      integer :: i
+      integer :: k
+      integer :: i, n, depth
+      character(len=1) :: c, c2
+      character(len=1) :: close_stk(4096)
+      n = len(text)
       i = 1
-      ok = lex_seq(text, i)
-      if (.not. ok) return
-      call lex_gap(text, i)
-      ok = i > len(text)
-   end function text_lexes
-
-   recursive subroutine lex_gap(text, i)
-      character(len=*), intent(in) :: text
-      integer, intent(inout) :: i
-      character(len=1) :: c
+      depth = 0
+      k = 0
       do
-         do while (i <= len(text))
+         do while (i <= n)
             c = text(i:i)
             if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
-                c /= achar(11) .and. c /= achar(12) .and. c /= achar(13)) exit
+                c /= achar(13)) exit
             i = i + 1
          end do
-         if (i + 2 <= len(text)) then
-            if (text(i:i) == achar(239) .and. text(i + 1:i + 1) == achar(187) .and. &
-                text(i + 2:i + 2) == achar(191)) then
-               i = i + 3
-               cycle
-            end if
-         end if
-         if (i <= len(text) .and. text(i:i) == '#') then
+         if (i <= n .and. text(i:i) == '#') then
             i = i + 1
-            do while (i <= len(text) .and. text(i:i) /= achar(10))
+            do while (i <= n .and. text(i:i) /= achar(10))
                i = i + 1
             end do
-            if (i <= len(text)) i = i + 1
+            if (i <= n) i = i + 1
             cycle
          end if
-         exit
-      end do
-   end subroutine lex_gap
-
-   recursive function lex_seq(text, i) result(ok)
-      character(len=*), intent(in) :: text
-      integer, intent(inout) :: i
-      logical :: ok
-      character(len=1) :: c
-      ok = .true.
-      do
-         call lex_gap(text, i)
-         if (i > len(text)) return
+         if (i > n) then
+            if (depth == 0) k = 1
+            return
+         end if
          c = text(i:i)
-         if (c == ',' .or. c == ')' .or. c == ']') return
-         if (.not. lex_one(text, i)) then
-            ok = .false.
-            return
+         if (c == ',') then
+            if (depth == 0) return
+            i = i + 1
+            cycle
          end if
-      end do
-   end function lex_seq
-
-   recursive function lex_one(text, i) result(ok)
-      character(len=*), intent(in) :: text
-      integer, intent(inout) :: i
-      logical :: ok
-      integer :: mark
-      mark = i
-      ok = lex_ident(text, i)
-      if (ok) return
-      i = mark
-      ok = lex_dquote(text, i)
-      if (ok) return
-      i = mark
-      ok = lex_tick(text, i)
-      if (ok) return
-      i = mark
-      ok = lex_hexbin(text, i)
-      if (ok) return
-      i = mark
-      ok = lex_integer(text, i)
-      if (ok) return
-      i = mark
-      ok = lex_number(text, i)
-      if (ok) return
-      i = mark
-      ok = lex_operator(text, i)
-      if (ok) return
-      i = mark
-      ok = lex_group(text, i, '(')
-      if (ok) return
-      i = mark
-      ok = lex_group(text, i, '[')
-   end function lex_one
-
-   recursive function lex_ident(text, i) result(ok)
-      character(len=*), intent(in) :: text
-      integer, intent(inout) :: i
-      logical :: ok
-      ok = .false.
-      if (i > len(text)) return
-      if (.not. is_ident_start(text(i:i))) return
-      i = i + 1
-      do while (i <= len(text))
-         if (.not. is_ident_cont(text(i:i))) exit
-         i = i + 1
-      end do
-      ok = .true.
-   end function lex_ident
-
-   recursive function lex_dquote(text, i) result(ok)
-      character(len=*), intent(in) :: text
-      integer, intent(inout) :: i
-      logical :: ok
-      integer :: j
-      character(len=1) :: c
-      ok = .false.
-      if (i > len(text) .or. text(i:i) /= '"') return
-      j = i + 1
-      do
-         if (j > len(text)) return
-         c = text(j:j)
+         if (c == ')' .or. c == ']') then
+            if (depth == 0 .or. c /= close_stk(depth)) return
+            depth = depth - 1
+            i = i + 1
+            cycle
+         end if
          if (c == '"') then
-            i = j + 1
-            ok = .true.
+            i = i + 1
+            do
+               if (i > n) return
+               c2 = text(i:i)
+               if (c2 == '"') then
+                  i = i + 1
+                  exit
+               end if
+               if (c2 == achar(92) .or. c2 == achar(10)) then
+                  k = -1
+                  return
+               end if
+               i = i + 1
+            end do
+            cycle
+         end if
+         if (c == '`' .or. c == achar(92) .or. c == "'" .or. c == '{' .or. &
+             c == '}' .or. c == ';') then
+            k = -1
             return
          end if
-         if (c == achar(10)) return
-         if (c == achar(92)) then
-            if (.not. lex_escape(text, j)) return
-         else
-            j = j + 1
-         end if
-      end do
-   end function lex_dquote
-
-   recursive function lex_escape(text, j) result(ok)
-      character(len=*), intent(in) :: text
-      integer, intent(inout) :: j
-      logical :: ok
-      character(len=1) :: c
-      ok = .false.
-      if (j >= len(text)) return
-      c = text(j + 1:j + 1)
-      if (index('abfnrtv''"\?', c) > 0) then
-         j = j + 2
-         ok = .true.
-         return
-      end if
-      if (c == 'x') then
-         if (j + 3 <= len(text)) then
-            if (capnp_hex_digit(text(j + 2:j + 2)) >= 0 .and. &
-                capnp_hex_digit(text(j + 3:j + 3)) >= 0) then
-               j = j + 4
-               ok = .true.
+         if (c == '0' .and. i < n) then
+            c2 = text(i + 1:i + 1)
+            if (c2 == 'x' .or. c2 == 'X') then
+               k = -1
+               return
             end if
          end if
-         return
-      end if
-      if (capnp_oct_digit(c) < 0) return
-      j = j + 2
-      if (j <= len(text)) then
-         if (capnp_oct_digit(text(j:j)) >= 0) j = j + 1
-      end if
-      if (j <= len(text)) then
-         if (capnp_oct_digit(text(j:j)) >= 0) j = j + 1
-      end if
-      ok = .true.
-   end function lex_escape
-
-   recursive function lex_tick(text, i) result(ok)
-      character(len=*), intent(in) :: text
-      integer, intent(inout) :: i
-      logical :: ok
-      ok = .false.
-      if (i > len(text) .or. text(i:i) /= '`') return
-      i = i + 1
-      do while (i <= len(text))
-         if (text(i:i) == achar(10) .or. text(i:i) == achar(13)) exit
-         i = i + 1
-      end do
-      ok = .true.
-   end function lex_tick
-
-   recursive function lex_hexbin(text, i) result(ok)
-      character(len=*), intent(in) :: text
-      integer, intent(inout) :: i
-      logical :: ok
-      integer :: j, nhex
-      character(len=1) :: c
-      ok = .false.
-      if (i + 2 > len(text)) return
-      if (text(i:i + 2) /= '0x"' .and. text(i:i + 2) /= '0X"') return
-      j = i + 3
-      nhex = 0
-      do
-         do while (j <= len(text))
-            c = text(j:j)
-            if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
-                c /= achar(11) .and. c /= achar(12) .and. c /= achar(13)) exit
-            j = j + 1
-         end do
-         if (j <= len(text) .and. text(j:j) == '"') then
-            if (nhex == 0) return
-            i = j + 1
-            ok = .true.
+         if (c >= '0' .and. c <= '9') then
+            i = i + 1
+            do while (i <= n)
+               c2 = text(i:i)
+               if (c2 < '0' .or. c2 > '9') exit
+               i = i + 1
+            end do
+            if (i <= n .and. text(i:i) == '.') then
+               i = i + 1
+               if (i > n .or. text(i:i) < '0' .or. text(i:i) > '9') then
+                  k = -1
+                  return
+               end if
+               do while (i <= n)
+                  c2 = text(i:i)
+                  if (c2 < '0' .or. c2 > '9') exit
+                  i = i + 1
+               end do
+            end if
+            if (i <= n) then
+               c2 = text(i:i)
+               if (c2 == 'e' .or. c2 == 'E') then
+                  i = i + 1
+                  if (i <= n) then
+                     if (text(i:i) == '+' .or. text(i:i) == '-') i = i + 1
+                  end if
+                  do while (i <= n)
+                     c2 = text(i:i)
+                     if (c2 < '0' .or. c2 > '9') exit
+                     i = i + 1
+                  end do
+               end if
+            end if
+            if (i <= n) then
+               c2 = text(i:i)
+               if (c2 == '.' .or. (c2 >= 'A' .and. c2 <= 'Z') .or. &
+                   (c2 >= 'a' .and. c2 <= 'z') .or. c2 == '_') return
+            end if
+            cycle
+         end if
+         if ((c >= 'A' .and. c <= 'Z') .or. (c >= 'a' .and. c <= 'z') .or. &
+             c == '_') then
+            i = i + 1
+            do while (i <= n)
+               c2 = text(i:i)
+               if (.not. ((c2 >= 'A' .and. c2 <= 'Z') .or. &
+                          (c2 >= 'a' .and. c2 <= 'z') .or. &
+                          (c2 >= '0' .and. c2 <= '9') .or. c2 == '_')) exit
+               i = i + 1
+            end do
+            cycle
+         end if
+         if (c == '.' .or. index('!$%&*+-/:<=>?@^|~', c) > 0) then
+            i = i + 1
+            do while (i <= n)
+               if (index('!$%&*+-./:<=>?@^|~', text(i:i)) == 0) exit
+               i = i + 1
+            end do
+            cycle
+         end if
+         if (c == '[') then
+            i = i + 1
+            do
+               do while (i <= n)
+                  c2 = text(i:i)
+                  if (c2 /= ' ' .and. c2 /= achar(9) .and. c2 /= achar(10) .and. &
+                      c2 /= achar(13)) exit
+                  i = i + 1
+               end do
+               if (i > n) return
+               c2 = text(i:i)
+               if (c2 == ']') then
+                  i = i + 1
+                  exit
+               end if
+               if (c2 < '0' .or. c2 > '9') then
+                  k = -1
+                  return
+               end if
+               do while (i <= n)
+                  c2 = text(i:i)
+                  if (c2 < '0' .or. c2 > '9') exit
+                  i = i + 1
+               end do
+               do while (i <= n)
+                  c2 = text(i:i)
+                  if (c2 /= ' ' .and. c2 /= achar(9)) exit
+                  i = i + 1
+               end do
+               if (i > n) return
+               c2 = text(i:i)
+               if (c2 == ',') then
+                  i = i + 1
+               else if (c2 == ']') then
+                  i = i + 1
+                  exit
+               else
+                  k = -1
+                  return
+               end if
+            end do
+            cycle
+         end if
+         if (c == '(' .or. c == '[') then
+            if (depth >= 4096) return
+            depth = depth + 1
+            if (c == '(') then
+               close_stk(depth) = ')'
+            else
+               close_stk(depth) = ']'
+            end if
+            i = i + 1
+            cycle
+         end if
+         if (c == achar(11) .or. c == achar(12) .or. c == achar(239)) then
+            k = -1
             return
          end if
-         if (j + 1 > len(text)) return
-         if (capnp_hex_digit(text(j:j)) < 0 .or. capnp_hex_digit(text(j + 1:j + 1)) < 0) return
-         nhex = nhex + 1
-         j = j + 2
+         return
       end do
-   end function lex_hexbin
+   end function lex_plain
 
-   recursive function lex_looking(text, j) result(bad)
+   !> True when the 1.4.0 lexer accepts every byte of this text.
+   function text_lexes(text) result(ok)
+      character(len=*), intent(in) :: text
+      logical :: ok
+      integer :: plain
+      plain = lex_plain(text)
+      if (plain == 1) then
+         ok = .true.
+      else if (plain == 0) then
+         ok = .false.
+      else
+         ok = lex_full(text)
+      end if
+   end function text_lexes
+
+   !> A letter, an underscore, or a dot means this number token is unfinished.
+   function lex_looking(text, j) result(bad)
       character(len=*), intent(in) :: text
       integer, intent(in) :: j
       logical :: bad
@@ -390,135 +386,244 @@ contains
             c == '_' .or. c == '.'
    end function lex_looking
 
-   recursive function lex_integer(text, i) result(ok)
+   function lex_full(text) result(ok)
       character(len=*), intent(in) :: text
-      integer, intent(inout) :: i
       logical :: ok
-      integer :: j
+      integer :: i, n, depth, mark, j, nhex
+      character(len=1) :: c, c2
+      character(len=1) :: close_stk(4096)
+      n = len(text)
+      i = 1
+      depth = 0
       ok = .false.
-      if (i > len(text)) return
-      if (i < len(text)) then
-         if (text(i:i + 1) == '0x' .or. text(i:i + 1) == '0X') then
-            j = i + 2
-            if (j <= len(text) .and. capnp_hex_digit(text(j:j)) >= 0) then
-               do while (j <= len(text))
-                  if (capnp_hex_digit(text(j:j)) < 0) exit
-                  j = j + 1
+      do
+         do
+            do while (i <= n)
+               c = text(i:i)
+               if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+                   c /= achar(11) .and. c /= achar(12) .and. c /= achar(13)) exit
+               i = i + 1
+            end do
+            if (i + 2 <= n) then
+               if (text(i:i) == achar(239) .and. text(i + 1:i + 1) == achar(187) .and. &
+                   text(i + 2:i + 2) == achar(191)) then
+                  i = i + 3
+                  cycle
+               end if
+            end if
+            if (i <= n .and. text(i:i) == '#') then
+               i = i + 1
+               do while (i <= n .and. text(i:i) /= achar(10))
+                  i = i + 1
                end do
-               if (.not. lex_looking(text, j)) then
-                  i = j
-                  ok = .true.
+               if (i <= n) i = i + 1
+               cycle
+            end if
+            exit
+         end do
+         if (i > n) then
+            ok = depth == 0
+            return
+         end if
+         c = text(i:i)
+         if (c == ',') then
+            if (depth == 0) return
+            i = i + 1
+            cycle
+         end if
+         if (c == ')' .or. c == ']') then
+            if (depth == 0 .or. c /= close_stk(depth)) return
+            depth = depth - 1
+            i = i + 1
+            cycle
+         end if
+         ! A plain decimal between separators is one integer token.
+         if (c >= '1' .and. c <= '9') then
+            mark = i
+            i = i + 1
+            do while (i <= n)
+               c2 = text(i:i)
+               if (c2 < '0' .or. c2 > '9') exit
+               i = i + 1
+            end do
+            if (i > n) cycle
+            c2 = text(i:i)
+            if (c2 == ',' .or. c2 == ')' .or. c2 == ']' .or. c2 == ' ' .or. &
+                c2 == achar(9) .or. c2 == achar(10) .or. c2 == achar(13)) cycle
+            i = mark
+         end if
+         if (is_ident_start(c)) then
+            i = i + 1
+            do while (i <= n)
+               if (.not. is_ident_cont(text(i:i))) exit
+               i = i + 1
+            end do
+            cycle
+         end if
+         if (c == '"') then
+            j = i + 1
+            do
+               if (j > n) return
+               c2 = text(j:j)
+               if (c2 == '"') then
+                  i = j + 1
+                  exit
+               end if
+               if (c2 == achar(10)) return
+               if (c2 /= achar(92)) then
+                  j = j + 1
+                  cycle
+               end if
+               if (j >= n) return
+               c2 = text(j + 1:j + 1)
+               if (index('abfnrtv''"\?', c2) > 0) then
+                  j = j + 2
+               else if (c2 == 'x') then
+                  if (j + 3 > n) return
+                  if (capnp_hex_digit(text(j + 2:j + 2)) < 0 .or. &
+                      capnp_hex_digit(text(j + 3:j + 3)) < 0) return
+                  j = j + 4
+               else if (capnp_oct_digit(c2) < 0) then
                   return
+               else
+                  j = j + 2
+                  if (j <= n) then
+                     if (capnp_oct_digit(text(j:j)) >= 0) j = j + 1
+                  end if
+                  if (j <= n) then
+                     if (capnp_oct_digit(text(j:j)) >= 0) j = j + 1
+                  end if
+               end if
+            end do
+            cycle
+         end if
+         if (c == '`') then
+            i = i + 1
+            do while (i <= n)
+               if (text(i:i) == achar(10) .or. text(i:i) == achar(13)) exit
+               i = i + 1
+            end do
+            cycle
+         end if
+         mark = i
+         if (i + 2 <= n) then
+            if (text(i:i + 2) == '0x"' .or. text(i:i + 2) == '0X"') then
+               j = i + 3
+               nhex = 0
+               bad_hex: do
+                  do while (j <= n)
+                     c2 = text(j:j)
+                     if (c2 /= ' ' .and. c2 /= achar(9) .and. c2 /= achar(10) .and. &
+                         c2 /= achar(11) .and. c2 /= achar(12) .and. &
+                         c2 /= achar(13)) exit
+                     j = j + 1
+                  end do
+                  if (j <= n .and. text(j:j) == '"') then
+                     if (nhex == 0) exit bad_hex
+                     i = j + 1
+                     nhex = -1
+                     exit bad_hex
+                  end if
+                  if (j + 1 > n) exit bad_hex
+                  if (capnp_hex_digit(text(j:j)) < 0 .or. &
+                      capnp_hex_digit(text(j + 1:j + 1)) < 0) exit bad_hex
+                  nhex = nhex + 1
+                  j = j + 2
+               end do bad_hex
+               if (nhex < 0) cycle
+               i = mark
+            end if
+         end if
+         if (i < n) then
+            if (text(i:i + 1) == '0x' .or. text(i:i + 1) == '0X') then
+               j = i + 2
+               if (j <= n .and. capnp_hex_digit(text(j:j)) >= 0) then
+                  do while (j <= n)
+                     if (capnp_hex_digit(text(j:j)) < 0) exit
+                     j = j + 1
+                  end do
+                  if (.not. lex_looking(text, j)) then
+                     i = j
+                     cycle
+                  end if
                end if
             end if
          end if
-      end if
-      if (text(i:i) == '0') then
-         j = i + 1
-         do while (j <= len(text))
-            if (capnp_oct_digit(text(j:j)) < 0) exit
-            j = j + 1
-         end do
-         if (.not. lex_looking(text, j)) then
-            i = j
-            ok = .true.
-            return
-         end if
-      end if
-      if (text(i:i) >= '1' .and. text(i:i) <= '9') then
-         j = i + 1
-         do while (j <= len(text))
-            if (capnp_dec_digit(text(j:j)) < 0) exit
-            j = j + 1
-         end do
-         if (.not. lex_looking(text, j)) then
-            i = j
-            ok = .true.
-         end if
-      end if
-   end function lex_integer
-
-   recursive function lex_number(text, i) result(ok)
-      character(len=*), intent(in) :: text
-      integer, intent(inout) :: i
-      logical :: ok
-      integer :: j
-      character(len=1) :: c
-      ok = .false.
-      if (i > len(text)) return
-      if (capnp_dec_digit(text(i:i)) < 0) return
-      j = i
-      do while (j <= len(text))
-         if (capnp_dec_digit(text(j:j)) < 0) exit
-         j = j + 1
-      end do
-      if (j <= len(text) .and. text(j:j) == '.') then
-         j = j + 1
-         do while (j <= len(text))
-            if (capnp_dec_digit(text(j:j)) < 0) exit
-            j = j + 1
-         end do
-      end if
-      if (j <= len(text)) then
-         c = text(j:j)
-         if (c == 'e' .or. c == 'E') then
-            j = j + 1
-            if (j <= len(text)) then
-               if (text(j:j) == '+' .or. text(j:j) == '-') j = j + 1
+         if (text(i:i) == '0') then
+            j = i + 1
+            do while (j <= n)
+               if (capnp_oct_digit(text(j:j)) < 0) exit
+               j = j + 1
+            end do
+            if (.not. lex_looking(text, j)) then
+               i = j
+               cycle
             end if
-            do while (j <= len(text))
+         end if
+         if (text(i:i) >= '1' .and. text(i:i) <= '9') then
+            j = i + 1
+            do while (j <= n)
                if (capnp_dec_digit(text(j:j)) < 0) exit
                j = j + 1
             end do
+            if (.not. lex_looking(text, j)) then
+               i = j
+               cycle
+            end if
          end if
-      end if
-      if (lex_looking(text, j)) return
-      i = j
-      ok = .true.
-   end function lex_number
-
-   recursive function lex_operator(text, i) result(ok)
-      character(len=*), intent(in) :: text
-      integer, intent(inout) :: i
-      logical :: ok
-      ok = .false.
-      if (i > len(text)) return
-      if (index('!$%&*+-./:<=>?@^|~', text(i:i)) == 0) return
-      i = i + 1
-      do while (i <= len(text))
-         if (index('!$%&*+-./:<=>?@^|~', text(i:i)) == 0) exit
-         i = i + 1
-      end do
-      ok = .true.
-   end function lex_operator
-
-   recursive function lex_group(text, i, open) result(ok)
-      character(len=*), intent(in) :: text
-      integer, intent(inout) :: i
-      character, intent(in) :: open
-      logical :: ok
-      character :: close
-      ok = .false.
-      if (i > len(text) .or. text(i:i) /= open) return
-      if (open == '(') then
-         close = ')'
-      else
-         close = ']'
-      end if
-      i = i + 1
-      do
-         if (.not. lex_seq(text, i)) return
-         call lex_gap(text, i)
-         if (i > len(text)) return
-         if (text(i:i) == close) then
+         if (capnp_dec_digit(text(i:i)) >= 0) then
+            j = i
+            do while (j <= n)
+               if (capnp_dec_digit(text(j:j)) < 0) exit
+               j = j + 1
+            end do
+            if (j <= n .and. text(j:j) == '.') then
+               j = j + 1
+               do while (j <= n)
+                  if (capnp_dec_digit(text(j:j)) < 0) exit
+                  j = j + 1
+               end do
+            end if
+            if (j <= n) then
+               c2 = text(j:j)
+               if (c2 == 'e' .or. c2 == 'E') then
+                  j = j + 1
+                  if (j <= n) then
+                     if (text(j:j) == '+' .or. text(j:j) == '-') j = j + 1
+                  end if
+                  do while (j <= n)
+                     if (capnp_dec_digit(text(j:j)) < 0) exit
+                     j = j + 1
+                  end do
+               end if
+            end if
+            if (.not. lex_looking(text, j)) then
+               i = j
+               cycle
+            end if
+         end if
+         if (index('!$%&*+-./:<=>?@^|~', text(i:i)) > 0) then
             i = i + 1
-            ok = .true.
-            return
+            do while (i <= n)
+               if (index('!$%&*+-./:<=>?@^|~', text(i:i)) == 0) exit
+               i = i + 1
+            end do
+            cycle
          end if
-         if (text(i:i) /= ',') return
-         i = i + 1
+         if (c == '(' .or. c == '[') then
+            if (depth >= 4096) return
+            depth = depth + 1
+            if (c == '(') then
+               close_stk(depth) = ')'
+            else
+               close_stk(depth) = ']'
+            end if
+            i = i + 1
+            cycle
+         end if
+         return
       end do
-   end function lex_group
+   end function lex_full
 
    subroutine capnp_text_decode(schema, idx, text, msg, err, brand_env, hard_failed)
       type(capnp_dyn_schema_t), intent(in) :: schema
@@ -560,17 +665,8 @@ contains
       sc%s => text
       sc%n = len(text)
       sc%i = 1
-      ! The 1.4.0 lexer rejects the whole input before a message exists.
+      ! A token the 1.4.0 lexer cannot read writes 0 bytes.
       if (.not. text_lexes(text)) then
-         sc%hard = .true.
-         last_hard = .true.
-         err = CAPNP_ERR_ARG
-         if (present(hard_failed)) hard_failed = .true.
-         return
-      end if
-      ! A ) inside a string, then a group at the outer depth, is not a
-      ! token list. capnp 1.4.0 prints nothing.
-      if (text_paren_rejected(text)) then
          sc%hard = .true.
          last_hard = .true.
          err = CAPNP_ERR_ARG
@@ -1940,11 +2036,14 @@ contains
       ch = peek(sc)
       ! `(1(x))`, `(1).foo`, and `"a".foo` are external values.
       ! `+(1)` and `-(1)` are parse errors, so the message stays.
-      if (external_primary(sc)) then
-         sc%hard = .true.
-         sc%defer = .true.
-         err = CAPNP_ERR_ARG
-         return
+      ! A digit is a number. The call check runs after that number.
+      if (capnp_dec_digit(ch) < 0) then
+         if (external_primary(sc)) then
+            sc%hard = .true.
+            sc%defer = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
       end if
       if (ch == "'" .or. ch == '{' .or. ch == '}' .or. ch == ';' .or. ch == achar(92)) then
          sc%hard = .true.
@@ -2039,6 +2138,7 @@ contains
             call capnp_set_bool(p, off, bv, err, default=capnp_def_bool(dv))
          end if
       case (TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64)
+         if (.not. take_plain_dec(sc, tok)) then
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) then
             call reject_dot_group(sc, parens)
@@ -2057,6 +2157,7 @@ contains
                err = CAPNP_ERR_ARG
                return
             end if
+         end if
          end if
          if (parens == 0) then
             if (.not. value_closed(sc)) then
@@ -2749,16 +2850,77 @@ contains
       y = index('!$%&*+-./:<=>?@^|~', ch) > 0
    end function is_op_char
 
+   !> A decimal with no sign and a separator after it.
+   function take_plain_dec(sc, tok) result(y)
+      type(scan_t), intent(inout) :: sc
+      character(len=:), allocatable, intent(out) :: tok
+      logical :: y
+      integer :: a, n
+      character(len=1) :: c
+      y = .false.
+      n = sc%n
+      do while (sc%i <= n)
+         c = sc%s(sc%i:sc%i)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         sc%i = sc%i + 1
+      end do
+      if (sc%i > n) return
+      c = sc%s(sc%i:sc%i)
+      if (c < '1' .or. c > '9') return
+      a = sc%i
+      sc%i = sc%i + 1
+      do while (sc%i <= n)
+         c = sc%s(sc%i:sc%i)
+         if (c < '0' .or. c > '9') exit
+         sc%i = sc%i + 1
+      end do
+      if (sc%i <= n) then
+         c = sc%s(sc%i:sc%i)
+         if (c /= ',' .and. c /= ')' .and. c /= ']' .and. c /= ' ' .and. &
+             c /= achar(9) .and. c /= achar(10) .and. c /= achar(13)) then
+            sc%i = a
+            return
+         end if
+         tok = sc%s(a:sc%i - 1)
+      else
+         tok = sc%s(a:n)
+      end if
+      y = .true.
+   end function take_plain_dec
+
    subroutine read_numeric(sc, tok, err)
       type(scan_t), intent(inout) :: sc
       character(len=:), allocatable, intent(out) :: tok
       integer, intent(out) :: err
       integer :: a
       logical :: neg
+      character(len=1) :: c
       err = CAPNP_OK
       tok = ''
       neg = .false.
       call skip_ws(sc)
+      c = peek(sc)
+      if (c >= '1' .and. c <= '9') then
+         a = sc%i
+         sc%i = sc%i + 1
+         do while (sc%i <= sc%n)
+            c = sc%s(sc%i:sc%i)
+            if (c < '0' .or. c > '9') exit
+            sc%i = sc%i + 1
+         end do
+         if (sc%i > sc%n) then
+            tok = sc%s(a:sc%n)
+            return
+         end if
+         c = sc%s(sc%i:sc%i)
+         if (c == ',' .or. c == ')' .or. c == ']' .or. c == ' ' .or. &
+             c == achar(9) .or. c == achar(10) .or. c == achar(13)) then
+            tok = sc%s(a:sc%i - 1)
+            return
+         end if
+         sc%i = a
+      end if
       if (peek(sc) == '+') then
          err = CAPNP_ERR_ARG
          return
@@ -3087,13 +3249,15 @@ contains
       integer, allocatable :: counts(:), slots(:)
       logical, allocatable :: item(:)
       character(len=1) :: c
-      integer :: i, depth, cap, stat, slot
-      logical :: in_cmt, in_str, in_raw, in_hex
+      integer :: i, depth, cap, stat, slot, paren_depth
+      logical :: in_cmt, in_str, in_raw, in_hex, saw_paren
       err = CAPNP_OK
       sc%list_n = 0
       sc%list_next = 1
       cap = 16
       depth = 0
+      paren_depth = 0
+      saw_paren = .false.
       allocate (stk(cap), counts(cap), slots(cap), item(cap), stat=stat)
       if (stat /= 0) then
          err = CAPNP_ERR_ALLOC
@@ -3129,6 +3293,7 @@ contains
                cycle
             end if
             if (in_raw) then
+               if (c == ')') saw_paren = .true.
                if (c == achar(13)) then
                   if (i < sc%n) then
                      if (sc%s(i + 1:i + 1) == achar(10)) i = i + 1
@@ -3146,6 +3311,8 @@ contains
                cycle
             else if (c == '"') then
                in_str = .false.
+            else if (c == ')') then
+               saw_paren = .true.
             end if
             if (depth > 0) item(depth) = .true.
             i = i + 1
@@ -3165,6 +3332,14 @@ contains
             in_hex = c == '"' .and. hex_open(sc%s, i)
             if (depth > 0) item(depth) = .true.
          else if (c == '(' .or. c == '[') then
+            ! A ) inside a string, then a group at depth 1, is not a token list.
+            if (c == '(') then
+               if (saw_paren .and. paren_depth == 1) then
+                  err = CAPNP_ERR_ARG
+                  return
+               end if
+               paren_depth = paren_depth + 1
+            end if
             if (depth > 0) item(depth) = .true.
             if (depth >= cap) then
                call grow_list_stacks(stk, counts, slots, item, cap, err)
@@ -3181,6 +3356,7 @@ contains
                slots(depth) = slot
             end if
          else if (c == ')' .or. c == ']') then
+            if (c == ')' .and. paren_depth > 0) paren_depth = paren_depth - 1
             if (depth <= 0) then
                err = CAPNP_ERR_ARG
                return
@@ -3494,6 +3670,7 @@ contains
       logical :: y, was
       integer :: mark, err
       character(len=1) :: c
+      character(len=:), allocatable :: tok
       y = .false.
       mark = sc%i
       was = sc%hard
@@ -3504,7 +3681,7 @@ contains
          return
       end if
       if (capnp_dec_digit(c) >= 0 .and. .not. blob_at(sc)) then
-         call scan_number(sc, err)
+         call read_numeric(sc, tok, err)
          if (.not. sc%hard) then
             call skip_ws(sc)
             if (peek(sc) == '(') y = closed_suffix(sc)
@@ -3625,6 +3802,7 @@ contains
       logical :: y, was
       integer :: mark, err
       character(len=1) :: c
+      character(len=:), allocatable :: tok
       y = .false.
       mark = sc%i
       was = sc%hard
@@ -3640,7 +3818,7 @@ contains
          sc%i = mark
       end if
       if (capnp_dec_digit(peek(sc)) >= 0 .and. .not. blob_at(sc)) then
-         call scan_number(sc, err)
+         call read_numeric(sc, tok, err)
          if (.not. sc%hard) then
             call skip_ws(sc)
             if (peek(sc) == '(') y = closed_suffix(sc)
@@ -4354,63 +4532,6 @@ contains
       sc%i = mark
    end function shorthand_rejected
 
-   !> A ) inside a string or a backtick line, then a group at depth 1.
-   !> capnp 1.4.0 reads no tokens and prints nothing.
-   function text_paren_rejected(text) result(y)
-      character(len=*), intent(in) :: text
-      logical :: y
-      integer :: i, n, depth
-      character(len=1) :: c
-      logical :: in_str, in_tick, in_cmt, saw, esc
-      y = .false.
-      n = len(text)
-      depth = 0
-      in_str = .false.
-      in_tick = .false.
-      in_cmt = .false.
-      saw = .false.
-      esc = .false.
-      i = 1
-      do while (i <= n)
-         c = text(i:i)
-         if (in_cmt) then
-            if (c == achar(10)) in_cmt = .false.
-         else if (in_str) then
-            if (esc) then
-               esc = .false.
-            else if (c == achar(92)) then
-               esc = .true.
-            else if (c == '"') then
-               in_str = .false.
-            else if (c == ')') then
-               saw = .true.
-            end if
-         else if (in_tick) then
-            if (c == achar(10) .or. c == achar(13)) then
-               in_tick = .false.
-            else if (c == ')') then
-               saw = .true.
-            end if
-         else if (c == '#') then
-            in_cmt = .true.
-         else if (c == '"') then
-            in_str = .true.
-            esc = .false.
-         else if (c == '`') then
-            in_tick = .true.
-         else if (c == '(') then
-            if (saw .and. depth == 1) then
-               y = .true.
-               return
-            end if
-            depth = depth + 1
-         else if (c == ')' .and. depth > 0) then
-            depth = depth - 1
-         end if
-         i = i + 1
-      end do
-   end function text_paren_rejected
-
    !> True when this token can be one positional value, not `$4` or `4 = 9`.
    function value_slot(sc) result(y)
       type(scan_t), intent(inout) :: sc
@@ -4658,7 +4779,7 @@ contains
       ! `1.2.3`, `1.foo`, and `1x` are not tokens on a non-number either.
       if (capnp_dec_digit(peek(sc)) >= 0) then
          mark = sc%i
-         call scan_number(sc, err)
+         call read_numeric(sc, tok, err)
          if (sc%hard) return
          if (is_ident_start(peek(sc))) then
             sc%hard = .true.
