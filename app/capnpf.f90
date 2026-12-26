@@ -1629,7 +1629,7 @@ contains
          ! A '#' comment, or 1 '/' that stays pending until a later '/', can
          ! swallow this value's closer. 1.4.0 then keeps the later bytes in
          ! this frame. The JSON parser stops at NUL. Any other non-space byte
-         ! after the value is input remains, so this message and every later
+         ! after the value is input that remains, so this message and every later
          ! message write 0 bytes.
          if (json_tail_remains(text, topos + 1, frame - 1)) then
             call fail('json decode failed', rc)
