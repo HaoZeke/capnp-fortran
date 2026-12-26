@@ -3553,8 +3553,8 @@ contains
    !> retmsg is a pointer with a default initializer. flang-new 18.1.3,
    !> gfortran 13.3.0, and gfortran 15.2.0 accept rpc_question_slot_t().
    !> rpc_answer_slot_t stores retmsg by value. flang-new 18.1.3 rejects
-   !> that empty constructor, and the 2 gfortran compilers accept it.
-   !> Assigning the fields is unambiguous, and callers free retmsg first.
+   !> rpc_answer_slot_t(), and the 2 gfortran compilers accept it.
+   !> Assigning the fields is unambiguous.
    subroutine question_slot_clear(slot)
       type(rpc_question_slot_t), intent(inout) :: slot
       slot%used = .false.
