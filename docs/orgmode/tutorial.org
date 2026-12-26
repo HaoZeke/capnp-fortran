@@ -44,7 +44,7 @@ $ test -f "$moddir/capnp.mod"
 $ test -f "$lib"
 $ work=$(mktemp -d)
 $ pixi run capnp compile -o"$plugin:$work" --src-prefix=schema schema/addressbook.capnp
-$ pixi run gfortran -I"$moddir" -J"$work" \
+$ pixi run gfortran -I"$work" -I"$moddir" -J"$work" \
     "$work/addressbook_capnp.f90" example/write_read/write_read.f90 \
     "$lib" -lpthread -o "$work/write_read"
 $ "$work/write_read"
@@ -57,8 +57,12 @@ Alice
 123
 #+end_src
 
-=-J"$work"= writes =addressbook_capnp.mod= under =$work=.
-The same compile without =-J= writes that file in the repository root.
+=-I"$work"= is listed before =-I"$moddir"=, and =-J"$work"= writes
+=addressbook_capnp.mod= under =$work=.
+The fpm module directory already contains =addressbook_capnp=, and that
+module's procedures are in =schema__addressbook_capnp=.
+The same compile without =-J=, run from the repository root, writes
+=addressbook_capnp.mod= in that root.
 With that file present, a later =fpm test= can link =tester= against
 that module and exit 1.
 
