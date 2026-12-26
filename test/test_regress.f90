@@ -3781,12 +3781,12 @@ contains
          'cmp_in text:canonical Wrap "((([1])), scores = [2], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = @4), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = @4 (x)), tag = 4)"'//achar(10)// &
-         'cmp_in text:canonical Arm "(u = (g = $4), tag = 4)"'//achar(10)// &
-         'cmp_in text:canonical Arm "(u = (g = $4(x)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = \$4), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = \$4(x)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical GArm "(u = (g = @4), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical GArm "(u = (g = @4 (x)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = @4 (x), tag = 4)"'//achar(10)// &
-         'cmp_in text:canonical UGp "(g = $4(x), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = \$4(x), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = (,,1, n = 8)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = (,,1, n = 8), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = (1,, n = 8), tag = 4)"'//achar(10)// &
