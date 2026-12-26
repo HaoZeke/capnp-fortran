@@ -1325,7 +1325,7 @@ contains
          if (beg == 0) exit
          ! 1.4.0 lexes through the next top-level '('. A token in that tail
          ! throws before this message is printed, and the stream stops.
-         ! A '.' name is 1 expression, so the default struct is printed.
+         ! A '.' name chain that ends at '(' or the end prints the default struct.
          call text_tail(text, topos + 1, resume, junk, member)
          last = resume - 1
          if (last >= from) then
@@ -1387,8 +1387,9 @@ contains
    end subroutine text_to_out
 
    !> 1.4.0 keeps tokens after a value in that message. The next message
-   !> starts at '('. A '.' name chain is 1 expression, so the default
-   !> struct is still printed. Whitespace, a BOM, and a comment are not tokens.
+   !> starts at '('. A '.' name chain that ends at '(' or the end prints
+   !> the default struct. Any other token is junk. Whitespace, a BOM, and
+   !> a comment are not tokens.
    subroutine text_tail(text, from, resume, junk, member)
       character(len=*), intent(in) :: text
       integer, intent(in) :: from
