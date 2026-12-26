@@ -244,5 +244,5 @@ $ ./adder_demo
 The program prints =sum = 42=. The generated file re-exports
 =schema__adder_capnp= as =adder_capnp=. =capnp_posix= also provides
 =px_tcp_listen=, =px_tcp_accept=, and =px_tcp_connect=. =rpc_serve=
-pumps until the peer disconnects. =test/test_rpc_typed.f90= is the
-suite's second call on the settled import.
+pumps until the peer disconnects. The suite's second call on the
+settled import is =adder_add_begin= in =test/test_rpc_typed.f90=.
