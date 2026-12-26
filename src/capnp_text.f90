@@ -2626,8 +2626,8 @@ contains
       call close_parens(sc, n, err)
    end subroutine close_one_scalar
 
-   !> A suffix before a close, after a failed close, or after the last
-   !> close, is external. 1 extra token after the closes is rejected.
+   !> A finished suffix before a close, after a failed close, or after
+   !> the last close, is external. 1 extra token after the closes is rejected.
    subroutine accept_scalar(sc, parens, mark, err)
       type(scan_t), intent(inout) :: sc
       integer, intent(inout) :: parens
