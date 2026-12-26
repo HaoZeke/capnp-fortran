@@ -138,36 +138,8 @@ module capnp_arena
       ! bump_len is the byte length and bump_cap is the byte capacity of
       ! segment 1 while that segment is arena_a at byte 0.
       ! bump_gen is the generation of that prefix.
-      ! bump_fast is true only when bump_gen is not 0, bump_cap is at
-      ! least 0, and segment 1's bump_at equals bump_gen.
-      ! slot_a and slot_b supply that element only when the table is
-      ! allocated and its size is at least 1.
-      ! fix_a is a 2 element component, so element 1 is present.
-      ! note_bump adds 1 to bump_gen, replaces a non-positive result with
-      ! 1, and stores that value in segment 1 of the live table.
-      ! For slot_a and slot_b that store runs when the table is allocated
-      ! and its size is at least 1.
-      ! Direct allocation writes arena_a when bump_fast is true, from_seg
-      ! is absent, nsegs is 1, bump_len is at least 0 and at most
-      ! bump_cap, and the request has at least 1 word and fits in the
-      ! room under bump_cap and 536870911 words.
-      ! A 0 word request with those gates, apart from the 1 word minimum,
-      ! does not write arena_a.
-      ! capnp_seg_len returns bump_len for segment 1 when bump_fast is
-      ! true and bump_len is at least 0.
-      ! That return does not read arena_a.
-      ! capnp_set_root writes word 0 of arena_a when bump_fast is true,
-      ! q%esize is not unread_esize, q%seg is 1, q%kind is a struct,
-      ! associated(q%msg, msg) is true, and word 0 is 0.
-      ! The short free runs when bump_fast is true, npad is 0, and nsegs
-      ! is at most 1.
-      ! A segment 1 load or store uses arena_a when bump_fast is true.
-      ! A view stores 0 in bump_at.
-      ! An unpooled reserve that replaces storage stores 0 in bump_at.
-      ! A pooled reserve stores 0 in bump_gen and leaves bump_at.
-      ! table_grow keeps bump_gen when bump_live is true.
-      ! table_grow stores 0 in bump_gen when bump_cap is at least 0 and
-      ! bump_live is false.
+      ! The fast path is live only while bump_gen is not 0 and segment 1's
+      ! bump_at equals bump_gen. Any storage change clears one of them.
       integer(int64) :: bump_len = -1_int64
       integer(int64) :: bump_cap = -1_int64
       integer(int64) :: bump_gen = 0_int64
