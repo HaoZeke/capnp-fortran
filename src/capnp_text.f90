@@ -2854,7 +2854,7 @@ contains
       end do
    end function gap_only
 
-   !> An unknown name is one item when its value is one expression.
+   !> An unknown name is 1 item when its value is 1 expression.
    !> Otherwise the item failed, and the scan stops on the next delimiter.
    subroutine unknown_expr(sc, ok, err)
       type(scan_t), intent(inout) :: sc
@@ -2905,7 +2905,7 @@ contains
       else if ((c >= '0' .and. c <= '9') .or. is_ident_start(c)) then
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) then
-            ! 0x"..." is one binary literal. The number scan stops on the quote.
+            ! 0x"..." is 1 binary literal. The number scan stops on the quote.
             if (.not. sc%hard .and. peek(sc) == '"') then
                err = CAPNP_OK
                call read_string(sc, tok, err)
@@ -2979,7 +2979,7 @@ contains
       y = .true.
    end function minus_word
 
-   !> True when one expression ends at a comma, a closer, or the end.
+   !> True when 1 expression ends at a comma, a closer, or the end.
    !> A hard error raised while looking stays set.
    subroutine value_closed(sc, ok)
       type(scan_t), intent(inout) :: sc
@@ -2991,7 +2991,7 @@ contains
       ok = .false.
       saved = sc%i
       call skip_ws(sc)
-      ! 0x"..." is one data literal. take_expr stops on the quote.
+      ! 0x"..." is 1 data literal. take_expr stops on the quote.
       if (sc%i + 2 <= sc%n) then
          if (sc%s(sc%i:sc%i + 2) == '0x"') then
             j = sc%i
@@ -3046,7 +3046,7 @@ contains
       y = literal_name(tok)
    end function literal_here
 
-   !> True when parens wrap one non-literal name and nothing else.
+   !> True when parens wrap 1 non-literal name and nothing else.
    function lone_external_name(sc, parens) result(y)
       type(scan_t), intent(in) :: sc
       integer, intent(in) :: parens
@@ -3106,7 +3106,7 @@ contains
       if (peek(sc) /= '.') return
       sc%i = sc%i + 1
       c = peek(sc)
-      ! .5 is '.' then a number, so the item does not parse. .name is one name.
+      ! .5 is '.' then a number, so the item does not parse. .name is 1 name.
       if (is_ident_start(c)) then
          sc%i = sc%i + 1
          do while (is_ident_cont(peek(sc)))
