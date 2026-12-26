@@ -883,8 +883,8 @@ contains
 
    subroutine capnp_message_free(msg)
       type(capnp_message_t), intent(inout) :: msg
-      ! A reader calls this and does not call init, so assign_id is still 0.
-      ! flang 20 and LFortran 0.71 then replace the segment table on reader = reader.
+      ! Deserialize calls this and does not call init.
+      ! While assign_id is 0, flang 20 and LFortran 0.71 replace the segment table on reader = reader.
       if (msg%assign_id == 0_c_intptr_t) call stamp_assign_id(msg)
       call release_message(msg)
    end subroutine capnp_message_free
