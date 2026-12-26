@@ -68,6 +68,7 @@ module capnp_arena
    public :: capnp_builder_options_t
    public :: capnp_grown_segment_bytes
    public :: capnp_message_nbytes, capnp_host_count_ok
+   public :: MAX_SEGMENT_WORDS
 
    integer(int64), parameter :: DEFAULT_FIRST_WORDS = CAPNP_SUGGESTED_FIRST_SEGMENT_WORDS
    ! 536870911 is the largest 29-bit count in Cap'n Proto 1.4.0 common.h.
@@ -1088,7 +1089,7 @@ contains
       integer(int64), intent(in) :: nwords
       integer(int64), intent(out) :: byte_off
       logical :: ok
-      integer(int64) :: need, cap, used
+      integer(int64) :: need, cap, used, max_bytes
       ok = .false.
       byte_off = 0_int64
       msg%bump_cap = -1_int64
@@ -1103,6 +1104,11 @@ contains
       cap = size(capnp__sb1, kind=int64)
       used = segs(seg_idx)%len
       if (used < 0_int64 .or. used > cap) return
+      if (need > 0_int64) then
+         max_bytes = MAX_SEGMENT_WORDS*CAPNP_WORD_BYTES
+         if (used > max_bytes) return
+         if (need > max_bytes - used) return
+      end if
       if (need > cap - used) return
       byte_off = used
       call capnp_seg_view(segs(seg_idx), capnp__sb1, msg)

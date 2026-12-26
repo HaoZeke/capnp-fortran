@@ -17,7 +17,7 @@ module capnp_message
    use capnp_arena, only: capnp_message_t, capnp_segment_t, &
                           capnp_arena_alloc, capnp_arena_alloc_in, capnp_arena_take_pad, &
                           capnp_message_table, capnp_seg_len, bump_live, &
-                          capnp_seg_bytes, capnp_seg_view
+                          capnp_seg_bytes, capnp_seg_view, MAX_SEGMENT_WORDS
    use, intrinsic :: iso_c_binding, only: c_ptr, c_size_t, c_loc, c_f_pointer
    implicit none
    private
@@ -6230,7 +6230,7 @@ contains
       type(capnp_message_t), intent(in) :: msg
       integer, intent(in) :: seg
       integer(int64), intent(in) :: nwords
-      integer(int64) :: need, cap
+      integer(int64) :: need, cap, used, max_bytes
       upgrade_room = .false.
       if (seg < 1 .or. seg > msg%nsegs) return
       call capnp_message_table(msg, capnp__s1)
@@ -6238,12 +6238,18 @@ contains
       if (.not. associated(capnp__sb1)) return
       call capnp_message_table(msg, capnp__s1)
       if (capnp__s1(seg)%len < 0_int64) return
-      need = nwords*8_int64
+      need = nwords*CAPNP_WORD_BYTES
       call capnp_message_table(msg, capnp__s1)
       call capnp_seg_view(capnp__s1(seg), capnp__sb1, msg)
       cap = size(capnp__sb1, kind=int64)
       call capnp_message_table(msg, capnp__s1)
-      if (capnp__s1(seg)%len > cap) return
+      used = capnp__s1(seg)%len
+      if (used > cap) return
+      if (need > 0_int64) then
+         max_bytes = MAX_SEGMENT_WORDS*CAPNP_WORD_BYTES
+         if (used > max_bytes) return
+         if (need > max_bytes - used) return
+      end if
       call capnp_message_table(msg, capnp__s1)
       upgrade_room = need <= cap - capnp__s1(seg)%len
    end function upgrade_room

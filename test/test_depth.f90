@@ -52,7 +52,7 @@ contains
 
    subroutine collect_depth(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(29))
+      allocate (testsuite(30))
       testsuite(1)%name = "chain-totals"
       testsuite(1)%test => test_chain_totals
       testsuite(2)%name = "chain-copy"
@@ -111,6 +111,8 @@ contains
       testsuite(28)%test => test_prefix_detach
       testsuite(29)%name = "view-bump"
       testsuite(29)%test => test_view_bump
+      testsuite(30)%name = "from-seg-cap"
+      testsuite(30)%test => test_from_seg_cap
    end subroutine collect_depth
 
    subroutine check_(error, cond, name)
@@ -3767,5 +3769,56 @@ contains
                   "view-bump: the rest of the word was cleared")
       call capnp_message_free(msg)
    end subroutine test_view_bump
+
+   !> A from-segment fill stops at 536870911 words when the buffer is larger.
+   !> A zero-word request does not move that length. One more word opens
+   !> another segment and leaves the view bytes alone.
+   subroutine test_from_seg_cap(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), target :: storage(0:15)
+      integer(int8), pointer :: buf(:)
+      integer :: err, seg
+      integer(int64) :: off, n
+      integer(int64), parameter :: max_bytes = 536870911_int64*8_int64
+
+      storage = 7_int8
+      buf => storage
+      call capnp_message_init_builder(msg, err)
+      call check_(error, err == CAPNP_OK, 'from-seg-cap: builder')
+      if (allocated(error)) return
+      call capnp_arena_alloc(msg, 1_int64, seg, off, err, from_seg=1)
+      call check_(error, err == CAPNP_OK .and. seg == 1, &
+                  'from-seg-cap: one word fits')
+      if (allocated(error)) return
+      n = capnp_seg_len(msg, 1)
+      call check_(error, n == 16_int64, 'from-seg-cap: used length is 16 bytes')
+      call capnp_message_free(msg)
+      if (allocated(error)) return
+
+      storage = 7_int8
+      call capnp_message_init_builder(msg, err)
+      call check_(error, err == CAPNP_OK, 'from-seg-cap: second builder')
+      if (allocated(error)) return
+      call capnp_message_table(msg, segs)
+      call capnp_segment_view(segs(1), buf, 8_int64)
+      segs(1)%len = max_bytes
+      segs(1)%cap = max_bytes + 8_int64
+      call capnp_arena_alloc(msg, 0_int64, seg, off, err, from_seg=1)
+      call capnp_message_table(msg, segs)
+      call check_(error, err == CAPNP_OK .and. seg == 1 .and. &
+                  segs(1)%len == max_bytes, &
+                  'from-seg-cap: zero words stay on the full segment')
+      if (allocated(error)) return
+      call capnp_arena_alloc(msg, 1_int64, seg, off, err, from_seg=1)
+      call capnp_message_table(msg, segs)
+      call check_(error, err == CAPNP_OK .and. seg == 2 .and. &
+                  segs(1)%len == max_bytes, &
+                  'from-seg-cap: one word opens another segment')
+      call check_(error, all(storage == 7_int8), &
+                  'from-seg-cap: the view is not written')
+      call capnp_message_free(msg)
+   end subroutine test_from_seg_cap
 
 end module test_depth
