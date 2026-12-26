@@ -218,11 +218,11 @@ The reason is =Return message falsely claims call was canceled.=
 After =rpc_request_cancellation=, =rpc_wait= returns
 =RPC_ERR_EXCEPTION= and the reason is =call canceled=. A
 =resultsSentElsewhere= Return aborts the connection unless the call
-is a tail call. The abort reason is =`Return` had
-`resultsSentElsewhere` but this was not a tail call.= On a tail
-call, =rpc_result_content= returns =RPC_ERR_EXCEPTION= and the reason
-is =results sent elsewhere (unrequested tail call)=. =RPC_ERR_DEAD=
-is 101 and means the connection is closed or aborted.
+is a tail call.
+The abort reason is =`Return` had `resultsSentElsewhere` but this was not a tail call.=
+On a tail call, =rpc_result_content= returns =RPC_ERR_EXCEPTION= and
+the reason is =results sent elsewhere (unrequested tail call)=.
+=RPC_ERR_DEAD= is 101 and means the connection is closed or aborted.
 
 =rpc_request_cancellation= abandons a question that has not returned.
 It sends =Finish= with =releaseResultCaps= true and
