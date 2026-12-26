@@ -165,7 +165,14 @@ contains
          '  hx @8 :Data $Json.hex; b64 @9 :Data $Json.base64; col @10 :Color;'//achar(10)// &
          '  li32 @11 :List(Int32); b @12 :Bool; v @13 :Void; box @14 :Box;'//achar(10)// &
          '  uu @15 :UInt64 = 17; count @16 :Int32 = -7; ratio @17 :Float64 = 2.5;'//achar(10)// &
+         '  lt @18 :List(Text); le @19 :List(Color); ll @20 :List(List(Int32));'//achar(10)// &
+         '  g :group { gx @21 :Int32 = 4; }'//achar(10)// &
+         '  job :union {'//achar(10)// &
+         '    none @22 :Void; label @23 :Text; num @24 :Int32 = 42; inner @25 :Box;'//achar(10)// &
+         '  }'//achar(10)// &
+         '  u @26 :U;'//achar(10)// &
          '}'//achar(10)// &
+         'struct U { union { ua @0 :Int32; uc @1 :Box; } }'//achar(10)// &
          'enum Color { red @0; blue @1; }'//achar(10)
       integer :: err
       if (.not. have_capnp()) then
@@ -188,7 +195,7 @@ contains
       call match(error, '(col = ((red),))', 'text:text', 'parenthesized enum')
       call match(error, '(li32 = [(1), (2,)])', 'text:text', 'parenthesized list items')
       call match(error, '(i32 = -(5))', 'text:text', 'negated paren fails')
-      call match(error, '(i32 = (5, 6))', 'text:binary', 'two-item tuple leaves default', &
+      call match(error, '(i32 = (5, 6))', 'text:binary', '2-item tuple leaves default', &
                  .true.)
       call match(error, '(i32 = (5, 6), u8 = 3)', 'text:binary', 'tuple keeps later field', &
                  .true.)
@@ -198,7 +205,7 @@ contains
                  .true.)
       call match(error, '(txt = ("a", "b"))', 'text:binary', 'text tuple leaves default', &
                  .true.)
-      call match(error, '(li32 = [(1, 2)])', 'text:binary', 'list tuple item is zero', &
+      call match(error, '(li32 = [(1, 2)])', 'text:binary', 'list tuple item is 0', &
                  .true.)
       call match(error, '(f64 = (1e, 2))', 'text:binary', 'bare tuple leaves default', &
                  .true.)
@@ -233,6 +240,75 @@ contains
                  'literal field keeps struct', .true.)
       call match(error, '(i32 = true)', 'text:binary', &
                  'literal type miss stays soft', .true.)
+      call match(error, '(b = (false))', 'text:binary', 'paren false stores')
+      call match(error, '(b = (foo, true), i32 = 4)', 'text:binary', &
+                 'bool name tuple keeps later', .true.)
+      call match(error, '(b = (foo true), i32 = 4)', 'text:binary', &
+                 'bool name tokens keep later', .true.)
+      call match(error, '(b = (foo))', 'text:binary', 'bool paren name is hard', .true.)
+      call match(error, '(b = (foo,))', 'text:binary', 'bool paren name comma is hard', &
+                 .true.)
+      call match(error, '(txt = (foo, "a"), i32 = 4)', 'text:binary', &
+                 'text name tuple keeps later', .true.)
+      call match(error, '(col = (red))', 'text:binary', 'paren enum stores')
+      call match(error, '(col = (foo, red), i32 = 4)', 'text:binary', &
+                 'enum name tuple keeps later', .true.)
+      call match(error, '(dat = (foo, 0x"61"), i32 = 4)', 'text:binary', &
+                 'data name tuple keeps later', .true.)
+      call match(error, '(v = (foo, void), i32 = 4)', 'text:binary', &
+                 'void name tuple keeps later', .true.)
+      call match(error, '(b = (foo, true)) (i32 = 4)', 'text:binary', &
+                 'name tuple then next message', .true.)
+      call match(error, '(box = (n = 5, 6), i32 = 4)', 'text:binary', &
+                 'struct unnamed tail keeps field', .true.)
+      call match(error, '(box = ((5, 6)))', 'text:binary', &
+                 'wrapped struct tuple stays empty', .true.)
+      call match(error, '(box = (foo, 5))', 'text:binary', &
+                 'struct name tuple stays soft', .true.)
+      call match(error, '(b = .foo)', 'text:binary', 'bool absolute name', .true.)
+      call match(error, '(txt = .foo)', 'text:binary', 'text absolute name', .true.)
+      call match(error, '(col = .red)', 'text:binary', 'enum absolute name', .true.)
+      call match(error, '(dat = .foo)', 'text:binary', 'data absolute name', .true.)
+      call match(error, '(v = .foo)', 'text:binary', 'void absolute name', .true.)
+      call match(error, '(li32 = .foo)', 'text:binary', 'list absolute name', .true.)
+      call match(error, '(b = (.foo))', 'text:binary', 'parenthesized absolute name', .true.)
+      call match(error, '(b = .5)', 'text:binary', 'bool leading dot stays soft', .true.)
+      call match(error, '(lt = ["a", .foo])', 'text:binary', 'text list absolute name', .true.)
+      call match(error, '(le = [red, .blue])', 'text:binary', 'enum list absolute name', .true.)
+      call match(error, '(box = (nope = .foo))', 'text:binary', &
+                 'unknown field skips absolute name', .true.)
+      call match(error, '(box = ( , ))', 'text:binary', 'spaced empty slot is not a struct', &
+                 .true.)
+      call match(error, '(box = ((,)))', 'text:binary', 'wrapped empty slot stays unset', .true.)
+      call match(error, '(box = ((n = 1), (m = 2)))', 'text:binary', &
+                 'unnamed tuple keeps defaults', .true.)
+      call match(error, '(box = (n = 1, (m = 2)))', 'text:binary', &
+                 'named field survives unnamed tail', .true.)
+      call match(error, '(box = ((n = 1), m = 2))', 'text:binary', &
+                 'later name survives unnamed head', .true.)
+      call match(error, '(g = (5, 6))', 'text:binary', 'group tuple leaves the default', .true.)
+      call match(error, '(li32 = ([1], [2]))', 'text:binary', 'list tuple stays unset', .true.)
+      call match(error, '(li32 = ([1,],))', 'text:binary', 'parenthesized list trailing comma')
+      call match(error, '(li32 = ([1],,))', 'text:binary', 'list with a second empty stays unset', &
+                 .true.)
+      call match(error, '(ll = ([[1]], [[2]]))', 'text:binary', 'nested list tuple stays unset', &
+                 .true.)
+      call match(error, '(job = (num = 08), i32 = 4)', 'text:binary', &
+                 'failed union value keeps the prior arm', .true.)
+      call match(error, '(job = (num = (08)), i32 = 4)', 'text:binary', &
+                 'parenthesized union value keeps the prior arm', .true.)
+      call match(error, '(job = (label = "z", num = 08), i32 = 4)', 'text:binary', &
+                 'failed arm leaves the stored text', .true.)
+      call match(error, '(job = (label = "z", num = 3))', 'text:binary', &
+                 'later arm keeps the earlier text bytes', .true.)
+      call match(error, '(job = (inner = (n = 08)), i32 = 4)', 'text:binary', &
+                 'failed struct arm stays unset', .true.)
+      call match(error, '(job = (inner = (n = (08))), i32 = 4)', 'text:binary', &
+                 'parenthesized struct arm is stored', .true.)
+      call match(error, '(u = (ua = 3, uc = (n = 1)))', 'text:binary', &
+                 'union arm leaves the previous data word', .true.)
+      call match(error, '(u = (uc = (n = 08)))', 'text:binary', &
+                 'failed struct arm leaves the union', .true.)
       call match(error, '(li32 = [1,,2])', 'text:binary', 'empty list item keeps tail', &
                  .true.)
       call match(error, '(li32 = [,1])', 'text:binary', 'empty list lead', .true.)

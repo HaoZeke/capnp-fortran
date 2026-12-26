@@ -1064,7 +1064,7 @@ contains
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err
       type(capnp_ptr_t) :: fl, f, slot
-      integer :: fd, tw
+      integer :: fd, tw, value_err
       err = CAPNP_OK
       fl = node_struct_fields(schema%nodes(idx), err)
       if (err /= CAPNP_OK) return
@@ -1098,14 +1098,96 @@ contains
          return
       end select
       fd = field_discriminant(f)
-      if (fd /= NO_DISCRIMINANT) then
-         ! setInUnion writes the discriminant and leaves the previous bits.
+      call parse_field_value(schema, idx, f, p, env, sc, depth, err)
+      value_err = err
+      ! setInUnion writes the discriminant after the value is stored.
+      ! The previous arm's bits stay.
+      if (fd /= NO_DISCRIMINANT .and. sc%wrote) then
          call capnp_set_which(p, int(node_struct_discriminant_offset( &
             schema%nodes(idx))), fd, err)
          if (err /= CAPNP_OK) return
       end if
-      call parse_field_value(schema, idx, f, p, env, sc, depth, err)
+      err = value_err
    end subroutine parse_first_field
+
+   !> Items inside the current parentheses. A trailing comma is not an item.
+   !> (,) is 1 empty item. () is 0 items.
+   subroutine paren_item_count(sc, n_item, sole_empty)
+      type(scan_t), intent(in) :: sc
+      integer, intent(out) :: n_item
+      logical, intent(out) :: sole_empty
+      integer :: i, depth, nseg
+      logical :: in_str, in_raw, in_cmt, last_tok, prev_tok, saw_comma
+      character(len=1) :: c
+      i = sc%i
+      depth = 0
+      nseg = 1
+      in_str = .false.
+      in_raw = .false.
+      in_cmt = .false.
+      last_tok = .false.
+      prev_tok = .false.
+      saw_comma = .false.
+      do while (i <= sc%n)
+         c = sc%s(i:i)
+         if (in_cmt) then
+            i = i + 1
+            if (c == achar(10)) in_cmt = .false.
+            cycle
+         end if
+         if (in_str) then
+            if (in_raw) then
+               i = i + 1
+               if (c == achar(10) .or. c == achar(13)) in_str = .false.
+               cycle
+            end if
+            if (c == '\') then
+               i = i + 2
+               cycle
+            end if
+            i = i + 1
+            if (c == '"') in_str = .false.
+            cycle
+         end if
+         if (c == '#') then
+            in_cmt = .true.
+            i = i + 1
+            cycle
+         else if (c == '"' .or. c == '`') then
+            in_str = .true.
+            in_raw = c == '`'
+            last_tok = .true.
+            i = i + 1
+            cycle
+         end if
+         if (depth == 0 .and. c == ')') exit
+         if (depth == 0 .and. c == ',') then
+            prev_tok = last_tok
+            last_tok = .false.
+            saw_comma = .true.
+            nseg = nseg + 1
+            i = i + 1
+            cycle
+         end if
+         if (c == '(' .or. c == '[') then
+            depth = depth + 1
+            last_tok = .true.
+         else if ((c == ')' .or. c == ']') .and. depth > 0) then
+            depth = depth - 1
+            last_tok = .true.
+         else if (.not. is_lex_ws(c)) then
+            last_tok = .true.
+         end if
+         i = i + 1
+      end do
+      if (nseg > 1 .and. .not. last_tok) then
+         nseg = nseg - 1
+         last_tok = prev_tok
+      end if
+      if (nseg == 1 .and. .not. last_tok .and. .not. saw_comma) nseg = 0
+      n_item = nseg
+      sole_empty = saw_comma .and. n_item == 1 .and. .not. last_tok
+   end subroutine paren_item_count
 
    recursive subroutine parse_struct(schema, idx, p, env, sc, depth, err, allow_short)
       type(capnp_dyn_schema_t), intent(in) :: schema
@@ -1117,8 +1199,8 @@ contains
       logical, intent(in) :: allow_short
       type(capnp_ptr_t) :: f, slot_t
       character(len=:), allocatable :: name
-      integer :: fd, parens, mark, n_items, n_named, tw
-      logical :: saw_named, positional_ok, named_ok, defer
+      integer :: fd, parens, mark, n_items, n_named, tw, n_item
+      logical :: saw_named, positional_ok, named_ok, defer, sole_empty
       err = CAPNP_OK
       n_items = 0
       n_named = 0
@@ -1132,7 +1214,12 @@ contains
       parens = 0
       saw_named = .false.
       call skip_ws(sc)
-      do while (peek(sc) == '(')
+      ! Unwrap a parenthesis only when it holds 1 item.
+      ! (,) is 1 empty item and is not a wrapper.
+      do
+         call paren_item_count(sc, n_item, sole_empty)
+         if (sole_empty) exit
+         if (.not. (n_item == 1 .and. peek(sc) == '(')) exit
          sc%i = sc%i + 1
          parens = parens + 1
          call skip_ws(sc)
@@ -1147,7 +1234,7 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         ! An empty slot is one failed item. A trailing comma is not an item.
+         ! An empty slot is 1 failed item. A trailing comma is not an item.
          if (peek(sc) == ',') then
             if (sc%fault == CAPNP_OK) sc%fault = CAPNP_ERR_ARG
             sc%i = sc%i + 1
@@ -1330,6 +1417,107 @@ contains
       end select
    end subroutine parse_field_value
 
+   !> True when parentheses around a list hold that 1 list and nothing else.
+   subroutine list_wrap_ok(sc, parens, ok)
+      type(scan_t), intent(in) :: sc
+      integer, intent(in) :: parens
+      logical, intent(out) :: ok
+      integer :: i, depth, k
+      logical :: in_str, in_raw, in_cmt
+      character(len=1) :: c
+      ok = .false.
+      i = sc%i
+      if (i > sc%n) return
+      if (sc%s(i:i) /= '[') return
+      depth = 0
+      in_str = .false.
+      in_raw = .false.
+      in_cmt = .false.
+      do
+         if (i > sc%n) return
+         c = sc%s(i:i)
+         if (in_cmt) then
+            i = i + 1
+            if (c == achar(10)) in_cmt = .false.
+            cycle
+         end if
+         if (in_str) then
+            if (in_raw) then
+               i = i + 1
+               if (c == achar(10) .or. c == achar(13)) in_str = .false.
+               cycle
+            end if
+            if (c == '\') then
+               i = i + 2
+               cycle
+            end if
+            i = i + 1
+            if (c == '"') in_str = .false.
+            cycle
+         end if
+         if (c == '#') then
+            in_cmt = .true.
+            i = i + 1
+            cycle
+         else if (c == '"' .or. c == '`') then
+            in_str = .true.
+            in_raw = c == '`'
+            i = i + 1
+            cycle
+         end if
+         if (c == '(' .or. c == '[') then
+            depth = depth + 1
+         else if (c == ')' .or. c == ']') then
+            if (depth <= 0) return
+            depth = depth - 1
+            if (depth == 0 .and. c == ']') then
+               i = i + 1
+               exit
+            end if
+         end if
+         i = i + 1
+      end do
+      do k = 1, parens
+         do
+            if (i > sc%n) return
+            c = sc%s(i:i)
+            if (is_lex_ws(c)) then
+               i = i + 1
+            else if (c == '#') then
+               do
+                  i = i + 1
+                  if (i > sc%n) return
+                  if (sc%s(i:i) == achar(10)) exit
+               end do
+            else
+               exit
+            end if
+         end do
+         if (i <= sc%n) then
+            if (sc%s(i:i) == ',') i = i + 1
+         end if
+         do
+            if (i > sc%n) return
+            c = sc%s(i:i)
+            if (is_lex_ws(c)) then
+               i = i + 1
+            else if (c == '#') then
+               do
+                  i = i + 1
+                  if (i > sc%n) return
+                  if (sc%s(i:i) == achar(10)) exit
+               end do
+            else
+               exit
+            end if
+         end do
+         if (i > sc%n) return
+         if (sc%s(i:i) /= ')') return
+         i = i + 1
+      end do
+      ok = .true.
+   end subroutine list_wrap_ok
+
    recursive subroutine parse_list(schema, raw_et, parent, slot, env, sc, depth, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_ptr_t), intent(in) :: raw_et, parent
@@ -1338,22 +1526,38 @@ contains
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err
       type(capnp_ptr_t) :: lst, et
-      integer :: n, i, at, parens
+      integer :: n, i, at, parens, open_at
+      logical :: wrap_ok
       err = CAPNP_OK
       if (depth > depth_cap(parent)) then
          err = CAPNP_ERR_DEPTH
          return
       end if
       parens = 0
+      open_at = sc%i
       call skip_ws(sc)
       do while (peek(sc) == '(')
          sc%i = sc%i + 1
          parens = parens + 1
          call skip_ws(sc)
       end do
-      if (peek(sc) /= '[') then
+      call mark_dot_name(sc)
+      if (sc%hard) then
          err = CAPNP_ERR_ARG
          return
+      end if
+      if (peek(sc) /= '[') then
+         if (parens > 0) sc%i = open_at
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (parens > 0) then
+         call list_wrap_ok(sc, parens, wrap_ok)
+         if (.not. wrap_ok) then
+            sc%i = open_at
+            err = CAPNP_ERR_ARG
+            return
+         end if
       end if
       call next_list_count(sc, n, err)
       if (err /= CAPNP_OK) return
@@ -1422,6 +1626,11 @@ contains
          call capnp_brand_enter(env, et, cenv, err)
          if (err /= CAPNP_OK) return
          call skip_ws(sc)
+         call mark_dot_name(sc)
+         if (sc%hard) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
          if (peek(sc) == '(') then
             call parse_struct(schema, idx, el, cenv, sc, depth, err, .true.)
          else
@@ -1461,6 +1670,11 @@ contains
          parens = parens + 1
          call skip_ws(sc)
       end do
+      call mark_dot_name(sc)
+      if (sc%hard) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       tw = type_which(t)
       select case (tw)
       case (TYPE_VOID)
@@ -1475,10 +1689,11 @@ contains
             return
          end if
          if (tok /= 'void') then
-            ! An unrecognized name is an external constant.
-            ! true, false, void, nan, and inf are literals, so a miss stays soft.
-            if (.not. literal_name(tok)) sc%hard = .true.
-            err = CAPNP_ERR_ARG
+            ! 1 name inside () is an external constant.
+            ! A second value is a soft type mismatch.
+            ! true, false, void, nan, and inf stay soft on a type miss.
+            call name_or_tuple(sc, parens, mark, err)
+            if (sc%hard .and. literal_name(tok)) sc%hard = .false.
          else
             call seal_parens(sc, parens, mark, err)
          end if
@@ -1498,8 +1713,8 @@ contains
          else if (tok == 'false') then
             bv = .false.
          else
-            sc%hard = .true.
-            err = CAPNP_ERR_ARG
+            call name_or_tuple(sc, parens, mark, err)
+            if (sc%hard .and. literal_name(tok)) sc%hard = .false.
             return
          end if
          call seal_parens(sc, parens, mark, err)
@@ -1633,6 +1848,16 @@ contains
             call capnp_set_f64(p, off*8_int64, fv, err, default=capnp_def_f64(dv))
          end if
       case (TYPE_TEXT)
+         if (parens > 0 .and. is_ident_start(peek(sc))) then
+            call read_ident(sc, tok, err)
+            if (err /= CAPNP_OK) then
+               call note_token_fault(sc, parens, mark)
+               return
+            end if
+            call name_or_tuple(sc, parens, mark, err)
+            if (sc%hard .and. literal_name(tok)) sc%hard = .false.
+            return
+         end if
          call read_string(sc, s, err)
          if (err /= CAPNP_OK) then
             call note_token_fault(sc, parens, mark)
@@ -1646,6 +1871,16 @@ contains
             call capnp_set_text(p, int(off), s, err)
          end if
       case (TYPE_DATA)
+         if (parens > 0 .and. is_ident_start(peek(sc))) then
+            call read_ident(sc, tok, err)
+            if (err /= CAPNP_OK) then
+               call note_token_fault(sc, parens, mark)
+               return
+            end if
+            call name_or_tuple(sc, parens, mark, err)
+            if (sc%hard .and. literal_name(tok)) sc%hard = .false.
+            return
+         end if
          call read_data(sc, raw, err)
          if (err /= CAPNP_OK) then
             call note_token_fault(sc, parens, mark)
@@ -1659,10 +1894,24 @@ contains
             call capnp_set_data(p, int(off), raw, err)
          end if
       case (TYPE_ENUM)
-         call parse_enum(schema, t, sc, ord, err)
-         if (err /= CAPNP_OK) then
-            call note_token_fault(sc, parens, mark)
-            return
+         if (parens > 0 .and. is_ident_start(peek(sc))) then
+            call read_ident(sc, tok, err)
+            if (err /= CAPNP_OK) then
+               call note_token_fault(sc, parens, mark)
+               return
+            end if
+            ord = enum_by_name(schema, type_type_id(t), tok, err)
+            if (err /= CAPNP_OK) then
+               call name_or_tuple(sc, parens, mark, err)
+               if (sc%hard .and. literal_name(tok)) sc%hard = .false.
+               return
+            end if
+         else
+            call parse_enum(schema, t, sc, ord, err)
+            if (err /= CAPNP_OK) then
+               call note_token_fault(sc, parens, mark)
+               return
+            end if
          end if
          call seal_parens(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
@@ -1695,8 +1944,25 @@ contains
       parens = 0
    end subroutine seal_parens
 
-   !> A failed token inside () is one value. The scan returns to '('.
-   !> A bare failed token is a syntax fault.
+   !> 1 name inside () is an external constant.
+   !> A second value is a soft type mismatch, and the name stays unresolved.
+   subroutine name_or_tuple(sc, parens, mark, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(inout) :: parens
+      integer, intent(in) :: mark
+      integer, intent(out) :: err
+      sc%hard = .false.
+      if (parens > 0) then
+         call seal_parens(sc, parens, mark, err)
+         if (err /= CAPNP_OK) return
+      end if
+      sc%hard = .true.
+      err = CAPNP_ERR_ARG
+   end subroutine name_or_tuple
+
+   !> A hard error leaves the scan where it is.
+   !> A soft failure inside () returns the scan to '(' and sets syntax false.
+   !> A bare soft failure sets syntax true.
    subroutine note_token_fault(sc, parens, mark)
       type(scan_t), intent(inout) :: sc
       integer, intent(in) :: parens, mark
@@ -3193,7 +3459,7 @@ contains
             if (depth > 0) item(depth) = .true.
          else if (c == ',' .and. depth > 0) then
             if (stk(depth) == '[') then
-               ! An empty slot is one zero element. The tail stays.
+               ! An empty slot counts as 1 element. The value is 0. The tail stays.
                counts(depth) = counts(depth) + 1
                item(depth) = .false.
             end if
