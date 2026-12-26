@@ -4920,7 +4920,10 @@ contains
          end do
       end if
       if (peek(sc) == '.' .and. sc%i < sc%n) then
-         if (capnp_dec_digit(sc%s(sc%i + 1:sc%i + 1)) >= 0) then
+         ! `1.e2` is one float. The exponent may follow the dot directly.
+         if (capnp_dec_digit(sc%s(sc%i + 1:sc%i + 1)) >= 0 .or. &
+             sc%s(sc%i + 1:sc%i + 1) == 'e' .or. &
+             sc%s(sc%i + 1:sc%i + 1) == 'E') then
             sc%i = sc%i + 1
             do while (capnp_dec_digit(peek(sc)) >= 0)
                sc%i = sc%i + 1
