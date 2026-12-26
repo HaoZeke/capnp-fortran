@@ -1548,8 +1548,9 @@ contains
    !> Zero the storage of one field. A known union tag does this after
    !> selecting the arm, which drops a member written earlier in the
    !> object. A void arm has no storage. Assigning a group again clears
-   !> discriminant 0 and the non-union fields. A nested arm stays when
-   !> that group is left.
+   !> every nested arm and the non-union fields. A nested arm stays when
+   !> that group is left. A non-union field stays when the new arm does
+   !> not overwrite it.
    recursive subroutine clear_field(schema, f, p, env, err, all_arms)
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_ptr_t), intent(in) :: f, p
@@ -1572,9 +1573,10 @@ contains
          fl = node_struct_fields(schema%nodes(gidx), err)
          if (err /= CAPNP_OK) return
          nf = int(capnp_list_len(fl))
-         ! Discriminant 0 and the non-union fields clear. Another arm stays,
-         ! so a later value of this same group keeps its text pointer.
-         ! Leaving the group keeps a nested arm. The non-union fields clear.
+         ! all_arms false clears discriminant 0 and the non-union fields.
+         ! Another union arm stays. all_arms true clears every nested arm.
+         ! Leaving the group keeps a nested arm. A non-union field stays
+         ! when the new arm does not overwrite it.
          if (node_struct_discriminant_count(schema%nodes(gidx)) > 0) then
             if (every) then
                call capnp_set_which(p, &
@@ -1781,7 +1783,7 @@ contains
                               if (err /= CAPNP_OK) return
                            else if (field_which(f) == FIELD_GROUP) then
                               ! Same group arm. Every nested arm clears.
-                              ! A new parent key sets discriminant 0 first.
+                              ! The repeated group key sets discriminant 0 first.
                               call clear_field(schema, f, p, env, err, all_arms=.true.)
                               if (err /= CAPNP_OK) return
                            end if
