@@ -335,7 +335,8 @@ error is the error it returns. A later =rpc_stream_send= on a failed
 stream returns =RPC_ERR_EXCEPTION= and does not send.
 =rpc_stream_cancel= requests cancellation of every call still in the
 window. =test/test_stream.f90= sends 5 chunks through a window of 2
-bytes. 2 earliest calls stay sent and not yet answered. Run it with:
+bytes. After 2 sends, 2 calls are sent and not yet answered. A later
+send retires the oldest call. Run it with:
 
 #+begin_src console
 $ fpm test tester -- stream
