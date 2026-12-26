@@ -780,6 +780,10 @@ contains
                  'wrapped root member stays default', .true.)
       call match(error, '(count = 1).foo', 'text:binary', &
                  'member suffix writes defaults', .true.)
+      call match(error, '(f64 = 1.2.3).foo', 'text:binary', &
+                 'member suffix after a lex error writes 0 bytes', .true.)
+      call match(error, '(i32 = 12abc).foo (count = 2)', 'text:binary', &
+                 'member suffix after a lex error stops the stream', .true.)
       call match(error, '(count = 1).foo.bar', 'text:binary', &
                  'member chain writes defaults', .true.)
       call match(error, '(count = 1) . foo . bar', 'text:binary', &

@@ -1386,6 +1386,15 @@ contains
             return
          end if
          if (member) then
+            ! '()' skips the message body, so a token the lexer rejects
+            ! there still writes 0 bytes for this message and every later one.
+            if (last >= from) then
+               call capnp_text_lex_ok(text(from:last), lex_ok)
+               if (.not. lex_ok) then
+                  call fail('text decode failed', rc)
+                  return
+               end if
+            end if
             call capnp_text_decode(sch, idx, '()', msg, err, brand_env=benv, &
                                    hard_failed=hard)
          else
