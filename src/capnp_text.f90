@@ -1997,7 +1997,8 @@ contains
                   call skip_ws(sc)
                   if (.not. sign_group_at(sc, vmark) .and. &
                       .not. minus_name_at(sc, vmark) .and. &
-                      .not. dash_dot_at(sc, vmark)) then
+                      .not. dash_dot_at(sc, vmark) .and. &
+                      .not. sigil_value_at(sc, vmark)) then
                      if ((peek(sc) == '.' .or. peek(sc) == '(') .and. closed_suffix(sc)) then
                         sc%hard = .true.
                         sc%defer = .true.
@@ -2112,15 +2113,13 @@ contains
             ! A positional tuple stores nothing. A member or a bare name throws.
             ! A parse error still leaves the cleared group in place.
             ! `(g = (,,1))` is fate 2 on a union. Parse that arm below.
-            ! `(,,1, n = 8)` still has a named field. Parse that field.
-            if (.not. (fate == 2 .and. paren_names_field(sc))) then
-               call clear_inline_group(schema, idx, p, env, err)
-               if (err /= CAPNP_OK) return
-               if (fate == 1) sc%hard = .true.
-               call take_paren_group(sc)
-               err = CAPNP_ERR_ARG
-               return
-            end if
+            ! `(,, n = 7)` is fate 0, so the name is read below.
+            call clear_inline_group(schema, idx, p, env, err)
+            if (err /= CAPNP_OK) return
+            if (fate == 1) sc%hard = .true.
+            call take_paren_group(sc)
+            err = CAPNP_ERR_ARG
+            return
          end if
          ! `[1]` is a list. `(.5, v = 1)` still reads v.
          if (peek(sc) == '(' .and. paren_odd(sc)) then
@@ -2268,15 +2267,19 @@ contains
             return
          else if (fate == 3) then
             ! The element did not parse. The struct pointer stays unset.
+            ! `([1] junk)` is not the next list. scores stays on this struct.
             call take_paren_group(sc)
+            call drop_lists_through(sc)
             err = CAPNP_ERR_ARG
             return
-         else if (fate == 2 .and. .not. paren_names_field(sc)) then
+         else if (fate == 2) then
             ! `([1,, 2])` is a list, not a tuple. The pointer stays unset.
             ! `(1, 2)` is an unnamed tuple, so the pointer is set.
-            ! `(,,1, tag = 3)` still names a field, so it is parsed below.
-            if (paren_odd(sc)) then
+            ! `(,)` has no value, so that pointer stays unset.
+            ! `(,,1, tag = 3)` is fate 0, so that name is parsed below.
+            if (paren_odd(sc) .or. paren_only_holes(sc)) then
                call take_paren_group(sc)
+               call drop_lists_through(sc)
                err = CAPNP_ERR_ARG
                return
             end if
@@ -4655,7 +4658,8 @@ contains
                ok = .false.
                return
             end if
-            kind = 4
+            ! `.5(x)` is a float and a list. `foo(x)` and `1(x)` are calls.
+            if (kind /= 5) kind = 4
          else
             exit
          end if
@@ -4693,6 +4697,8 @@ contains
          if (sc%i < sc%n .and. capnp_dec_digit(sc%s(sc%i + 1:sc%i + 1)) >= 0) then
             sc%i = sc%i + 1
             ok = consume_frac(sc)
+            ! Kind 5 is a leading-dot float. `.5(x)` is not a call.
+            if (ok) kind = 5
             return
          end if
          sc%i = sc%i + 1
@@ -4891,79 +4897,6 @@ contains
       if (present(named_out)) named_out = named
    end function read_group
 
-   !> True when `name =` sits in this group, outside nested groups and lists.
-   !> The cursor stays put. `(,,1, n = 8)` is true. `(,,1)` is false.
-   function paren_names_field(sc) result(y)
-      type(scan_t), intent(in) :: sc
-      logical :: y
-      integer :: j, depth, brackets
-      character(len=1) :: c, q
-      logical :: esc
-      y = .false.
-      if (sc%i > sc%n .or. sc%s(sc%i:sc%i) /= '(') return
-      j = sc%i
-      depth = 0
-      brackets = 0
-      q = achar(0)
-      esc = .false.
-      do while (j <= sc%n)
-         c = sc%s(j:j)
-         j = j + 1
-         if (q /= achar(0)) then
-            if (esc) then
-               esc = .false.
-            else if (c == achar(92) .and. q == '"') then
-               esc = .true.
-            else if (c == q) then
-               q = achar(0)
-            end if
-            cycle
-         end if
-         if (c == '#') then
-            do while (j <= sc%n .and. sc%s(j:j) /= achar(10))
-               j = j + 1
-            end do
-            cycle
-         end if
-         if (c == '"' .or. c == '`') then
-            q = c
-            cycle
-         end if
-         if (c == '[') then
-            brackets = brackets + 1
-            cycle
-         end if
-         if (c == ']' .and. brackets > 0) then
-            brackets = brackets - 1
-            cycle
-         end if
-         if (brackets > 0) cycle
-         if (c == '(') then
-            depth = depth + 1
-            cycle
-         end if
-         if (c == ')') then
-            depth = depth - 1
-            if (depth == 0) return
-            cycle
-         end if
-         if (depth /= 1 .or. .not. is_ident_start(c)) cycle
-         do while (j <= sc%n .and. is_ident_cont(sc%s(j:j)))
-            j = j + 1
-         end do
-         do while (j <= sc%n)
-            c = sc%s(j:j)
-            if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
-                c /= achar(13)) exit
-            j = j + 1
-         end do
-         if (j <= sc%n .and. sc%s(j:j) == '=') then
-            y = .true.
-            return
-         end if
-      end do
-   end function paren_names_field
-
    !> 0 reads the value. 1 is 1 external constant.
    !> 2 is an unnamed tuple, or a group that did not close.
    !> 3 is a parse error. 4 is junk after an unnamed group.
@@ -5041,6 +4974,33 @@ contains
       end if
       sc%i = mark
    end function paren_odd
+
+   !> `(,)` and `(,,)` hold no value. A nested group does not count.
+   function paren_only_holes(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j, depth
+      character(len=1) :: c
+      y = .false.
+      if (sc%i > sc%n .or. sc%s(sc%i:sc%i) /= '(') return
+      j = sc%i + 1
+      depth = 1
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c == '(') return
+         if (c == ')') then
+            depth = depth - 1
+            if (depth == 0) then
+               y = .true.
+               return
+            end if
+         else if (c /= ',' .and. c /= ' ' .and. c /= achar(9) .and. &
+                  c /= achar(10) .and. c /= achar(13)) then
+            return
+         end if
+         j = j + 1
+      end do
+   end function paren_only_holes
 
    !> True when the group at mark has a comma outside brackets.
    !> `([1, 2])` is 1 list. `([1], n = 2)` has a later field.
@@ -5464,6 +5424,11 @@ contains
       was = sc%hard
       call skip_ws(sc)
       c = peek(sc)
+      ! `@4 (x)` is not an application. The next field stays.
+      if (sigil_char(c)) then
+         sc%i = mark
+         return
+      end if
       ! `+1(x)` is not an application. `+(1)` is not one either.
       if (c == '+') then
          sc%i = mark
@@ -7086,7 +7051,10 @@ contains
       mark = sc%i
       call skip_ws(sc)
       c = peek(sc)
-      if (c == '+' .or. c == '.') then
+      if (sigil_char(c)) then
+         ! `@4` and `$4` are not a group value. The union arm stays unset.
+         y = .true.
+      else if (c == '+' .or. c == '.') then
          y = .true.
       else if (c == '-') then
          sc%i = sc%i + 1
@@ -7984,6 +7952,26 @@ contains
       if (j > sc%n) return
       y = sc%s(j:j) == '('
    end function sign_group_at
+
+   !> True when the value at `at` opens with a sigil.
+   !> `@4 (x)` keeps the message. The union group arm stays unset.
+   function sigil_value_at(sc, at) result(y)
+      type(scan_t), intent(in) :: sc
+      integer, intent(in) :: at
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      j = at
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > sc%n) return
+      y = sigil_char(sc%s(j:j))
+   end function sigil_value_at
 
    function value_closed(sc) result(y)
       type(scan_t), intent(inout) :: sc
