@@ -456,8 +456,22 @@ contains
       integer :: stat
       if (c_associated(c_loc(dst), c_loc(src))) return
       ! gfortran 13 passes a shallow temporary for dst = dst.
+      ! fix_a is a component, so that temporary has a different address.
+      ! The temporary still addresses the source arena allocation.
       if (dst%table_slot == 3 .and. src%table_slot == 3) then
          if (c_associated(c_loc(dst%fix_a), c_loc(src%fix_a))) return
+         if (allocated(dst%arena_a) .and. allocated(src%arena_a)) then
+            if (size(dst%arena_a, kind=int64) > 0_int64 .and. &
+                size(src%arena_a, kind=int64) > 0_int64) then
+               if (c_associated(c_loc(dst%arena_a), c_loc(src%arena_a))) return
+            end if
+         end if
+         if (allocated(dst%arena_b) .and. allocated(src%arena_b)) then
+            if (size(dst%arena_b, kind=int64) > 0_int64 .and. &
+                size(src%arena_b, kind=int64) > 0_int64) then
+               if (c_associated(c_loc(dst%arena_b), c_loc(src%arena_b))) return
+            end if
+         end if
       else if (dst%table_slot == 1 .and. src%table_slot == 1) then
          if (allocated(dst%slot_a) .and. allocated(src%slot_a)) then
             if (c_associated(c_loc(dst%slot_a), c_loc(src%slot_a))) return
