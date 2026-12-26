@@ -4575,7 +4575,7 @@ contains
    end subroutine write_text_far_run
 
    !> Fill a List(Text) from a rank-1 character array.
-   !> size(texts) equals the list length. Array order is element 0, 1, 2, ...
+   !> size(texts) equals the list length. The first element is list element 0.
    !> One bump covers every text that fits in a segment tail. An occupied
    !> slot, a composite element, or a text that needs a new segment uses
    !> capnp_list_set_text.
