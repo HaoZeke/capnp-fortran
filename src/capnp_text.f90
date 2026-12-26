@@ -1334,6 +1334,12 @@ contains
       err = CAPNP_OK
       parens = 0
       call skip_ws(sc)
+      ch = peek(sc)
+      if (ch == "'" .or. ch == '{' .or. ch == '}' .or. ch == ';' .or. ch == achar(92)) then
+         sc%hard = .true.
+         err = CAPNP_ERR_ARG
+         return
+      end if
       do while (peek(sc) == '(')
          sc%i = sc%i + 1
          parens = parens + 1
@@ -2159,7 +2165,11 @@ contains
          else
             sc%i = sc%i + 1
             call capnp_cunescape(raw, piece, err)
-            if (err /= CAPNP_OK) return
+            if (err /= CAPNP_OK) then
+               ! A bad escape is not a token. capnp 1.4.0 prints nothing.
+               sc%hard = .true.
+               return
+            end if
          end if
          call buf_add(acc, piece, err)
          if (err /= CAPNP_OK) return
@@ -2192,7 +2202,9 @@ contains
             end if
             n = 0
             do
-               do while (peek(sc) == ' ' .or. peek(sc) == achar(9))
+               do while (peek(sc) == ' ' .or. peek(sc) == achar(9) .or. &
+                         peek(sc) == achar(10) .or. peek(sc) == achar(11) .or. &
+                         peek(sc) == achar(12) .or. peek(sc) == achar(13))
                   sc%i = sc%i + 1
                end do
                if (peek(sc) == '"') then
@@ -2299,7 +2311,7 @@ contains
       logical, allocatable :: item(:)
       character(len=1) :: c
       integer :: i, depth, cap, stat, slot
-      logical :: in_cmt, in_str, in_raw
+      logical :: in_cmt, in_str, in_raw, in_hex
       err = CAPNP_OK
       sc%list_n = 0
       sc%list_next = 1
@@ -2313,6 +2325,7 @@ contains
       in_cmt = .false.
       in_str = .false.
       in_raw = .false.
+      in_hex = .false.
       i = 1
       do while (i <= sc%n)
          c = sc%s(i:i)
@@ -2322,6 +2335,22 @@ contains
             cycle
          end if
          if (in_str) then
+            if (in_hex) then
+               if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. &
+                   c == achar(11) .or. c == achar(12) .or. c == achar(13)) then
+                  i = i + 1
+                  cycle
+               else if (c == '"') then
+                  in_str = .false.
+                  in_hex = .false.
+               else if (capnp_hex_digit(c) < 0) then
+                  err = CAPNP_ERR_ARG
+                  return
+               end if
+               if (depth > 0) item(depth) = .true.
+               i = i + 1
+               cycle
+            end if
             if (in_raw) then
                if (c == achar(13)) then
                   if (i < sc%n) then
@@ -2356,6 +2385,7 @@ contains
          else if (c == '"' .or. c == '`') then
             in_str = .true.
             in_raw = c == '`'
+            in_hex = c == '"' .and. hex_open(sc%s, i)
             if (depth > 0) item(depth) = .true.
          else if (c == '(' .or. c == '[') then
             if (depth > 0) item(depth) = .true.
@@ -2492,7 +2522,7 @@ contains
       integer, intent(out) :: to
       integer, intent(out) :: err
       integer :: i, depth
-      logical :: in_str, in_raw, in_cmt
+      logical :: in_str, in_raw, in_cmt, in_hex
       character(len=1) :: c
       character(len=1), allocatable :: stk(:)
       err = CAPNP_OK
@@ -2502,6 +2532,7 @@ contains
       in_str = .false.
       in_raw = .false.
       in_cmt = .false.
+      in_hex = .false.
       do while (i <= len(text))
          c = text(i:i)
          if (in_cmt) then
@@ -2510,6 +2541,21 @@ contains
             cycle
          end if
          if (in_str) then
+            if (in_hex) then
+               if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. &
+                   c == achar(11) .or. c == achar(12) .or. c == achar(13)) then
+                  i = i + 1
+                  cycle
+               else if (c == '"') then
+                  in_str = .false.
+                  in_hex = .false.
+               else if (capnp_hex_digit(c) < 0) then
+                  err = CAPNP_ERR_ARG
+                  return
+               end if
+               i = i + 1
+               cycle
+            end if
             if (in_raw) then
                if (c == achar(13)) then
                   if (i < len(text)) then
@@ -2537,6 +2583,7 @@ contains
          else if (c == '"' .or. c == '`') then
             in_str = .true.
             in_raw = c == '`'
+            in_hex = c == '"' .and. hex_open(text, i)
          else if (c == '(' .or. c == '[') then
             call push_bracket(stk, depth, c, err)
             if (err /= CAPNP_OK) return
