@@ -241,7 +241,8 @@ that procedure. You do not read ordinals in the callback.
 To serve an interface that has no generated base, call
 =rpc_server_bind= on an =rpc_server_t=. On gfortran, LFortran, and
 flang 20, an extended server whose =dispatch_fp= is null uses its
-type-bound =dispatch=. flang 18.1.3 uses the bound procedure.
+type-bound =dispatch=. flang 18.1.3 does not lower that polymorphic
+call, so that compiler calls the procedure stored by =rpc_server_bind=.
 =ctx%interface_id= and =ctx%method_id= name the call.
 =ctx%params= is the parameter content.
 Build the result struct in =ctx%rmsg= and store it with
