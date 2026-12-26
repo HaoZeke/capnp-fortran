@@ -3050,8 +3050,8 @@ contains
       call capnp_message_table(msg, capnp__s1)
       call check(error, err == CAPNP_ERR_ALLOC .and. capnp__s1(1)%len == len0, 'alloc-in: word count past the segment cap')
       if (allocated(error)) return
-      ! One past the 29-bit cap, and the cap itself beside an object already
-      ! in the segment. Both are refused before any multi-gigabyte allocate.
+      ! 536870912 is 1 past the cap. 536870911 is the cap when an object is
+      ! already in the segment. Both are refused before a 4 GiB allocation.
       call capnp_arena_alloc_in(msg, 1, 536870912_int64, off, err)
       call capnp_message_table(msg, capnp__s1)
       call check(error, err == CAPNP_ERR_ALLOC .and. capnp__s1(1)%len == len0, 'alloc-in: one past the segment cap')

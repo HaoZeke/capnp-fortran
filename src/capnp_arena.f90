@@ -69,8 +69,8 @@ module capnp_arena
    public :: capnp_message_nbytes, capnp_host_count_ok
 
    integer(int64), parameter :: DEFAULT_FIRST_WORDS = CAPNP_SUGGESTED_FIRST_SEGMENT_WORDS
-   ! 29-bit segment word count (Cap'n Proto 1.4.0 common.h). 536870912
-   ! words is 4294967296 bytes and is not a legal count. 536870911 is.
+   ! 536870911 is the largest 29-bit count in Cap'n Proto 1.4.0 common.h.
+   ! 536870912 words is 4294967296 bytes. common.h rejects that count.
    integer(int64), parameter :: MAX_SEGMENT_WORDS = 536870911_int64
    integer(int64), parameter :: LAST_LEGAL_SEGMENT_WORDS = MAX_SEGMENT_WORDS
    type :: capnp_segment_t
@@ -78,10 +78,10 @@ module capnp_arena
       !> owned segments are deallocated by capnp_message_free; views alias
       !> caller memory, which must outlive the message.
       !> Pooled bytes live in the message arena. Unpooled owned bytes live in
-      !> `loose`. A view aliases caller memory. A rank-1 pointer component
-      !> would make ALLOCATE of an array of segments allocate one heap
-      !> descriptor per element, and LFortran 0.71.0 does not check that
-      !> allocation. `capnp_seg_bytes` rebuilds the 0-based pointer view.
+      !> `loose`. A rank-1 pointer component would make ALLOCATE of an array
+      !> of segments allocate 1 heap descriptor per element. LFortran 0.71.0
+      !> skips the check on that allocation. `capnp_seg_bytes` rebuilds the
+      !> 0-based pointer view.
       type(c_ptr) :: raw = c_null_ptr
       integer(int64) :: cap = 0_int64
       integer(int64) :: len = 0_int64
@@ -253,7 +253,7 @@ contains
       msg%alloc_strategy = strategy
       msg%segment_words = preferred
       msg%next_words = cap
-      ! Segment 2 is addressed before nsegs grows.
+      ! 2 slots, so segment 2 is reserved before nsegs grows.
       call table_alloc(msg, 2, stat)
       if (stat /= 0) then
          err = CAPNP_ERR_ALLOC

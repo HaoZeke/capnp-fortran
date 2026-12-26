@@ -153,15 +153,16 @@ module capnp_rpc
    !> A server, a membrane wrapper, or a pipe proxy. raw addresses the
    !> whole object. dispatch and free are c_funptr so flang 18.1.3 never
    !> lowers a polymorphic argument. Compilers that lower class() keep the
-   !> server and call type-bound dispatch when that pointer is null.
+   !> server and call type-bound dispatch when dispatch_fp is null.
    integer, parameter :: RPC_KIND_NONE = 0
    integer, parameter :: RPC_KIND_SERVER = 1
    integer, parameter :: RPC_KIND_MEMBRANE = 2
    integer, parameter :: RPC_KIND_PIPE = 3
 
    !> A capability implementation hosted by this vat.
-   !> dispatch_fp receives c_loc of the whole server. Compilers that lower
-   !> class() call an overriding type-bound dispatch when it is null.
+   !> dispatch_fp is a c_funptr to a procedure. That procedure receives
+   !> c_loc of the whole server. Compilers that lower class() call an
+   !> overriding type-bound dispatch when dispatch_fp is null.
    type :: rpc_server_t
       integer :: kind = RPC_KIND_SERVER
       type(c_funptr) :: dispatch_fp = c_null_funptr
@@ -897,13 +898,12 @@ contains
    end subroutine held_dispatch
 
 #ifdef CAPNP_CLASS_SERVER
-   !> Used when an extended server does not override dispatch.
+   !> Default dispatch returns CAPNP_ERR_KIND.
    subroutine rpc_server_dispatch_default(self, ctx, err)
       class(rpc_server_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       err = CAPNP_ERR_KIND
-      if (self%kind == RPC_KIND_NONE .or. ctx%method_id < 0) err = CAPNP_ERR_KIND
    end subroutine rpc_server_dispatch_default
 #endif
 

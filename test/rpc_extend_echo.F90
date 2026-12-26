@@ -1,8 +1,8 @@
 #if defined(__GFORTRAN__) || defined(__LFORTRAN__) || (defined(__flang_major__) && __flang_major__ >= 20)
 #define CAPNP_CLASS_SERVER 1
 #endif
-!> Socketpair echo. An extended server is the call own-slots61 answered
-!> with RPC_ERR_EXCEPTION. flang 18.1.3 cannot lower that server.
+!> Socketpair echo. An extended server with a null dispatch_fp returns 42
+!> for 41. flang 18.1.3 runs the bound server.
 module rpc_extend_echo_mod
    use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer
    use capnp
