@@ -3821,6 +3821,10 @@ contains
          'cmp_in text:canonical UGp "(g = ((n = 7,, [1], z = 1)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Box "(inner = (([2], v = 1)), scores = [4], tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Box "(inner = (([2],,)), scores = [4], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = ([2],,), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = (([2],,)), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = ([1],,), tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = (([1],,)), tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Wrap "(inner = ((f = 1.5,, [2])), tag = 9)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = ((n = 8,,))), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical GArm "(u = (g = ((b = 8,,))), tag = 4)"'//achar(10)// &

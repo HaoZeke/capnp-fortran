@@ -2573,12 +2573,24 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         if (.not. sc%hard) call skip_to_delim(sc)
-         if (.not. sc%hard) then
+         ! `([2],,)` is not a list. tag after that value stays.
+         if (.not. sc%hard .and. peek(sc) == ',' .and. hole_closes(sc)) then
+            do while (peek(sc) == ',')
+               sc%i = sc%i + 1
+               call skip_ws(sc)
+            end do
             do i = 1, parens
                call skip_ws(sc)
                if (peek(sc) == ')') sc%i = sc%i + 1
             end do
+         else if (.not. sc%hard) then
+            call skip_to_delim(sc)
+            if (.not. sc%hard) then
+               do i = 1, parens
+                  call skip_ws(sc)
+                  if (peek(sc) == ')') sc%i = sc%i + 1
+               end do
+            end if
          end if
          err = CAPNP_ERR_ARG
          return
