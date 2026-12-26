@@ -186,6 +186,8 @@ call rpc_conn_close(srv)
 #+end_src
 
 Without a generated module you fill the parameter struct yourself.
+=payload_t= and =payload_content_set= are in =rpc_capnp=.
+=use capnp= and =use capnp_rpc= do not export them.
 The signed form of interface id =0xea01e10cbc414411= is
 =-1584738149043452911_int64=, which is the value in
 =interop/rpc_client.f90=:
@@ -235,7 +237,7 @@ To serve an interface that has no generated base, extend
 =rpc_server_t= and implement =dispatch=. =ctx%interface_id= and
 =ctx%method_id= name the call. =ctx%params= is the parameter content.
 Build the result struct in =ctx%rmsg= and store it with
-=payload_content_set= on =ctx%results=.
+=payload_content_set= from =rpc_capnp= on =ctx%results=.
 
 Return a capability by staging the server and writing a capability
 pointer:
