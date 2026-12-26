@@ -3810,6 +3810,11 @@ contains
          'cmp_in text:canonical Box "(inner = (1, [2, 3]), scores = [4], tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Box "(inner = (v = 1, [2, 3]), scores = [4], tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Box "(inner = (v = 1,, [2]), scores = [4], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = (.5.e2)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = ((.5.e2))), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = (.5.foo)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (.5.e2), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [(.5.e2), 5])"'//achar(10)// &
          'cmp_in text:canonical Sig "((foo))"'//achar(10)// &
          'cmp_in text:canonical Sig "((0X10), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [((foo).bar)], tag = 4)"'//achar(10)// &

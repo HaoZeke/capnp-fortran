@@ -4648,14 +4648,29 @@ contains
       integer, intent(in) :: depth
       logical :: ok
       integer :: k
+      integer :: base_at, saved
+      logical :: member
       kind = 1
       ok = .false.
       if (depth > 128) return
+      call skip_ws(sc)
+      base_at = sc%i
       if (.not. parse_base(sc, kind, depth)) return
       ok = .true.
       do
          call skip_ws(sc)
          if (peek(sc) == '.') then
+            ! `.5.e2` is a parse error. `.5.foo` is still a member.
+            if (kind == 5) then
+               saved = sc%i
+               sc%i = base_at
+               member = float_dot_member(sc)
+               sc%i = saved
+               if (.not. member) then
+                  ok = .false.
+                  return
+               end if
+            end if
             sc%i = sc%i + 1
             call skip_ws(sc)
             if (.not. is_ident_start(peek(sc))) then
