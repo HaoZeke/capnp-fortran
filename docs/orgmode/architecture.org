@@ -234,6 +234,6 @@ no Provide or Accept handling.
 segment-table framing as plain serialization (:doc:`reference`,
 "Serialization"). The descriptor comes from ``capnp_posix``.
 That module exposes socketpair, TCP listen, accept, connect, and
-poll through ``iso_c_binding``. The library has no C sources.
-The calls go to libc.
+poll through ``iso_c_binding``. ``src/capnp_posix_os.c`` supplies
+the host constants and the ``send`` call. Those calls go to libc.
 #+end_export
