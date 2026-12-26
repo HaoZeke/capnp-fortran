@@ -46,13 +46,14 @@ contains
       integer(int8), allocatable :: bytes(:)
       integer :: err, sink, box, nest, chain, beg, last
       integer(int64) :: got
+      integer(int8), allocatable :: raw(:)
       if (.not. have_capnp()) then
          call schema_skip(error)
          return
       end if
       src = '@0x8a11b1c2d3e4f506;'//achar(10)// &
             'struct Sink { count @0 :UInt32; scores @1 :List(Int32);'// &
-            ' label @2 :Text; }'//achar(10)// &
+            ' label @2 :Text; blob @3 :Data; }'//achar(10)// &
             'struct Box { kid @0 :Box; }'//achar(10)// &
             'struct Nest { sub @0 :List(Nest); }'//achar(10)// &
             'struct Chain { v @0 :UInt32; next @1 :Chain; }'//achar(10)
@@ -159,6 +160,26 @@ contains
       text = repeat('(', 65)//repeat(')', 65)
       call capnp_text_span(text, 1, beg, last, err)
       call check_(error, err == CAPNP_ERR_ARG, 'span-65')
+      text = '(blob = 0x"41'//achar(10)//'42")'
+      call capnp_text_span(text, 1, beg, last, err)
+      call check_(error, err == CAPNP_OK .and. beg == 1 .and. last == len(text), &
+                  'span-hex-lf')
+      text = '(blob = 0x"41'//achar(11)//'42'//achar(12)//'43'//achar(10)// &
+             achar(13)//'44")'
+      call capnp_text_decode(schema, sink, text, msg, err)
+      if (err == CAPNP_OK) root = capnp_root(msg, err)
+      if (err == CAPNP_OK) call capnp_dyn_get_data(schema, sink, root, 'blob', raw, err)
+      call check_(error, err == CAPNP_OK .and. allocated(raw), 'hex-ws-alloc')
+      if (allocated(raw)) then
+         call check_(error, size(raw) == 4 .and. raw(0) == 65_int8 .and. &
+                     raw(1) == 66_int8 .and. raw(2) == 67_int8 .and. &
+                     raw(3) == 68_int8, 'hex-ws-bytes')
+      end if
+      call capnp_message_free(msg)
+      call expect_arg(error, schema, sink, '(blob = 0x"4'//achar(10)//'1")', &
+                      'hex-nibble-lf')
+      call expect_arg(error, schema, sink, '(blob = 0x"")', 'hex-empty')
+      call expect_arg(error, schema, sink, '(blob = 0x"  ")', 'hex-ws-only')
       call capnp_dyn_free(schema)
    end subroutine run_text_nest
 

@@ -1903,7 +1903,9 @@ contains
             end if
             n = 0
             do
-               do while (peek(sc) == ' ' .or. peek(sc) == achar(9))
+               ! 1.6.1 doubleQuotedHexBinary discards space, tab, LF, VT,
+               ! FF, and CR between byte pairs. The 2 digits stay adjacent.
+               do while (is_lex_ws(peek(sc)))
                   sc%i = sc%i + 1
                end do
                if (peek(sc) == '"') then
@@ -1974,6 +1976,56 @@ contains
       y = c == ' ' .or. c == achar(9) .or. c == achar(10) .or. c == achar(11) .or. &
           c == achar(12) .or. c == achar(13)
    end function is_lex_ws
+
+   !> Consume one 0x"..." token. i starts on 0 and ends after the closing
+   !> quote. 1.6.1 discards space, tab, LF, VT, FF, and CR between byte
+   !> pairs. A gap inside 1 pair is an error. An empty literal is an error.
+   subroutine skip_hex_literal(s, i, err)
+      character(len=*), intent(in) :: s
+      integer, intent(inout) :: i
+      integer, intent(out) :: err
+      integer :: n, d1, d2
+      logical :: any
+      err = CAPNP_OK
+      n = len(s)
+      if (i < 1 .or. i + 2 > n) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (s(i:i + 2) /= '0x"') then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      i = i + 3
+      any = .false.
+      do
+         do while (i <= n)
+            if (.not. is_lex_ws(s(i:i))) exit
+            i = i + 1
+         end do
+         if (i > n) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (s(i:i) == '"') then
+            i = i + 1
+            if (.not. any) err = CAPNP_ERR_ARG
+            return
+         end if
+         if (i + 1 > n) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         d1 = capnp_hex_digit(s(i:i))
+         d2 = capnp_hex_digit(s(i + 1:i + 1))
+         if (d1 < 0 .or. d2 < 0) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         i = i + 2
+         any = .true.
+      end do
+   end subroutine skip_hex_literal
 
    !> One more parenthesis or bracket. The 1.6.1 lexer allows 64 and
    !> rejects the next opener.
@@ -2069,6 +2121,18 @@ contains
          if (i + 2 <= sc%n) then
             if (sc%s(i:i + 2) == char(239)//char(187)//char(191)) then
                i = i + 3
+               cycle
+            end if
+            if (sc%s(i:i + 2) == '0x"') then
+               ! 1.6.1 reads this as 1 token and discards lexer whitespace
+               ! inside it, including a newline.
+               if (depth >= MAX_DEPTH) then
+                  err = CAPNP_ERR_ARG
+                  return
+               end if
+               call skip_hex_literal(sc%s, i, err)
+               if (err /= CAPNP_OK) return
+               if (depth > 0) item(depth) = .true.
                cycle
             end if
          end if
@@ -2267,6 +2331,13 @@ contains
             end if
             i = i + 1
             cycle
+         end if
+         if (i + 2 <= len(text)) then
+            if (text(i:i + 2) == '0x"') then
+               call skip_hex_literal(text, i, err)
+               if (err /= CAPNP_OK) return
+               cycle
+            end if
          end if
          if (c == '#') then
             in_cmt = .true.

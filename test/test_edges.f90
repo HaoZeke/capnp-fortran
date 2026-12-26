@@ -137,6 +137,10 @@ contains
       call match(error, '(dat = 0x"")', 'text:text', 'empty hex blob fails')
       call match(error, '(dat = 0X"00")', 'text:text', 'uppercase blob fails')
       call match(error, '(dat = 0x"ab cd")', 'text:text', 'spaced hex blob')
+      call match(error, '(dat = 0x"41'//achar(11)//'42'//achar(10)//'43'//achar(13)// &
+                 '44'//achar(12)//'45")', 'text:binary', 'hex blob lexer whitespace')
+      call match(error, '(dat = 0x"4'//achar(10)//'1")', 'text:binary', &
+                 'hex nibble line fails')
       call match(error, '(i32 = 1)'//achar(10)//'(i32 = 2)', 'text:flat', 'two flat messages')
       call match(error, '{"f64":5.}', 'json:text', 'json trailing dot')
       call match(error, '{"f64":5.e1}', 'json:text', 'json dot exponent')
