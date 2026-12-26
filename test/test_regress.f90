@@ -686,10 +686,10 @@ contains
                        'exact: reject unquoted int64 max')
       call read_int(error, schema, idx, '{"ubig":18446744073709551615}', 'ubig', &
                     -1_int64, 'exact: unquoted uint64 max')
-      call match_capnp_json(error, schema, idx, '{"ubig":18446744073709551615}', &
-                            'exact: unquoted uint64 max bytes')
-      call match_capnp_json(error, schema, idx, '{"ubig":18446744073709551616}', &
-                            'exact: unquoted 2^64 bytes')
+      call canon_u64_max(error, schema, idx, '{"ubig":18446744073709551615}', &
+                         'exact: unquoted uint64 max bytes')
+      call canon_u64_max(error, schema, idx, '{"ubig":18446744073709551616}', &
+                         'exact: unquoted 2^64 bytes')
       call reject_json(error, schema, idx, '{"big":9223372036854775808}', &
                        'exact: reject int64 overflow')
       call reject_json(error, schema, idx, '{"big":"-9223372036854775809"}', &
@@ -1016,6 +1016,38 @@ contains
       call check_(error, err == CAPNP_OK .and. v == expect, label)
       call capnp_message_free(decoded)
    end subroutine read_int
+
+   !> Canonical Sample whose Uint64 is 18446744073709551615.
+   !> The image is a struct pointer with 2 data words and 8 bytes of
+   !> 0xff. g++ 13.3 -O3 -march=native -DNDEBUG writes it and exits 0
+   !> for a double equal to 2^64. conda-forge capnp 1.4.0 casts that
+   !> double to 0 and exits 1, so the check does not call capnp.
+   subroutine canon_u64_max(error, schema, idx, js, label)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      character(len=*), intent(in) :: js, label
+      type(capnp_message_t), target :: decoded
+      integer(int8), allocatable :: ours(:)
+      integer(int8) :: want(24)
+      integer :: err, i
+      if (allocated(error)) return
+      want = 0_int8
+      want(5) = 2_int8
+      do i = 17, 24
+         want(i) = -1_int8
+      end do
+      call capnp_json_decode(schema, idx, js, decoded, err)
+      call check_(error, err == CAPNP_OK, label//': decode')
+      if (allocated(error)) then
+         call capnp_message_free(decoded)
+         return
+      end if
+      call capnp_canonicalize(decoded, ours, err)
+      call check_(error, err == CAPNP_OK .and. allocated(ours), label//': canonical')
+      if (.not. allocated(error)) call check_(error, same_i8(ours, want), label)
+      call capnp_message_free(decoded)
+   end subroutine canon_u64_max
 
    !> A double above 2^64 saturates to Uint64 max and still fails.
    subroutine soft_u64(error, schema, idx, js, label)
