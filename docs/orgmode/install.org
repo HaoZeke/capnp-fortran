@@ -96,9 +96,12 @@ the empty constructor and the 2 =gfortran= compilers reject it.
 rejects an empty constructor for a by-value component of that type
 when the declaration has no initializer. =gfortran= 13.3.0 and
 =gfortran= 15.2.0 accept that constructor. Those 3 compilers
-reject an empty constructor for a by-value component whose type
-has no default initialization when that declaration has no
-initializer. =rpc_answer_slot_t= stores =retmsg= by value, and
+reject an empty constructor for a by-value component when that
+declaration has no initializer, that component's type has no
+default initialization and no allocatable component, and every
+nested by-value derived type also has no default initialization
+and no allocatable component.
+=rpc_answer_slot_t= stores =retmsg= by value, and
 =flang-new= rejects that empty constructor.
 
 ** LFortran
