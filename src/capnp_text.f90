@@ -1733,7 +1733,8 @@ contains
                      return
                   end if
                   call skip_ws(sc)
-                  if (.not. sign_group_at(sc, vmark)) then
+                  if (.not. sign_group_at(sc, vmark) .and. &
+                      .not. minus_name_at(sc, vmark)) then
                      if ((peek(sc) == '.' .or. peek(sc) == '(') .and. closed_suffix(sc)) then
                         sc%hard = .true.
                         sc%struct_ok = .false.
@@ -2032,6 +2033,7 @@ contains
          return
       end if
       do i = 0, n - 1
+         at = sc%i
          call parse_element(schema, et, lst, int(i, int64), env, sc, depth + 1, err)
          if (err /= CAPNP_OK) then
             ! A finished name is fatal only when this list itself is finished.
@@ -2045,7 +2047,8 @@ contains
             if (err /= CAPNP_ERR_ARG) return
             call skip_ws(sc)
             ! `.foo` in a list is external only when the list is finished.
-            if (peek(sc) == '.' .and. member_closed(sc)) name_hard = .true.
+            if (peek(sc) == '.' .and. member_closed(sc) .and. &
+                .not. minus_name_at(sc, at)) name_hard = .true.
             if (peek(sc) /= ',' .and. peek(sc) /= ']') then
                call skip_to_delim(sc)
                if (sc%hard) return
@@ -2107,13 +2110,14 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: inner, el, dummy
       type(capnp_brand_env_t) :: cenv
-      integer :: tw, idx
+      integer :: tw, idx, at
       err = CAPNP_OK
       tw = type_which(et)
       select case (tw)
       case (TYPE_LIST)
          inner = type_list_element(et, err)
          if (err /= CAPNP_OK) return
+         at = sc%i
          call parse_list(schema, inner, lst, int(i), env, sc, depth, err)
          ! A blob where a list is expected is a type mismatch. The slot
          ! stays null, which canonical form records as a zero pointer.
@@ -2121,7 +2125,9 @@ contains
             call skip_ws(sc)
             if (peek(sc) /= ',' .and. peek(sc) /= ']') then
                ! `( [1] (x) )` is a closed call. capnp 1.4.0 prints nothing.
-               if (peek(sc) == '(' .and. closed_suffix(sc)) sc%hard = .true.
+               ! `-foo(x)` is a signed name, so the call stays soft.
+               if (peek(sc) == '(' .and. closed_suffix(sc) .and. &
+                   .not. minus_name_at(sc, at)) sc%hard = .true.
                call capnp_setp(lst, int(i), capnp_ptr_t(), err)
                if (.not. sc%hard) err = CAPNP_ERR_ARG
             end if
@@ -2346,6 +2352,8 @@ contains
                return
             end if
          else if (.not. scalar_ready(sc, parens)) then
+            ! `(08(x))` is not one token. The closed group still attaches.
+            if (.not. sc%hard .and. group_attaches(sc, parens)) sc%shaped = .true.
             err = CAPNP_ERR_ARG
             return
          end if
@@ -3933,12 +3941,14 @@ contains
                     .not. is_ident_cont(sc%s(sc%i + 3:sc%i + 3)))) then
             sc%i = sc%i + 3
             call skip_ws(sc)
-            if (peek(sc) == '(') y = closed_suffix(sc)
+            c = peek(sc)
+            if (c == '(' .or. c == '.') y = closed_suffix(sc)
          else if (capnp_dec_digit(c) >= 0) then
             call scan_number(sc, err)
             if (.not. sc%hard) then
                call skip_ws(sc)
-               if (peek(sc) == '(') y = closed_suffix(sc)
+               c = peek(sc)
+               if (c == '(' .or. c == '.') y = closed_suffix(sc)
             end if
          end if
          sc%hard = was
@@ -3949,7 +3959,8 @@ contains
          call read_numeric(sc, tok, err)
          if (.not. sc%hard) then
             call skip_ws(sc)
-            if (peek(sc) == '(') y = closed_suffix(sc)
+            c = peek(sc)
+            if (c == '(' .or. c == '.') y = closed_suffix(sc)
          end if
          sc%hard = was
          sc%i = mark
@@ -4269,9 +4280,21 @@ contains
          end if
       end if
       if (capnp_dec_digit(peek(sc)) < 0) return
-      do while (capnp_dec_digit(peek(sc)) >= 0)
+      ! `08` is the integer token 0. The 8 is a second token, not part of a call.
+      if (peek(sc) == '0') then
          sc%i = sc%i + 1
-      end do
+         do while (capnp_oct_digit(peek(sc)) >= 0)
+            sc%i = sc%i + 1
+         end do
+         if (capnp_dec_digit(peek(sc)) >= 0) then
+            ok = .true.
+            return
+         end if
+      else
+         do while (capnp_dec_digit(peek(sc)) >= 0)
+            sc%i = sc%i + 1
+         end do
+      end if
       if (peek(sc) == '.' .and. sc%i < sc%n) then
          if (capnp_dec_digit(sc%s(sc%i + 1:sc%i + 1)) >= 0) then
             sc%i = sc%i + 1
@@ -4420,20 +4443,42 @@ contains
       was = sc%hard
       call skip_ws(sc)
       c = peek(sc)
-      if (c == '+' .or. c == '-') then
+      ! `+1(x)` is not an application. `+(1)` is not one either.
+      if (c == '+') then
+         sc%i = mark
+         return
+      end if
+      if (c == '-') then
+         ! `-1(x)` and `-inf(x)` are applications. `-(1)` and `-08(x)` are not.
          sc%i = sc%i + 1
          call skip_ws(sc)
-         if (peek(sc) == '(') then
-            sc%i = mark
-            return
+         c = peek(sc)
+         if (c == 'i' .and. sc%i + 2 <= sc%n .and. sc%s(sc%i:sc%i + 2) == 'inf' &
+             .and. (sc%i + 3 > sc%n .or. &
+                    .not. is_ident_cont(sc%s(sc%i + 3:sc%i + 3)))) then
+            sc%i = sc%i + 3
+            call skip_ws(sc)
+            if (peek(sc) == '(' .or. peek(sc) == '.') y = closed_suffix(sc)
+         else if (c == '(') then
+            y = .false.
+         else if (capnp_dec_digit(c) >= 0) then
+            call scan_number(sc, err)
+            if (.not. sc%hard) then
+               call skip_ws(sc)
+               c = peek(sc)
+               if (c == '(' .or. c == '.') y = closed_suffix(sc)
+            end if
          end if
+         sc%hard = was
          sc%i = mark
+         return
       end if
       if (capnp_dec_digit(peek(sc)) >= 0 .and. .not. blob_at(sc)) then
          call read_numeric(sc, tok, err)
          if (.not. sc%hard) then
             call skip_ws(sc)
-            if (peek(sc) == '(') y = closed_suffix(sc)
+            c = peek(sc)
+            if (c == '(' .or. c == '.') y = closed_suffix(sc)
          end if
          sc%hard = was
          sc%i = mark
@@ -4781,6 +4826,7 @@ contains
       y = .false.
       if (peek(sc) /= '.') return
       sc%i = sc%i + 1
+      call skip_ws(sc)
       if (.not. is_ident_start(peek(sc))) then
          sc%i = mark
          return
@@ -5183,7 +5229,7 @@ contains
    end function paren_closed_miss
 
    !> True when the whole group is one external name, member, or call.
-   function external_body(body) result(y)
+   recursive function external_body(body) result(y)
       character(len=*), intent(in) :: body
       logical :: y
       integer :: i, n, a, b
@@ -5217,6 +5263,10 @@ contains
       if (i > b) return
       if (index(body(i:b), '=') > 0) return
       c = body(i:i)
+      if (c == '(') then
+         y = wrapped_external_body(body(i:b))
+         return
+      end if
       if (c == '+' ) return
       if (c == '-') then
          i = i + 1
@@ -5224,10 +5274,7 @@ contains
          c = body(i:i)
          if (c == '(') return
          if (c >= '0' .and. c <= '9') then
-            do while (i <= b .and. body(i:i) >= '0' .and. body(i:i) <= '9')
-               i = i + 1
-            end do
-            y = i <= b .and. body(i:i) == '('
+            y = number_suffix_body(body(i:b))
             return
          end if
          if (is_ident_start(c)) then
@@ -5236,7 +5283,7 @@ contains
             do while (i <= b .and. is_ident_cont(body(i:i)))
                i = i + 1
             end do
-            y = i <= b .and. body(i:i) == '(' .and. body(a:i - 1) == 'inf'
+            if (body(a:i - 1) == 'inf') y = application_tail(body(i:b))
          end if
          return
       end if
@@ -5261,13 +5308,278 @@ contains
          y = body(i:i) == '.' .or. body(i:i) == '('
          return
       end if
-      if (c >= '0' .and. c <= '9') then
-         do while (i <= b .and. body(i:i) >= '0' .and. body(i:i) <= '9')
+      if (c >= '0' .and. c <= '9') y = number_suffix_body(body(i:b))
+   end function external_body
+
+   !> One parenthesized external constant, with only whitespace after it.
+   function wrapped_external_body(body) result(y)
+      character(len=*), intent(in) :: body
+      logical :: y
+      integer :: j, n, depth, close_at
+      character(len=1) :: c, q
+      logical :: esc
+      y = .false.
+      n = len(body)
+      if (n < 2 .or. body(1:1) /= '(') return
+      depth = 0
+      q = achar(0)
+      esc = .false.
+      j = 1
+      do
+         if (j > n) return
+         c = body(j:j)
+         j = j + 1
+         if (q /= achar(0)) then
+            if (esc) then
+               esc = .false.
+            else if (c == achar(92) .and. q == '"') then
+               esc = .true.
+            else if (c == q) then
+               q = achar(0)
+            end if
+            cycle
+         end if
+         if (c == '"') then
+            q = c
+         else if (c == '`') then
+            do while (j <= n .and. body(j:j) /= achar(10) .and. &
+                      body(j:j) /= achar(13))
+               j = j + 1
+            end do
+         else if (c == '(') then
+            depth = depth + 1
+         else if (c == ')') then
+            depth = depth - 1
+            if (depth == 0) exit
+         end if
+      end do
+      close_at = j - 1
+      do while (j <= n)
+         c = body(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) return
+         j = j + 1
+      end do
+      if (close_at < 2) return
+      y = external_body(body(2:close_at - 1))
+   end function wrapped_external_body
+
+   !> A finished call or member after one 1.4.0 number token.
+   !> `1 .foo` and `1 (x)` are external. `08(x)` is the token 0, then 8.
+   function number_suffix_body(body) result(y)
+      character(len=*), intent(in) :: body
+      logical :: y
+      integer :: i, n, a
+      character(len=1) :: c
+      y = .false.
+      n = len(body)
+      i = 1
+      if (n < 1) return
+      if (.not. take_body_number(body, i)) then
+         y = body_number_rejected(body)
+         return
+      end if
+      do while (i <= n)
+         c = body(i:i)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         i = i + 1
+      end do
+      if (i > n) return
+      if (body(i:i) == '(') then
+         a = match_body_paren(body, i)
+         if (a == 0) return
+         i = a + 1
+      else if (body(i:i) == '.') then
+         i = i + 1
+         do while (i <= n)
+            c = body(i:i)
+            if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+                c /= achar(13)) exit
             i = i + 1
          end do
-         y = i <= b .and. body(i:i) == '('
+         if (i > n .or. .not. is_ident_start(body(i:i))) return
+         i = i + 1
+         do while (i <= n .and. is_ident_cont(body(i:i)))
+            i = i + 1
+         end do
+      else
+         return
       end if
-   end function external_body
+      do while (i <= n)
+         c = body(i:i)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) return
+         i = i + 1
+      end do
+      y = .true.
+   end function number_suffix_body
+
+   !> True when the text starts with a number the 1.4.0 lexer rejects.
+   function body_number_rejected(body) result(y)
+      character(len=*), intent(in) :: body
+      logical :: y
+      integer :: i
+      y = .false.
+      if (len(body) < 1) return
+      if (body(1:1) < '0' .or. body(1:1) > '9') return
+      i = 1
+      y = .not. take_body_number(body, i) .and. .not. take_body_float(body, i)
+   end function body_number_rejected
+
+   !> Advance past one integer or float token. `08` stops after the 0.
+   function take_body_number(body, i) result(ok)
+      character(len=*), intent(in) :: body
+      integer, intent(inout) :: i
+      logical :: ok
+      integer :: n, a
+      character(len=1) :: c
+      ok = .false.
+      n = len(body)
+      if (i > n) return
+      a = i
+      c = body(i:i)
+      if (c == '0' .and. i + 1 <= n .and. &
+          (body(i + 1:i + 1) == 'x' .or. body(i + 1:i + 1) == 'X')) then
+         if (i + 2 <= n .and. body(i + 2:i + 2) == '"') return
+         i = i + 2
+         if (i > n .or. capnp_hex_digit(body(i:i)) < 0) then
+            i = a
+            return
+         end if
+         do while (i <= n .and. capnp_hex_digit(body(i:i)) >= 0)
+            i = i + 1
+         end do
+         if (i <= n) then
+            c = body(i:i)
+            if (c == '.' .or. c == '_' .or. is_ident_start(c)) then
+               i = a
+               return
+            end if
+         end if
+         ok = .true.
+         return
+      end if
+      if (c == '0') then
+         i = i + 1
+         do while (i <= n .and. capnp_oct_digit(body(i:i)) >= 0)
+            i = i + 1
+         end do
+         if (i <= n) then
+            c = body(i:i)
+            if (c == '_' .or. is_ident_start(c)) then
+               i = a
+               return
+            end if
+            if (c == '.') then
+               i = a
+               ok = take_body_float(body, i)
+               return
+            end if
+         end if
+         ok = .true.
+         return
+      end if
+      if (c < '1' .or. c > '9') return
+      i = i + 1
+      do while (i <= n .and. body(i:i) >= '0' .and. body(i:i) <= '9')
+         i = i + 1
+      end do
+      if (i <= n) then
+         c = body(i:i)
+         if (c == '.' .or. c == '_' .or. is_ident_start(c)) then
+            i = a
+            if (c /= '_') ok = take_body_float(body, i)
+            return
+         end if
+      end if
+      ok = .true.
+   end function take_body_number
+
+   !> Advance past one float token. The cursor starts on a digit.
+   function take_body_float(body, i) result(ok)
+      character(len=*), intent(in) :: body
+      integer, intent(inout) :: i
+      logical :: ok
+      integer :: n, a
+      character(len=1) :: c
+      ok = .false.
+      n = len(body)
+      a = i
+      if (i > n .or. body(i:i) < '0' .or. body(i:i) > '9') return
+      do while (i <= n .and. body(i:i) >= '0' .and. body(i:i) <= '9')
+         i = i + 1
+      end do
+      if (i <= n .and. body(i:i) == '.') then
+         i = i + 1
+         do while (i <= n .and. body(i:i) >= '0' .and. body(i:i) <= '9')
+            i = i + 1
+         end do
+      end if
+      if (i <= n .and. (body(i:i) == 'e' .or. body(i:i) == 'E')) then
+         i = i + 1
+         if (i <= n .and. (body(i:i) == '+' .or. body(i:i) == '-')) i = i + 1
+         do while (i <= n .and. body(i:i) >= '0' .and. body(i:i) <= '9')
+            i = i + 1
+         end do
+      end if
+      if (i <= n) then
+         c = body(i:i)
+         if (c == '.' .or. c == '_' .or. is_ident_start(c)) then
+            i = a
+            return
+         end if
+      end if
+      ok = .true.
+   end function take_body_float
+
+   !> Index of the `)` that closes the `(` at i, or 0.
+   function match_body_paren(body, i) result(close_at)
+      character(len=*), intent(in) :: body
+      integer, intent(in) :: i
+      integer :: close_at
+      integer :: j, n, depth
+      character(len=1) :: c, q
+      logical :: esc
+      close_at = 0
+      n = len(body)
+      if (i > n .or. body(i:i) /= '(') return
+      depth = 0
+      q = achar(0)
+      esc = .false.
+      j = i
+      do
+         if (j > n) return
+         c = body(j:j)
+         j = j + 1
+         if (q /= achar(0)) then
+            if (esc) then
+               esc = .false.
+            else if (c == achar(92) .and. q == '"') then
+               esc = .true.
+            else if (c == q) then
+               q = achar(0)
+            end if
+            cycle
+         end if
+         if (c == '"') then
+            q = c
+         else if (c == '`') then
+            do while (j <= n .and. body(j:j) /= achar(10) .and. &
+                      body(j:j) /= achar(13))
+               j = j + 1
+            end do
+         else if (c == '(') then
+            depth = depth + 1
+         else if (c == ')') then
+            depth = depth - 1
+            if (depth == 0) then
+               close_at = j - 1
+               return
+            end if
+         end if
+      end do
+   end function match_body_paren
 
    !> `foo`, `0X10`, `(foo)`, and `1 (x)` where a list was required.
    subroutine note_list_miss(sc)
@@ -5703,14 +6015,44 @@ contains
       mark = sc%i
       sc%i = sc%i + 1
       call skip_ws(sc)
-      if (capnp_dec_digit(peek(sc)) < 0) then
+      if (capnp_dec_digit(peek(sc)) >= 0) then
+         do while (capnp_dec_digit(peek(sc)) >= 0)
+            sc%i = sc%i + 1
+         end do
+         call skip_ws(sc)
+         if (peek(sc) == '(') then
+            call take_paren_group(sc)
+            if (sc%hard) then
+               sc%hard = .false.
+               sc%i = mark
+               return
+            end if
+            call skip_ws(sc)
+         else if (peek(sc) == '.') then
+            sc%i = sc%i + 1
+            call skip_ws(sc)
+            if (.not. is_ident_start(peek(sc))) then
+               sc%i = mark
+               return
+            end if
+            sc%i = sc%i + 1
+            do while (is_ident_cont(peek(sc)))
+               sc%i = sc%i + 1
+            end do
+            call skip_ws(sc)
+         end if
+      else if (peek(sc) == '(') then
+         call take_paren_group(sc)
+         if (sc%hard) then
+            sc%hard = .false.
+            sc%i = mark
+            return
+         end if
+         call skip_ws(sc)
+      else
          sc%i = mark
          return
       end if
-      do while (capnp_dec_digit(peek(sc)) >= 0)
-         sc%i = sc%i + 1
-      end do
-      call skip_ws(sc)
       do k = 1, parens
          if (peek(sc) /= ')') then
             sc%i = mark
@@ -5754,6 +6096,10 @@ contains
          else if (tok(1:1) /= '-') then
             sc%shaped = .true.
          end if
+      end if
+      if (parens > 0 .and. .not. sc%hard .and. len(tok) > 0 .and. tok(1:1) == '-' &
+          .and. tok /= '-inf') then
+         if (group_attaches(sc, parens)) sc%shaped = .true.
       end if
       if (parens > 0 .and. .not. sc%hard) call release_parens(sc, parens)
    end subroutine miss_name
@@ -6119,6 +6465,81 @@ contains
       sc%hard = was
       sc%i = mark
    end subroutine unfinished_value
+
+   !> `-foo` is a signed name. `-inf` and `-(1)` are not.
+   function minus_name_at(sc, at) result(y)
+      type(scan_t), intent(in) :: sc
+      integer, intent(in) :: at
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      j = at
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > sc%n .or. sc%s(j:j) /= '-') return
+      j = j + 1
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > sc%n .or. .not. is_ident_start(sc%s(j:j))) return
+      if (sc%n >= j + 2 .and. sc%s(j:j + 2) == 'inf') then
+         if (j + 3 > sc%n .or. .not. is_ident_cont(sc%s(j + 3:j + 3))) return
+      end if
+      y = .true.
+   end function minus_name_at
+
+   !> Whitespace, then one finished call or member, then only whitespace.
+   function application_tail(body) result(y)
+      character(len=*), intent(in) :: body
+      logical :: y
+      integer :: i, n, a
+      character(len=1) :: c
+      y = .false.
+      n = len(body)
+      i = 1
+      do while (i <= n)
+         c = body(i:i)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         i = i + 1
+      end do
+      if (i > n) return
+      if (body(i:i) == '(') then
+         a = match_body_paren(body, i)
+         if (a == 0) return
+         i = a + 1
+      else if (body(i:i) == '.') then
+         i = i + 1
+         do while (i <= n)
+            c = body(i:i)
+            if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+                c /= achar(13)) exit
+            i = i + 1
+         end do
+         if (i > n .or. .not. is_ident_start(body(i:i))) return
+         i = i + 1
+         do while (i <= n .and. is_ident_cont(body(i:i)))
+            i = i + 1
+         end do
+      else
+         return
+      end if
+      do while (i <= n)
+         c = body(i:i)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) return
+         i = i + 1
+      end do
+      y = .true.
+   end function application_tail
 
    !> True when the value at `at` is `+(` or `-(`.
    function sign_group_at(sc, at) result(y)

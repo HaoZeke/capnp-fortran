@@ -3722,6 +3722,22 @@ contains
          'cmp_in text:canonical G "(box = (foo, 1), n = 4)"'//achar(10)// &
          'cmp_in text:canonical Pg "(g = (foo, 1), tag = 3)"'//achar(10)// &
          'cmp_in text:canonical Pg "(g = (b = 1, foo), tag = 3)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = 1 .foo, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = 1 . foo, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [1 . foo, 2])"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = (1 (x)))"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = (1.5 (x)), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = (1e2 (x)))"'//achar(10)// &
+         'cmp_in text:canonical En "(es = [1 .foo, red])"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = [+1(x)], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (08(x)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = (+1(x))), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = (+1 .foo)), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = -foo(x), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = -inf .foo, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = (-inf (x)))"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = [-08(x)], tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = (-foo(x))), tag = 9)"'//achar(10)// &
          'cmp_in json:text Num "{\"scores\":null}"'//achar(10)// &
          'cmp_in json:text Num "{\"people\":{}}"'//achar(10)// &
          'cmp_in json:text Num "{\"big\":{}}"'//achar(10)// &
