@@ -12,7 +12,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(65))
+      allocate (testsuite(66))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -143,6 +143,8 @@ contains
       testsuite(64)%test => test_empty_deserialize_stale
       testsuite(65)%name = "default-self-assign"
       testsuite(65)%test => test_default_self_assign
+      testsuite(66)%name = "clear-assign-id"
+      testsuite(66)%test => test_clear_assign_id
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -3690,5 +3692,235 @@ contains
       call capnp_message_free(reader)
       call capnp_message_free(viewed)
    end subroutine test_default_self_assign
+
+   subroutine test_clear_assign_id(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: src, multi, fast, slow
+      type(capnp_message_t), target :: packed_r, zero_r, multi_r, refill
+      type(capnp_message_t), target :: file_r, unit_r, punit_r, arr(1)
+      type(capnp_message_t), target :: empty, trunc_r, short_r, missing, pkempty
+      integer(int8), allocatable :: bytes(:), packed(:)
+      integer(int8) :: none(0), zframe(0:7), tframe(0:7), sframe(0:3)
+      integer(c_intptr_t) :: id
+      integer :: err, unit
+      character(len=*), parameter :: path = '/tmp/capnp-clear-assign.bin'
+      character(len=*), parameter :: ppath = '/tmp/capnp-clear-assign.pk'
+      call capnp_message_init_builder(src, err)
+      if (err /= CAPNP_OK) then
+         call check(error, .false., 'clear: source')
+         return
+      end if
+      call put_clear_i64(src, err)
+      call capnp_serialize_bytes(src, bytes, err)
+      call check(error, err == CAPNP_OK .and. size(bytes) > 0, 'clear: frame')
+      if (allocated(error)) return
+      call capnp_serialize_packed_bytes(src, packed, err)
+      call check(error, err == CAPNP_OK .and. size(packed) > 0, 'clear: packed frame')
+      if (allocated(error)) return
+      call capnp_deserialize_packed_bytes(packed, packed_r, err)
+      call keep_clear(error, 'clear: packed', packed_r, err, .true.)
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(none, empty, err)
+      id = empty%assign_id
+      call check(error, err == CAPNP_OK .and. id /= 0_c_intptr_t .and. &
+                 empty%nsegs == 0 .and. empty%table_slot == 1 .and. &
+                 allocated(empty%slot_a) .and. size(empty%slot_a) == 0, &
+                 'clear: empty stamped')
+      if (allocated(error)) return
+      empty = empty
+      call check(error, empty%assign_id == id .and. empty%nsegs == 0 .and. &
+                 empty%table_slot == 1 .and. allocated(empty%slot_a) .and. &
+                 size(empty%slot_a) == 0, 'clear: empty msg = msg')
+      if (allocated(error)) return
+      zframe = 0_int8
+      call capnp_deserialize_bytes(zframe, zero_r, err)
+      call keep_clear(error, 'clear: zero segment', zero_r, err, .false.)
+      if (allocated(error)) return
+      tframe = 0_int8
+      tframe(4) = 2_int8
+      call capnp_deserialize_bytes(tframe, trunc_r, err)
+      call check(error, err == CAPNP_ERR_FRAMING .and. &
+                 trunc_r%assign_id /= 0_c_intptr_t .and. trunc_r%nsegs == 0 .and. &
+                 .not. allocated(trunc_r%slot_a), 'clear: truncated body')
+      if (allocated(error)) return
+      sframe = 0_int8
+      call capnp_deserialize_bytes(sframe, short_r, err)
+      call check(error, err == CAPNP_ERR_FRAMING .and. &
+                 short_r%assign_id /= 0_c_intptr_t .and. short_r%nsegs == 0 .and. &
+                 short_r%table_slot == 0, 'clear: short header')
+      if (allocated(error)) return
+      call capnp_deserialize_packed_bytes(none, pkempty, err)
+      call check(error, err == CAPNP_ERR_FRAMING .and. &
+                 pkempty%assign_id /= 0_c_intptr_t .and. pkempty%nsegs == 0, &
+                 'clear: empty packed')
+      if (allocated(error)) return
+      call capnp_message_init_builder(multi, err, first_words=1_int64)
+      if (err /= CAPNP_OK) then
+         call check(error, .false., 'clear: multi init')
+         return
+      end if
+      call put_clear_i64(multi, err)
+      call check(error, err == CAPNP_OK .and. multi%nsegs >= 2 .and. &
+                 multi%assign_id /= 0_c_intptr_t, 'clear: multi builder')
+      if (allocated(error)) return
+      call capnp_serialize_bytes(multi, bytes, err)
+      call capnp_deserialize_bytes(bytes, multi_r, err)
+      call check(error, err == CAPNP_OK .and. multi_r%nsegs >= 2, 'clear: multi reader')
+      if (allocated(error)) return
+      call keep_clear(error, 'clear: multi', multi_r, err, .true.)
+      if (allocated(error)) return
+      id = multi%assign_id
+      call capnp_message_free(multi)
+      call check(error, multi%assign_id == id .and. multi%nsegs == 0, &
+                 'clear: slow free')
+      if (allocated(error)) return
+      multi = multi
+      call check(error, multi%assign_id == id .and. multi%nsegs == 0, &
+                 'clear: slow free msg = msg')
+      if (allocated(error)) return
+      call capnp_message_init_builder(fast, err)
+      id = fast%assign_id
+      call check(error, err == CAPNP_OK .and. id /= 0_c_intptr_t .and. &
+                 fast%table_slot == 3, 'clear: fast builder')
+      if (allocated(error)) return
+      call capnp_message_free(fast)
+      call check(error, fast%assign_id == id .and. fast%nsegs == 0 .and. &
+                 fast%table_slot == 0, 'clear: fast free')
+      if (allocated(error)) return
+      fast = fast
+      call check(error, fast%assign_id == id .and. fast%nsegs == 0, &
+                 'clear: fast free msg = msg')
+      if (allocated(error)) return
+      call capnp_message_init_builder(slow, err, first_words=4_int64)
+      call put_clear_i64(slow, err)
+      id = slow%assign_id
+      call check(error, err == CAPNP_OK .and. id /= 0_c_intptr_t .and. &
+                 slow%nsegs == 1 .and. slow%table_slot /= 3, 'clear: options builder')
+      if (allocated(error)) return
+      call capnp_message_free(slow)
+      call check(error, slow%assign_id == id .and. slow%nsegs == 0, &
+                 'clear: options free')
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(bytes, refill, err)
+      call capnp_deserialize_bytes(bytes, refill, err)
+      call keep_clear(error, 'clear: refill', refill, err, .true.)
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(bytes, arr(1), err)
+      call keep_clear(error, 'clear: array', arr(1), err, .true.)
+      if (allocated(error)) return
+      call capnp_read_message('/tmp/capnp-clear-assign-missing.bin', missing, err)
+      call check(error, err == CAPNP_ERR_IO .and. missing%assign_id /= 0_c_intptr_t .and. &
+                 missing%nsegs == 0, 'clear: missing file')
+      if (allocated(error)) return
+      call capnp_write_message(path, src, err)
+      call check(error, err == CAPNP_OK, 'clear: write')
+      if (allocated(error)) return
+      call capnp_read_message(path, file_r, err)
+      call keep_clear(error, 'clear: file', file_r, err, .true.)
+      if (allocated(error)) return
+      open (newunit=unit, file=path, access='stream', form='unformatted', status='old')
+      call capnp_read_message_unit(unit, unit_r, err)
+      close (unit)
+      call keep_clear(error, 'clear: unit', unit_r, err, .true.)
+      if (allocated(error)) return
+      call capnp_write_file(ppath, packed, err)
+      call check(error, err == CAPNP_OK, 'clear: write packed')
+      if (allocated(error)) return
+      open (newunit=unit, file=ppath, access='stream', form='unformatted', status='old')
+      call capnp_read_message_packed_unit(unit, punit_r, err)
+      close (unit)
+      call keep_clear(error, 'clear: packed unit', punit_r, err, .true.)
+      call capnp_message_free(src)
+      call capnp_message_free(multi)
+      call capnp_message_free(fast)
+      call capnp_message_free(slow)
+      call capnp_message_free(packed_r)
+      call capnp_message_free(zero_r)
+      call capnp_message_free(multi_r)
+      call capnp_message_free(refill)
+      call capnp_message_free(file_r)
+      call capnp_message_free(unit_r)
+      call capnp_message_free(punit_r)
+      call capnp_message_free(arr(1))
+      call capnp_message_free(empty)
+      call capnp_message_free(trunc_r)
+      call capnp_message_free(short_r)
+      call capnp_message_free(missing)
+      call capnp_message_free(pkempty)
+   end subroutine test_clear_assign_id
+
+   subroutine put_clear_i64(msg, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: root
+      root = capnp_new_struct(msg, 1, 0, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_root(msg, root, err)
+   end subroutine put_clear_i64
+
+   subroutine keep_clear(error, tag, msg, err, want42)
+      type(error_type), allocatable, intent(out) :: error
+      character(len=*), intent(in) :: tag
+      type(capnp_message_t), intent(inout), target :: msg
+      integer, intent(in) :: err
+      logical, intent(in) :: want42
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), pointer :: view(:)
+      type(capnp_ptr_t) :: got
+      type(c_ptr) :: seg_at, seg2, raw
+      integer(c_intptr_t) :: id
+      integer :: err2, nsegs
+      logical :: has, has2, raw_has
+      id = msg%assign_id
+      nsegs = msg%nsegs
+      has = .false.
+      has2 = .false.
+      raw_has = .false.
+      call check(error, err == CAPNP_OK .and. id /= 0_c_intptr_t, tag // ' stamped')
+      if (allocated(error)) return
+      call capnp_message_table(msg, segs)
+      if (associated(segs)) then
+         if (size(segs) >= 1) then
+            has = .true.
+            seg_at = c_loc(segs(1))
+            call capnp_seg_view(segs(1), view, msg)
+            if (associated(view)) then
+               raw_has = .true.
+               raw = c_loc(view(0))
+            end if
+         end if
+         if (size(segs) >= 2) then
+            has2 = .true.
+            seg2 = c_loc(segs(2))
+         end if
+      end if
+      msg = msg
+      got = capnp_root(msg, err2)
+      call capnp_message_table(msg, segs)
+      call check(error, msg%assign_id == id .and. msg%nsegs == nsegs, tag // ' id')
+      if (allocated(error)) return
+      if (has) then
+         call check(error, associated(segs) .and. c_associated(seg_at, c_loc(segs(1))), &
+                    tag // ' segment')
+         if (allocated(error)) return
+         if (raw_has) then
+            call capnp_seg_view(segs(1), view, msg)
+            call check(error, associated(view) .and. c_associated(raw, c_loc(view(0))), &
+                       tag // ' bytes')
+            if (allocated(error)) return
+         end if
+      end if
+      if (has2) then
+         call check(error, associated(segs) .and. size(segs) >= 2 .and. &
+                    c_associated(seg2, c_loc(segs(2))), tag // ' segment 2')
+         if (allocated(error)) return
+      end if
+      if (want42) then
+         call check(error, err2 == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64, &
+                    tag // ' value')
+      end if
+   end subroutine keep_clear
 
 end module test_wire
