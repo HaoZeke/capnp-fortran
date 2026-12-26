@@ -49,6 +49,8 @@ module capnp_text
       integer :: list_next = 1
       !> An unresolved name throws in capnp before a message is printed.
       logical :: hard = .false.
+      !> A scalar store happened inside the current shorthand value.
+      logical :: hit = .false.
       !> True after a scalar value is stored. A union arm moves only then.
       logical :: wrote = .false.
       !> True when this finished struct is not 1 failed item.
@@ -1101,7 +1103,7 @@ contains
       type(capnp_brand_env_t) :: cenv
       integer :: tw, idx, dw, pw
       integer(int64) :: off
-      logical :: soft, closed
+      logical :: soft, closed, grouped
       character(len=1) :: ch
       err = CAPNP_OK
       if (field_which(f) == FIELD_GROUP) then
@@ -1146,10 +1148,13 @@ contains
          call skip_ws(sc)
          soft = .false.
          closed = .false.
+         grouped = .false.
          if (peek(sc) == '(') then
+            grouped = .true.
             call parse_struct(schema, idx, q, cenv, sc, depth, err, .true.)
             closed = sc%struct_ok
          else
+            sc%hit = .false.
             call parse_first_field(schema, idx, q, cenv, sc, depth + 1, err)
             if (.not. sc%hard) then
                call skip_ws(sc)
@@ -1157,14 +1162,16 @@ contains
                closed = ch == ',' .or. ch == ')' .or. ch == ']'
             end if
          end if
-         ! A recovered integer still attaches the struct. Trailing junk
-         ! leaves the pointer at its default.
+         ! A recovered integer still attaches the struct. A shorthand value
+         ! of the wrong type does not. Trailing junk leaves the pointer unset.
          if (err /= CAPNP_OK) then
             if (sc%hard .or. err /= CAPNP_ERR_ARG .or. .not. closed) return
+            if (.not. grouped .and. .not. sc%hit) return
             soft = .true.
          end if
          call capnp_setp(p, int(off), q, err)
          if (err == CAPNP_OK) sc%wrote = .true.
+         if (err == CAPNP_OK .and. .not. sc%hard) call drop_trailing(sc, p, int(off), err)
          if (soft .and. err == CAPNP_OK) err = CAPNP_ERR_ARG
       case default
          dv = field_slot_default(f, err)
@@ -1312,6 +1319,7 @@ contains
       real(real32) :: f32v
       integer :: tw, ord, parens, perr
       logical :: bv, neg_min
+      character(len=1) :: ch
       err = CAPNP_OK
       parens = 0
       call skip_ws(sc)
@@ -1350,7 +1358,8 @@ contains
          else if (tok == 'false') then
             bv = .false.
          else
-            sc%hard = .true.
+            ! void, nan, and inf are literals of another type.
+            if (.not. literal_name(tok)) sc%hard = .true.
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1380,20 +1389,32 @@ contains
          call capnp_parse_i64(tok, iv, err, allow_octal=.true.)
          if (err /= CAPNP_OK) then
             ! A magnitude past Int64 saturates. Anything else stays zero.
+            ! A parenthesized group still closes, so the next field stays.
             call capnp_parse_u64(tok, iv, err, allow_octal=.true.)
-            if (err /= CAPNP_OK) return
+            if (err /= CAPNP_OK) then
+               call close_open(sc, parens)
+               return
+            end if
             if (tok(1:1) == '-') then
                err = CAPNP_ERR_ARG
+               call close_open(sc, parens)
                return
             end if
             iv = 9223372036854775807_int64
             call capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)
-            if (err == CAPNP_OK .or. err == CAPNP_ERR_ARG) sc%wrote = .true.
+            if (err == CAPNP_OK .or. err == CAPNP_ERR_ARG) then
+               sc%wrote = .true.
+               sc%hit = .true.
+            end if
             if (err == CAPNP_OK) err = CAPNP_ERR_ARG
+            call close_open(sc, parens)
             return
          end if
          call capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)
-         if (err == CAPNP_OK .or. err == CAPNP_ERR_ARG) sc%wrote = .true.
+         if (err == CAPNP_OK .or. err == CAPNP_ERR_ARG) then
+            sc%wrote = .true.
+            sc%hit = .true.
+         end if
       case (TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
@@ -1423,7 +1444,10 @@ contains
             err = CAPNP_OK
          end if
          call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
-         if (err == CAPNP_OK .or. err == CAPNP_ERR_ARG) sc%wrote = .true.
+         if (err == CAPNP_OK .or. err == CAPNP_ERR_ARG) then
+            sc%wrote = .true.
+            sc%hit = .true.
+         end if
          if (err == CAPNP_OK .and. neg_min) err = CAPNP_ERR_ARG
       case (TYPE_FLOAT32)
          call read_numeric(sc, tok, err)
@@ -1432,9 +1456,15 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
+         if (neg_rejected(tok)) then
+            call close_open(sc, parens)
+            err = CAPNP_ERR_ARG
+            return
+         end if
          call parse_text_f32(tok, f32v, err)
          if (err /= CAPNP_OK) then
             if (external_name(tok) .and. tok(1:1) /= '-') sc%hard = .true.
+            call close_open(sc, parens)
             return
          end if
          if (in_list) then
@@ -1449,9 +1479,15 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
+         if (neg_rejected(tok)) then
+            call close_open(sc, parens)
+            err = CAPNP_ERR_ARG
+            return
+         end if
          call parse_text_f64(tok, fv, err)
          if (err /= CAPNP_OK) then
             if (external_name(tok) .and. tok(1:1) /= '-') sc%hard = .true.
+            call close_open(sc, parens)
             return
          end if
          if (in_list) then
@@ -1462,7 +1498,7 @@ contains
       case (TYPE_TEXT)
          call read_string(sc, s, err)
          if (err /= CAPNP_OK) then
-            if (is_ident_start(peek(sc))) sc%hard = .true.
+            if (is_ident_start(peek(sc)) .and. .not. soft_literal_at(sc)) sc%hard = .true.
             return
          end if
          if (.not. scalar_ready(sc, parens)) then
@@ -1477,7 +1513,7 @@ contains
       case (TYPE_DATA)
          call read_data(sc, raw, err)
          if (err /= CAPNP_OK) then
-            if (is_ident_start(peek(sc))) sc%hard = .true.
+            if (is_ident_start(peek(sc)) .and. .not. soft_literal_at(sc)) sc%hard = .true.
             return
          end if
          if (.not. scalar_ready(sc, parens)) then
@@ -1492,7 +1528,10 @@ contains
       case (TYPE_ENUM)
          call parse_enum(schema, t, sc, ord, err)
          if (err /= CAPNP_OK) then
-            if (.not. is_num_start(peek(sc))) sc%hard = .true.
+            ch = peek(sc)
+            if (.not. sc%hard .and. ch /= ',' .and. ch /= ')' .and. ch /= ']' .and. &
+                ch /= '"' .and. ch /= '`' .and. ch /= '[' .and. ch /= '(' .and. &
+                .not. is_num_start(ch)) sc%hard = .true.
             return
          end if
          if (.not. scalar_ready(sc, parens)) then
@@ -1507,7 +1546,10 @@ contains
       case default
          err = CAPNP_ERR_KIND
       end select
-      if (err == CAPNP_OK) sc%wrote = .true.
+      if (err == CAPNP_OK) then
+         sc%wrote = .true.
+         sc%hit = .true.
+      end if
       if (parens > 0 .and. .not. sc%hard) then
          call close_parens(sc, parens, perr)
          if (err == CAPNP_OK) err = perr
@@ -1604,6 +1646,8 @@ contains
       call read_ident(sc, tok, err)
       if (err /= CAPNP_OK) return
       ord = enum_by_name(schema, type_type_id(t), tok, err)
+      ! An identifier that is not an enumerant is an external constant.
+      if (err /= CAPNP_OK) sc%hard = .true.
    end subroutine parse_enum
 
    subroutine enum_text(schema, tid, ord, out, err)
@@ -2505,14 +2549,185 @@ contains
       err = CAPNP_ERR_ARG
    end subroutine match_close
 
-   !> A name other than the float tokens nan, inf, and -inf. capnp 1.4.0
-   !> resolves that name as an external constant and throws before printing.
+   !> true, false, void, nan, inf, and -inf are literals.
+   function literal_name(tok) result(y)
+      character(len=*), intent(in) :: tok
+      logical :: y
+      y = tok == 'true' .or. tok == 'false' .or. tok == 'void' .or. &
+          tok == 'nan' .or. tok == 'inf' .or. tok == '-inf'
+   end function literal_name
+
+   !> A name other than a literal. capnp 1.4.0 resolves that name as an
+   !> external constant and throws before printing.
    function external_name(tok) result(y)
       character(len=*), intent(in) :: tok
       logical :: y
       y = has_alpha_non_hex(tok)
-      if (tok == 'nan' .or. tok == 'inf' .or. tok == '-inf') y = .false.
+      if (literal_name(tok)) y = .false.
    end function external_name
+
+   !> Close a scalar's parentheses after an early return.
+   subroutine close_open(sc, parens)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: parens
+      integer :: perr
+      if (parens > 0 .and. .not. sc%hard) call close_parens(sc, parens, perr)
+   end subroutine close_open
+
+   !> A negative integer whose magnitude does not fit in Int64.
+   function neg_rejected(tok) result(y)
+      character(len=*), intent(in) :: tok
+      logical :: y
+      integer(int64) :: mag
+      integer :: e
+      y = .false.
+      if (len(tok) < 2) return
+      if (tok(1:1) /= '-') return
+      if (.not. text_int_body(tok(2:))) return
+      mag = 0_int64
+      call capnp_parse_u64(tok(2:), mag, e, allow_octal=.true.)
+      if (e /= CAPNP_OK) then
+         y = .true.
+         return
+      end if
+      y = .not. neg_magnitude_ok('-'//tok(2:), mag)
+   end function neg_rejected
+
+   !> The identifier under the cursor is a literal.
+   function soft_literal_at(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j, a
+      y = .false.
+      j = sc%i
+      if (j > sc%n) return
+      if (.not. is_ident_start(sc%s(j:j))) return
+      a = j
+      j = j + 1
+      do while (j <= sc%n)
+         if (.not. is_ident_cont(sc%s(j:j))) exit
+         j = j + 1
+      end do
+      y = literal_name(sc%s(a:j - 1))
+   end function soft_literal_at
+
+   !> True when parentheses wrap a list, as in `([1])`.
+   function opens_list(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j, depth
+      character(len=1) :: c
+      y = .false.
+      j = sc%i
+      depth = 0
+      c = achar(0)
+      do
+         if (j > sc%n) return
+         c = sc%s(j:j)
+         if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. c == achar(13)) then
+            j = j + 1
+         else if (c == '(') then
+            depth = depth + 1
+            j = j + 1
+         else
+            exit
+         end if
+      end do
+      y = depth > 0 .and. c == '['
+   end function opens_list
+
+   !> `0x"` opens a hex blob. A newline inside it is whitespace.
+   function hex_open(text, i) result(y)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: i
+      logical :: y
+      y = .false.
+      if (i < 3) return
+      if (text(i:i) /= '"') return
+      if (text(i - 2:i - 1) /= '0x' .and. text(i - 2:i - 1) /= '0X') return
+      if (i > 3) then
+         if (is_ident_cont(text(i - 3:i - 3))) return
+      end if
+      y = .true.
+   end function hex_open
+
+   !> A primary followed by `(` or `.` is an external application.
+   function applied_value(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      call consume_primary(sc)
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == '.') then
+         sc%i = sc%i + 1
+         c = peek(sc)
+         y = is_ident_start(c)
+      else
+         y = c == '('
+      end if
+      sc%i = mark
+   end function applied_value
+
+   !> A value token that capnp 1.4.0 rejects before it prints.
+   function hard_value(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j, a
+      character(len=1) :: c
+      y = .false.
+      j = sc%i
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > sc%n) return
+      c = sc%s(j:j)
+      if (c == "'" .or. c == '{' .or. c == '}' .or. c == ';' .or. c == achar(92)) then
+         y = .true.
+         return
+      end if
+      if (j < sc%n) then
+         if (sc%s(j:j + 1) == '0x' .or. sc%s(j:j + 1) == '0X') then
+            if (j + 2 > sc%n .or. capnp_hex_digit(sc%s(j + 2:j + 2)) < 0) then
+               y = .true.
+               return
+            end if
+         end if
+      end if
+      if (.not. is_ident_start(c)) return
+      a = j
+      j = j + 1
+      do while (j <= sc%n)
+         if (.not. is_ident_cont(sc%s(j:j))) exit
+         j = j + 1
+      end do
+      if (literal_name(sc%s(a:j - 1))) return
+      y = .true.
+   end function hard_value
+
+   !> Junk after a finished pointer value unsets that pointer.
+   subroutine drop_trailing(sc, p, slot, err)
+      type(scan_t), intent(inout) :: sc
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(in) :: slot
+      integer, intent(out) :: err
+      err = CAPNP_OK
+      call skip_ws(sc)
+      if (peek(sc) == '.' .and. member_closed(sc)) then
+         sc%hard = .true.
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (value_closed(sc)) return
+      call capnp_setp(p, slot, capnp_ptr_t(), err)
+      sc%wrote = .false.
+      if (err == CAPNP_OK) err = CAPNP_ERR_ARG
+   end subroutine drop_trailing
 
    !> One parenthesized token. A ) inside a " string, a ` line, or a
    !> # comment stays in the group. capnp 1.4.0 lexes that group as 1 token.
