@@ -1808,7 +1808,7 @@ contains
       end do
       call mark_dot_name(sc)
       if (sc%hard) then
-         ! 1 later token after an inner name keeps this list unset.
+         ! 1 owed ')' is still open, so clear hard and leave this list unset.
          if (parens > 0 .and. .not. dot_finishes_item(sc, parens)) then
             sc%hard = .false.
             sc%i = open_at
@@ -1978,7 +1978,7 @@ contains
       call mark_dot_name(sc)
       if (sc%hard) then
          ! 2 or more items inside () are a soft type mismatch. The name is not resolved.
-         ! 1 later token after an inner name is that same soft failure.
+         ! 1 owed ')' after that suffix is that same soft failure.
          if (outer_tuple(sc, mark)) then
             sc%hard = .false.
             sc%i = mark
