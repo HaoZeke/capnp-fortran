@@ -334,7 +334,7 @@ contains
 
    !> The whole token as C-locale strtod reads it, which is what KJ's
    !> NoLocaleStrtod gives: the radix is '.' whatever the process locale.
-   !> An integer inside 2^53 is converted directly. Any other decimal goes
+   !> An integer from -2^53 to 2^53 is converted directly. Any other decimal goes
    !> through strtod_l or strtof_l in the C locale.
    subroutine capnp_parse_f64(tok, x, err)
       character(len=*), intent(in) :: tok

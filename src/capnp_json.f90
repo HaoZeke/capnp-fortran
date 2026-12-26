@@ -2916,8 +2916,8 @@ contains
             if (c < iachar('0') .or. c > iachar('9')) exit
             d = c - iachar('0')
             nd = nd + 1
-            ! Fifteen digits are exact in a double. Longer integers round
-            ! the way strtod does, so they take that path.
+            ! 15 digits are exact in a double.
+            ! A longer integer is parsed by capnp_parse_f64.
             if (nd > 15 .or. mag > 922337203685477580_int64) then
                plain = .false.
             else

@@ -135,7 +135,7 @@ does.
 | =capnp_root_list_why= | =(msg, expect, err, why) result(p)= | root read the way =readListPointer= does. =expect= below zero is =AnyList= and skips the element-size check |
 | =capnp_set_root= | =(msg, p, err)= | write the root pointer |
 | =capnp_new_struct= | =(msg, dwords, pwords, err) result(p)= | |
-| =capnp_new_list= | =(msg, esize, count, err) result(p)= | primitive/pointer lists |
+| =capnp_new_list= | =(msg, esize, count, err [, from_seg, zero]) result(p)= | primitive/pointer lists. =zero= defaults to true. False skips the zero fill of the object. The landing pad is still zeroed. |
 | =capnp_new_composite_list= | =(msg, count, dwords, pwords, err) result(p)= | writes the tag word |
 | =capnp_getp= | =(p, slot, err) result(q)= | read pointer slot; downgrades composite lists when asked for pointers |
 | =capnp_getp_why= | =(p, slot, err, why) result(q)= | =getPointerType=: a far pad is followed before nesting; =why= receives the 1.4.0 text |

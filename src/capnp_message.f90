@@ -65,12 +65,12 @@ module capnp_message
          type(c_ptr), value :: dst, src
          integer(c_size_t), value :: n
       end subroutine capnp_memcpy
-      subroutine capnp_bzero(dst, c, n) bind(c, name="memset")
+      subroutine capnp_memset(dst, c, n) bind(c, name="memset")
          import :: c_ptr, c_int, c_size_t
          type(c_ptr), value :: dst
          integer(c_int), value :: c
          integer(c_size_t), value :: n
-      end subroutine capnp_bzero
+      end subroutine capnp_memset
    end interface
 
    !> Nesting failures. totalSize is layout.c++:786. copyPointer is 1979.
@@ -1957,7 +1957,6 @@ contains
       nwords = 1_int64 + count*int(dwords + pwords, int64)
       call capnp_arena_alloc(msg, nwords, seg, off, err, from_seg)
       if (err /= CAPNP_OK) return
-      ! The tag is one word. The element body is zero before the first store.
       call cp_put_i64(msg%segs(seg)%bytes, off, &
                       wp_make_struct(int(count, int32), int(dwords, int32), int(pwords, int32)))
       p%msg => msg
@@ -3963,7 +3962,7 @@ contains
       integer, intent(in) :: seg
       integer(int64), intent(in) :: off, n
       if (n <= 0_int64) return
-      call capnp_bzero(c_loc(msg%segs(seg)%bytes(off)), 0_c_int, int(n, c_size_t))
+      call capnp_memset(c_loc(msg%segs(seg)%bytes(off)), 0_c_int, int(n, c_size_t))
    end subroutine zero_span
 
    !> Text bytes include a trailing NUL. A missing NUL is malformed.
@@ -6924,7 +6923,6 @@ contains
          msg%segs(seg)%len = n
          msg%segs(seg)%far_pad = .false.
          off = 0_int64
-      else
       end if
    end subroutine upgrade_alloc_exact
 
