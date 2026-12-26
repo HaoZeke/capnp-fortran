@@ -3305,11 +3305,11 @@ contains
    !> while the walk follows a pointer into the cycle. A cycle taken only as
    !> the last slot of that struct or list stays within 12000 KiB. An
    !> instrumented allocator can add several megabytes on that flat walk.
-   !> A growing walk passes once it has risen by more than 15000 KiB, sampled
-   !> every 50 ms for up to 5 s, so a slow host takes longer. A flat
-   !> walk is sampled every 50 ms for up to 500 ms. Both rises are from the
-   !> lowest sample, after a child releases memory it inherited. Each walk is
-   !> then killed. A missing VmRSS fails this check, and so does a walk that ends.
+   !> Both walks are sampled every 50 ms for up to 5 s from the lowest sample,
+   !> after a child releases memory it inherited. A growing walk passes once
+   !> the rise is more than 15000 KiB. A flat walk fails once the rise reaches
+   !> 12000 KiB. A slow host only takes longer. Each walk is then killed. A
+   !> missing VmRSS fails this check, and so does a walk that ends.
    subroutine test_cycle_stack(error)
       type(error_type), allocatable, intent(out) :: error
       integer(int8), allocatable :: bytes(:)
@@ -3502,7 +3502,7 @@ contains
       end if
       call c_usleep(80000_c_int)
       call read_rss(pid, before)
-      do k = 1, merge(100, 10, grow)
+      do k = 1, 100
          call c_usleep(50000_c_int)
          call read_rss(pid, after)
          if (after <= 0) exit
