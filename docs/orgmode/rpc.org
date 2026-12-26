@@ -251,16 +251,23 @@ Return a capability by staging the server and writing a capability
 pointer:
 
 #+begin_src fortran
-type(rpc_server_t), target :: spawned
+type(rpc_server_t), pointer :: spawned
 integer :: idx, err
 type(capnp_ptr_t) :: s
 
+allocate (spawned)
+call rpc_server_bind(spawned, spawned_dispatch, spawned_free)
 idx = rpc_ctx_export_cap(ctx, spawned, err, owned=.true.)
 s = capnp_new_struct(ctx%rmsg, 0, 1, err)
 call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), err)
 call payload_content_set(ctx%results, s, err)
 #+end_src
 
+=spawned_dispatch= is an =rpc_dispatch_raw= procedure and
+=spawned_free= is an =rpc_free_raw= procedure. =spawned_free= receives
+=c_loc= of the server and deallocates it.
+The export keeps the server address after =dispatch= returns, so the
+server is allocated and not a local variable of =dispatch=.
 Pass =owned=.true.= when this vat allocated the server. The export
 table frees it when the refcount reaches 0. =rpc_conn_close= drops
 every export, because the peer will not send =Release=. A server
