@@ -170,8 +170,10 @@ contains
          '  job :union {'//achar(10)// &
          '    none @22 :Void; label @23 :Text; num @24 :Int32 = 42; inner @25 :Box;'//achar(10)// &
          '  }'//achar(10)// &
-         '  u @26 :U;'//achar(10)// &
+         '  u @26 :U; hold @27 :Hold; arm @28 :Arm;'//achar(10)// &
          '}'//achar(10)// &
+         'struct Hold { b @0 :Bool = true; }'//achar(10)// &
+         'struct Arm { union { a @0 :Int32 = 3; empty :group { z @1 :Void; } } }'//achar(10)// &
          'struct U { union { ua @0 :Int32; uc @1 :Box; } }'//achar(10)// &
          'enum Color { red @0; blue @1; }'//achar(10)
       integer :: err
@@ -307,6 +309,22 @@ contains
                  'parenthesized struct arm is stored', .true.)
       call match(error, '(u = (ua = 3, uc = (n = 1)))', 'text:binary', &
                  'union arm leaves the previous data word', .true.)
+      call match(error, '(uu = -9223372036854775809)', 'text:binary', &
+                 'unsigned magnitude past Int64 stays default', .true.)
+      call match(error, '(uu = -9223372036854775808)', 'text:binary', &
+                 'unsigned magnitude at Int64 stores 0', .true.)
+      call match(error, '(hold = (b = 1))', 'text:binary', &
+                 'bool expression keeps the struct', .true.)
+      call match(error, '(hold = (b = 08))', 'text:binary', &
+                 'broken bool token leaves the struct unset', .true.)
+      call match(error, '(g = (gx = 08))', 'text:binary', &
+                 'broken group field keeps the group', .true.)
+      call match(error, '(arm = (empty = 1))', 'text:binary', &
+                 'group arm is selected at init', .true.)
+      call match(error, '(i32 = 1) junk', 'text:binary', &
+                 'trailing name writes nothing', .true.)
+      call match(error, '(i32 = 1) (i32 = 2) junk', 'text:binary', &
+                 'trailing name keeps the earlier message', .true.)
       call match(error, '(u = (uc = (n = 08)))', 'text:binary', &
                  'failed struct arm leaves the union', .true.)
       call match(error, '(li32 = [1,,2])', 'text:binary', 'empty list item keeps tail', &

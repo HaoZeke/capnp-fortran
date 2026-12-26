@@ -1344,7 +1344,7 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: raw_t, t, q, et, dv
       type(capnp_brand_env_t) :: cenv
-      integer :: tw, idx, dw, pw
+      integer :: tw, idx, dw, pw, fd, value_err
       integer(int64) :: off
       err = CAPNP_OK
       if (field_which(f) == FIELD_GROUP) then
@@ -1354,16 +1354,28 @@ contains
             return
          end if
          ! init() replaces the previous group, restoring defaults.
+         ! A union arm is selected at that init, before the value is read.
          call clear_inline_group(schema, idx, p, env, err)
          if (err /= CAPNP_OK) return
+         fd = field_discriminant(f)
+         if (fd /= NO_DISCRIMINANT) then
+            call capnp_set_which(p, int(node_struct_discriminant_offset( &
+               schema%nodes(owner))), fd, err)
+            if (err /= CAPNP_OK) return
+         end if
          call skip_ws(sc)
          if (peek(sc) == '(') then
             call parse_struct(schema, idx, p, env, sc, depth, err, .true.)
          else
             call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
          end if
-         ! init() already cleared the group. The assignment itself is stored.
-         if (err == CAPNP_OK) sc%wrote = .true.
+         value_err = err
+         if ((value_err == CAPNP_OK .or. value_err == CAPNP_ERR_ARG) .and. &
+             .not. sc%hard) then
+            sc%wrote = .true.
+            sc%syntax = .false.
+         end if
+         err = value_err
          return
       end if
       raw_t = field_slot_type(f, err)
@@ -1680,12 +1692,12 @@ contains
       case (TYPE_VOID)
          call reject_glued_number(sc, err)
          if (err /= CAPNP_OK) then
-            call note_token_fault(sc, parens, mark)
+            call note_or_expr(sc, parens, mark)
             return
          end if
          call read_ident(sc, tok, err)
          if (err /= CAPNP_OK) then
-            call note_token_fault(sc, parens, mark)
+            call note_or_expr(sc, parens, mark)
             return
          end if
          if (tok /= 'void') then
@@ -1700,12 +1712,12 @@ contains
       case (TYPE_BOOL)
          call reject_glued_number(sc, err)
          if (err /= CAPNP_OK) then
-            call note_token_fault(sc, parens, mark)
+            call note_or_expr(sc, parens, mark)
             return
          end if
          call read_ident(sc, tok, err)
          if (err /= CAPNP_OK) then
-            call note_token_fault(sc, parens, mark)
+            call note_or_expr(sc, parens, mark)
             return
          end if
          if (tok == 'true') then
@@ -1763,18 +1775,29 @@ contains
          if (err /= CAPNP_OK) return
          call capnp_parse_u64(tok, uv, err, allow_octal=.true.)
          if (err /= CAPNP_OK) then
-            ! 1.4.0 clamps a negative integer token to 0. A broken token stays unset.
+            ! A negative token whose magnitude fits in Int64 clamps to 0.
+            ! A larger magnitude stays at the field default.
             if (len(tok) > 1) then
                if (tok(1:1) == '-') then
                   call capnp_parse_u64(tok(2:), uv, err, allow_octal=.true.)
-                  if (err == CAPNP_OK .and. uv /= 0_int64) then
-                     uv = 0_int64
-                     call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
-                     if (err == CAPNP_OK) then
-                        sc%wrote = .true.
-                        err = CAPNP_ERR_ARG
+                  if (err == CAPNP_OK) then
+                     ! A magnitude that fits in Int64, including 2^63, clamps to 0.
+                     ! A larger magnitude is not stored, so the field stays at its default.
+                     if (uv > 0_int64 .or. &
+                         uv == (-9223372036854775807_int64 - 1_int64)) then
+                        uv = 0_int64
+                        call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
+                        if (err == CAPNP_OK) then
+                           sc%wrote = .true.
+                           err = CAPNP_ERR_ARG
+                        end if
+                        return
                      end if
-                     return
+                     if (uv == 0_int64) then
+                        call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
+                        if (err == CAPNP_OK) sc%wrote = .true.
+                        return
+                     end if
                   end if
                   err = CAPNP_ERR_ARG
                end if
@@ -1851,7 +1874,7 @@ contains
          if (parens > 0 .and. is_ident_start(peek(sc))) then
             call read_ident(sc, tok, err)
             if (err /= CAPNP_OK) then
-               call note_token_fault(sc, parens, mark)
+               call note_or_expr(sc, parens, mark)
                return
             end if
             call name_or_tuple(sc, parens, mark, err)
@@ -1860,7 +1883,7 @@ contains
          end if
          call read_string(sc, s, err)
          if (err /= CAPNP_OK) then
-            call note_token_fault(sc, parens, mark)
+            call note_or_expr(sc, parens, mark)
             return
          end if
          call seal_parens(sc, parens, mark, err)
@@ -1874,7 +1897,7 @@ contains
          if (parens > 0 .and. is_ident_start(peek(sc))) then
             call read_ident(sc, tok, err)
             if (err /= CAPNP_OK) then
-               call note_token_fault(sc, parens, mark)
+               call note_or_expr(sc, parens, mark)
                return
             end if
             call name_or_tuple(sc, parens, mark, err)
@@ -1883,7 +1906,7 @@ contains
          end if
          call read_data(sc, raw, err)
          if (err /= CAPNP_OK) then
-            call note_token_fault(sc, parens, mark)
+            call note_or_expr(sc, parens, mark)
             return
          end if
          call seal_parens(sc, parens, mark, err)
@@ -1897,7 +1920,7 @@ contains
          if (parens > 0 .and. is_ident_start(peek(sc))) then
             call read_ident(sc, tok, err)
             if (err /= CAPNP_OK) then
-               call note_token_fault(sc, parens, mark)
+               call note_or_expr(sc, parens, mark)
                return
             end if
             ord = enum_by_name(schema, type_type_id(t), tok, err)
@@ -1909,7 +1932,7 @@ contains
          else
             call parse_enum(schema, t, sc, ord, err)
             if (err /= CAPNP_OK) then
-               call note_token_fault(sc, parens, mark)
+               call note_or_expr(sc, parens, mark)
                return
             end if
          end if
@@ -1959,6 +1982,33 @@ contains
       sc%hard = .true.
       err = CAPNP_ERR_ARG
    end subroutine name_or_tuple
+
+   !> 1 well-formed expression of the wrong type is still 1 item.
+   !> A broken token uses note_token_fault.
+   subroutine note_or_expr(sc, parens, mark)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: parens, mark
+      integer :: at, err
+      logical :: ok
+      character(len=1) :: c
+      if (sc%hard) return
+      if (parens > 0) then
+         call note_token_fault(sc, parens, mark)
+         return
+      end if
+      at = sc%i
+      call take_expr(sc, ok, err)
+      if (err == CAPNP_OK .and. ok .and. .not. sc%hard) then
+         call skip_ws(sc)
+         c = peek(sc)
+         if (c == achar(0) .or. c == ',' .or. c == ')' .or. c == ']') then
+            sc%syntax = .false.
+            return
+         end if
+      end if
+      sc%i = at
+      call note_token_fault(sc, parens, mark)
+   end subroutine note_or_expr
 
    !> A hard error leaves the scan where it is.
    !> A soft failure inside () returns the scan to '(' and sets syntax false.
