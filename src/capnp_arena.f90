@@ -98,7 +98,9 @@ module capnp_arena
       !> Zero when this segment is not an overflow segment.
       !> A positive value marks an overflow segment whose bytes live in loose.
       integer :: pool_chunk = 0
-      ! Generation of the live arena prefix, or 0 after a view or a reserve.
+      ! Generation of the live arena prefix.
+      ! A view or an unpooled reserve that replaces storage stores 0 here.
+      ! A pooled reserve leaves this value and stores 0 in bump_gen.
       ! A parent assignment copies this integer with the segment.
       integer(int64) :: bump_at = 0_int64
       !> Unpooled owned bytes. A parent assignment does not call the module
@@ -129,14 +131,25 @@ module capnp_arena
       integer(int64) :: arena_end = 0_int64
       ! bump_len is the byte length and bump_cap is the byte capacity of
       ! segment 1 while that segment is arena_a at byte 0.
-      ! bump_gen is the generation of that prefix. Segment 1's bump_at
-      ! matches it only while the prefix is live.
-      ! Direct allocation, capnp_seg_len, capnp_set_root, the short free,
-      ! and a segment 1 load or store use arena_a only on that match.
-      ! capnp_set_root also requires a struct in segment 1 whose root
-      ! word is 0. The short free also requires npad 0 and nsegs at most 1.
-      ! A view or an unpooled reserve stores 0 in bump_at.
-      ! The prefix stays in place when the segment table grows.
+      ! bump_gen is the generation of that prefix.
+      ! Segment 1's bump_at equals it after note_bump records the prefix.
+      ! Direct allocation writes arena_a on that equality when from_seg
+      ! is absent, nsegs is 1, bump_len is at least 0 and at most
+      ! bump_cap, and the request fits under bump_cap and 536870911 words.
+      ! capnp_seg_len returns bump_len for segment 1 on that equality
+      ! when bump_len is at least 0.
+      ! That return does not read arena_a.
+      ! capnp_set_root writes byte 0 of arena_a on that equality when the
+      ! pointer is a struct in segment 1 of this message and word 0 is 0.
+      ! The short free runs on that equality when npad is 0 and nsegs is
+      ! at most 1.
+      ! A segment 1 load or store uses arena_a on that equality.
+      ! A view stores 0 in bump_at.
+      ! An unpooled reserve that replaces storage stores 0 in bump_at.
+      ! A pooled reserve stores 0 in bump_gen.
+      ! table_grow keeps bump_gen when bump_live is true.
+      ! table_grow stores 0 in bump_gen when bump_cap is at least 0 and
+      ! bump_live is false.
       integer(int64) :: bump_len = -1_int64
       integer(int64) :: bump_cap = -1_int64
       integer(int64) :: bump_gen = 0_int64
@@ -352,9 +365,10 @@ contains
       end if
    end subroutine capnp_message_init_builder
 
-   ! A view or a reserve has no message argument. Zeroing bump_at drops
-   ! the prefix. The message's bump_gen stays, so a copied generation
-   ! cannot write the source.
+   ! capnp_segment_view has no message argument.
+   ! This stores 0 in bump_at and leaves bump_gen alone.
+   ! A parent copy holds its own bump_at, so this store does not change
+   ! the source.
    subroutine forget_bump(seg)
       type(capnp_segment_t), intent(inout) :: seg
       seg%bump_at = 0_int64
