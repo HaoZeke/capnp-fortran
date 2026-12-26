@@ -56,6 +56,8 @@ module capnp_text
       logical :: wrote = .false.
       !> True when this finished struct is not 1 failed item.
       logical :: struct_ok = .false.
+      !> A finished value of the wrong type. The struct still attaches.
+      logical :: shaped = .false.
    end type scan_t
 
 contains
@@ -954,12 +956,14 @@ contains
       type(capnp_ptr_t) :: f
       character(len=:), allocatable :: name
       integer :: parens, mark, slots, parsed
-      logical :: saw_named, held, dirty, slot_ok
+      logical :: saw_named, held, dirty, slot_ok, shaped_saved
       err = CAPNP_OK
       held = .false.
       dirty = .false.
       slots = 0
       parsed = 0
+      shaped_saved = sc%shaped
+      sc%shaped = .false.
       sc%struct_ok = .false.
       if (depth > depth_cap(p)) then
          err = CAPNP_ERR_DEPTH
@@ -1113,8 +1117,11 @@ contains
          end if
       end do
       if (parens > 0) call close_parens(sc, parens, err)
-      ! 1 failed item stays unattached. Any other finished struct stays attached.
-      if (err == CAPNP_OK) sc%struct_ok = .not. (slots == 1 .and. parsed == 0)
+      ! 1 unshaped miss stays unattached. A finished value of the wrong
+      ! type still leaves the struct in place. A shorthand miss does not.
+      if (err == CAPNP_OK) sc%struct_ok = .not. (slots == 1 .and. parsed == 0 &
+         .and. .not. sc%shaped)
+      sc%shaped = shaped_saved
       if (err == CAPNP_OK .and. (held .or. dirty)) err = CAPNP_ERR_ARG
    end subroutine parse_struct
 
@@ -1464,11 +1471,13 @@ contains
             ! A parenthesized group still closes, so the next field stays.
             call capnp_parse_u64(tok, iv, err, allow_octal=.true.)
             if (err /= CAPNP_OK) then
+               sc%shaped = .true.
                call close_open(sc, parens)
                return
             end if
             if (tok(1:1) == '-') then
                err = CAPNP_ERR_ARG
+               sc%shaped = .true.
                call close_open(sc, parens)
                return
             end if
@@ -1561,7 +1570,10 @@ contains
                err = CAPNP_OK
             else
                if (external_name(tok)) call miss_name(sc, tok, 0)
-               if (.not. sc%hard) call close_open(sc, parens)
+               if (.not. sc%hard) then
+                  sc%shaped = .true.
+                  call close_open(sc, parens)
+               end if
                err = CAPNP_ERR_ARG
                return
             end if
@@ -1603,7 +1615,10 @@ contains
                err = CAPNP_OK
             else
                if (external_name(tok)) call miss_name(sc, tok, 0)
-               if (.not. sc%hard) call close_open(sc, parens)
+               if (.not. sc%hard) then
+                  sc%shaped = .true.
+                  call close_open(sc, parens)
+               end if
                err = CAPNP_ERR_ARG
                return
             end if
@@ -3356,6 +3371,7 @@ contains
             if (name_finished(sc)) sc%hard = .true.
          end if
       end if
+      if (.not. sc%hard .and. name_finished(sc)) sc%shaped = .true.
       if (parens > 0 .and. .not. sc%hard) call release_parens(sc, parens)
    end subroutine miss_name
 
