@@ -1325,7 +1325,9 @@ contains
          if (beg == 0) exit
          ! 1.4.0 lexes through the next top-level '('. A token in that tail
          ! throws before this message is printed, and the stream stops.
-         ! A '.' name chain that ends at '(' or the end prints the default struct.
+         ! A '.' name chain that ends at '(' or the end prints the default
+         ! struct when the lexer accepts this message. A rejected token
+         ! writes 0 bytes for this message and every later message.
          call text_tail(text, topos + 1, resume, junk, member)
          ! 1.4.0 counts '(' and starts a comment at '#' inside a string.
          ! 1 ')' decreases a positive depth by 1. After a group has
@@ -1386,9 +1388,9 @@ contains
             return
          end if
          if (member) then
-            ! '()' skips the message body, so a token the lexer rejects
-            ! there still writes 0 bytes for this message and every later one.
             if (last >= from) then
+               ! This span is lexed before '()' is decoded. A rejected token
+               ! writes 0 bytes for this message and every later message.
                call capnp_text_lex_ok(text(from:last), lex_ok)
                if (.not. lex_ok) then
                   call fail('text decode failed', rc)
@@ -1444,8 +1446,9 @@ contains
 
    !> 1.4.0 keeps tokens after a value in that message. The next message
    !> starts at '('. A '.' name chain that ends at '(' or the end prints
-   !> the default struct. Any other token is junk. Whitespace, a BOM, and
-   !> a comment are not tokens.
+   !> the default struct when the lexer accepts this message. A rejected
+   !> token writes 0 bytes for this message and every later message. Any
+   !> other token is junk. Whitespace, a BOM, and a comment are not tokens.
    subroutine text_tail(text, from, resume, junk, member)
       character(len=*), intent(in) :: text
       integer, intent(in) :: from
