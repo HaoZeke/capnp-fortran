@@ -1955,8 +1955,11 @@ contains
       end do
    end subroutine struct_matches_any
 
-   !> 1.4.0 decodes a union group into a temporary, inits the destination,
-   !> and copies only the active arm. Other arms of the destination stay.
+   !> Decode this object in a temporary and read its active arm.
+   !> The temporary is freed. Discriminant 0 and the fields outside
+   !> the union are cleared. Keys for the active arm and for fields
+   !> outside the union are decoded into the destination. Another arm
+   !> keeps its bits and its pointer.
    subroutine adopt_union_group(cx, schema, idx, f, p, env, gdisc, jv, depth, err)
       type(json_dec_t), intent(inout) :: cx
       type(capnp_dyn_schema_t), intent(in) :: schema
@@ -2046,9 +2049,11 @@ contains
          if (err /= CAPNP_OK) return
          call read_disc_opts(al, gdisc, err)
          if (err /= CAPNP_OK) return
-         ! 1.4.0 inits the group, then copies only the temporary's active arm.
-         ! Discriminant 0 and the fields outside the union are cleared.
-         ! Another arm keeps its bits and its pointer.
+         ! The active arm is read from a temporary decode. That temporary
+         ! is freed. Discriminant 0 and the fields outside the union are
+         ! cleared. Keys for the active arm and for fields outside the
+         ! union are decoded into this group. Another arm keeps its bits
+         ! and its pointer.
          if (node_struct_discriminant_count(schema%nodes(idx)) > 0 .and. &
              jv%k == JK_OBJ) then
             call adopt_union_group(cx, schema, idx, f, p, env, gdisc, jv, &
