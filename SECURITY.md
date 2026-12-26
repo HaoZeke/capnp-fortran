@@ -36,8 +36,18 @@ schema plugins unrelated to `capnpc-fortran`.
 ## Security boundary
 
 `capnp-fortran` deserializes Cap'n Proto messages and can run an RPC vat over
-sockets. Treat untrusted input as untrusted code for the process: a crafted
-message can attempt large allocations, deep pointer graphs, or RPC method
-invocations exposed by the application. Callers should set traversal/depth
-limits where appropriate and not expose raw socket RPC to untrusted networks
-without application-level authentication and authorization.
+sockets. A crafted message can request a large allocation, a deep pointer
+graph, or an RPC call on an interface the application exported. The library
+does not authenticate a peer and does not speak TLS.
+
+Reader defaults are `CAPNP_DEFAULT_TRAVERSAL_WORDS` (8388608 words, 64 MiB)
+and `CAPNP_DEFAULT_DEPTH_LIMIT` (64). A builder sets its depth limit to
+`huge(0)`. An incoming RPC frame whose segment table or segment words exceed
+the traversal budget is refused. `capnp_dyn_load` uses a wider default
+(1073741824 words, depth 256). Pass a finite budget for bytes you did not
+compile.
+
+The caller-facing limits, the zero-copy alias rule, and the introduction
+dial hook are in [docs/orgmode/security.org](docs/orgmode/security.org).
+Do not expose raw socket RPC to an untrusted network without authentication
+and authorization in the application.

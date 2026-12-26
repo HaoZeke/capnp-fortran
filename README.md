@@ -244,7 +244,7 @@ and capnp-C++:
 | Capability membranes | no | yes | partial (call checks, redirect, shared revocation, recursive result caps, unwrap on return) |
 | Typed interface stubs in generated code | no | yes | partial (`*_begin`/`*_wait` client helpers, abstract `*_server_t`, superclass `*_as_<S>` conversions) |
 | Generics in generated code | no | yes | partial (brand-resolved instantiations; an unbound parameter stays AnyPointer) |
-| Dynamic reflection API | no | yes | partial (named scalars, text, data, lists, structs, unions, capabilities, brands, and annotations; no method call by name) |
+| Dynamic reflection API | no | yes | partial (named scalars, text, data, lists, structs, unions, brands, capability indexes, and annotation reads; no method calls and no orphan adopt/disown) |
 | Text format (`capnp decode` / `encode`) | no | yes | yes (`capnp_text`) |
 | JSON codec (`capnp/compat/json.h` defaults) | no | yes | yes (`capnp_json`, `$Json.name` / flatten / discriminator / base64 / hex) |
 | `capnp` encode, decode, convert, eval | no | yes | yes (`capnpf`) |
@@ -370,10 +370,12 @@ of a generic struct, such as `Box(T).value`, stays an AnyPointer
 accessor too. Generated reflection metadata is annotation constants.
 `capnp_dynamic` loads a compiled schema (`capnp compile -o-`) and
 reads or writes fields by name: scalars, text, data, lists, structs,
-unions, capabilities, brands, and annotations. It does not call a
-method by name. capnpc-c generates neither the instantiations nor
-that metadata. The wire format carries generic types either way, so
-a message a C++ program built with those features still reads here.
+unions, brands, capability indexes, and annotation reads. It does not
+call a method by name, and it does not adopt or disown an orphan.
+capnpc-c generates neither the instantiations nor that metadata. The
+wire format carries generic types either way, so a message a C++
+program built with those features still reads here. The same check is
+in [docs/orgmode/parity.org](docs/orgmode/parity.org).
 
 Cancellation uses `Finish` with
 `requireEarlyCancellationWorkaround = false`, matching Cap'n Proto 1.0

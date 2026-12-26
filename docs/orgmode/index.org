@@ -50,6 +50,10 @@
      - :doc:`interop`
    * - Full procedure list
      - :doc:`reference`
+   * - What is implemented, and what is still partial
+     - :doc:`parity`
+   * - Limits for bytes you did not build
+     - :doc:`security`
 #+end_export
 
 * Install (shortest path)
@@ -84,6 +88,8 @@ Details, codegen, and interop builds: :doc:`install`.
 - *RPC*: level 1 calls, level 2 persistence, and the level 3 =rpc-threeparty.capnp= handoff. A received Join is answered with Unimplemented, as in Cap'n Proto 1.4.0.
 
 The parity table in the project README compares this library with capnp-c and capnp-C++.
+=capnp_dynamic= covers unions, brands, capability indexes, and annotation reads.
+It has no method calls and no orphan adopt or disown. The full check is :doc:`parity`.
 
 * Documentation map
 
@@ -138,6 +144,18 @@ The parity table in the project README compares this library with capnp-c and ca
       :link-type: doc
 
       Public procedures for messages, fields, pack, canonical, C ABI, RPC.
+
+   .. grid-item-card:: Parity
+      :link: parity
+      :link-type: doc
+
+      Membranes, stubs, generics, dynamic reflection, and RPC levels 1 to 4.
+
+   .. grid-item-card:: Limits
+      :link: security
+      :link-type: doc
+
+      Traversal, depth, segment, and RPC bounds for untrusted input.
 #+end_export
 
 #+begin_export rst
@@ -165,6 +183,8 @@ The parity table in the project README compares this library with capnp-c and ca
    :hidden:
 
    architecture
+   parity
+   security
 
 .. toctree::
    :maxdepth: 1

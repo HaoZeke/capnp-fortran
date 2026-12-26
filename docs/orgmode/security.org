@@ -1,0 +1,135 @@
+#+title: Limits and untrusted input
+#+options: toc:2 num:t
+
+You read bytes you did not build, or you accept an RPC connection
+from a peer you have not authenticated. The numbers below are the
+limits this library applies. They bound allocations and pointer
+walks. They do not authenticate a peer, and they do not confine the
+process. A crafted message can still request a large allocation, a
+deep pointer graph, or an RPC call on an interface you exported.
+
+Check =err= after every fallible call. =CAPNP_ERR_TRAVERSAL= and
+=CAPNP_ERR_DEPTH= are the two limit failures.
+=CAPNP_ERR_FRAMING= and =CAPNP_ERR_PACKED= are malformed input.
+
+* Readers
+
+=CAPNP_DEFAULT_TRAVERSAL_WORDS= is 8388608 words, which is 64 MiB.
+=CAPNP_DEFAULT_DEPTH_LIMIT= is 64. Both live in =src/capnp_kinds.f90=.
+=capnp_reader_options_t= carries =traversal_words= and
+=nesting_limit= into the deserialize and stream readers. An explicit
+=traversal_words= or =depth_limit= argument overrides the field in
+=options=.
+
+A stream reader (=capnp_read_message= and the packed stream reader)
+applies the traversal budget to the segment table before it
+allocates the body. A segment count of 512 or more is
+=CAPNP_ERR_FRAMING=. A flat reader does not reject the segment table
+before it allocates. It charges the walk instead. For a buffer you
+do not trust, pass a finite =traversal_words= and a finite
+=depth_limit=, and do not set the depth to =huge(0)=.
+
+=capnp_unpack= stops with =CAPNP_ERR_TRAVERSAL= when the unpacked
+bytes would pass =CAPNP_DEFAULT_UNPACK_BYTES= (the same 8388608
+words, 64 MiB), unless you pass =max_words=. A zero-run cannot grow
+the output past that limit.
+
+=capnp_total_size= walks the object reachable from a pointer. With
+the =budget= argument false and a depth of =huge(0)=, a cycle that
+is entered while a later slot is still pending grows the frame stack
+with no bound. Keep the default budget, or a finite depth, on a
+reader of untrusted data. A builder skips the traversal charge.
+Pointer zeroing stops after 64 levels on both zero-object paths.
+
+* Builders
+
+=capnp_message_init_builder= sets =depth_limit= to =huge(0)=. A
+builder has no nesting cap, matching C++ 1.4.0
+=MallocMessageBuilder=. Do not point a builder at bytes a peer sent.
+Deserialize those bytes with a reader.
+
+A segment above 536870912 words is rejected. A first segment above
+536870911 words is rejected (=MAX_SEGMENT_WORDS= and
+=LAST_LEGAL_SEGMENT_WORDS= in =src/capnp_arena.f90=). 536870912 words
+is 4 GiB.
+
+=capnp_is_canonical= still stops a builder walk at 64 levels. A
+pointer cycle would otherwise recurse until the C stack dies.
+Readers already use their configured depth limit, whose default is 64.
+
+* Zero-copy views
+
+=capnp_deserialize_view= and =capnp_segment_view= alias your buffer.
+=owned= stays false, and =capnp_message_free= does not deallocate
+that buffer. The buffer must stay allocated and unmoved until you
+drop every handle into the message. Walking the view still uses the
+reader traversal budget and depth limit.
+
+* RPC
+
+An incoming frame is refused with =CAPNP_ERR_TRAVERSAL= and the text
+=incoming RPC message exceeds size limit= when the segment-table
+header or the sum of segment words is above
+=CAPNP_DEFAULT_TRAVERSAL_WORDS=. The fd pump then sends Abort with
+type failed and marks the connection dead.
+
+The fd pump keeps an 8192-word read buffer. When the bytes in hand
+already imply a frame above 4096 words, the rest of that frame is
+read into its own buffer, still under the traversal cap. A frame
+that fills the 8192-word buffer without completing, and is not yet
+known to exceed 4096 words, fails with
+=stream disconnected prematurely=.
+
+The fixed question table has 64 slots (=MAXQ=). A question id past
+that is still answered, and the answer, including any capability it
+published, is kept until Finish. The export table has 64 slots
+(=MAXE=). A connection holds at most 256 introductions
+(=MAXINTRO_HELD=). Past that, a descriptor is only its vine.
+
+The library speaks no TLS and checks no certificate. Put
+authentication on the connection before you treat a capability as
+authorized. A =rpc_byte_stream_t= can carry a protected stream. The
+library does not impose a TLS stack.
+
+With no dial hook, =rpc_introduction_dial= refuses the introduction,
+so a peer cannot choose the address that gets connected. A hook that
+allows the host is what permits =rpc_introduction_dial= to connect.
+A handoff nonce is single-use. Leaving it claimable would let a
+later caller who learned it take the capability again.
+
+=rpc_membrane_revoke= sets the shared =revoked= flag. The next call
+with no redirect fails. A call already inside =dispatch= runs to
+the return of that procedure. Parameter capabilities are not wrapped.
+Membrane state is not written to the wire, so a membrane is not a
+boundary the peer can see. Details of what the membrane implements
+are on the parity page.
+
+Cancellation is cooperative after the call is delivered.
+=rpc_request_cancellation= sends Finish with
+=requireEarlyCancellationWorkaround= false. A method that does not
+opt into cancellation may still run your code to completion.
+
+* Dynamic schema load
+
+=capnp_dyn_load= deserializes a CodeGeneratorRequest with a default
+budget of 1073741824 words and a depth limit of 256. That budget is
+128 times =CAPNP_DEFAULT_TRAVERSAL_WORDS=. Pass =traversal_words=
+when you did not compile those bytes. A failed structural check
+returns =CAPNP_ERR_ARG= and frees the schema.
+
+* What to report
+
+In scope: decoding of untrusted Cap'n Proto messages, the =bind(c)=
+surface in =capnp_cabi=, the packed and canonical codecs, and the
+RPC transport when you build it.
+
+Out of scope, unless the fix is small: a bug that exists only on an
+unreleased branch, a misconfiguration of the application that calls
+this library, and a schema plugin other than =capnpc-fortran=.
+
+#+begin_export rst
+Report privately. Email rgoswami@ieee.org, or use GitHub Security
+Advisories for this repository. Do not open a public issue for an
+unfixed vulnerability. The same policy is in ``SECURITY.md`` at the
+repository root. Feature status is on :doc:`parity`.
+#+end_export

@@ -598,8 +598,10 @@ surface (socketpair, TCP listen/accept/connect, poll) as pure
 * Dynamic schema (=capnp_dynamic=)
 
 Load a compiled schema (=capnp compile -o-=) and read or write fields by
-name. This is not a dynamic call API, and a list element is a
-=capnp_ptr_t= you pass to the list procedures in =capnp_message=.
+name. The operations cover unions, brands, capability indexes, and
+annotation reads. This is not a dynamic call API, and it does not adopt
+or disown an orphan. A list element is a =capnp_ptr_t= you pass to the
+list procedures in =capnp_message=.
 =capnp_dyn_load= returns =CAPNP_ERR_ARG= when a node fails a structural
 check from Cap'n Proto C++ 1.4.0 =SchemaLoader= for a kind this library
 reads. =test/test_dynamic.f90= exercises the procedures below.

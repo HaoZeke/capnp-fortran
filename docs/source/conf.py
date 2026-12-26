@@ -67,6 +67,8 @@ html_theme_options = {
         {"title": "Codegen", "url": "codegen", "summary": "capnpc-fortran plugin"},
         {"title": "Performance", "url": "performance", "summary": "Bulk primitive-list copies"},
         {"title": "Architecture", "url": "architecture", "summary": "Wire, arena, emitter, vat"},
+        {"title": "Parity", "url": "parity", "summary": "What is implemented, and what is still partial"},
+        {"title": "Limits", "url": "security", "summary": "Bounds for untrusted input"},
         {"title": "Reference", "url": "reference", "summary": "Public API tables"},
         {
             "title": "Ecosystem",
