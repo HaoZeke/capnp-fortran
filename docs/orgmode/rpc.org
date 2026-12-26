@@ -4,7 +4,7 @@
 You use =capnp_rpc= to speak Cap'n Proto RPC on a byte stream.
 =capnp_posix= opens the socket. =capnp_rpc_transport= frames each
 message with the same segment table as =capnp_serialize_bytes=.
-Generated client helpers live in the module =capnpc-fortran= writes
+Generated client helpers are in the module =capnpc-fortran= writes
 for your schema. The typed walk-through is in the tutorial. This
 page is the call order and the procedures behind it.
 
@@ -16,8 +16,8 @@ The same connection handles 4 levels:
   your application defines. This runtime does not restore a SturdyRef.
 - Level 3. =Provide=, =Accept=, and =thirdPartyHosted= introductions,
   using =schema/rpc-threeparty.capnp=. Cap'n Proto C++ 1.4.0 answers
-  =Provide= and =Accept= with =Unimplemented=, so this is not a live
-  test against that release.
+  =Provide= and =Accept= with =Unimplemented=, so a handoff test
+  against that release does not complete.
 - Level 4. =rpc_join_send= emits a Join set. A Join you receive is
   answered with =Unimplemented=, as in Cap'n Proto 1.4.0, and the
   connection keeps serving.
@@ -228,7 +228,7 @@ the reason is =results sent elsewhere (unrequested tail call)=.
 It sends =Finish= with =releaseResultCaps= true and
 =requireEarlyCancellationWorkaround= false, which is the Cap'n Proto
 1.0 behavior. The question id stays reserved until the Return arrives.
-A method that does not opt into cancellation can still run to
+A method without =$Cxx.allowCancellation= can still run to
 completion. =schema/adder.capnp= marks =waitForever= with
 =$Cxx.allowCancellation=. The C++ peer test in
 =interop/rpc_client.f90= cancels that method and then checks
@@ -324,18 +324,18 @@ The window counts message body bytes, with no framing. If you pass
 =window=, that size stays fixed and is at least 1. If you do not, the
 window is =SO_SNDBUF= from =px_sndbuf= when the connection has a
 descriptor, and 65536 otherwise. =rpc_stream_send= sends while the
-bytes in flight are at most the largest body sent on this stream, or
-are below the window plus that size. Past that point it retires the
-oldest outstanding call and checks again. It sends once the rule
-holds. A body larger than the window still goes out, and 1 more
-body of that size can follow it before the next send waits.
-=rpc_stream_finish= waits for every outstanding
+bytes sent and not yet answered are at most the largest body sent on
+this stream, or are below the window plus that size. Past that point
+it retires the oldest outstanding call and checks again. It sends
+once the rule holds. A body larger than the window still goes out,
+and 1 more body of that size can follow it before the next send
+waits. =rpc_stream_finish= waits for every outstanding
 call. The first call
 error is the error it returns. A later =rpc_stream_send= on a failed
 stream returns =RPC_ERR_EXCEPTION= and does not send.
 =rpc_stream_cancel= requests cancellation of every call still in the
 window. =test/test_stream.f90= sends 5 chunks through a window of 2
-bytes. The first 2 stay in flight. Run it with:
+bytes. 2 earliest calls stay sent and not yet answered. Run it with:
 
 #+begin_src console
 $ fpm test tester -- stream
@@ -375,7 +375,7 @@ The recipient reads pending introductions with
 =rpc_pending_introductions=. =rpc_introduction_dial= opens the
 recorded host only when =conn%dial_allow= allows it. A null
 =dial_allow= refuses every address, so a peer cannot choose where
-you connect. The hook is a procedure pointer with arguments
+you connect. =dial_allow= is a procedure pointer with arguments
 =(host, port, allow)=:
 
 #+begin_src fortran
@@ -395,7 +395,7 @@ call rpc_introduction_done(conn, nonce, err)
 The dial uses =px_tcp_connect_host=, so the host must be numeric
 IPv4. The timeout is =conn%dial_timeout_ms=, which starts at 10000
 milliseconds. =rpc_introduction_done= releases the vine, the import
-through the introducer that carries calls until the pickup succeeds.
+through the introducer that carries calls until =Accept= returns the capability.
 Call it only after =Accept= has returned the capability.
 
 =rpc_accept_send= with =embargo=.true.= sets that flag and returns
@@ -464,7 +464,7 @@ revoke reason. A client rejection copies =reject_reason= when the
 policy extends =rpc_membrane_reason_policy_t=. A policy that extends
 only =rpc_membrane_policy_t= leaves that reason unset.
 
-A redirect chain follows at most 8 hops. The policy on the last hop is
+A redirect chain follows at most 8 steps. The policy on the last step is
 asked, and a redirect it returns is forwarded. A membrane on that
 redirect is asked before the call proceeds. A repeated policy fails
 the call.
@@ -486,7 +486,7 @@ is in use. =exports= start at 64 entries and grow. =conn%max_exports=
 of 0, the default, leaves exports unbounded. A positive value fails
 the export that would pass it.
 
-Incoming answers with a question id below 64 sit in =answers(0:63)=
+Incoming answers with a question id below 64 are stored in =answers(0:63)=
 until =Finish=. A question id of 64 or higher is stored in an
 overflow map and is still answered. A question id already in use
 aborts the connection. A second Return for a question that already

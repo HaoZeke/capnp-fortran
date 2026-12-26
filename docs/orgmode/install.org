@@ -29,7 +29,7 @@ $ sudo apt install gfortran g++ pkg-config python3 capnproto libcapnp-dev
 Optional interop tier:
 
 - meson, ninja, a C compiler, a C++ compiler, cmocka
-- libcapnp and libcapnp-rpc for the live C++ RPC peer test
+- libcapnp and libcapnp-rpc for the running C++ RPC peer test
 
 * Compilers
 
@@ -144,7 +144,7 @@ it starts. The example commands in the README run in that shell.
 
 =pixi run gen= runs fypp and writes =src/capnp_endian.F90= and
 =src/capnp_message.f90=. Run it after you edit a =.fypp= template, then
-commit the generated sources if they change. A build from a fresh
+commit the generated sources if they change. A build from a new
 clone does not need that step. Those generated sources are already
 in the tree. When the Cap'n Proto C++ sources are on the machine,
 the same command also builds =tools/schema-request=.
@@ -297,7 +297,7 @@ against a C++ ``EzRpcServer`` (schema ``adder.capnp``). Details: :doc:`interop`.
 $ pixi run -e docs docs
 #+end_src
 
-HTML is written under =docs/build/=. The live site is
+HTML is written under =docs/build/=. The published site is
 https://capnp-fortran.rgoswami.me (Cloudflare Pages via the
 Documentation workflow).
 

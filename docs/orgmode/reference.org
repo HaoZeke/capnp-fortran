@@ -1,7 +1,7 @@
 #+title: API reference
 #+options: toc:2 num:t
 
-This page documents the public surface you call.
+This page documents the public procedures you call.
 A name in a =private= statement is omitted.
 A signature uses the procedure's dummy argument names, so a keyword actual matches.
 =use capnp= re-exports =capnp_kinds=, =capnp_endian=, =capnp_pointer=,
@@ -55,7 +55,7 @@ and =real64= from =iso_fortran_env=.
    * - ``capnp_any``
      - ``any_struct_t``, ``any_list_t``, ``capability_client_t``. Separate ``use``
    * - ``capnp_cabi``
-     - ``bind(c)`` shim. Separate ``use``
+     - ``bind(c)`` module. Separate ``use``
    * - ``capnp_rpc``
      - Vat, calls, membranes, level 2 through level 4 send helpers. Separate ``use``
    * - ``capnp_posix``
@@ -145,7 +145,7 @@ the =target= attribute.
 
 | Procedure | Signature | Notes |
 |-----------+-----------+-------|
-| =capnp_message_init_builder= | =(msg, err [, first_words, options])= | fresh builder; reserves the zeroed root word. =options= is =capnp_builder_options_t= |
+| =capnp_message_init_builder= | =(msg, err [, first_words, options])= | new builder; reserves the zeroed root word. =options= is =capnp_builder_options_t= |
 | =capnp_message_free= | =(msg)= | releases owned segments; safe on views |
 | =capnp_arena_alloc= | =(msg, nwords, seg_idx, byte_off, err [, from_seg])= | allocate =nwords=. =from_seg= prefers that segment |
 | =capnp_arena_alloc_in= | =(msg, seg_idx, nwords, byte_off, err)= | allocate inside segment =seg_idx= |
@@ -199,7 +199,7 @@ does.
 =capnp_copy= optional arguments:
 
 - =caps= (=integer(int64), allocatable, intent(inout)=): each capability pointer copied gets the next index of a new cap table, and =caps= lists the source cap index of each entry in order, as C++ =injectCap= numbers them.
-- =from_seg= (=integer=, default 1): segment of the pointer that will hold the copy; objects go there first, otherwise into the latest or a new segment behind a landing-pad word, as =MallocMessageBuilder= places them.
+- =from_seg= (=integer=, 1 by default): segment of the pointer that will hold the copy; objects go there first, else into the latest or a new segment behind a landing-pad word, as =MallocMessageBuilder= places them.
 - =src_ncaps= (=integer(int64)=, optional): length of the source cap table. A capability pointer whose index lies outside that length fails the copy. A passed =caps= argument still renumbers indexes. Omit =src_ncaps= and the range check is skipped.
 - =why= (allocatable character, optional): on failure, the Cap'n Proto 1.4.0 text of the check that failed. Omit it and the error code is the only result. The sentence follows the operation: total size, a struct or list read, and copy each use the wording of that check in layout.c++.
 
@@ -483,7 +483,7 @@ an integer, or that does not fit the field, is an error.
 rejected. The quoted forms of those values stay exact and are accepted.
 When an unquoted value is out of range, both tools still print a
 recovered message and exit 1. The recovered integer matches, including
-Int64 min for the double 2^63 and zero for the double 2^64. capnp 1.4.0
+Int64 min for 2^63 as a double, and zero for 2^64 as a double. capnp 1.4.0
 reports =Value out-of-range=. This decoder reports =json decode failed=.
 
 * capnpf
@@ -611,16 +611,16 @@ table cannot be written, the call is answered with an exception Return.
 The flush drops the exports it added and frees the owned servers those
 exports introduced, and it frees owned servers that stayed unexported.
 An export from before the flush keeps its refcount. Answering
-=RPC_PERSISTENT_IFACE= / =RPC_PERSISTENT_SAVE= opts a capability into
-level 2 persistence with application-defined SturdyRefs.
+=RPC_PERSISTENT_IFACE= / =RPC_PERSISTENT_SAVE= makes a capability
+support level 2 persistence with application-defined SturdyRefs.
 
 Level 3 has both halves. Hosting: =Provide= records the capability under
 the recipient's nonce and answers empty; =Accept= matches that nonce,
 consumes it, and returns the capability. An =Accept= with =embargo= is
 claimed but not answered until the introducer sends =Disembargo= with
 =context.provide= naming its own Provide question, since answering
-sooner would let a call sent straight here overtake one still in flight
-through the introducer.
+sooner would let a call sent directly here overtake one that has not
+returned through the introducer.
 
 Receiving: a =thirdPartyHosted= CapDescriptor in an incoming payload
 records an introduction, which =rpc_pending_introductions= hands over
@@ -648,10 +648,10 @@ sends Abort with type failed and that step's reason, then stops the connection.
 
 A message already complete in the 8192-word read buffer is read once
 before that walk. Call and Return put that read back. A message still
-short of its end, whose size from the bytes in hand is already above
-4096 words, is read into its own buffer and that first read is dropped.
+not yet complete, whose size from the bytes read so far is above
+4096 words, is read into its own buffer and that read is discarded.
 A Call's content is charged when the application follows it: any far or
-double-far landing pad and the list or struct it lands on. =capnp_list_len=
+double-far landing pad and the list or struct that pad points at. =capnp_list_len=
 and =capnp_ptr_list_len= are that read for a list.
 A failed charge leaves a null list and a length of zero, and the
 message's traversal counter stays below zero. After the handler returns,
@@ -668,7 +668,7 @@ arrives a few bytes at a time.
 | Procedure | Signature | Notes |
 |-----------+-----------+-------|
 | =rpc_conn_init_stream= | =(conn, stream, bootstrap)= | =stream= is a =class(rpc_byte_stream_t)= |
-| =rpc_conn_alive= | =(conn) result(logical)= | the connection is not dead and has a transport |
+| =rpc_conn_alive= | =(conn) result(logical)= | =.not. conn%dead=, and =transport= is associated |
 | =rpc_conn_reason= | =(conn) result(character)= | allocatable abort text |
 | =rpc_cap_is_settled= | =(cap) result(logical)= | =cap%kind == RPC_CAP_IMPORT= |
 | =rpc_question_returned= | =(conn, qid) result(logical)= | the question has its Return |
@@ -690,7 +690,7 @@ arrives a few bytes at a time.
 | =rpc_accept_send= | =(conn, nonce, embargo, qid, err)= | level 3 Accept |
 | =rpc_disembargo_provide_send= | =(conn, provide_qid, err)= | |
 | =rpc_pending_introductions= | =(conn [, out]) result(integer)= | =out= is an optional =rpc_introduction_t= array |
-| =rpc_introduction_dial= | =(conn, nonce, introduced, bootstrap, err)= | calls =px_tcp_connect_host= when =dial_allow= sets =allow= true. A null hook or a false =allow= returns =CAPNP_ERR_ARG=. An unknown nonce returns =CAPNP_ERR_BOUNDS= |
+| =rpc_introduction_dial= | =(conn, nonce, introduced, bootstrap, err)= | calls =px_tcp_connect_host= if =dial_allow= sets =allow= true. Null =dial_allow= or false =allow= returns =CAPNP_ERR_ARG=. Unknown nonce returns =CAPNP_ERR_BOUNDS= |
 | =rpc_introduction_done= | =(conn, nonce, err)= | release the vine |
 | =rpc_write_third_party_cap= | =(cd, host, port, nonce, vine_id, err)= | =cd= is a =cap_descriptor_t= |
 | =rpc_pending_provisions= | =(conn) result(integer)= | |
@@ -717,7 +717,7 @@ arrives a few bytes at a time.
 A null =server= and an =RPC_CAP_NONE= cap leave the call on its original target.
 =rpc_membrane_reason_policy_t= extends that type and adds =reject_reason=.
 =conn%dial_allow= is a procedure pointer =(host, port, allow)=.
-A null hook denies every recorded introduction.
+A null =dial_allow= denies every recorded introduction.
 
 ** =capnp_posix=
 
@@ -832,7 +832,7 @@ directory maps to the library module of its plain name only when its file id
 matches a schema bundled with Cap'n Proto, such as =capnp/stream.capnp=. Any
 other schema at such a path, =capnp/foo.capnp=, gets its own module,
 =capnp__foo_capnp=. Generated
-surface per struct =Foo=: =foo_t= handle type, =FOO_DWORDS=/=FOO_PWORDS=,
+declarations per struct =Foo=: =foo_t= handle type, =FOO_DWORDS=/=FOO_PWORDS=,
 =foo_new=/=foo_new_root=/=foo_read_root=, per-field
 =<field>_get=/=<field>_set= (scalars carry declared defaults),
 =<field>_init= for pointer fields, =_get_elem=/=_set_elem= for
@@ -861,7 +861,7 @@ instantiations: a =box_text_t= handle plus the generic's accessors with
 type parameters substituted by their bindings (=box_text_value_get=
 takes text). Substitution reaches list elements (=List(Box(Text))=
 elements come back as =box_text_t= via =_get_elem=), list bindings
-(=Box(List(Text))= gets the typed =List(Text)= surface including
+(=Box(List(Text))= gets the typed =List(Text)= procedures including
 element helpers), and brands nested inside another generic (=Box(T)=
 fields of =Nest(T)= settle through the instantiation's own bindings).
 Unbound parameters keep AnyPointer accessors. A method implicit

@@ -2,7 +2,7 @@
 #+options: toc:2 num:t
 
 This page builds the checks that compare this runtime with another
-Cap'n Proto implementation. They live under =interop/= and use Meson.
+Cap'n Proto implementation. They are under =interop/= and use Meson.
 They are not part of =fpm test=. The =interop= pixi environment
 installs Meson, Ninja, cmocka, pkg-config, C and C++ compilers, CMake,
 and Cap'n Proto. The lockfile installs Cap'n Proto 1.4.0.
@@ -30,7 +30,7 @@ untracked):
 $ git clone https://github.com/HaoZeke/c-capnproto third_party/c-capnproto
 #+end_src
 
-The headers =capnp_c.h= and =capnp_priv.h= must sit in
+The headers =capnp_c.h= and =capnp_priv.h= must be in
 =third_party/c-capnproto/lib/= next to those 3 C files. If they are
 absent, =meson setup= still succeeds and prints:
 
@@ -57,8 +57,8 @@ $ pixi run -e interop meson test -C build-interop golden_master -v
 - =test_golden_bytes=. Both encoders allocate the root struct, then
   the =name= text, then the composite list. =memcmp= compares the
   framed bytes.
-- =test_cross_decode=. The shim getters read the c-capnproto bytes,
-  and =capn_init_mem= reads the shim bytes. Every field is checked.
+- =test_cross_decode=. The cabi getters read the c-capnproto bytes,
+  and =capn_init_mem= reads the cabi bytes. Every field is checked.
 - =test_packed_vector=. =capn_deflate= on the 2-word packing example
   from the [[https://capnproto.org/encoding.html#packing][encoding spec]]
   must produce the bytes =51 08 03 02 31 19 aa 01=.
@@ -144,8 +144,8 @@ $ pixi run -e interop meson test -C build-interop rpc_interop_cpp -v
 =interop/live_server.c++= serves =schema/livecap.capnp=.
 =interop/live_client.f90= bootstraps, calls =getPromise=, finishes
 that question while retaining the capability, calls =resolveNow=,
-releases the resolved capability, and calls =live=. The live count
-must be 0. The same script, =interop/run_rpc_interop.sh=, runs the
+releases the resolved capability, and calls =live=. The count from
+=live= must be 0. The same script, =interop/run_rpc_interop.sh=, runs the
 pair.
 
 #+begin_src console
@@ -207,7 +207,7 @@ $ python3 interop/rpc-diff/run.py --show 42 --out build-rpc-diff/logs
 The first form builds, then runs seeds 1 through 300 and the probes.
 The second form runs seeds 40 through 60 and the probes. Exit status
 is 0 only when every seed and every probe is =SAME=. =JOBS= sets the
-parallel runs (default 4). =OUT= sets the log directory (default
+parallel runs, and 4 is the default. =OUT= sets the log directory (default
 =build-rpc-diff/logs=). =SRC=<checkout>= makes =build.sh= compile the
 Fortran peer from another worktree.
 
@@ -230,7 +230,7 @@ them. The first window that differs is written to =<seed>.diff=.
 
 The probe names, the forced classes, and the normalisation rules are
 listed in =interop/rpc-diff/README.md=. Use that file when you add a
-probe. The commands above are enough to run the checker.
+probe. The commands above run the checker.
 
 A received =Join= is covered against C++ by the same-process suite
 and by the differential checker, not by a separate Meson executable.

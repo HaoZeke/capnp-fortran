@@ -26,7 +26,7 @@ is tagged.
 ## Scope
 
 **In scope:** wire-format decoding of untrusted Cap'n Proto messages, the
-`bind(c)` ABI surface, the packed/canonical codecs, and the RPC
+`bind(c)` procedures in `capnp_cabi`, the packed/canonical codecs, and the RPC
 transport when built.
 
 **Out of scope (unless the fix is small):** issues only in unreleased
@@ -48,6 +48,6 @@ the traversal budget is refused. `capnp_dyn_load` uses a wider default
 compile.
 
 The caller-facing limits, the zero-copy alias rule, and the introduction
-dial hook are in [docs/orgmode/security.org](docs/orgmode/security.org).
+`dial_allow` procedure pointer are in [docs/orgmode/security.org](docs/orgmode/security.org).
 Do not expose raw socket RPC to an untrusted network without authentication
 and authorization in the application.

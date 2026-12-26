@@ -5,7 +5,7 @@
 
 =use capnp= is the umbrella module for the serialization API. It
 re-exports the wire-format and message-I/O layer; RPC and the C ABI
-shim are separate modules, used explicitly:
+module are separate modules, used explicitly:
 
 #+begin_example
   capnp_kinds -> capnp_endian -> capnp_pointer -> capnp_arena -> capnp_message
@@ -23,7 +23,7 @@ shim are separate modules, used explicitly:
   capnp_posix -> capnp_rpc_transport -+
   rpc_capnp (generated) --------------+-> capnp_rpc
 
-  capnp_cabi (bind(c) shim over capnp)
+  capnp_cabi (bind(c) module over capnp)
 #+end_example
 
 =capnp_kinds= defines the integer/real kind aliases, error codes
@@ -67,7 +67,7 @@ never a far-pointer landing pad.
 
 A message (=capnp_message_t=) owns an array of =capnp_segment_t=:
 a flat =integer(int8)= buffer, a used-length prefix, and an
-=owned= flag. Deserializing into a fresh message copies segment
+=owned= flag. Deserializing into a new message copies segment
 bytes; =capnp_deserialize_view= instead aliases the caller's
 buffer, so =owned= stays =.false.= and =capnp_message_free=
 does not deallocate it. The buffer must outlive the message.
@@ -75,12 +75,12 @@ does not deallocate it. The buffer must outlive the message.
 Builder allocation (=capnp_arena_alloc=) is a bump allocator over
 the last segment: if the requested words fit in the remaining
 capacity, it returns the next byte offset and advances =len=. If
-not, it grows a fresh segment sized at least double the previous
+not, it grows a new segment sized at least double the previous
 segment's capacity (or the requested size, if larger), matching the
 amortized-doubling policy a bump allocator needs to keep allocation
 O(1) amortized. =capnp_arena_alloc_in= allocates inside a specific
 existing segment instead of always the last one. Callers use it only
-for far-pointer landing pads. The spec requires those pads to live in
+for far-pointer landing pads. The spec requires those pads to be in
 the segment of the object they describe.
 
 Handles carry a pointer to their owning message (the =target=
@@ -214,10 +214,10 @@ Connection state (=rpc_conn_t=) is 3 slot tables plus liveness flags:
 A call target can be a settled import (=RPC_CAP_IMPORT=) or a
 *pipeline* onto a question that has not returned yet
 (=RPC_CAP_PIPELINE=, built by =rpc_pipeline_cap= from a question
-id plus a chain of pointer-field hops): calls on a pipelined
+id plus a chain of pointer-field indexes): calls on a pipelined
 capability are sent immediately, before the bootstrap or prior call
-they depend on has returned, and the peer resolves the hop chain
-against its own in-flight answer. =rpc_result_cap= later settles a
+they depend on has returned, and the peer resolves that index chain
+against the answer that has not returned. =rpc_result_cap= later settles a
 pipeline reference into a plain import once the dependency returns.
 
 #+begin_export rst
@@ -227,9 +227,9 @@ capability's ``dispatch`` recognizes
 ``Persistent`` interface, id ``0xc8cb212fcd9f5691``) and answers
 ``save()`` with an application-defined SturdyRef. Level 3 Provide and
 Accept run in this vat over ``rpc-threeparty.capnp``. A received Join
-is answered with ``Message.unimplemented``, as in Cap'n Proto 1.4.0.
-``rpc_join_send`` still emits a Join set. Cap'n Proto C++ 1.4.0 has
-no Provide or Accept handling.
+is answered with ``Message.unimplemented``.
+``rpc_join_send`` still emits a Join set. Cap'n Proto C++ 1.4.0
+``handleMessage`` answers Provide, Accept, and Join the same way.
 
 ``capnp_rpc_transport`` frames each RPC message with the same
 segment-table framing as plain serialization (:doc:`reference`,

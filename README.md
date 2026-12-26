@@ -208,17 +208,17 @@ end program readme_roundtrip
   helpers, anyPointer.
 - Text format and JSON codecs (`capnp_text`, `capnp_json`) and `capnpf`
   for encode, decode, convert, and eval.
-- A `bind(c)` shim (`capnp_cabi`) and a cmocka golden-master tier that
+- A `bind(c)` module (`capnp_cabi`) and a cmocka golden-master tier that
   builds identical messages with this runtime and with
   [c-capnproto](https://github.com/HaoZeke/c-capnproto), comparing
   wire bytes (see `interop/README.md`).
 - RPC level 1: two-party vat over a POSIX socket transport
-  and pluggable byte streams (`capnp_rpc`, `capnp_posix`,
+  and caller-supplied byte streams (`capnp_rpc`, `capnp_posix`,
   `capnp_rpc_transport`), cap tables,
   promise pipelining, embargo echo (same-process fpm suite), and level 2
   `Persistent<SturdyRef, Owner>.save` calls; bootstrap and
   pipelined/settled calls are also
-  protocol-tested against a live capnp-C++ peer when that interop tier is built.
+  protocol-tested against a running capnp-C++ peer when that interop tier is built.
 - RPC level 4: a received `Join` is answered with `Unimplemented`, as in
   Cap'n Proto 1.4.0. `rpc_join_send` still emits a Join set.
 
@@ -231,7 +231,7 @@ and capnp-C++:
 | Feature | capnp-c | capnp-C++ | capnp-fortran |
 |---------|---------|-----------|---------------|
 | Wire format read/write (all pointer kinds) | yes | yes | yes |
-| Stream framing | yes | yes | yes (pluggable byte stream, fd and socketpair adapters) |
+| Stream framing | yes | yes | yes (caller-supplied byte stream, fd and socketpair adapters) |
 | Packed codec | yes | yes | yes, plus incremental pack/unpack |
 | Zero-copy reads from a caller buffer | yes | yes | yes (`capnp_deserialize_view`, `capnp_get_data_view`) |
 | Traversal and depth limits | yes (0.2+) | yes | yes |
@@ -245,7 +245,7 @@ and capnp-C++:
 | Capability pointers on the wire | yes | yes | yes |
 | RPC level 1 (calls, cap tables, promise pipelining, embargo echo) | no | yes | yes (`capnp_rpc`, two-party) |
 | RPC level 2 (`Persistent.save`) | no | partial | yes (`rpc_persistent_save_begin` / `_wait`, app-defined SturdyRef and Owner) |
-| RPC level 3 (three-party: `Provide`/`Accept`, vines, embargo) | no | no | yes (`rpc-threeparty.capnp`, VatId dialing, live three-vat TCP handoff) |
+| RPC level 3 (three-party: `Provide`/`Accept`, vines, embargo) | no | no | yes (`rpc-threeparty.capnp`, VatId dialing, a 3-vat TCP handoff) |
 | RPC level 4 (`Join`, reference equality) | no | no | sender emits Join; a received Join is answered with Unimplemented, as in 1.4.0 |
 | `-> stream` flow control and cancellation | no | yes | yes (`rpc_stream_t`, windowed, Finish cancellation) |
 | Capability membranes | no | yes | partial (call checks, redirect, shared revocation, recursive result caps, unwrap on return) |
@@ -256,7 +256,7 @@ and capnp-C++:
 | JSON codec (`capnp/compat/json.h` defaults) | no | yes | yes (`capnp_json`, `$Json.name` / flatten / discriminator / base64 / hex) |
 | `capnp` encode, decode, convert, eval | no | yes | yes (`capnpf`) |
 
-The RPC tier is protocol-tested against a live capnp-C++ (`libcapnp-rpc`)
+The RPC tier is protocol-tested against a running capnp-C++ (`libcapnp-rpc`)
 peer in the interop suite: the Fortran vat bootstraps an `EzRpcServer`
 over TCP and calls it, pipelined and settled.
 
@@ -284,13 +284,14 @@ job, so this family ships one: `schema/rpc-threeparty.capnp`, shared
 verbatim by all four ports, names a vat by host and port and keys a
 handoff by a nonce.
 
-Alice, holding a capability hosted by Bob, wants Carol to have it. She
-sends Bob `Provide{target, recipient = RecipientId{carol, nonce}}` and
-tells Carol where to go; Carol sends Bob `Accept{ProvisionId{nonce}}` and
-gets the capability back in the Return. The nonce is the whole of the
-arrangement, which is what lets Bob hand the capability over without
-taking Carol's word for who sent her, and it is single-use: leaving it
-claimable would let anyone who learned it take the capability again.
+Alice holds a capability that Bob hosts. She sends Bob
+`Provide{target, recipient = RecipientId{carol, nonce}}` and sends Carol
+the host, the port, and the nonce. Carol sends Bob
+`Accept{ProvisionId{nonce}}` and gets the capability back in the Return.
+The nonce is the arrangement. Bob can give Carol the capability without
+a claim from Carol about which vat sent her. The nonce can be accepted
+once. A nonce that can be accepted again would let a later caller who
+learned it take the capability again.
 
 A handoff is arranged on one connection and claimed on another, so the
 arrangement belongs to the vat rather than the connection:
@@ -302,31 +303,31 @@ two-party deployment wants.
 
 Both halves of the introduction are here. Hosting is `Provide` and
 `Accept`, above. Receiving is the `thirdPartyHosted` CapDescriptor: a
-payload can name a capability that lives in a third vat and hand over a
+payload can name a capability in a third vat and include a
 vine, an ordinary import through the introducer, so calls work before
-the pickup ever happens. That is the fallback the spec gives receivers
-that cannot reach a third party, and it is why the vine must not be
-released until the pickup succeeds. `rpc_pending_introductions` exposes
+`Accept` returns that capability. The spec defines that behavior for a
+receiver that cannot reach a third party, and the vine must not be
+released until `Accept` has returned the capability. `rpc_pending_introductions` exposes
 the network-layer VatId, `rpc_introduction_dial` opens its numeric IPv4
 address, and `rpc_introduction_done` releases the vine after a successful
-`Accept`. With no dial hook the introduction is refused, so a peer
+`Accept`. With a null `dial_allow` the introduction is refused, so a peer
 cannot choose the address that gets connected. Applications using DNS
 or a directory can resolve the VatId before supplying their own
-connection adapter, and a hook that allows the host is what permits
+connection adapter, and a `dial_allow` that sets allow true is what permits
 `rpc_introduction_dial` to connect. A connection keeps at most
 `MAXINTRO_HELD` introductions; past that a descriptor is only its vine,
 as in Cap'n Proto C++, and a vine from call params is released once the
 call is answered.
 
-`Accept.embargo` is honoured: an embargoed Accept claims the capability
+`Accept.embargo` is applied: an embargoed Accept claims the capability
 but is not answered until the introducer sends `Disembargo` with
 `context.provide` naming its own Provide question. Answering sooner
-would let a call sent straight to us overtake one still in flight
-through the introducer.
+would let a call sent directly to this vat overtake one that has not
+returned through the introducer.
 
-At most 64 questions sit in the fixed table. A question id past that
-is still answered, and the answer, including any capability it
-published, is kept until Finish. A question id already in use aborts
+The inbound answer array has 64 slots. A question id of 64 or higher
+is stored in the overflow map and is still answered, and the answer,
+including any capability it published, is kept until Finish. A question id already in use aborts
 the connection rather than replacing the earlier answer. A second
 Return for a question that already has one aborts with
 `Duplicate Return.`. `sendResultsTo` yourself runs the call, holds the
@@ -344,11 +345,15 @@ The level 3 tests decode frames the reference `capnp` CLI encoded
 layout the vat shares with its own builder but the wire format does not
 would pass every self-built test.
 
-Capnp-C++ 1.4.0 implements `TwoPartyVatNetwork`, whose
-`rpc-twoparty.capnp` IDs intentionally cannot name a third party. It has
-no `Provide` or `Accept` handling, so no live 1.4.0 level 3 peer test is
-possible. Cap'n Proto C++ 1.6.1 and the master branch on 2026-12-26
-answer `Provide`, `Accept`, and `Join` with `Message.unimplemented`.
+Cap'n Proto C++ 1.4.0 `handleMessage` has no `Provide`, `Accept`, or
+`Join` case. The default arm answers each of those 3 messages with
+`Message.unimplemented`. Cap'n Proto C++ 1.6.1 does the same.
+The master branch tip on 2026-12-26 is
+`a375659ea6f8edb55e077b85b3aa0e94dfa573b8`,
+the 1.6.1 release merge from 2026-12-09, and its `handleMessage`
+does the same. `TwoPartyVatNetwork` uses
+`rpc-twoparty.capnp`, whose ids cannot name a third party, so a level 3
+handoff against that release does not complete.
 This project's `rpc-threeparty.capnp` is a separate network
 parameterization.
 
@@ -360,9 +365,9 @@ fails, the vat sends Abort with type failed and that step's reason, then
 stops the connection. When the walk fails, nothing is added back before
 the Abort; when the copy fails, only the `totalSize` word count is added
 back. A message already complete in the 8192-word read buffer is read once
-before that walk. Call and Return put that read back. A message still
-short of its end, whose size from the bytes in hand is already above
-4096 words, is read into its own buffer and that first read is dropped.
+before that walk. Call and Return put that read back. A message that is
+not yet complete, whose size from the bytes read so far is above
+4096 words, is read into its own buffer and that read is discarded.
 A Call's content is charged when the application reads it, including
 through `capnp_list_len` and `capnp_ptr_list_len`. A failed charge leaves
 a null list and a length of zero, and the call replies with the exception
@@ -389,10 +394,11 @@ Cancellation uses `Finish` with
 `requireEarlyCancellationWorkaround = false`, matching Cap'n Proto 1.0
 and newer. `rpc_request_cancellation` abandons one question and
 `rpc_stream_cancel` applies the same request to every outstanding stream
-call. A callee may still run application code to completion unless its
-method opts into cancellation, matching C++'s `allowCancellation`
-annotation. The live C++ interop peer includes an opted-in method whose
-never-ending promise is dropped by the Fortran cancellation request.
+call. A callee may still run application code to completion unless the
+method is annotated `$Cxx.allowCancellation`. The running C++ interop
+peer includes that method. It does not complete by itself. The Fortran
+cancellation request discards the server-side promise, and the next
+call reads `cancellationCount` equal to 1.
 
 Membranes cover part of `capnp/membrane.h`. A policy can allow or reject
 an inbound or outbound call. `inbound_redirect` and `outbound_redirect`
@@ -412,7 +418,7 @@ recursively, and a wrapper that crosses back through the same policy
 is unwrapped. Wrappers that share a policy share one revocation flag.
 `rpc_membrane_cap` wraps an imported client capability and
 `rpc_membrane_server_t` wraps a local server. An onRevoked promise
-that cancels in-flight calls, addRef policy ownership,
+that cancels calls that have not returned, addRef policy ownership,
 parameter-capability membranes, and shouldResolveBeforeRedirecting
 are not implemented. Membranes are local capability machinery. Their
 tests run between Fortran vats, because no membrane state appears
@@ -439,7 +445,7 @@ That runs `fpm test` with gfortran `--coverage` and writes `coverage-report/`. C
 | `schema/`, `test/fixtures/` | Fixture schemas and `capnp`-tool golden bytes |
 | `test/` | fpm test programs, including generated-code and interop decoding tests |
 | `interop/`, `meson.build` | cmocka golden-master tier against c-capnproto |
-| `docs/` | Sphinx site (org → rst); live at https://capnp-fortran.rgoswami.me |
+| `docs/` | Sphinx site (org → rst); published at https://capnp-fortran.rgoswami.me |
 | `CMakeLists.txt`, `cmake/` | FetchContent / `capnp_fortran::capnp_fortran` (not CapnProto::) |
 
 ## Family

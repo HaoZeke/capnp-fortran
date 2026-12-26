@@ -19,8 +19,8 @@ Declare `type(capnp_message_t), target :: msg`. Check `err` after every call.
 - [Codegen](https://capnp-fortran.rgoswami.me/codegen.html): capnpc-fortran
 - [Performance](https://capnp-fortran.rgoswami.me/performance.html): `capnp_list_set_items_*` and `capnp_list_get_all_*`
 - [Interop](https://capnp-fortran.rgoswami.me/interop.html): c-capnproto / C++ bytes
-- [RPC](https://capnp-fortran.rgoswami.me/rpc.html): two-party vat
-- [Parity](https://capnp-fortran.rgoswami.me/parity.html): implemented surface and partial features
+- [RPC](https://capnp-fortran.rgoswami.me/rpc.html): levels 1 to 3, and a received Join
+- [Parity](https://capnp-fortran.rgoswami.me/parity.html): implemented operations and partial features
 - [Limits](https://capnp-fortran.rgoswami.me/security.html): traversal, depth, and RPC bounds
 - [Reference](https://capnp-fortran.rgoswami.me/reference.html): procedure list
 

@@ -2,7 +2,7 @@
 
 This tier builds the same Cap'n Proto message 2 ways. One way uses the reference C
 encoder [`HaoZeke/c-capnproto`][ccapnp]. The other uses this project's
-Fortran runtime through the `capnp_cabi` bind(c) shim (`src/capnp_cabi.f90`).
+Fortran runtime through the `capnp_cabi` bind(c) module (`src/capnp_cabi.f90`).
 The test asserts that the framed wire bytes are identical. A second test
 decodes each encoder's output with the other decoder. A third test checks
 c-capnproto's packed encoder against the spec example.
@@ -40,8 +40,8 @@ $ pixi run -e interop meson test -C build-interop
 - **`test_golden_bytes`**. Build the message with both encoders in the same
   allocation order (root struct, then `name` text, then the composite list) and
   `memcmp` the framed output.
-- **`test_cross_decode`**. Decode the c-capnproto bytes with the shim getters
-  and the shim's bytes with `capn_init_mem`, checking every field value.
+- **`test_cross_decode`**. Decode the c-capnproto bytes with the cabi getters
+  and the cabi bytes with `capn_init_mem`, checking every field value.
 - **`test_packed_vector`**. Run `capn_deflate` on the 2-word packing example
   from the [encoding spec][packing] and assert the output is
   `51 08 03 02 31 19 aa 01`.
