@@ -215,7 +215,25 @@ contains
          '    u :union { none @0 :Void; label @1 :Text; num @2 :Int32 = 42; }'//achar(10)// &
          '  }'//achar(10)// &
          '}'//achar(10)// &
-         'struct Rows { items @0 :List(Row); }'//achar(10)
+         'struct Rows { items @0 :List(Row); }'//achar(10)// &
+         'struct NestHold {'//achar(10)// &
+         '  nest :group {'//achar(10)// &
+         '    inner :group {'//achar(10)// &
+         '      union { p @0 :Int32; q @1 :Text; }'//achar(10)// &
+         '      r @2 :Int32 = 3;'//achar(10)// &
+         '    }'//achar(10)// &
+         '    extra @3 :Int32 = 5;'//achar(10)// &
+         '  }'//achar(10)// &
+         '  i32 @4 :Int32;'//achar(10)// &
+         '}'//achar(10)// &
+         'struct NestG { outer :group { union {'//achar(10)// &
+         '  inner :group { union { p @0 :Int32; q @1 :Text; } r @2 :Int32; }'//achar(10)// &
+         '  n @3 :Int32; } z @4 :Int32; } }'//achar(10)// &
+         'struct Nest0 { outer :group { union {'//achar(10)// &
+         '  inner :group { union { q @0 :Text; p @1 :Int32; } r @2 :Int32; }'//achar(10)// &
+         '  n @3 :Int32; } } }'//achar(10)// &
+         'struct Side { g :group { union { a @0 :Int32; b @1 :Text; }'//achar(10)// &
+         '  extra :group { union { p @2 :Int32; q @3 :Text; } r @4 :Int32; } } }'//achar(10)
       integer :: err
       if (.not. have_capnp()) then
          call schema_skip(error)
@@ -1002,6 +1020,48 @@ contains
                  'json group arm keeps the text pointer', .true., root='HoldU')
       call match(error, '{"items":[{"g":{"u":{"num":1}},"g":{"u":{"label":"a"}}}]}', &
                  'json:binary', 'list json arm keeps the number bits', .true., root='Rows')
+      call match(error, '{"nest":{"inner":{"q":"z"}},"nest":{"inner":{"p":1}}}', &
+                 'json:binary', 'later nested group keeps the text arm', .true., &
+                 root='NestHold')
+      call match(error, '{"nest":{"inner":{"q":"z"},"inner":{"p":1}}}', &
+                 'json:binary', '1 object drops the earlier nested arm', .true., &
+                 root='NestHold')
+      call match(error, &
+                 '{"nest":{"extra":9,"inner":{"q":"z"}},"nest":{"inner":{"p":1}}}', &
+                 'json:binary', 'later nested group clears the outside field', .true., &
+                 root='NestHold')
+      call match(error, &
+                 '{"nest":{"inner":{"q":"z","r":9}},"nest":{"inner":{"p":1}}}', &
+                 'json:binary', 'later nested group keeps the text and clears r', .true., &
+                 root='NestHold')
+      call match(error, &
+                 '{"nest":{"inner":{"q":"z","r":9},"inner":{"p":1}}}', &
+                 'json:binary', 'second nested arm clears the outside field', .true., &
+                 root='NestHold')
+      call match(error, '(nest = (inner = (q = "z")), nest = (inner = (p = 1)))', &
+                 'text:binary', 'text nested group keeps the text arm', .true., &
+                 root='NestHold')
+      call match(error, '{"outer":{"inner":{"q":"a","r":4}},"outer":{"n":9}}', &
+                 'json:binary', 'nested group keeps the text pointer', .true., &
+                 root='NestG')
+      call match(error, '{"outer":{"inner":{"p":1,"r":4}},"outer":{"n":9}}', &
+                 'json:binary', 'nested group clears discriminant 0', .true., &
+                 root='NestG')
+      call match(error, '{"outer":{"inner":{"q":"a"},"n":9}}', 'json:binary', &
+                 '1 json object drops the nested text', .true., root='NestG')
+      call match(error, '{"outer":{"inner":{"p":7,"r":4}},"outer":{"n":9}}', &
+                 'json:binary', 'nested group keeps the number bits', .true., &
+                 root='Nest0')
+      call match(error, '{"outer":{"inner":{"q":"a","r":4}},"outer":{"n":9}}', &
+                 'json:binary', 'nested discriminant 0 drops the text', .true., &
+                 root='Nest0')
+      call match(error, '{"g":{"b":"B","extra":{"q":"Q","r":4}},"g":{"a":1}}', &
+                 'json:binary', 'non-union group keeps the text pointer', .true., &
+                 root='Side')
+      call match(error, '{"g":{"extra":{"q":"Q"}},"g":{"a":1}}', 'json:binary', &
+                 'non-union group keeps the inner text', .true., root='Side')
+      call match(error, '{"g":{"extra":{"p":3,"r":4}},"g":{"a":1}}', 'json:binary', &
+                 'non-union group clears discriminant 0', .true., root='Side')
       call match(error, '(i32 = "a".x, u8 = 3)', 'text:binary', &
                  'string member drops the message', .true.)
       call match(error, '(li32 = (.foo, 1), i32 = 4)', 'text:binary', &

@@ -27,7 +27,7 @@ module capnp_json
    use capnp
    use capnp_schema
    use capnp_codec
-   use capnp_dynamic, only: capnp_dyn_schema_t
+   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_dyn_setp
    use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_is_finite
    implicit none
    private
@@ -1501,7 +1501,7 @@ contains
          else
             call json_field_name(f, nm, err)
             if (err /= CAPNP_OK) return
-            call fill_each_key(cx, schema, f, p, env, jv, pfx//nm, depth + 1, err)
+            call fill_each_key(cx, schema, idx, f, p, env, jv, pfx//nm, depth + 1, err)
             if (err /= CAPNP_OK) return
          end if
       end do
@@ -1745,7 +1745,7 @@ contains
                   return
                end if
                if (union_arm_void(f, env)) return
-               call fill_field(cx, schema, f, p, env, jv%kids(ki), depth + 1, err)
+               call fill_field(cx, schema, idx, f, p, env, jv%kids(ki), depth + 1, err)
                return
             end if
          else if (plen <= len(key)) then
@@ -1768,7 +1768,7 @@ contains
                         field_discriminant(f), err)
                      if (err /= CAPNP_OK) return
                      if (union_arm_void(f, env)) return
-                     call fill_field(cx, schema, f, p, env, jv%kids(ki), depth + 1, err)
+                     call fill_field(cx, schema, idx, f, p, env, jv%kids(ki), depth + 1, err)
                      return
                   end if
                end if
@@ -2029,9 +2029,47 @@ contains
       call fill_struct(cx, schema, idx, p, env, gdisc, kept, depth, .true., err)
    end subroutine adopt_union_group
 
-   recursive subroutine fill_field(cx, schema, f, p, env, jv, depth, err)
+   !> A group with no union is decoded into a temporary and adopted.
+   !> init() clears discriminant 0 and the fields outside the union.
+   !> The copy keeps the temporary's active arm. Another arm of the
+   !> destination stays. 1 earlier key of a nested union is not copied.
+   subroutine adopt_plain_group(cx, schema, owner, idx, f, p, env, gdisc, jv, &
+                                 depth, err)
       type(json_dec_t), intent(inout) :: cx
       type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: owner, idx, depth
+      type(capnp_ptr_t), intent(in) :: f, p
+      type(capnp_brand_env_t), intent(in) :: env
+      type(disc_opts_t), intent(in) :: gdisc
+      type(jval), intent(in) :: jv
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: tmp
+      type(capnp_ptr_t) :: q
+      character(len=:), allocatable :: nm
+      integer :: saved
+      err = CAPNP_OK
+      call field_name(f, nm, err)
+      if (err /= CAPNP_OK) return
+      saved = cx%n
+      call capnp_message_init_builder(tmp, err)
+      if (err /= CAPNP_OK) return
+      q = capnp_new_struct(tmp, p%dwords, p%pwords, err)
+      if (err /= CAPNP_OK) then
+         call capnp_message_free(tmp)
+         return
+      end if
+      call fill_struct(cx, schema, idx, q, env, gdisc, jv, depth, .true., err)
+      cx%n = saved
+      if (err == CAPNP_OK) then
+         call capnp_dyn_setp(schema, owner, p, nm, q, err)
+      end if
+      call capnp_message_free(tmp)
+   end subroutine adopt_plain_group
+
+   recursive subroutine fill_field(cx, schema, owner, f, p, env, jv, depth, err)
+      type(json_dec_t), intent(inout) :: cx
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: owner
       type(capnp_ptr_t), intent(in) :: f, p
       type(capnp_brand_env_t), intent(in) :: env
       type(jval), intent(in) :: jv
@@ -2053,15 +2091,23 @@ contains
          if (err /= CAPNP_OK) return
          call read_disc_opts(al, gdisc, err)
          if (err /= CAPNP_OK) return
-         ! The active arm is read from a temporary decode. That temporary
-         ! is freed. Discriminant 0 and the fields outside the union are
-         ! cleared. Keys for the active arm and for fields outside the
-         ! union are decoded into this group. Another arm keeps its bits
-         ! and its pointer.
-         if (node_struct_discriminant_count(schema%nodes(idx)) > 0 .and. &
-             jv%k == JK_OBJ) then
-            call adopt_union_group(cx, schema, idx, f, p, env, gdisc, jv, &
-               depth, err)
+         if (jv%k == JK_OBJ) then
+            if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
+               ! The active arm is read from a temporary decode. That temporary
+               ! is freed. Discriminant 0 and the fields outside the union are
+               ! cleared. Keys for the active arm and for fields outside the
+               ! union are decoded into this group. Another arm keeps its bits
+               ! and its pointer.
+               call adopt_union_group(cx, schema, idx, f, p, env, gdisc, jv, &
+                  depth, err)
+            else
+               ! This group has no union. 1.4.0 decodes the object into a
+               ! temporary and adopts it. init() clears discriminant 0 and
+               ! the fields outside the union. The copy keeps the temporary's
+               ! active arm. Another arm of the destination stays.
+               call adopt_plain_group(cx, schema, owner, idx, f, p, env, gdisc, &
+                  jv, depth, err)
+            end if
             return
          end if
          call clear_field(schema, f, p, env, err, disc0_only=.true.)
@@ -3537,9 +3583,10 @@ contains
 
    !> Decode every occurrence of key in document order. A wrong-typed
    !> earlier value is an error even when a later value would fit.
-   recursive subroutine fill_each_key(cx, schema, f, p, env, jv, key, depth, err)
+   recursive subroutine fill_each_key(cx, schema, owner, f, p, env, jv, key, depth, err)
       type(json_dec_t), intent(inout) :: cx
       type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: owner
       type(capnp_ptr_t), intent(in) :: f, p
       type(capnp_brand_env_t), intent(in) :: env
       type(jval), intent(in) :: jv
@@ -3552,7 +3599,7 @@ contains
       do i = 1, size(jv%kids)
          if (.not. allocated(jv%kids(i)%key)) cycle
          if (.not. exact_eq(jv%kids(i)%key, key)) cycle
-         call fill_field(cx, schema, f, p, env, jv%kids(i), depth, err)
+         call fill_field(cx, schema, owner, f, p, env, jv%kids(i), depth, err)
          if (err /= CAPNP_OK) return
       end do
    end subroutine fill_each_key
