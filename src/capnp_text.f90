@@ -2366,7 +2366,8 @@ contains
       y = suffix_ends(sc%s, sc%n, sc%i)
    end function external_suffix
 
-   !> True when a suffix chain at start ends at a comma, a closer, or the end.
+   !> True when a suffix chain at start ends at a comma, ']', the end,
+   !> or a ')' run with no later token.
    function suffix_ends(s, n, start) result(y)
       character(len=*), intent(in) :: s
       integer, intent(in) :: n, start
