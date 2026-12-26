@@ -958,6 +958,18 @@ contains
                  'spaced list name comma writes nothing', .true.)
       call match(error, '(li32 = ((foo,)))', 'text:binary', &
                  'wrapped list name comma writes nothing', .true.)
+      call match(error, '(li32 = (foo,), u8 = 3)', 'text:binary', &
+                 'list name with a trailing comma writes nothing', .true.)
+      call match(error, '(li32 = ((foo,)), u8 = 3)', 'text:binary', &
+                 'wrapped list name comma drops the later field', .true.)
+      call match(error, '(li32 = (red,))', 'text:binary', &
+                 'list enum name with a trailing comma writes nothing', .true.)
+      call match(error, '(li32 = (true,), u8 = 3)', 'text:binary', &
+                 'list literal with a trailing comma stays soft', .true.)
+      call match(error, '(li32 = (1,), u8 = 3)', 'text:binary', &
+                 'list number with a trailing comma stays soft', .true.)
+      call match(error, '(fss = (foo,), i32 = 4)', 'text:binary', &
+                 'struct list name with a trailing comma writes nothing', .true.)
       call match(error, '(li32 = (foo # c'//achar(10)//'))', 'text:binary', &
                  'list name comment writes nothing', .true.)
       call match(error, '(lt = (foo,))', 'text:binary', &
