@@ -1760,6 +1760,11 @@ contains
       end do
       call mark_dot_name(sc)
       if (sc%hard) then
+         ! 1 later token after an inner name keeps this list unset.
+         if (parens > 0 .and. .not. dot_finishes_item(sc, parens)) then
+            sc%hard = .false.
+            sc%i = open_at
+         end if
          err = CAPNP_ERR_ARG
          return
       end if
@@ -1827,7 +1832,7 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: inner, el, dummy
       type(capnp_brand_env_t) :: cenv
-      integer :: tw, idx
+      integer :: tw, idx, at
       logical :: closed
       err = CAPNP_OK
       call value_closed(sc, closed)
@@ -1858,6 +1863,7 @@ contains
          call capnp_brand_enter(env, et, cenv, err)
          if (err /= CAPNP_OK) return
          call skip_ws(sc)
+         at = sc%i
          call mark_dot_name(sc)
          if (sc%hard) then
             err = CAPNP_ERR_ARG
@@ -1868,6 +1874,8 @@ contains
          else
             call parse_first_field(schema, idx, el, cenv, sc, depth + 1, err)
          end if
+         ! 1 later token leaves this element unset. The next element stays.
+         if (.not. sc%hard .and. err /= CAPNP_OK) sc%i = at
       case (TYPE_TEXT, TYPE_DATA, TYPE_VOID, TYPE_BOOL, TYPE_ENUM, &
             TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64, &
             TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64, &
@@ -1922,7 +1930,11 @@ contains
       call mark_dot_name(sc)
       if (sc%hard) then
          ! 2 or more items inside () are a soft type mismatch. The name is not resolved.
+         ! 1 later token after an inner name is that same soft failure.
          if (outer_tuple(sc, mark)) then
+            sc%hard = .false.
+            sc%i = mark
+         else if (parens > 0 .and. .not. dot_finishes_item(sc, parens)) then
             sc%hard = .false.
             sc%i = mark
          end if
@@ -3098,6 +3110,69 @@ contains
       y = n_item >= 2
    end function outer_tuple
 
+   !> True when the .name or (params) at the scanner finishes this item.
+   !> owed counts the ')' still wrapped around that chain.
+   function dot_finishes_item(sc, owed) result(y)
+      type(scan_t), intent(in) :: sc
+      integer, intent(in) :: owed
+      logical :: y
+      integer :: j, left
+      character(len=1) :: c
+      logical :: saw
+      y = .false.
+      j = sc%i
+      left = owed
+      saw = .false.
+      do
+         call adv_gap(sc%s, j)
+         if (j > sc%n) then
+            y = saw .and. left == 0
+            return
+         end if
+         c = sc%s(j:j)
+         if (c == '.' .or. c == '(') then
+            if (.not. consume_suffix_atom(sc%s, sc%n, j)) return
+            saw = .true.
+            cycle
+         end if
+         if (c == ')' .and. left > 0) then
+            left = left - 1
+            j = j + 1
+            cycle
+         end if
+         if (saw .and. left == 0 .and. &
+             (c == ',' .or. c == ')' .or. c == ']')) y = .true.
+         return
+      end do
+   end function dot_finishes_item
+
+   !> Consume 1 .name or 1 parenthesized group. j advances past that atom.
+   function consume_suffix_atom(s, n, j) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: n
+      integer, intent(inout) :: j
+      logical :: y
+      character(len=1) :: c
+      y = .false.
+      call adv_gap(s, j)
+      if (j > n) return
+      c = s(j:j)
+      if (c == '.') then
+         j = j + 1
+         call adv_gap(s, j)
+         if (j > n) return
+         if (.not. is_ident_start(s(j:j))) return
+         j = j + 1
+         do while (j <= n)
+            if (.not. is_ident_cont(s(j:j))) exit
+            j = j + 1
+         end do
+         y = .true.
+      else if (c == '(') then
+         y = skip_balanced(s, n, j)
+      end if
+   end function consume_suffix_atom
+
    !> .name is an absolute name. .name(params) is that same constant.
    !> .5 and .e+ stay soft. A later token is not this name.
    subroutine mark_dot_name(sc)
@@ -3623,8 +3698,31 @@ contains
       sc%i = saved
    end subroutine value_closed
 
+   !> True when the () group at start ends at a delimiter or a finished suffix.
+   function group_finishes(s, n, start) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: n, start
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      j = start
+      if (.not. skip_balanced(s, n, j)) return
+      if (suffix_ends(s, n, j)) then
+         y = .true.
+         return
+      end if
+      call adv_gap(s, j)
+      if (j > n) then
+         y = .true.
+         return
+      end if
+      c = s(j:j)
+      y = c == ',' .or. c == ')' .or. c == ']'
+   end function group_finishes
+
    !> True when the value is 1 expression 1.4.0 does not resolve.
-   !> A 1-item parenthesis is opened so a suffix inside it is visible.
+   !> A 1-item parenthesis is opened when that group finishes the item.
    !> 0 items, (,), and 2 or more items are not opened.
    recursive function unresolved_value(sc) result(y)
       type(scan_t), intent(inout) :: sc
@@ -3645,7 +3743,7 @@ contains
          sc%hard = was_hard
          sc%i = saved
          call skip_ws(sc)
-         if (peek(sc) == '(') then
+         if (peek(sc) == '(' .and. group_finishes(sc%s, sc%n, sc%i)) then
             sc%i = sc%i + 1
             call paren_item_count(sc, n_item, sole_empty)
             if (.not. sole_empty .and. n_item == 1) y = unresolved_value(sc)

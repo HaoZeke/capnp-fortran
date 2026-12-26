@@ -797,6 +797,42 @@ contains
                  'junk inside parentheses keeps the later field', .true.)
       call match(error, '(i32 = ((5).x junk), u8 = 3)', 'text:binary', &
                  'member junk keeps the later field', .true.)
+      call match(error, '(b = ((1).x junk))', 'text:binary', &
+                 'bool member junk writes the default', .true.)
+      call match(error, '(b = ((1).x junk), i32 = 4)', 'text:binary', &
+                 'bool member junk keeps the later field', .true.)
+      call match(error, '(txt = ((1).x junk), i32 = 4)', 'text:binary', &
+                 'text member junk keeps the later field', .true.)
+      call match(error, '(dat = ((1)() junk))', 'text:binary', &
+                 'data application junk writes the default', .true.)
+      call match(error, '(col = ((1)() junk), i32 = 4)', 'text:binary', &
+                 'enum application junk keeps the later field', .true.)
+      call match(error, '(v = ((1, 2).x junk))', 'text:binary', &
+                 'void tuple member junk writes the default', .true.)
+      call match(error, '(lt = [((1).x junk), "a"])', 'text:binary', &
+                 'text list member junk keeps the tail', .true.)
+      call match(error, '(le = [((1).x junk), red])', 'text:binary', &
+                 'enum list member junk keeps the tail', .true.)
+      call match(error, '(i32 = ((.foo).x junk), u8 = 3)', 'text:binary', &
+                 'absolute member junk keeps the later field', .true.)
+      call match(error, '(li32 = ((.foo).x junk))', 'text:binary', &
+                 'list absolute member junk writes the default', .true.)
+      call match(error, '(v = ((.foo)() junk))', 'text:binary', &
+                 'void absolute application junk writes the default', .true.)
+      call match(error, '(fs = ((.foo).x junk), i32 = 4)', 'text:binary', &
+                 'struct absolute member junk keeps the later field', .true.)
+      call match(error, '(fss = [((.foo)() junk), (n = 1)])', 'text:binary', &
+                 'struct list application junk keeps the next element', .true.)
+      call match(error, '(fes = [((.foo).x junk), (col = blue)])', 'text:binary', &
+                 'enum struct list member junk keeps the next element', .true.)
+      call match(error, '(hold = (b = ((1).x junk)))', 'text:binary', &
+                 'nested bool member junk keeps the struct', .true.)
+      call match(error, '(i32 = 1) (b = ((1).x junk))', 'text:binary', &
+                 'member junk keeps both messages', .true.)
+      call match(error, '(b = ((1).x))', 'text:binary', &
+                 'finished bool member writes nothing', .true.)
+      call match(error, '(i32 = ((.foo).x))', 'text:binary', &
+                 'finished absolute member writes nothing', .true.)
       call match(error, '(g = (gx = 1).x, i32 = 4)', 'text:binary', &
                  'group member drops the message', .true.)
       call match(error, '(li32 = [1, 2](), i32 = 4)', 'text:binary', &
