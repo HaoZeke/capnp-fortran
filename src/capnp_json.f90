@@ -1530,9 +1530,11 @@ contains
 
    !> Zero the storage of one field. A known union tag does this after
    !> selecting the arm, which drops a member written earlier in the
-   !> object. A void arm has no storage. disc0_only leaves the active
-   !> arm, matching 1.4.0 init(): discriminant 0 and the fields outside
-   !> the union are cleared. A nested group uses that same clear.
+   !> object. A void arm has no storage. disc0_only skips the active-arm
+   !> clear. Discriminant 0 is still cleared, and so are the fields
+   !> outside the union. A nested group uses that same clear, so its
+   !> non-zero arm keeps its bits and its pointer. A scalar arm at
+   !> discriminant 0 does not stay.
    recursive subroutine clear_field(schema, f, p, env, err, disc0_only)
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_ptr_t), intent(in) :: f, p
@@ -1555,8 +1557,10 @@ contains
          fl = node_struct_fields(schema%nodes(gidx), err)
          if (err /= CAPNP_OK) return
          nf = int(capnp_list_len(fl))
-         ! 1.4.0 init() clears discriminant 0 and the fields outside the
-         ! union. A nested group uses that same clear, so another arm stays.
+         ! A tag inside this object drops the active arm. A later value of
+         ! the group skips that clear. Discriminant 0 is still cleared.
+         ! A nested group uses that same clear, so its non-zero arm stays.
+         ! A scalar arm at discriminant 0 does not stay.
          if (node_struct_discriminant_count(schema%nodes(gidx)) > 0) then
             if (.not. keep_arm .and. active_union_field(schema, gidx, p, child)) then
                call clear_field(schema, child, p, env, err)
