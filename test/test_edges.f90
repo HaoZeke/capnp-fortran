@@ -521,7 +521,7 @@ contains
                  'paren octal tuple stays unset', .true.)
       call match(error, '(count = (08), ratio = 1.25)', 'text:binary', &
                  'paren octal keeps later field', .true.)
-      call match(error, '(count = (010,))', 'text:binary', 'paren octal trailing comma')
+      call match(error, '(count = (010,))', 'text:binary', 'count paren octal trailing comma')
       call match(error, '(box = (n = 08))', 'text:binary', &
                  'struct sole octal stays unset', .true.)
       call match(error, '(box = (n = 08), count = 4)', 'text:binary', &
@@ -537,8 +537,8 @@ contains
                  .true.)
       call match(error, '(count = 1),', 'text:binary', 'trailing comma writes nothing', &
                  .true.)
-      call match(error, '(count = 1) x', 'text:binary', 'trailing name writes nothing', &
-                 .true.)
+      call match(error, '(count = 1) x', 'text:binary', &
+                 'count trailing name writes nothing', .true.)
       call match(error, '(count = 1) (count = 2))', 'text:binary', &
                  '1 trailing paren drops that message', .true.)
       call match(error, '(count = 1) (count = 2) x', 'text:binary', &
@@ -674,7 +674,7 @@ contains
       call match(error, '(fs = (import "a" "b"), i32 = 4)', 'text:binary', &
                  'import with a second string keeps the later field', .true.)
       call match(error, '(i32 = ((n = 1).x junk), u8 = 3)', 'text:binary', &
-                 'member junk keeps the later field', .true.)
+                 'struct field member junk keeps the later field', .true.)
       call match(error, '(li32 = [((n = 1).x junk), 2])', 'text:binary', &
                  'list member junk keeps the tail', .true.)
       call match(error, '(fss = [(foo junk)])', 'text:binary', &
