@@ -3275,7 +3275,9 @@ contains
             'struct Lst { u8s @0 :List(UInt8); i8s @1 :List(Int8); }'//achar(10)// &
             'struct Wide { f64 @0 :Float64 = 2.5; }'//achar(10)// &
             'struct Inn { v @0 :Int32; tag @1 :Int32; }'//achar(10)// &
-            'struct Nest { inner @0 :Inn; tag @1 :Int32; }'//achar(10)
+            'struct Nest { inner @0 :Inn; tag @1 :Int32; }'//achar(10)// &
+            'struct Tail { u8 @0 :UInt8; scores @1 :List(Int32);' &
+            //' tag @2 :Int32; u8s @3 :List(UInt8); }'//achar(10)
       call spit(tmp//'/parity.capnp', src, err)
       if (err /= CAPNP_OK) then
          call test_failed(error, 'parity schema')
@@ -3430,6 +3432,8 @@ contains
          'cmp_in text:text Lst "(u8s = [256 junk, 1])"'//achar(10)// &
          'cmp_in text:text Nest "(inner = (v = 2147483648, tag = 4), tag = 7)"'//achar(10)// &
          'cmp_in text:text Nest "(inner = (v = 256 junk), tag = 9)"'//achar(10)// &
+         'cmp_in text:text Tail "(u8 = 256 [9], scores = [2, 3], tag = 7)"'//achar(10)// &
+         'cmp_in text:text Tail "(u8s = [256 [9], 1], scores = [2, 3], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = foo)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 1x)"'//achar(10)// &
          'cmp_in text:canonical Wide "(f64 = foo)"'//achar(10)// &

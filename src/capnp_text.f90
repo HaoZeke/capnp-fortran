@@ -2583,16 +2583,18 @@ contains
    !> a parse error, and the next field is still read.
    subroutine skip_to_delim(sc)
       type(scan_t), intent(inout) :: sc
-      integer :: depth
+      integer :: depth, mark
       character(len=1) :: c, q
       logical :: esc
       depth = 0
       esc = .false.
       q = achar(0)
+      mark = sc%i
       do
          if (sc%i > sc%n) then
             ! An open quote is not a token. capnp 1.4.0 prints nothing.
             if (q /= achar(0)) sc%hard = .true.
+            call drop_skipped_lists(sc, mark)
             return
          end if
          c = sc%s(sc%i:sc%i)
@@ -2607,19 +2609,27 @@ contains
             sc%i = sc%i + 1
             cycle
          end if
-         if (depth == 0 .and. (c == ',' .or. c == ')' .or. c == ']')) return
+         if (depth == 0 .and. (c == ',' .or. c == ')' .or. c == ']')) then
+            call drop_skipped_lists(sc, mark)
+            return
+         end if
          ! `{`, `}`, `;`, and `\` are not expression tokens.
          if (c == '{' .or. c == '}' .or. c == ';' .or. c == achar(92)) then
             sc%hard = .true.
+            call drop_skipped_lists(sc, mark)
             return
          end if
          if (depth == 0 .and. c == '(') then
             call take_paren_group(sc)
-            if (sc%hard) return
+            if (sc%hard) then
+               call drop_skipped_lists(sc, mark)
+               return
+            end if
             call skip_ws(sc)
             c = peek(sc)
             if (c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)) then
                sc%hard = .true.
+               call drop_skipped_lists(sc, mark)
                return
             end if
             cycle
@@ -2638,6 +2648,17 @@ contains
          sc%i = sc%i + 1
       end do
    end subroutine skip_to_delim
+
+   !> A bracket inside skipped junk is not a list value.
+   subroutine drop_skipped_lists(sc, mark)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: mark
+      do while (sc%list_next <= sc%list_n)
+         if (sc%list_at(sc%list_next) < mark) return
+         if (sc%list_at(sc%list_next) >= sc%i) return
+         sc%list_next = sc%list_next + 1
+      end do
+   end subroutine drop_skipped_lists
 
    !> Integer alternative from the 1.4.0 lexer. A following dot or name is a float.
    function take_integer_token(sc) result(y)
