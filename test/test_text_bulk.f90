@@ -25,6 +25,7 @@ program test_text_bulk
    call check_dec_limits()
    call check_reads()
    call check_decs()
+   call check_decs_reader()
    if (fails /= 0) then
       write (*, *) fails, 'text bulk checks failed'
       stop 1
@@ -506,6 +507,25 @@ contains
       if (e /= CAPNP_OK .or. got /= '1000000') call boom('decs wider')
       call capnp_message_free(msg)
    end subroutine check_decs
+
+   subroutine check_decs_reader()
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst
+      integer(int64) :: nums(0:3)
+      integer(int8), allocatable :: before(:), after(:)
+      integer :: e, es
+      nums = [1_int64, 2_int64, 3_int64, 4_int64]
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 4_int64, e)
+      msg%is_builder = .false.
+      call capnp_serialize_bytes(msg, before, e)
+      call capnp_list_set_text_decs(lst, 'n', nums, 4, '', es)
+      call capnp_serialize_bytes(msg, after, e)
+      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) call boom('decs reader')
+      if (size(before) /= size(after) .or. any(before /= after)) &
+         call boom('decs reader bytes')
+      call capnp_message_free(msg)
+   end subroutine check_decs_reader
 
    subroutine same(a, b, tag)
       integer(int8), intent(in) :: a(:), b(:)

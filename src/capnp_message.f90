@@ -4975,6 +4975,14 @@ contains
       integer(int64) :: n64, nwords, need, count, idx, nfit, left, off, cap
       integer(int64) :: room, k, mx, nb
       logical :: wider, one_by_one
+      if (.not. associated(p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%frozen .or. .not. p%msg%is_builder) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -4982,10 +4990,6 @@ contains
          return
       end if
       err = CAPNP_OK
-      if (p%frozen .or. .not. associated(p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
       if (p%kind /= CAPNP_PK_LIST) then
          err = CAPNP_ERR_KIND
          return
