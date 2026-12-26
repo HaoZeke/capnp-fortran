@@ -398,10 +398,12 @@ milliseconds. =rpc_introduction_done= releases the vine, the import
 through the introducer that carries calls until the pickup succeeds.
 Call it only after =Accept= has returned the capability.
 
-=rpc_accept_send= with =embargo=.true.= claims the capability and
-does not answer until the introducer sends =Disembargo= with
-=context.provide= set to the Provide question id.
-=rpc_disembargo_provide_send= sends that message.
+=rpc_accept_send= with =embargo=.true.= sets that flag and returns
+the question id. The vat that receives the Accept exports the
+capability and holds the successful Return until =Disembargo=
+arrives with =context.provide= set to the Provide question id.
+=rpc_disembargo_provide_send= sends that message on the introducer's
+connection to that vat.
 
 A connection keeps at most =MAXINTRO_HELD= (256) introductions. Past
 that, a descriptor is only its vine. A host longer than =MAXHOST=
