@@ -4801,12 +4801,41 @@ contains
       sc%i = saved
    end function paren_slot_comma
 
+   !> `.e2` at the cursor is the exponent of one float. `.ex` is a member.
+   function bare_dot_exp(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      j = sc%i + 1
+      if (j > sc%n) return
+      c = sc%s(j:j)
+      if (c /= 'e' .and. c /= 'E') return
+      j = j + 1
+      if (j <= sc%n) then
+         c = sc%s(j:j)
+         if (c == '+' .or. c == '-') j = j + 1
+      end if
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c < '0' .or. c > '9') exit
+         j = j + 1
+      end do
+      if (j > sc%n) then
+         y = .true.
+         return
+      end if
+      c = sc%s(j:j)
+      y = .not. (is_ident_start(c) .or. c == '.')
+   end function bare_dot_exp
+
    !> True when a decimal is followed by `.name` and a separator.
    !> `1.5` is a float. The cursor stays put.
    function number_member(sc) result(y)
       type(scan_t), intent(inout) :: sc
       logical :: y
-      integer :: mark, a
+      integer :: mark, a, digits_end
       character(len=1) :: c
       y = .false.
       mark = sc%i
@@ -4820,6 +4849,7 @@ contains
       do while (capnp_dec_digit(peek(sc)) >= 0)
          sc%i = sc%i + 1
       end do
+      digits_end = sc%i
       ! `08` is the token 0. `.foo` is not a member of that token.
       if (sc%i > a + 1) then
          if (sc%s(a:a) == '0' .and. (sc%s(a + 1:a + 1) == '8' .or. &
@@ -4836,6 +4866,11 @@ contains
       if (sc%i < sc%n) then
          c = sc%s(sc%i + 1:sc%i + 1)
          if (c >= '0' .and. c <= '9') then
+            sc%i = mark
+            return
+         end if
+         ! `1.e2` is one float. A space before the dot is still a member.
+         if (sc%i == digits_end .and. bare_dot_exp(sc)) then
             sc%i = mark
             return
          end if
@@ -4967,15 +5002,23 @@ contains
             sc%i = sc%i + 1
          end do
       end if
-      if (peek(sc) == '.' .and. sc%i < sc%n) then
+      if (peek(sc) == '.') then
          ! `1.e2` is one float. The exponent may follow the dot directly.
-         if (capnp_dec_digit(sc%s(sc%i + 1:sc%i + 1)) >= 0 .or. &
-             sc%s(sc%i + 1:sc%i + 1) == 'e' .or. &
-             sc%s(sc%i + 1:sc%i + 1) == 'E') then
-            sc%i = sc%i + 1
-            do while (capnp_dec_digit(peek(sc)) >= 0)
+         ! `1.` is one float. `1.foo` is not that token.
+         if (sc%i < sc%n) then
+            if (capnp_dec_digit(sc%s(sc%i + 1:sc%i + 1)) >= 0 .or. &
+                sc%s(sc%i + 1:sc%i + 1) == 'e' .or. &
+                sc%s(sc%i + 1:sc%i + 1) == 'E') then
                sc%i = sc%i + 1
-            end do
+               do while (capnp_dec_digit(peek(sc)) >= 0)
+                  sc%i = sc%i + 1
+               end do
+            else if (.not. is_ident_start(sc%s(sc%i + 1:sc%i + 1)) .and. &
+                     sc%s(sc%i + 1:sc%i + 1) /= '.') then
+               sc%i = sc%i + 1
+            end if
+         else
+            sc%i = sc%i + 1
          end if
       end if
       if (peek(sc) == 'e' .or. peek(sc) == 'E') call consume_exp(sc)
@@ -6671,11 +6714,23 @@ contains
       else if (c == '-' .or. c == '+') then
          sc%i = sc%i + 1
          ! `- 1` is the integer -1. `-(1)` is not that integer.
+         ! `-1.e2` is one float. The exponent stays with that number.
          call skip_ws(sc)
-         do while (capnp_dec_digit(peek(sc)) >= 0 .or. peek(sc) == '.')
-            sc%i = sc%i + 1
-         end do
-      else if (is_ident_start(c) .or. capnp_dec_digit(c) >= 0) then
+         if (capnp_dec_digit(peek(sc)) >= 0) then
+            if (.not. consume_number(sc)) then
+               do while (capnp_dec_digit(peek(sc)) >= 0 .or. peek(sc) == '.')
+                  sc%i = sc%i + 1
+               end do
+            end if
+         end if
+      else if (capnp_dec_digit(c) >= 0) then
+         ! `1e+2` and `1.e+2` are one float. The sign is part of the exponent.
+         if (.not. consume_number(sc)) then
+            do while (is_ident_cont(peek(sc)) .or. peek(sc) == '.')
+               sc%i = sc%i + 1
+            end do
+         end if
+      else if (is_ident_start(c)) then
          sc%i = sc%i + 1
          do while (is_ident_cont(peek(sc)) .or. peek(sc) == '.')
             sc%i = sc%i + 1
