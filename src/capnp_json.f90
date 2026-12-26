@@ -1963,27 +1963,30 @@ contains
       end do
    end subroutine struct_matches_any
 
-   !> Decode this object in a temporary and read its active arm.
-   !> The temporary is freed. Discriminant 0 and the fields outside
-   !> the union are cleared. A nested group uses that same clear, so
-   !> its non-zero arm keeps its bits and its pointer. A scalar arm
-   !> at discriminant 0 does not stay. Keys for the active arm and
-   !> for fields outside the union are decoded into the destination.
-   !> Another arm of this union keeps its bits and its pointer.
-   subroutine adopt_union_group(cx, schema, idx, f, p, env, gdisc, jv, depth, err)
+   !> Decode this object into a temporary and adopt that temporary.
+   !> init() clears discriminant 0 and the fields outside the union.
+   !> A nested group uses that same clear, so its non-zero arm keeps
+   !> its bits and its pointer. A scalar arm at discriminant 0 does
+   !> not stay. The copy writes the temporary's active arm. 1 earlier
+   !> key of a nested union is not copied. Another arm of this union
+   !> keeps its bits and its pointer.
+   subroutine adopt_union_group(cx, schema, owner, idx, f, p, env, gdisc, jv, &
+                                 depth, err)
       type(json_dec_t), intent(inout) :: cx
       type(capnp_dyn_schema_t), intent(in) :: schema
-      integer, intent(in) :: idx, depth
+      integer, intent(in) :: owner, idx, depth
       type(capnp_ptr_t), intent(in) :: f, p
       type(capnp_brand_env_t), intent(in) :: env
       type(disc_opts_t), intent(in) :: gdisc
       type(jval), intent(in) :: jv
       integer, intent(out) :: err
       type(capnp_message_t), target :: tmp
-      type(capnp_ptr_t) :: q, ff
-      type(jval) :: kept
-      integer :: active, saved, i, nkeep, stat
+      type(capnp_ptr_t) :: q
+      character(len=:), allocatable :: nm
+      integer :: saved
       err = CAPNP_OK
+      call field_name(f, nm, err)
+      if (err /= CAPNP_OK) return
       saved = cx%n
       call capnp_message_init_builder(tmp, err)
       if (err /= CAPNP_OK) return
@@ -1993,127 +1996,12 @@ contains
          return
       end if
       call fill_struct(cx, schema, idx, q, env, gdisc, jv, depth, .true., err)
+      cx%n = saved
       if (err == CAPNP_OK) then
-         active = capnp_which(q, int(node_struct_discriminant_offset( &
-            schema%nodes(idx))))
-      else
-         active = 0
+         call capnp_dyn_setp(schema, owner, p, nm, q, err, adopt=.true.)
       end if
       call capnp_message_free(tmp)
-      cx%n = saved
-      if (err /= CAPNP_OK) return
-      kept%k = JK_OBJ
-      nkeep = 0
-      if (allocated(jv%kids)) then
-         do i = 1, size(jv%kids)
-            if (allocated(jv%kids(i)%key)) then
-               if (find_union_json_field(schema, idx, jv%kids(i)%key, ff)) then
-                  if (field_discriminant(ff) /= active) cycle
-               end if
-            end if
-            nkeep = nkeep + 1
-         end do
-         allocate (kept%kids(nkeep), stat=stat)
-         if (stat /= 0) then
-            err = CAPNP_ERR_ALLOC
-            return
-         end if
-         nkeep = 0
-         do i = 1, size(jv%kids)
-            if (allocated(jv%kids(i)%key)) then
-               if (find_union_json_field(schema, idx, jv%kids(i)%key, ff)) then
-                  if (field_discriminant(ff) /= active) cycle
-               end if
-            end if
-            nkeep = nkeep + 1
-            call clone_jval(kept%kids(nkeep), jv%kids(i), err)
-            if (err /= CAPNP_OK) return
-         end do
-      end if
-      call clear_field(schema, f, p, env, err, disc0_only=.true.)
-      if (err /= CAPNP_OK) return
-      call fill_struct(cx, schema, idx, p, env, gdisc, kept, depth, .true., err)
-      if (err /= CAPNP_OK) return
-      ! The active arm may be absent from the object. adopt() still
-      ! materializes a null struct at the schema size. A null text,
-      ! data, or list stays null.
-      call materialize_union(schema, idx, p, err)
    end subroutine adopt_union_group
-
-   !> 1.4.0 Builder::adopt of one group. The active arm is adopted, and so
-   !> is every nested group outside the union. A null struct is allocated
-   !> at the schema size. A schema default is copied. A null text, data,
-   !> or list stays null.
-   recursive subroutine materialize_union(schema, idx, p, err)
-      type(capnp_dyn_schema_t), intent(in) :: schema
-      integer, intent(in) :: idx
-      type(capnp_ptr_t), intent(in) :: p
-      integer, intent(out) :: err
-      type(capnp_ptr_t) :: fl, f
-      integer :: i, nf, active
-      err = CAPNP_OK
-      if (idx < 1) return
-      fl = node_struct_fields(schema%nodes(idx), err)
-      if (err /= CAPNP_OK) return
-      nf = int(capnp_list_len(fl))
-      active = NO_DISCRIMINANT
-      if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
-         active = capnp_which(p, &
-            int(node_struct_discriminant_offset(schema%nodes(idx))))
-      end if
-      do i = 0, nf - 1
-         f = capnp_list_get_struct(fl, i, err)
-         if (err /= CAPNP_OK) return
-         if (field_discriminant(f) == active .or. &
-             (field_which(f) == FIELD_GROUP .and. &
-              field_discriminant(f) == NO_DISCRIMINANT)) then
-            call materialize_arm(schema, f, p, err)
-            if (err /= CAPNP_OK) return
-         end if
-      end do
-   end subroutine materialize_union
-
-   recursive subroutine materialize_arm(schema, f, p, err)
-      type(capnp_dyn_schema_t), intent(in) :: schema
-      type(capnp_ptr_t), intent(in) :: f, p
-      integer, intent(out) :: err
-      type(capnp_ptr_t) :: t, q, dv
-      integer :: sidx, slot, tw
-      err = CAPNP_OK
-      if (field_which(f) == FIELD_GROUP) then
-         sidx = capnp_codec_find_id(schema, field_group_type_id(f))
-         if (sidx == 0) then
-            err = CAPNP_ERR_ARG
-            return
-         end if
-         call materialize_union(schema, sidx, p, err)
-         return
-      end if
-      t = field_slot_type(f, err)
-      if (err /= CAPNP_OK) return
-      tw = type_which(t)
-      if (tw /= TYPE_STRUCT .and. tw /= TYPE_TEXT .and. tw /= TYPE_DATA .and. &
-          tw /= TYPE_LIST) return
-      slot = int(field_slot_offset(f))
-      q = capnp_getp(p, slot, err)
-      if (err /= CAPNP_OK .or. q%kind /= CAPNP_PK_NULL) return
-      dv = field_slot_default(f, err)
-      if (err /= CAPNP_OK) return
-      if (dv%kind /= CAPNP_PK_NULL) q = value_pointer(dv, err)
-      if (err /= CAPNP_OK) return
-      if (q%kind == CAPNP_PK_NULL) then
-         if (tw /= TYPE_STRUCT) return
-         sidx = capnp_codec_find_id(schema, type_type_id(t))
-         if (sidx == 0) return
-         q = capnp_new_struct(p%msg, node_struct_data_words(schema%nodes(sidx)), &
-            node_struct_pointer_count(schema%nodes(sidx)), err)
-         if (err /= CAPNP_OK) return
-      else
-         q = capnp_copy(p%msg, q, err)
-         if (err /= CAPNP_OK) return
-      end if
-      call capnp_setp(p, slot, q, err)
-   end subroutine materialize_arm
 
    !> A group with no union is decoded into a temporary and adopted.
    !> init() clears discriminant 0 and the fields outside the union.
@@ -2179,15 +2067,15 @@ contains
          if (err /= CAPNP_OK) return
          if (jv%k == JK_OBJ) then
             if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
-               ! The active arm is read from a temporary decode. That temporary
-               ! is freed. Discriminant 0 and the fields outside the union are
-               ! cleared. A nested group uses that same clear, so its non-zero
-               ! arm keeps its bits and its pointer. A scalar arm at
-               ! discriminant 0 does not stay. Keys for the active arm and for
-               ! fields outside the union are decoded into this group. Another
-               ! arm of this union keeps its bits and its pointer.
-               call adopt_union_group(cx, schema, idx, f, p, env, gdisc, jv, &
-                  depth, err)
+               ! 1.4.0 decodes this object into a temporary and adopts it.
+               ! init() clears discriminant 0 and the fields outside the union.
+               ! A nested group uses that same clear, so its non-zero arm keeps
+               ! its bits and its pointer. A scalar arm at discriminant 0 does
+               ! not stay. The copy writes the temporary's active arm. 1 earlier
+               ! key of a nested union is not copied. Another arm of this union
+               ! keeps its bits and its pointer.
+               call adopt_union_group(cx, schema, owner, idx, f, p, env, gdisc, &
+                  jv, depth, err)
             else
                ! This group has no union. 1.4.0 decodes the object into a
                ! temporary and adopts it. init() clears discriminant 0 and

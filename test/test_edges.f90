@@ -248,7 +248,13 @@ contains
          '  inner :group { u :union { box @0 :Box; n @1 :Int32; } }'//achar(10)// &
          '  other @2 :Int32; } } }'//achar(10)// &
          'struct SideU { g :group { union { a @0 :Int32; b @1 :Text; }'//achar(10)// &
-         '  side :group { u :union { box @2 :Box; n @3 :Int32; } } } }'//achar(10)
+         '  side :group { u :union { box @2 :Box; n @3 :Int32; } } } }'//achar(10)// &
+         'struct ArmHold { hold :group { union {'//achar(10)// &
+         '  g :group { union { p @0 :Int32; q @1 :Text; } r @2 :Int32; }'//achar(10)// &
+         '  b @3 :Int32; } } }'//achar(10)// &
+         'struct DefG { g :group { union { t @0 :Text = "fallback";'//achar(10)// &
+         '  n @1 :Int32; } x @2 :Int32; } }'//achar(10)// &
+         'struct BoxArm { g :group { union { box @0 :Box; n @1 :Int32; } } }'//achar(10)
       integer :: err
       if (.not. have_capnp()) then
          call schema_skip(error)
@@ -1040,6 +1046,8 @@ contains
                  'json:binary', 'later json group keeps the inner text', .true., root='Wrap')
       call match(error, '{"g":{"inn":{"ilabel":"B"}},"g":{"inn":{"inum":1}}}', 'json:binary', &
                  'inner json number keeps the text pointer', .true., root='Wrap')
+      call match(error, '{"g":{"inn":{"ilabel":"B"},"inn":{"inum":1}}}', 'json:binary', &
+                 '1 json object drops the earlier inner text', .true., root='Wrap')
       call match(error, '{"g":{"box":{"blabel":"hi"}},"g":{"other":"a"}}', 'json:binary', &
                  'json group arm keeps the text pointer', .true., root='HoldU')
       call match(error, '{"items":[{"g":{"u":{"num":1}},"g":{"u":{"label":"a"}}}]}', &
@@ -1073,11 +1081,24 @@ contains
                  root='NestG')
       call match(error, '{"outer":{"inner":{"q":"a"},"n":9}}', 'json:binary', &
                  '1 json object drops the nested text', .true., root='NestG')
+      call match(error, &
+                 '{"outer":{"inner":{"q":"a","r":4},"inner":{"p":1}},"outer":{"n":9}}', &
+                 'json:binary', 'later arm drops the earlier nested text', .true., &
+                 root='NestG')
+      call match(error, &
+                 '{"outer":{"inner":{"q":"a","r":4},"n":9,"inner":{"p":2}}}', &
+                 'json:binary', 'later arm in 1 object drops the nested text', .true., &
+                 root='NestG')
       call match(error, '{"outer":{"inner":{"p":7,"r":4}},"outer":{"n":9}}', &
                  'json:binary', 'nested group keeps the number bits', .true., &
                  root='Nest0')
       call match(error, '{"outer":{"inner":{"q":"a","r":4}},"outer":{"n":9}}', &
                  'json:binary', 'nested discriminant 0 drops the text', .true., &
+                 root='Nest0')
+      call match(error, '{"outer":{}}', 'json:binary', &
+                 'empty json group leaves the text pointer null', .true., root='Nest0')
+      call match(error, '{"outer":{"inner":{}}}', 'json:binary', &
+                 'empty nested json group leaves the text pointer null', .true., &
                  root='Nest0')
       call match(error, '{"g":{"b":"B","extra":{"q":"Q","r":4}},"g":{"a":1}}', &
                  'json:binary', 'non-union group keeps the text pointer', .true., &
@@ -1086,6 +1107,24 @@ contains
                  'non-union group keeps the inner text', .true., root='Side')
       call match(error, '{"g":{"extra":{"p":3,"r":4}},"g":{"a":1}}', 'json:binary', &
                  'non-union group clears discriminant 0', .true., root='Side')
+      call match(error, '{"g":{"b":"B"},"g":{"extra":{"q":"Q"},"extra":{"p":2}}}', &
+                 'json:binary', '1 json object drops the earlier extra text', .true., &
+                 root='Side')
+      call match(error, '{"hold":{"g":{"q":"z","r":4},"b":1,"g":{"p":7}}}', &
+                 'json:binary', '1 json object drops the earlier group text', .true., &
+                 root='ArmHold')
+      call match(error, &
+                 '{"hold":{"g":{"q":"old"}},"hold":{"g":{"q":"z"},"g":{"p":1}}}', &
+                 'json:binary', 'later json group keeps the earlier text', .true., &
+                 root='ArmHold')
+      call match(error, '{"g":{}}', 'json:binary', &
+                 'empty json group writes the default text', .true., root='DefG')
+      call match(error, '{"g":{"t":"a"},"g":{}}', 'json:binary', &
+                 'later empty json group writes the default text', .true., root='DefG')
+      call match(error, '{"g":{}}', 'json:binary', &
+                 'empty json group writes a zeroed struct arm', .true., root='BoxArm')
+      call match(error, '{"g":{"box":{"n":3}},"g":{}}', 'json:binary', &
+                 'later empty json group writes a zeroed struct arm', .true., root='BoxArm')
       call match(error, '{"g":{"extra":8}}', 'json:binary', &
                  'nested group allocates the discriminant 0 struct', .true., root='BoxU')
       call match(error, '{"g":{"u":{"box":{"n":1}}},"g":{"extra":8}}', 'json:binary', &
