@@ -363,11 +363,12 @@ The introducer sends =Provide= with the import id, the recipient
 host, the port, and the nonce:
 
 #+begin_src fortran
-call rpc_provide_send(conn, import_id, '127.0.0.1', port, nonce, qid, err)
+call rpc_provide_send(conn, imported_cap, '127.0.0.1', port, nonce, qid, err)
 #+end_src
 
-=import_id= is the integer import id, not an =rpc_cap_t=. =qid= is
-the question a later =Disembargo.provide= names.
+=imported_cap= is the dummy name. It is an =integer(int64)= import id,
+the =id= component of an =rpc_cap_t=, not the capability value. =qid=
+is the question a later =Disembargo.provide= names.
 
 The recipient reads pending introductions with
 =rpc_pending_introductions=. =rpc_introduction_dial= opens the
@@ -534,7 +535,7 @@ pointer, and a null pointer is a legal bootstrap server.
 | =rpc_deferred_return= | =conn, qid, err [, failed] [, reason] [, exc_type]= | send the deferred Return |
 | =rpc_persistent_save_begin= | =conn, target, m [, owner], qid, err= | =Persistent.save=; =owner= is =sealFor= |
 | =rpc_persistent_save_wait= | =conn, qid, sturdy_ref, err= | pointer field 0 of the results |
-| =rpc_provide_send= | =conn, import_id, host, port, nonce, qid, err= | =import_id= is an integer import id |
+| =rpc_provide_send= | =conn, imported_cap, host, port, nonce, qid, err= | =imported_cap= is an integer import id |
 | =rpc_accept_send= | =conn, nonce, embargo, qid, err= | claim a provided capability |
 | =rpc_disembargo_provide_send= | =conn, provide_qid, err= | send Disembargo for an embargoed Accept |
 | =rpc_pending_introductions= | =conn [, out]= | count, and optionally the records |
