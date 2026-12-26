@@ -1643,7 +1643,7 @@ contains
          return
       end if
       if (peek(sc) /= '[') then
-         ! A single name that is not true, false, void, nan, or inf is an
+         ! 1 name that is not true, false, void, nan, or inf is an
          ! external constant. 1.4.0 writes 0 bytes.
          if (lone_external_name(sc, parens)) sc%hard = .true.
          if (parens > 0) sc%i = open_at
@@ -2065,7 +2065,7 @@ contains
             ord = enum_by_name(schema, type_type_id(t), tok, err)
             if (err /= CAPNP_OK) then
                ! An enum does not treat true, false, void, nan, or inf as
-               ! literals, so a parenthesized one stays an external constant.
+               ! literals, so 1 of those names inside () stays external.
                call name_suffix_or_tuple(sc, parens, mark, tok, .false., err)
                return
             end if
