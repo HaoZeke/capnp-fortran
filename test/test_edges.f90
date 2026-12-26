@@ -1243,6 +1243,24 @@ contains
       call match(error, '{"f64":5.}', 'json:text', 'json trailing dot')
       call match(error, '{"f64":5.e1}', 'json:text', 'json dot exponent')
       call match(error, '{"f64":.5}', 'json:text', 'json leading dot fails')
+      call match(error, '{"i8":"128"}', 'json:binary', &
+                 'quoted int8 128 wraps', .true.)
+      call match(error, '{"i8":"0x80"}', 'json:binary', &
+                 'quoted hex int8 wraps', .true.)
+      call match(error, '{"i8":"-129"}', 'json:binary', &
+                 'quoted int8 -129 wraps', .true.)
+      call match(error, '{"i8":"256"}', 'json:binary', &
+                 'quoted int8 256 wraps to 0', .true.)
+      call match(error, '{"u8":"256"}', 'json:binary', &
+                 'quoted uint8 256 wraps to 0', .true.)
+      call match(error, '{"i32":"2147483648"}', 'json:binary', &
+                 'quoted int32 wraps', .true.)
+      call match(error, '{"li32":[128,"2147483648"]}', 'json:binary', &
+                 'quoted int32 in a list wraps', .true.)
+      call match(error, '{"i8":128}', 'json:binary', &
+                 'json number 128 saturates an int8', .true.)
+      call match(error, '(i8 = 128)', 'text:binary', &
+                 'text int8 128 still saturates', .true.)
       call match(error, '{"col":65537}', 'json:text', 'enum 65537')
       call match(error, '{"col":-2}', 'json:text', 'enum minus two')
       call match(error, '{"col":70000}', 'json:text', 'enum 70000')

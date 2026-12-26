@@ -2230,6 +2230,11 @@ contains
          if (jv%k == JK_NUM .and. tw /= TYPE_INT64) then
             call narrow_signed(cx, jv%num, tw, iv)
             err = CAPNP_OK
+         else if (jv%k == JK_STR .and. tw /= TYPE_INT64) then
+            ! 1.4.0 parses the quoted token as Int64, then keeps the low
+            ! bits of the field. Text tokens still saturate in put_signed.
+            call quoted_signed(cx, jv%str, tw, iv, err)
+            if (err /= CAPNP_OK) return
          else
             call j_signed(cx, jv, iv, err)
             if (err /= CAPNP_OK) return
@@ -2243,6 +2248,9 @@ contains
          if (jv%k == JK_NUM .and. tw /= TYPE_UINT64) then
             call narrow_unsigned(cx, jv%num, tw, iv)
             err = CAPNP_OK
+         else if (jv%k == JK_STR .and. tw /= TYPE_UINT64) then
+            call quoted_unsigned(cx, jv%str, tw, iv, err)
+            if (err /= CAPNP_OK) return
          else
             call j_unsigned(cx, jv, iv, err)
             if (err /= CAPNP_OK) return
@@ -2401,6 +2409,64 @@ contains
       iv = int(x, int64)
       if (real(iv, real64) /= x) cx%value_bad = .true.
    end subroutine fit_f64
+
+   !> Low bits of a quoted Int64. A token that does not parse stays 0.
+   subroutine quoted_signed(cx, tok, tw, iv, err)
+      type(json_dec_t), intent(inout) :: cx
+      character(len=*), intent(in) :: tok
+      integer, intent(in) :: tw
+      integer(int64), intent(out) :: iv
+      integer, intent(out) :: err
+      integer :: bits
+      integer(int64) :: raw, wrapped
+      call kj_parse_i64(tok, raw, err)
+      if (err /= CAPNP_OK) then
+         call recover_i64(cx, raw, err)
+         iv = raw
+         return
+      end if
+      bits = 32
+      if (tw == TYPE_INT8) bits = 8
+      if (tw == TYPE_INT16) bits = 16
+      call mask_signed(raw, bits, wrapped)
+      iv = wrapped
+      if (wrapped /= raw) cx%value_bad = .true.
+   end subroutine quoted_signed
+
+   subroutine quoted_unsigned(cx, tok, tw, iv, err)
+      type(json_dec_t), intent(inout) :: cx
+      character(len=*), intent(in) :: tok
+      integer, intent(in) :: tw
+      integer(int64), intent(out) :: iv
+      integer, intent(out) :: err
+      integer :: bits
+      integer(int64) :: raw, wrapped
+      call kj_parse_u64(tok, raw, err)
+      if (err /= CAPNP_OK) then
+         call recover_i64(cx, raw, err)
+         iv = raw
+         return
+      end if
+      bits = 32
+      if (tw == TYPE_UINT8) bits = 8
+      if (tw == TYPE_UINT16) bits = 16
+      wrapped = iand(raw, ishft(1_int64, bits) - 1_int64)
+      iv = wrapped
+      if (wrapped /= raw) cx%value_bad = .true.
+   end subroutine quoted_unsigned
+
+   pure subroutine mask_signed(raw, bits, wrapped)
+      integer(int64), intent(in) :: raw
+      integer, intent(in) :: bits
+      integer(int64), intent(out) :: wrapped
+      integer(int64) :: low
+      low = iand(raw, ishft(1_int64, bits) - 1_int64)
+      if (btest(low, bits - 1)) then
+         wrapped = low - ishft(1_int64, bits)
+      else
+         wrapped = low
+      end if
+   end subroutine mask_signed
 
    subroutine j_signed(cx, jv, iv, err)
       type(json_dec_t), intent(inout) :: cx
