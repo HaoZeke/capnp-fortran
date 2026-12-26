@@ -1567,13 +1567,9 @@ contains
          fl = node_struct_fields(schema%nodes(gidx), err)
          if (err /= CAPNP_OK) return
          nf = int(capnp_list_len(fl))
-         ! Clear the active arm first so switching away from a group drops
-         ! any non-zero inner arm before resetting the discriminant to 0.
+         ! Discriminant 0 and the non-union fields clear. Another arm stays,
+         ! so a later arm keeps the text pointer from the arm it replaced.
          if (node_struct_discriminant_count(schema%nodes(gidx)) > 0) then
-            if (active_union_field(schema, gidx, p, child)) then
-               call clear_field(schema, child, p, env, err)
-               if (err /= CAPNP_OK) return
-            end if
             do i = 0, nf - 1
                child = capnp_list_get_struct(fl, i, err)
                if (err /= CAPNP_OK) return
