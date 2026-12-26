@@ -508,7 +508,8 @@ contains
          end if
          mark = i
          if (i + 2 <= n) then
-            if (text(i:i + 2) == '0x"' .or. text(i:i + 2) == '0X"') then
+            ! `0x"..."` is a blob. Uppercase `0X` is not a token.
+            if (text(i:i + 2) == '0x"') then
                j = i + 3
                nhex = 0
                bad_hex: do
@@ -5198,7 +5199,7 @@ contains
       logical :: y
       y = .false.
       if (sc%i + 2 > sc%n) return
-      y = sc%s(sc%i:sc%i + 2) == '0x"' .or. sc%s(sc%i:sc%i + 2) == '0X"'
+      y = sc%s(sc%i:sc%i + 2) == '0x"'
    end function blob_at
 
    !> A primary followed by `(` or `.` is an external application.
@@ -6366,9 +6367,9 @@ contains
       integer :: i
       y = .false.
       if (len(body) < 1) return
-      ! `0x"ab"` is a blob, not a rejected number.
+      ! `0x"ab"` is a blob, not a rejected number. `0X"ab"` is not a token.
       if (len(body) >= 3) then
-         if (body(1:3) == '0x"' .or. body(1:3) == '0X"') return
+         if (body(1:3) == '0x"') return
       end if
       if (body(1:1) < '0' .or. body(1:1) > '9') return
       i = 1
