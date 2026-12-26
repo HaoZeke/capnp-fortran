@@ -2521,7 +2521,7 @@ contains
       end if
    end function member_body
 
-   !> Close 1 parenthesis. A suffix between layers is an external constant.
+   !> Close 1 parenthesis.
    subroutine close_one_scalar(sc, err)
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err
@@ -2530,7 +2530,8 @@ contains
       call close_parens(sc, n, err)
    end subroutine close_one_scalar
 
-   !> Close 1-item parentheses, then reject a suffix or a second token.
+   !> A suffix before a close, after a failed close, or after the last
+   !> close, is external. 1 extra token after the closes is rejected.
    subroutine accept_scalar(sc, parens, mark, err)
       type(scan_t), intent(inout) :: sc
       integer, intent(inout) :: parens
