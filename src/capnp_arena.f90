@@ -63,7 +63,7 @@ module capnp_arena
    public :: capnp_seg_view
    public :: capnp_message_table
    public :: capnp_seg_len
-   public :: bump_live
+   public :: bump_live, bump_fast
    public :: capnp_seg_reserve
    public :: capnp_builder_options_t
    public :: capnp_grown_segment_bytes
@@ -98,6 +98,9 @@ module capnp_arena
       !> Zero when this segment is not an overflow segment.
       !> A positive value marks an overflow segment whose bytes live in loose.
       integer :: pool_chunk = 0
+      ! Generation of the live arena prefix, or 0 after a view or a reserve.
+      ! A parent assignment copies this integer with the segment.
+      integer(int64) :: bump_at = 0_int64
       !> Unpooled owned bytes. A parent assignment does not call the module
       !> assignment, so these bytes have to be an allocatable component.
       !> Intrinsic assignment then copies them. raw stays null for this case,
@@ -126,19 +129,17 @@ module capnp_arena
       integer(int64) :: arena_end = 0_int64
       ! bump_len is the byte length and bump_cap is the byte capacity of
       ! segment 1 while that segment is arena_a at byte 0.
-      ! Direct allocation requires bump_live, and capnp_seg_len returns
-      ! bump_len for segment 1 only when bump_live is true.
-      ! When bump_live is false, both use the segment table.
-      ! capnp_set_root writes byte 0 of arena_a when bump_live is true,
-      ! the pointer is a struct in segment 1 of this message, and that
-      ! word is 0. Any other root write goes through write_ptr_slot.
-      ! capnp_message_free takes the short path when bump_live is true,
-      ! npad is 0, and nsegs is at most 1.
-      ! A segment 1 load or store uses arena_a when bump_cap is at least 0,
-      ! table_slot is 1, and slot_a(1) is owned with pool_at 0 and
-      ! pool_chunk 0. Otherwise that load or store uses the segment table.
+      ! bump_gen is the generation of that prefix. Segment 1's bump_at
+      ! matches it only while the prefix is live.
+      ! Direct allocation, capnp_seg_len, capnp_set_root, the short free,
+      ! and a segment 1 load or store use arena_a only on that match.
+      ! capnp_set_root also requires a struct in segment 1 whose root
+      ! word is 0. The short free also requires npad 0 and nsegs at most 1.
+      ! A view or an unpooled reserve stores 0 in bump_at.
+      ! The prefix stays in place when the segment table grows.
       integer(int64) :: bump_len = -1_int64
       integer(int64) :: bump_cap = -1_int64
+      integer(int64) :: bump_gen = 0_int64
       ! Flat spare for an overflow loose array. The new bytes are allocated
       ! here, and the descriptor of this array is swapped with loose.
       integer(int8), allocatable :: overflow_spare(:)
@@ -175,6 +176,7 @@ module capnp_arena
       integer(int64) :: arena_end = 0_int64
       integer(int64) :: bump_len = 0_int64
       integer(int64) :: bump_cap = 0_int64
+      integer(int64) :: bump_gen = 0_int64
       integer(c_int64_t) :: spare_tail = 0_c_int64_t
       integer :: nsegs = 0
       logical :: is_builder = .false.
@@ -212,7 +214,7 @@ module capnp_arena
 contains
 
    subroutine init_default_builder(msg, err)
-      type(capnp_message_t), intent(inout) :: msg
+      type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       integer(int64) :: nbytes
       integer :: stat
@@ -249,6 +251,7 @@ contains
       msg%slot_a(1)%far_pad = .false.
       msg%bump_cap = nbytes
       msg%bump_len = CAPNP_WORD_BYTES
+      call note_bump(msg)
       msg%arena_a(0_int64:CAPNP_WORD_BYTES - 1_int64) = 0_int8
    end subroutine init_default_builder
 
@@ -261,7 +264,7 @@ contains
    subroutine capnp_message_init_builder(msg, err, first_words, options)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:)
-      type(capnp_message_t), intent(inout) :: msg
+      type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       integer(int64), intent(in), optional :: first_words
       type(capnp_builder_options_t), intent(in), optional :: options
@@ -341,12 +344,32 @@ contains
           capnp__s1(1)%cap >= CAPNP_WORD_BYTES) then
          msg%bump_cap = capnp__s1(1)%cap
          msg%bump_len = CAPNP_WORD_BYTES
+         call note_bump(msg)
          msg%arena_a(0_int64:CAPNP_WORD_BYTES - 1_int64) = 0_int8
       else if (.not. fill_pooled(msg, 1, 0_int64, CAPNP_WORD_BYTES)) then
          call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
          capnp__sb1(0:CAPNP_WORD_BYTES - 1) = 0_int8
       end if
    end subroutine capnp_message_init_builder
+
+   ! A view or a reserve has no message argument. Zeroing bump_at drops
+   ! the prefix. The message's bump_gen stays, so a copied generation
+   ! cannot write the source.
+   subroutine forget_bump(seg)
+      type(capnp_segment_t), intent(inout) :: seg
+      seg%bump_at = 0_int64
+   end subroutine forget_bump
+
+   subroutine note_bump(msg)
+      type(capnp_message_t), intent(inout) :: msg
+      msg%bump_gen = msg%bump_gen + 1_int64
+      if (msg%bump_gen <= 0_int64) msg%bump_gen = 1_int64
+      if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+         if (size(msg%slot_a) >= 1) msg%slot_a(1)%bump_at = msg%bump_gen
+      else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+         if (size(msg%slot_b) >= 1) msg%slot_b(1)%bump_at = msg%bump_gen
+      end if
+   end subroutine note_bump
 
    !> Alias a caller buffer slice as a read-only segment (zero-copy). The
    !> buffer must stay allocated, unmoved, and targeted for the message's
@@ -356,6 +379,7 @@ contains
       integer(int8), intent(in), pointer :: buf(:)
       integer(int64), intent(in) :: nbytes
       integer(int64) :: n, buf_n
+      call forget_bump(seg)
       if (allocated(seg%loose)) deallocate (seg%loose)
       if (seg%owned .and. seg%pool_at < 0_int64 .and. seg%pool_chunk == 0 .and. c_associated(seg%raw)) &
          call capnp_bytes_free(seg%raw)
@@ -645,7 +669,7 @@ contains
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_message_t), intent(inout) :: msg
       integer :: i, nseg
-      if (bump_live(msg) .and. msg%npad == 0 .and. msg%nsegs <= 1) then
+      if (bump_fast(msg) .and. msg%npad == 0 .and. msg%nsegs <= 1) then
          if (allocated(msg%slot_a)) deallocate (msg%slot_a)
          if (allocated(msg%slot_b)) deallocate (msg%slot_b)
          if (allocated(msg%arena_a)) deallocate (msg%arena_a)
@@ -659,6 +683,7 @@ contains
          msg%arena_end = 0_int64
          msg%bump_cap = -1_int64
          msg%bump_len = -1_int64
+         msg%bump_gen = 0_int64
          msg%nsegs = 0
          msg%is_builder = .false.
          msg%traversal_words = CAPNP_DEFAULT_TRAVERSAL_WORDS
@@ -696,6 +721,7 @@ contains
       msg%next_words = DEFAULT_FIRST_WORDS
       msg%bump_cap = -1_int64
       msg%bump_len = -1_int64
+      msg%bump_gen = 0_int64
       if (allocated(msg%pad_seg)) deallocate (msg%pad_seg)
       if (allocated(msg%pad_word)) deallocate (msg%pad_word)
       msg%npad = 0
@@ -773,8 +799,9 @@ contains
       end if
       need = nwords*CAPNP_WORD_BYTES
       max_bytes = MAX_SEGMENT_WORDS*CAPNP_WORD_BYTES
-      if (msg%bump_cap >= 0_int64) then
-         if (.not. present(from_seg) .and. msg%nsegs == 1 .and. bump_live(msg)) then
+      if (bump_fast(msg)) then
+         if (.not. present(from_seg) .and. msg%nsegs == 1 .and. &
+             msg%bump_len >= 0_int64 .and. msg%bump_len <= msg%bump_cap) then
             if (msg%bump_len <= max_bytes .and. &
                 need <= max_bytes - msg%bump_len .and. &
                 need <= msg%bump_cap - msg%bump_len) then
@@ -793,6 +820,7 @@ contains
          end if
          msg%bump_cap = -1_int64
          msg%bump_len = -1_int64
+         msg%bump_gen = 0_int64
       end if
       if (present(from_seg)) then
          if (from_seg < 1 .or. from_seg > msg%nsegs) then
@@ -905,6 +933,7 @@ contains
       byte_off = 0_int64
       msg%bump_cap = -1_int64
       msg%bump_len = -1_int64
+      msg%bump_gen = 0_int64
       if (.not. msg%is_builder .or. seg_idx < 1 .or. seg_idx > msg%nsegs) then
          err = CAPNP_ERR_ARG
          return
@@ -1103,6 +1132,7 @@ contains
       byte_off = 0_int64
       msg%bump_cap = -1_int64
       msg%bump_len = -1_int64
+      msg%bump_gen = 0_int64
       call capnp_message_table(msg, segs)
       if (.not. associated(segs)) return
       if (seg_idx < 1 .or. seg_idx > size(segs)) return
@@ -1183,6 +1213,23 @@ contains
       end do
    end function capnp_arena_take_pad
 
+   ! True when segment 1 still carries this message's prefix generation.
+   pure function bump_fast(msg) result(ok)
+      type(capnp_message_t), intent(in) :: msg
+      logical :: ok
+      ok = .false.
+      if (msg%bump_gen == 0_int64 .or. msg%bump_cap < 0_int64) return
+      if (msg%table_slot == 1) then
+         if (.not. allocated(msg%slot_a)) return
+         if (size(msg%slot_a) < 1) return
+         ok = msg%slot_a(1)%bump_at == msg%bump_gen
+      else if (msg%table_slot == 2) then
+         if (.not. allocated(msg%slot_b)) return
+         if (size(msg%slot_b) < 1) return
+         ok = msg%slot_b(1)%bump_at == msg%bump_gen
+      end if
+   end function bump_fast
+
    ! True when segment 1 is still arena_a at byte 0 with this length
    ! and capacity. A view or a loose block is not that prefix.
    pure function bump_live(msg) result(ok)
@@ -1224,7 +1271,7 @@ contains
       integer(int64) :: n
       n = 0_int64
       if (seg < 1) return
-      if (seg == 1 .and. bump_live(msg)) then
+      if (seg == 1 .and. bump_fast(msg) .and. msg%bump_len >= 0_int64) then
          n = msg%bump_len
          return
       end if
@@ -1411,6 +1458,7 @@ contains
       held%far_pad = seg%far_pad
       if (allocated(seg%loose)) deallocate (seg%loose)
       call desc_move(seg, held)
+      seg%bump_at = 0_int64
       seg%raw = c_null_ptr
       seg%owned = .true.
       seg%pool_at = -1_int64
@@ -1476,6 +1524,7 @@ contains
          if (.not. bump_live(msg)) then
             msg%bump_cap = -1_int64
             msg%bump_len = -1_int64
+            msg%bump_gen = 0_int64
          end if
       end if
       call capnp_message_table(msg, capnp__s1)
@@ -1617,6 +1666,7 @@ contains
       snap%arena_end = msg%arena_end
       snap%bump_len = msg%bump_len
       snap%bump_cap = msg%bump_cap
+      snap%bump_gen = msg%bump_gen
       snap%spare_tail = msg%spare_tail
       snap%nsegs = msg%nsegs
       snap%is_builder = msg%is_builder
@@ -1646,6 +1696,7 @@ contains
              snap%arena_end == msg%arena_end .and. &
              snap%bump_len == msg%bump_len .and. &
              snap%bump_cap == msg%bump_cap .and. &
+             snap%bump_gen == msg%bump_gen .and. &
              snap%spare_tail == msg%spare_tail .and. &
              snap%nsegs == msg%nsegs .and. &
              (snap%is_builder .eqv. msg%is_builder) .and. &
@@ -1882,6 +1933,7 @@ contains
       err = CAPNP_OK
       msg%bump_cap = -1_int64
       msg%bump_len = -1_int64
+      msg%bump_gen = 0_int64
       if (cap_bytes < 1_int64) then
          err = CAPNP_ERR_ARG
          return

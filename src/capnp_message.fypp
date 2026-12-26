@@ -16,7 +16,7 @@ module capnp_message
    use capnp_pointer
    use capnp_arena, only: capnp_message_t, capnp_segment_t, &
                           capnp_arena_alloc, capnp_arena_alloc_in, capnp_arena_take_pad, &
-                          capnp_message_table, capnp_seg_len, bump_live, &
+                          capnp_message_table, capnp_seg_len, bump_fast, &
                           capnp_seg_bytes, capnp_seg_view, MAX_SEGMENT_WORDS
    use, intrinsic :: iso_c_binding, only: c_ptr, c_size_t, c_loc, c_f_pointer
    implicit none
@@ -1503,7 +1503,7 @@ contains
          call write_ptr_slot(msg, 1, 0_int64, r, err)
          return
       end if
-      if (bump_live(msg) .and. q%seg == 1 .and. &
+      if (bump_fast(msg) .and. q%seg == 1 .and. &
           q%kind == CAPNP_PK_STRUCT .and. associated(q%msg, msg)) then
          if (cp_get_i64(msg%arena_a, 0_int64) == 0_int64) then
             call cp_put_i64(msg%arena_a, 0_int64, local_ptr_word(q, 0_int64))
@@ -2412,15 +2412,7 @@ contains
 #:def wire_load(dst, msg, idx, off, W)
       block
       logical :: capnp__fast
-      capnp__fast = .false.
-      if (${idx}$ == 1 .and. ${msg}$%bump_cap >= 0_int64 .and. &
-          ${msg}$%table_slot == 1 .and. allocated(${msg}$%slot_a)) then
-         if (size(${msg}$%slot_a) >= 1) then
-            if (${msg}$%slot_a(1)%pool_at == 0_int64 .and. &
-                ${msg}$%slot_a(1)%owned .and. &
-                ${msg}$%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
-         end if
-      end if
+      capnp__fast = ${idx}$ == 1 .and. bump_fast(${msg}$)
       if (capnp__fast) then
          ${dst}$ = cp_get_i${W}$ (${msg}$%arena_a, ${off}$)
       else
@@ -2461,15 +2453,7 @@ contains
 #:def wire_store(msg, idx, off, val, W)
       block
       logical :: capnp__fast
-      capnp__fast = .false.
-      if (${idx}$ == 1 .and. ${msg}$%bump_cap >= 0_int64 .and. &
-          ${msg}$%table_slot == 1 .and. allocated(${msg}$%slot_a)) then
-         if (size(${msg}$%slot_a) >= 1) then
-            if (${msg}$%slot_a(1)%pool_at == 0_int64 .and. &
-                ${msg}$%slot_a(1)%owned .and. &
-                ${msg}$%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
-         end if
-      end if
+      capnp__fast = ${idx}$ == 1 .and. bump_fast(${msg}$)
       if (capnp__fast) then
          call cp_put_i${W}$ (${msg}$%arena_a, ${off}$, ${val}$)
       else

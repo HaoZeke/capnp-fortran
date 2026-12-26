@@ -3704,6 +3704,9 @@ contains
       call capnp_message_table(msg, segs)
       call capnp_seg_reserve(segs(1), 64_int64, err)
       call check_(error, err == CAPNP_OK, 'prefix: unpooled reserve')
+      call capnp_message_table(msg, segs)
+      call check_(error, segs(1)%bump_at == 0_int64, &
+                  'prefix: reserve clears the arena prefix')
       if (allocated(error)) return
       call capnp_set_i64(root, 0_int64, 99_int64, err)
       got = capnp_get_i64(root, 0_int64)
@@ -3742,6 +3745,8 @@ contains
       call check_(error, associated(segs), "view-bump: table")
       if (allocated(error)) return
       call capnp_segment_view(segs(1), view, 16_int64)
+      call check_(error, segs(1)%bump_at == 0_int64, &
+                  "view-bump: view clears the prefix")
       call check_(error, segs(1)%len == 16_int64, "view-bump: descriptor length")
       call check_(error, capnp_seg_len(msg, 1) == 16_int64, &
                   "view-bump: length follows the view")
