@@ -956,6 +956,10 @@ contains
             call skip_ws(sc)
             if (peek(sc) /= ',' .and. peek(sc) /= ')') then
                call skip_to_delim(sc)
+               if (sc%hard) then
+                  sc%struct_ok = .false.
+                  return
+               end if
                dirty = .true.
                call skip_ws(sc)
                if (peek(sc) /= ',' .and. peek(sc) /= ')') then
@@ -1113,6 +1117,7 @@ contains
             call skip_ws(sc)
             if (peek(sc) /= ',' .and. peek(sc) /= ']') then
                call skip_to_delim(sc)
+               if (sc%hard) return
                call skip_ws(sc)
                if (peek(sc) /= ',' .and. peek(sc) /= ']') return
             end if
@@ -1824,6 +1829,8 @@ contains
          if (sc%s(sc%i:sc%i) == '0' .and. sc%s(sc%i + 1:sc%i + 1) == 'x') then
             sc%i = sc%i + 2
             if (capnp_hex_digit(peek(sc)) < 0) then
+               ! `0x` with no digit fails before capnp 1.4.0 prints.
+               sc%hard = .true.
                err = CAPNP_ERR_ARG
                return
             end if
@@ -2332,9 +2339,12 @@ contains
    end function external_name
 
    !> Move to the comma, close paren, or close bracket at this depth.
+   !> A finished parenthesized group at this depth is an external value.
+   !> capnp 1.4.0 throws before it prints. More junk after that group is
+   !> a parse error, and the next field is still read.
    subroutine skip_to_delim(sc)
       type(scan_t), intent(inout) :: sc
-      integer :: depth
+      integer :: depth, nest
       character(len=1) :: c, q
       logical :: esc
       depth = 0
@@ -2355,11 +2365,39 @@ contains
             cycle
          end if
          if (depth == 0 .and. (c == ',' .or. c == ')' .or. c == ']')) return
+         if (depth == 0 .and. c == '(') then
+            nest = 0
+            do
+               if (sc%i > sc%n) then
+                  sc%hard = .true.
+                  return
+               end if
+               c = sc%s(sc%i:sc%i)
+               sc%i = sc%i + 1
+               if (c == '(') then
+                  nest = nest + 1
+               else if (c == ')') then
+                  nest = nest - 1
+                  if (nest == 0) exit
+               end if
+            end do
+            call skip_ws(sc)
+            c = peek(sc)
+            if (c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)) then
+               sc%hard = .true.
+               return
+            end if
+            cycle
+         end if
          if (c == '"' .or. c == "'") then
             q = c
-         else if (c == '(' .or. c == '[') then
+         else if (c == '[') then
             depth = depth + 1
-         else if ((c == ')' .or. c == ']') .and. depth > 0) then
+         else if (c == ']' .and. depth > 0) then
+            depth = depth - 1
+         else if (c == '(') then
+            depth = depth + 1
+         else if (c == ')' .and. depth > 0) then
             depth = depth - 1
          end if
          sc%i = sc%i + 1
