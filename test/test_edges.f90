@@ -94,7 +94,8 @@ contains
          '  i8 @0 :Int8; u8 @1 :UInt8; i32 @2 :Int32; i64 @3 :Int64; u64 @4 :UInt64;'//achar(10)// &
          '  f64 @5 :Float64; txt @6 :Text; dat @7 :Data;'//achar(10)// &
          '  hx @8 :Data $Json.hex; b64 @9 :Data $Json.base64; col @10 :Color;'//achar(10)// &
-         '  li32 @11 :List(Int32);'//achar(10)// &
+         '  li32 @11 :List(Int32); lt @12 :List(Text);'//achar(10)// &
+         '  ll @13 :List(List(Int32));'//achar(10)// &
          '}'//achar(10)// &
          'enum Color { red @0; blue @1; }'//achar(10)
       integer :: err
@@ -117,6 +118,10 @@ contains
       call match(error, '(f64 = (-1.5,))', 'text:text', 'parenthesized negative float')
       call match(error, '(col = ((red),))', 'text:text', 'parenthesized enum')
       call match(error, '(li32 = [(1), (2,)])', 'text:text', 'parenthesized list items')
+      call match(error, '(i32 = [1], li32 = [2])', 'text:binary', &
+                 'list on a scalar keeps a later list')
+      call match(error, '(col = [1,2], lt = ["a"], ll = [[3]])', 'text:binary', &
+                 'list on an enum keeps later lists')
       call match(error, '(i32 = -(5))', 'text:text', 'negated paren fails')
       call match(error, '(i32 = (5, 6))', 'text:text', 'two-item scalar tuple fails')
       call match(error, '((i8 = 1), u8 = 2)', 'text:text', 'mixed tuple fails')
