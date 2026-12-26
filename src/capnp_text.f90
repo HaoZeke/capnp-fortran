@@ -855,6 +855,7 @@ contains
       type(scan_t) :: sc
       character(len=:), allocatable :: junk
       character(len=1) :: c
+      logical :: cut
       err = CAPNP_OK
       beg = 0
       to = 0
@@ -865,7 +866,18 @@ contains
       if (sc%i > sc%n) return
       beg = sc%i
       c = text(sc%i:sc%i)
-      if (c == '(' .or. c == '[') then
+      if (c == '(') then
+         ! capnp 1.4.0 counts parentheses and comments. A quote does not
+         ! hide a parenthesis, so `)(` inside a string starts the next message.
+         ! A `#` that hides the closer stays on the string-aware match.
+         call span_paren_cut(text, sc%i, to, cut)
+         if (cut) then
+            call absorb_text_tail(text, to)
+         else
+            call match_close(text, sc%i, to, err)
+            if (err == CAPNP_OK) call absorb_text_tail(text, to)
+         end if
+      else if (c == '[') then
          call match_close(text, sc%i, to, err)
          if (err == CAPNP_OK) call absorb_text_tail(text, to)
       else if (c == '"') then
@@ -876,6 +888,48 @@ contains
          to = sc%i - 1
       end if
    end subroutine capnp_text_span
+
+   !> True when a parenthesis count that ignores quotes finds a closer.
+   !> Comments hide parentheses. The cut stops on that closer. The caller
+   !> keeps the tail up to the next message.
+   subroutine span_paren_cut(text, beg, to, found)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: beg
+      integer, intent(out) :: to
+      logical, intent(out) :: found
+      integer :: i, n, depth
+      logical :: in_cmt
+      character(len=1) :: c
+      n = len(text)
+      i = beg
+      depth = 0
+      in_cmt = .false.
+      found = .false.
+      to = beg
+      do while (i <= n)
+         c = text(i:i)
+         if (in_cmt) then
+            if (c == achar(10)) in_cmt = .false.
+            i = i + 1
+            cycle
+         end if
+         if (c == '#') then
+            in_cmt = .true.
+         else if (c == '(') then
+            depth = depth + 1
+         else if (c == ')') then
+            if (depth > 0) then
+               depth = depth - 1
+               if (depth == 0) then
+                  to = i
+                  found = .true.
+                  return
+               end if
+            end if
+         end if
+         i = i + 1
+      end do
+   end subroutine span_paren_cut
 
    !> Keep bytes that follow a finished value and precede the next `(`.
    !> capnp 1.4.0 decodes that tail with the value. A non-value tail throws
