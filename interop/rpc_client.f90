@@ -13,7 +13,7 @@ program rpc_client
    integer(int64), parameter :: ADDER_IFACE = -1584738149043452911_int64
 
    type(rpc_conn_t), target :: conn
-   class(rpc_server_t), pointer :: nosrv
+   type(rpc_server_t), pointer :: nosrv => null()
    type(rpc_cap_t) :: bootcap, adder
    type(capnp_message_t), target :: m, reply
    type(message_t) :: rmsg
@@ -29,7 +29,6 @@ program rpc_client
    integer :: port, fd, fd2, fd3, err, i, nfail
 
    nfail = 0
-   nosrv => null()
    port = 43117
    call get_command_argument(1, arg)
    if (len_trim(arg) > 0) read (arg, *) port

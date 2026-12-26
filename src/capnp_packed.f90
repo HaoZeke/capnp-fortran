@@ -8,8 +8,22 @@
 module capnp_packed
    use capnp_kinds
    use capnp_endian, only: cp_u8, cp_i8b
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_associated, c_f_pointer, c_int64_t
    implicit none
    private
+
+   interface
+      function capnp_bytes_realloc(p, n) bind(c, name="capnp_bytes_realloc") result(q)
+         import :: c_ptr, c_int64_t
+         type(c_ptr), value :: p
+         integer(c_int64_t), value :: n
+         type(c_ptr) :: q
+      end function capnp_bytes_realloc
+      subroutine capnp_bytes_free(p) bind(c, name="capnp_bytes_free")
+         import :: c_ptr
+         type(c_ptr), value :: p
+      end subroutine capnp_bytes_free
+   end interface
 
    public :: capnp_pack, capnp_unpack, capnp_pack_regions
    public :: capnp_unpacker_t, capnp_unpack_push, capnp_unpack_finish
@@ -159,8 +173,9 @@ contains
       integer(int8), allocatable, intent(out) :: outb(:)
       integer, intent(out) :: err
       integer(int64), intent(in), optional :: max_words
-      integer(int8), allocatable :: buf(:)
-      integer(int64) :: ipos, opos, cap, n, j, limit
+      integer(int8), pointer :: buf(:)
+      type(c_ptr) :: raw
+      integer(int64) :: ipos, opos, cap, want, n, j, limit
       integer :: tag, k, cnt, stat
       err = CAPNP_OK
       n = size(inb, kind=int64)
@@ -181,12 +196,15 @@ contains
       else
          cap = min(max(8_int64*n, 64_int64), max(limit, 1_int64))
       end if
-      allocate (buf(0:cap - 1), stat=stat)
-      if (stat /= 0) then
-         err = CAPNP_ERR_ALLOC
+      raw = c_null_ptr
+      buf => null()
+      want = cap
+      cap = 0_int64
+      call grow_bytes(raw, buf, cap, want, err)
+      if (err /= CAPNP_OK) then
+         call capnp_bytes_free(raw)
          return
       end if
-      buf = 0_int8
       ipos = 0_int64
       opos = 0_int64
       do while (ipos < n)
@@ -194,14 +212,19 @@ contains
          ipos = ipos + 1
          if (8_int64 > limit - opos) then
             err = CAPNP_ERR_TRAVERSAL
+            call capnp_bytes_free(raw)
             return
          end if
-         call ensure(buf, cap, opos + 8_int64, err)
-         if (err /= CAPNP_OK) return
+         call grow_bytes(raw, buf, cap, opos + 8_int64, err)
+         if (err /= CAPNP_OK) then
+            call capnp_bytes_free(raw)
+            return
+         end if
          do k = 0, 7
             if (btest(tag, k)) then
                if (ipos >= n) then
                   err = CAPNP_ERR_PACKED
+                  call capnp_bytes_free(raw)
                   return
                end if
                buf(opos + k) = inb(ipos)
@@ -214,35 +237,46 @@ contains
          if (tag == 0) then
             if (ipos >= n) then
                err = CAPNP_ERR_PACKED
+               call capnp_bytes_free(raw)
                return
             end if
             cnt = cp_u8(inb(ipos))
             ipos = ipos + 1
             if (int(cnt, int64)*8_int64 > limit - opos) then
                err = CAPNP_ERR_TRAVERSAL
+               call capnp_bytes_free(raw)
                return
             end if
-            call ensure(buf, cap, opos + int(cnt, int64)*8_int64, err)
-            if (err /= CAPNP_OK) return
+            call grow_bytes(raw, buf, cap, opos + int(cnt, int64)*8_int64, err)
+            if (err /= CAPNP_OK) then
+               call capnp_bytes_free(raw)
+               return
+            end if
             buf(opos:opos + int(cnt, int64)*8_int64 - 1) = 0_int8
             opos = opos + int(cnt, int64)*8_int64
          else if (tag == 255) then
             if (ipos >= n) then
                err = CAPNP_ERR_PACKED
+               call capnp_bytes_free(raw)
                return
             end if
             cnt = cp_u8(inb(ipos))
             ipos = ipos + 1
             if (int(cnt, int64)*8_int64 > n - ipos) then
                err = CAPNP_ERR_PACKED
+               call capnp_bytes_free(raw)
                return
             end if
             if (int(cnt, int64)*8_int64 > limit - opos) then
                err = CAPNP_ERR_TRAVERSAL
+               call capnp_bytes_free(raw)
                return
             end if
-            call ensure(buf, cap, opos + int(cnt, int64)*8_int64, err)
-            if (err /= CAPNP_OK) return
+            call grow_bytes(raw, buf, cap, opos + int(cnt, int64)*8_int64, err)
+            if (err /= CAPNP_OK) then
+               call capnp_bytes_free(raw)
+               return
+            end if
             do j = 0_int64, int(cnt, int64)*8_int64 - 1_int64
                buf(opos + j) = inb(ipos + j)
             end do
@@ -253,6 +287,7 @@ contains
       allocate (outb(0:max(opos, 1_int64) - 1), stat=stat)
       if (stat /= 0) then
          err = CAPNP_ERR_ALLOC
+         call capnp_bytes_free(raw)
          return
       end if
       if (opos > 0_int64) outb(0:opos - 1) = buf(0:opos - 1)
@@ -261,6 +296,7 @@ contains
          allocate (outb(0), stat=stat)
          if (stat /= 0) err = CAPNP_ERR_ALLOC
       end if
+      call capnp_bytes_free(raw)
    end subroutine capnp_unpack
 
    !> Feed one word-aligned-overall chunk into the incremental packer.
@@ -574,6 +610,45 @@ contains
 
    !> Grow buf to hold need bytes. A host that cannot provide the memory
    !> is CAPNP_ERR_ALLOC, and buf and cap keep their old values.
+   !> Grow a C-allocated byte buffer. realloc reports failure by a null
+   !> return and leaves the previous block in place. The Fortran pointer is
+   !> retargeted at the block, and the new tail is zeroed.
+   subroutine grow_bytes(raw, buf, cap, need, err)
+      type(c_ptr), intent(inout) :: raw
+      integer(int8), pointer, intent(inout) :: buf(:)
+      integer(int64), intent(inout) :: cap
+      integer(int64), intent(in) :: need
+      integer, intent(out) :: err
+      type(c_ptr) :: grown
+      integer(int8), pointer :: onebased(:)
+      integer(int64) :: ncap, oldn
+      err = CAPNP_OK
+      if (need < 0_int64) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      if (need <= cap) return
+      ncap = max(cap, 64_int64)
+      do while (ncap < need)
+         if (ncap >= shiftr(huge(0_int64), 1)) then
+            ncap = need
+            exit
+         end if
+         ncap = ncap*2_int64
+      end do
+      grown = capnp_bytes_realloc(raw, int(ncap, c_int64_t))
+      if (.not. c_associated(grown)) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      raw = grown
+      oldn = cap
+      call c_f_pointer(raw, onebased, [ncap])
+      buf(0:ncap - 1) => onebased
+      if (ncap > oldn) buf(oldn:ncap - 1) = 0_int8
+      cap = ncap
+   end subroutine grow_bytes
+
    subroutine ensure(buf, cap, need, err)
       integer(int8), allocatable, intent(inout) :: buf(:)
       integer(int64), intent(inout) :: cap

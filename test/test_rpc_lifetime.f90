@@ -2,6 +2,7 @@
 !> flushes. A finalizer counts each release. One object is released once:
 !> on the failed return, or later with the export that already owned it.
 module test_rpc_lifetime
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer, c_loc
    use testdrive, only: unittest_type, error_type, check
    use capnp
    use rpc_capnp
@@ -11,21 +12,22 @@ module test_rpc_lifetime
    implicit none
    private
 
+   public :: bind_counted_srv_t, bind_life_srv_t
    public :: collect_rpc_lifetime
 
    integer(int64), parameter :: LIFE_IFACE = 424242_int64
 
-   type, extends(rpc_server_t) :: counted_srv_t
+   type :: counted_srv_t
+   type(rpc_server_t) :: rpc
       integer :: token = 0
+
    contains
-      procedure :: dispatch => counted_dispatch
       final :: counted_final
    end type counted_srv_t
 
-   type, extends(rpc_server_t) :: life_srv_t
-   contains
-      procedure :: dispatch => life_dispatch
-   end type life_srv_t
+   type :: life_srv_t
+   type(rpc_server_t) :: rpc
+end type life_srv_t
 
    integer :: final_count = 0
    integer :: next_token = 0
@@ -104,7 +106,7 @@ contains
    end subroutine counted_final
 
    subroutine counted_dispatch(self, ctx, err)
-      class(counted_srv_t), intent(inout) :: self
+      type(counted_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       integer :: e2
@@ -128,11 +130,11 @@ contains
    end subroutine counted_dispatch
 
    subroutine life_dispatch(self, ctx, err)
-      class(life_srv_t), intent(inout) :: self
+      type(life_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       type(counted_srv_t), pointer :: obj, obj2
-      class(rpc_server_t), pointer :: sp
+      type(rpc_server_t), pointer :: sp
       type(capnp_ptr_t) :: s
       integer :: idx, idx1
       err = CAPNP_OK
@@ -145,9 +147,10 @@ contains
       select case (ctx%method_id)
       case (1, 2)
          allocate (obj)
+         call bind_counted_srv_t(obj)
          next_token = next_token + 1
          obj%token = next_token
-         sp => obj
+         sp => obj%rpc
          idx = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
          if (err /= CAPNP_OK .or. idx < 0) then
             deallocate (obj)
@@ -161,9 +164,10 @@ contains
          err = CAPNP_ERR_ARG
       case (3)
          allocate (held)
+         call bind_counted_srv_t(held)
          next_token = next_token + 1
          held%token = next_token
-         sp => held
+         sp => held%rpc
          idx = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
          if (err /= CAPNP_OK) then
             deallocate (held)
@@ -179,15 +183,16 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         sp => held
+         sp => held%rpc
          idx = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
          if (err /= CAPNP_OK .or. idx < 0) return
          err = CAPNP_ERR_ARG
       case (7)
          allocate (obj)
+         call bind_counted_srv_t(obj)
          next_token = next_token + 1
          obj%token = next_token
-         sp => obj
+         sp => obj%rpc
          idx = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
          if (err /= CAPNP_OK .or. idx < 0) then
             deallocate (obj)
@@ -203,9 +208,10 @@ contains
          ! Two distinct owned servers, returned on the success path so
          ! the cap table is flushed.
          allocate (obj)
+         call bind_counted_srv_t(obj)
          next_token = next_token + 1
          obj%token = next_token
-         sp => obj
+         sp => obj%rpc
          idx1 = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
          if (err /= CAPNP_OK .or. idx1 < 0) then
             deallocate (obj)
@@ -213,9 +219,10 @@ contains
             return
          end if
          allocate (obj2)
+         call bind_counted_srv_t(obj2)
          next_token = next_token + 1
          obj2%token = next_token
-         sp => obj2
+         sp => obj2%rpc
          idx = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
          if (err /= CAPNP_OK .or. idx < 0) then
             deallocate (obj2)
@@ -237,22 +244,24 @@ contains
             return
          end if
          allocate (obj)
+         call bind_counted_srv_t(obj)
          next_token = next_token + 1
          obj%token = next_token
-         sp => obj
+         sp => obj%rpc
          idx1 = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
          if (err /= CAPNP_OK .or. idx1 < 0) then
             deallocate (obj)
             err = CAPNP_ERR_ALLOC
             return
          end if
-         sp => held
+         sp => held%rpc
          idx = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
          if (err /= CAPNP_OK .or. idx < 0) return
          allocate (obj2)
+         call bind_counted_srv_t(obj2)
          next_token = next_token + 1
          obj2%token = next_token
-         sp => obj2
+         sp => obj2%rpc
          idx = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
          if (err /= CAPNP_OK .or. idx < 0) then
             deallocate (obj2)
@@ -266,9 +275,10 @@ contains
          call payload_content_set(ctx%results, s, err)
       case (12)
          allocate (obj)
+         call bind_counted_srv_t(obj)
          next_token = next_token + 1
          obj%token = next_token
-         sp => obj
+         sp => obj%rpc
          idx = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
          if (err /= CAPNP_OK .or. idx < 0) then
             deallocate (obj)
@@ -285,9 +295,10 @@ contains
          ! Stage A(owned=F), B(owned=T), A(owned=T) so slot 63 takes A
          ! non-owned before B overflows the export table.
          allocate (obj)
+         call bind_counted_srv_t(obj)
          next_token = next_token + 1
          obj%token = next_token
-         sp => obj
+         sp => obj%rpc
          idx1 = rpc_ctx_export_cap(ctx, sp, err, owned=.false.)
          if (err /= CAPNP_OK .or. idx1 < 0) then
             deallocate (obj)
@@ -295,9 +306,10 @@ contains
             return
          end if
          allocate (obj2)
+         call bind_counted_srv_t(obj2)
          next_token = next_token + 1
          obj2%token = next_token
-         sp => obj2
+         sp => obj2%rpc
          idx = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
          if (err /= CAPNP_OK .or. idx < 0) then
             deallocate (obj)
@@ -305,7 +317,7 @@ contains
             err = CAPNP_ERR_ALLOC
             return
          end if
-         sp => obj
+         sp => obj%rpc
          idx = rpc_ctx_export_cap(ctx, sp, err, owned=.true.)
          if (err /= CAPNP_OK .or. idx < 0) return
          s = capnp_new_struct(ctx%rmsg, 0, 1, err)
@@ -332,7 +344,7 @@ contains
       type(rpc_cap_t), intent(out) :: settled
       logical, intent(out) :: opened
       type(error_type), allocatable, intent(inout) :: error
-      class(rpc_server_t), pointer :: boot
+      type(rpc_server_t), pointer :: boot
       type(rpc_cap_t) :: pipe
       integer :: fda, fdb, err
       opened = .false.
@@ -342,11 +354,11 @@ contains
       call px_socketpair(fda, fdb, err)
       call check_(error, err == CAPNP_OK, 'life: socketpair')
       if (allocated(error)) return
-      boot => factory
+      boot => factory%rpc
       call rpc_conn_init(srv, fdb, boot)
       srv%max_exports = size(srv%exports)
       boot => null()
-      call rpc_conn_init(cli, fda, boot)
+      call rpc_conn_init(cli, fda)
       opened = .true.
       call rpc_bootstrap_send(cli, pipe, err)
       call check_(error, err == CAPNP_OK, 'life: bootstrap sent')
@@ -399,6 +411,7 @@ contains
       type(rpc_cap_t) :: settled
       logical :: opened
       integer :: err
+      call bind_life_srv_t(factory)
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
          final_count = 0
@@ -420,6 +433,7 @@ contains
       type(rpc_cap_t) :: settled
       logical :: opened
       integer :: err
+      call bind_life_srv_t(factory)
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
          final_count = 0
@@ -441,6 +455,7 @@ contains
       type(rpc_cap_t) :: settled
       logical :: opened
       integer :: err
+      call bind_life_srv_t(factory)
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
          final_count = 0
@@ -475,6 +490,7 @@ contains
       logical :: opened
       integer(int64) :: qid, export_qid
       integer :: err, tok, e2
+      call bind_life_srv_t(factory)
       gsrv => null()
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
@@ -523,6 +539,7 @@ contains
       logical :: opened
       integer(int64) :: qid, export_qid
       integer :: err, tok, e2
+      call bind_life_srv_t(factory)
       gsrv => null()
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
@@ -575,6 +592,7 @@ contains
       logical :: opened
       integer(int64) :: qid
       integer :: err
+      call bind_life_srv_t(factory)
       gsrv => null()
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
@@ -608,6 +626,7 @@ contains
       logical :: opened
       integer(int64) :: qid
       integer :: err
+      call bind_life_srv_t(factory)
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
          local%kind = RPC_CAP_LOCAL
@@ -634,12 +653,13 @@ contains
       logical :: opened
       integer(int64) :: qid
       integer :: err, i
+      call bind_life_srv_t(factory)
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
          do i = 1, size(srv%exports) - 1
             srv%exports(i)%used = .true.
             srv%exports(i)%refcount = 1
-            srv%exports(i)%srv => factory
+            call held_from_server(srv%exports(i)%srv, factory%rpc)
          end do
          local%kind = RPC_CAP_LOCAL
          local%id = 0_int64
@@ -665,6 +685,7 @@ contains
       logical :: opened
       integer(int64) :: q1, q2, q3
       integer :: err
+      call bind_life_srv_t(factory)
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
          local%kind = RPC_CAP_LOCAL
@@ -726,6 +747,7 @@ contains
       logical :: opened
       integer(int64) :: q1, q2, q3
       integer :: err
+      call bind_life_srv_t(factory)
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
          gsrv => srv
@@ -762,6 +784,7 @@ contains
       logical :: opened
       integer(int64) :: q1, q2
       integer :: err, cerr
+      call bind_life_srv_t(factory)
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
          local%kind = RPC_CAP_LOCAL
@@ -798,6 +821,7 @@ contains
       logical :: opened
       integer(int64) :: q1
       integer :: err, cerr
+      call bind_life_srv_t(factory)
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
          local%kind = RPC_CAP_LOCAL
@@ -838,20 +862,21 @@ contains
       type(rpc_vat_t), target :: vat
       type(life_srv_t), target :: factory
       type(rpc_conn_t), target :: intro, prov_a
-      class(rpc_server_t), pointer :: boot
+      type(rpc_server_t), pointer :: boot
       type(rpc_cap_t) :: boot_cap, owned_cap
       type(capnp_message_t), target :: m
       type(message_t) :: msg
       type(release_t) :: rel
       integer(int64) :: qboot, qown, pq
       integer :: ia, pa, err
+      call bind_life_srv_t(factory)
       final_count = 0
       call px_socketpair(ia, pa, err)
-      boot => factory
+      boot => factory%rpc
       call rpc_conn_init(prov_a, pa, boot)
       call rpc_conn_set_vat(prov_a, vat)
       boot => null()
-      call rpc_conn_init(intro, ia, boot)
+      call rpc_conn_init(intro, ia)
       call rpc_bootstrap_send(intro, boot_cap, err)
       qboot = boot_cap%id
       call rpc_pump_once(prov_a, err)
@@ -903,24 +928,25 @@ contains
       type(rpc_vat_t), target :: vat
       type(life_srv_t), target :: factory
       type(rpc_conn_t), target :: intro, prov_a, recip, prov_b
-      class(rpc_server_t), pointer :: boot
+      type(rpc_server_t), pointer :: boot
       type(rpc_cap_t) :: boot_cap, owned_cap, got
       type(capnp_message_t), target :: m
       type(payload_t) :: params
       type(capnp_ptr_t) :: s
       integer(int64) :: qboot, qown, pq, aq, qcall
       integer :: ia, pa, ra, pb, err
+      call bind_life_srv_t(factory)
       final_count = 0
       call px_socketpair(ia, pa, err)
       call px_socketpair(ra, pb, err)
-      boot => factory
+      boot => factory%rpc
       call rpc_conn_init(prov_a, pa, boot)
       call rpc_conn_init(prov_b, pb, boot)
       call rpc_conn_set_vat(prov_a, vat)
       call rpc_conn_set_vat(prov_b, vat)
       boot => null()
-      call rpc_conn_init(intro, ia, boot)
-      call rpc_conn_init(recip, ra, boot)
+      call rpc_conn_init(intro, ia)
+      call rpc_conn_init(recip, ra)
       call rpc_bootstrap_send(intro, boot_cap, err)
       qboot = boot_cap%id
       call rpc_pump_once(prov_a, err)
@@ -1023,6 +1049,7 @@ contains
       logical :: opened
       integer(int64) :: pq
       integer :: err
+      call bind_life_srv_t(factory)
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
          call rpc_provide_send(cli, 9999_int64, '127.0.0.1', 9, 5_int64, pq, err)
@@ -1052,6 +1079,7 @@ contains
       logical :: opened, readable
       integer(int64) :: q1, q2
       integer :: err
+      call bind_life_srv_t(factory)
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) then
          call rpc_call_begin(cli, settled, LIFE_IFACE, 3, m1, p1, q1, err)
@@ -1080,6 +1108,7 @@ contains
       logical :: opened
       integer :: err, i, nok, nerr, base, e2
       integer(int64) :: qid_done
+      call bind_life_srv_t(factory)
       base = 0
       e2 = 0
       gsrv => null()
@@ -1177,6 +1206,7 @@ contains
       type(rpc_cap_t) :: settled, victim, held_cap
       logical :: opened
       integer :: err, nlive
+      call bind_life_srv_t(factory)
       nlive = 0
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) &
@@ -1209,6 +1239,7 @@ contains
       type(rpc_cap_t) :: settled, victim, held_cap
       logical :: opened
       integer :: err, nlive, tok
+      call bind_life_srv_t(factory)
       nlive = 0
       tok = 0
       call open_pair(cli, srv, factory, settled, opened, error)
@@ -1256,6 +1287,7 @@ contains
       type(rpc_cap_t) :: settled, victim, held_cap
       logical :: opened
       integer :: err, nlive
+      call bind_life_srv_t(factory)
       nlive = 0
       call open_pair(cli, srv, factory, settled, opened, error)
       if (.not. allocated(error)) &
@@ -1282,7 +1314,7 @@ contains
       type(rpc_vat_t), target :: vat
       type(life_srv_t), target :: factory
       type(rpc_conn_t), target :: intro, prov_a
-      class(rpc_server_t), pointer :: boot
+      type(rpc_server_t), pointer :: boot
       type(rpc_cap_t) :: boot_cap, owned_cap
       type(capnp_message_t), target :: m
       type(message_t) :: msg
@@ -1292,14 +1324,15 @@ contains
       type(capnp_ptr_t) :: s
       integer(int64) :: qboot, qown, pq
       integer :: ia, pa, err
+      call bind_life_srv_t(factory)
       final_count = 0
       touched = 0
       call px_socketpair(ia, pa, err)
-      boot => factory
+      boot => factory%rpc
       call rpc_conn_init(prov_a, pa, boot)
       call rpc_conn_set_vat(prov_a, vat)
       boot => null()
-      call rpc_conn_init(intro, ia, boot)
+      call rpc_conn_init(intro, ia)
       call rpc_bootstrap_send(intro, boot_cap, err)
       qboot = boot_cap%id
       call rpc_pump_once(prov_a, err)
@@ -1355,7 +1388,7 @@ contains
       type(rpc_vat_t), target :: vat1, vat2
       type(life_srv_t), target :: factory
       type(rpc_conn_t), target :: intro, prov_a
-      class(rpc_server_t), pointer :: boot
+      type(rpc_server_t), pointer :: boot
       type(rpc_cap_t) :: boot_cap, owned_cap
       type(capnp_message_t), target :: m
       type(message_t) :: msg
@@ -1366,13 +1399,14 @@ contains
       integer :: ia, pa, err
 
       ! Case 1: Release(id, 0) on pin-only export
+      call bind_life_srv_t(factory)
       final_count = 0
       call px_socketpair(ia, pa, err)
-      boot => factory
+      boot => factory%rpc
       call rpc_conn_init(prov_a, pa, boot)
       call rpc_conn_set_vat(prov_a, vat1)
       boot => null()
-      call rpc_conn_init(intro, ia, boot)
+      call rpc_conn_init(intro, ia)
       call rpc_bootstrap_send(intro, boot_cap, err)
       qboot = boot_cap%id
       call rpc_pump_once(prov_a, err)
@@ -1410,11 +1444,11 @@ contains
       if (.not. allocated(error)) then
          final_count = 0
          call px_socketpair(ia, pa, err)
-         boot => factory
+         boot => factory%rpc
          call rpc_conn_init(prov_a, pa, boot)
          call rpc_conn_set_vat(prov_a, vat2)
          boot => null()
-         call rpc_conn_init(intro, ia, boot)
+         call rpc_conn_init(intro, ia)
          call rpc_bootstrap_send(intro, boot_cap, err)
          qboot = boot_cap%id
          call rpc_pump_once(prov_a, err)
@@ -1455,7 +1489,7 @@ contains
       type(rpc_vat_t), target :: vat
       type(life_srv_t), target :: factory
       type(rpc_conn_t), target :: intro, prov_a
-      class(rpc_server_t), pointer :: boot
+      type(rpc_server_t), pointer :: boot
       type(rpc_cap_t) :: boot_cap, owned_cap
       type(capnp_message_t), target :: m
       type(message_t) :: msg
@@ -1468,14 +1502,15 @@ contains
       integer(int64) :: qboot, qown, pq
       integer :: ia, pa_fd, err
 
+      call bind_life_srv_t(factory)
       final_count = 0
       touched = 0
       call px_socketpair(ia, pa_fd, err)
-      boot => factory
+      boot => factory%rpc
       call rpc_conn_init(prov_a, pa_fd, boot)
       call rpc_conn_set_vat(prov_a, vat)
       boot => null()
-      call rpc_conn_init(intro, ia, boot)
+      call rpc_conn_init(intro, ia)
       call rpc_bootstrap_send(intro, boot_cap, err)
       qboot = boot_cap%id
       call rpc_pump_once(prov_a, err)
@@ -1544,6 +1579,7 @@ contains
       integer(int64) :: qown
       integer :: err
 
+      call bind_life_srv_t(factory)
       gsrv => null()
       touched = 0
       qown = -1_int64
@@ -1594,5 +1630,49 @@ contains
          call check_(error, final_count == 1, &
                      'released pipeline: close does not free it again')
    end subroutine run_released_result_pipeline
+
+
+   subroutine counted_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(counted_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call counted_dispatch(self, ctx, err)
+   end subroutine counted_srv_t_dispatch_raw
+
+   subroutine counted_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(counted_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine counted_srv_t_free_raw
+
+   subroutine bind_counted_srv_t(obj)
+      type(counted_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc, counted_srv_t_dispatch_raw, counted_srv_t_free_raw)
+   end subroutine bind_counted_srv_t
+
+
+   subroutine life_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(life_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call life_dispatch(self, ctx, err)
+   end subroutine life_srv_t_dispatch_raw
+
+   subroutine life_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(life_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine life_srv_t_free_raw
+
+   subroutine bind_life_srv_t(obj)
+      type(life_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc, life_srv_t_dispatch_raw, life_srv_t_free_raw)
+   end subroutine bind_life_srv_t
 
 end module test_rpc_lifetime

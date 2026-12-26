@@ -45,21 +45,20 @@ interface Adder @0xea01e10cbc414411 {
 
 =rpc_conn_init= takes a connected descriptor and a bootstrap server.
 The connection owns that descriptor and closes it in =rpc_conn_close=.
-Pass a null server pointer on a client that does not export a bootstrap.
+Omit =bootstrap= on a client that does not export one.
+For a generated server, pass its =rpc= component after =rpc_server_bind=.
 
 A socketpair connects the client and the server in 1 process:
 
 #+begin_src fortran
 type(rpc_conn_t), target :: cli, srv
 type(my_adder_t), target :: impl
-class(rpc_server_t), pointer :: boot
 integer :: fda, fdb, err
 
 call px_socketpair(fda, fdb, err)
-boot => impl
-call rpc_conn_init(srv, fdb, boot)
-boot => null()
-call rpc_conn_init(cli, fda, boot)
+call bind_my_adder_t(impl)
+call rpc_conn_init(srv, fdb, impl%rpc)
+call rpc_conn_init(cli, fda)
 #+end_src
 
 =rpc_socketpair_streams= builds the same pair as 2 =rpc_fd_stream_t=
@@ -75,16 +74,14 @@ connection.
 
 #+begin_src fortran
 integer :: lfd, port, cfd, sfd, err
-class(rpc_server_t), pointer :: boot
 
 call px_tcp_listen(0, lfd, err)
 call px_tcp_bound_port(lfd, port, err)
 call px_tcp_connect(port, cfd, err)
 call px_tcp_accept(lfd, sfd, err)
-boot => impl
-call rpc_conn_init(srv, sfd, boot)
-boot => null()
-call rpc_conn_init(cli, cfd, boot)
+call bind_my_adder_t(impl)
+call rpc_conn_init(srv, sfd, impl%rpc)
+call rpc_conn_init(cli, cfd)
 #+end_src
 
 When the peer runs in another process, the server side is 1 call:
@@ -105,10 +102,13 @@ message when the stream is readable within =timeout_ms= milliseconds.
 A timeout of 0 returns at once. =handled= is false when nothing was
 read.
 
-To use your own transport, extend =rpc_byte_stream_t= and implement
-=send_all=, =recv_all=, =poll_in=, and =close=, then call
-=rpc_conn_init_stream=. A TLS stack belongs in that stream. This
-library does not link one.
+To use your own transport, call =rpc_stream_bind= on an
+=rpc_byte_stream_t=. The 1st and 2nd procedures are
+=rpc_stream_io_raw=. The 3rd is =rpc_stream_poll_raw=. The 4th is
+=rpc_stream_close_raw=. The last argument is the =c_ptr= those
+procedures receive. Pass the =rpc_byte_stream_t= to
+=rpc_conn_init_stream=.
+A TLS stack belongs in that stream. This library does not link one.
 
 * Call a capability
 
@@ -127,7 +127,7 @@ You can call it immediately.
       S->>S: rpc_pump_once exports the bootstrap server
       S-->>C: Return with a capability descriptor
       C->>S: add(19, 23) on the pipeline capability
-      S->>S: rpc_pump_once dispatches adder_server_t%add
+      S->>S: rpc_pump_once calls adder_dispatch
       S-->>C: Return sum = 42
       C->>C: adder_add_wait settles the answer
 #+end_export
@@ -236,29 +236,58 @@ completion. =schema/adder.capnp= marks =waitForever= with
 
 * Write a server
 
-Extend the generated =adder_server_t= and implement =add=. The
-generated =dispatch= matches the interface id and the method id and
-calls =add=. You do not read ordinals in that method.
-=test/rpc_adder_impl.f90= is the implementation the typed test uses.
+Extend the generated =adder_server_t= and store 1 =c_funptr= per method.
+=adder_dispatch= matches the interface id and the method id and calls
+that procedure. You do not read ordinals in the callback.
+=test/rpc_adder_impl.f90= binds those slots with =rpc_server_bind=.
 
-To serve an interface that has no generated base, extend
-=rpc_server_t= and implement =dispatch=. =ctx%interface_id= and
-=ctx%method_id= name the call. =ctx%params= is the parameter content.
+To serve an interface that has no generated base, call
+=rpc_server_bind= on an =rpc_server_t=. On gfortran, LFortran, and
+flang 20, an extended server whose =dispatch_fp= is null uses its
+type-bound =dispatch=. flang 18.1.3 does not lower that polymorphic
+call, so that compiler calls the procedure stored by =rpc_server_bind=.
+=ctx%interface_id= and =ctx%method_id= name the call.
+=ctx%params= is the parameter content.
 Build the result struct in =ctx%rmsg= and store it with
 =payload_content_set= from =rpc_capnp= on =ctx%results=.
 
 Return a capability by staging the server and writing a capability
-pointer:
+pointer. =err= is the =intent(out)= argument of that dispatch.
 
 #+begin_src fortran
-class(rpc_server_t), pointer :: spawned
-integer :: idx, err
+type(rpc_server_t), pointer :: spawned
+integer :: idx
 type(capnp_ptr_t) :: s
 
+allocate (spawned)
+call rpc_server_bind(spawned, spawned_dispatch, spawned_free)
 idx = rpc_ctx_export_cap(ctx, spawned, err, owned=.true.)
 s = capnp_new_struct(ctx%rmsg, 0, 1, err)
 call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), err)
 call payload_content_set(ctx%results, s, err)
+#+end_src
+
+=spawned_dispatch= is an =rpc_dispatch_raw= procedure.
+=spawned_free= is an =rpc_free_raw= procedure. It receives =c_loc= of
+the server and deallocates it.
+The export keeps the server address after =dispatch= returns.
+The 2 procedures are in the same module as the export.
+The module uses =iso_c_binding=, =capnp=, =capnp_rpc=, and =rpc_capnp=.
+
+#+begin_src fortran
+subroutine spawned_dispatch(raw, ctx, err)
+   type(c_ptr), intent(in) :: raw
+   type(rpc_call_ctx_t), intent(inout) :: ctx
+   integer, intent(out) :: err
+   err = CAPNP_OK
+end subroutine spawned_dispatch
+
+subroutine spawned_free(raw)
+   type(c_ptr), intent(in) :: raw
+   type(rpc_server_t), pointer :: self
+   call c_f_pointer(raw, self)
+   deallocate (self)
+end subroutine spawned_free
 #+end_src
 
 Pass =owned=.true.= when this vat allocated the server. The export
@@ -388,8 +417,9 @@ subroutine allow_local(host, port, allow)
 end subroutine allow_local
 
 conn%dial_allow => allow_local
-call rpc_introduction_dial(conn, nonce, introduced, boot, err)
+call rpc_introduction_dial(conn, nonce, introduced, err=err)
 call rpc_accept_send(introduced, nonce, .false., qid, err)
+call rpc_wait(introduced, qid, err)
 call rpc_introduction_done(conn, nonce, err)
 #+end_src
 
@@ -434,15 +464,18 @@ A membrane is a local wrapper. Nothing about it is written on the
 wire. Every wrapper that points at one =rpc_membrane_policy_t= object
 shares that object's revoked flag.
 
-You implement =inbound_call= and =outbound_call=. Each is a subroutine
-with arguments =self=, =interface_id=, =method_id=, and =err=. A
-non-zero =err= rejects the call. =CAPNP_OK= lets the call through.
-=inbound_redirect= and =outbound_redirect= are optional.
+=rpc_policy_bind= stores the policy procedures as =c_funptr= values.
+=inbound= and =outbound= are =rpc_policy_check_raw= procedures with
+arguments =raw=, =interface_id=, =method_id=, and =err=. =raw= is
+=c_loc= of the policy. A non-zero =err= rejects the call. =CAPNP_OK=
+lets the call through. =in_redir= and =out_redir= are optional
+=rpc_policy_redir_raw= procedures with arguments =raw=,
+=interface_id=, =method_id=, =server=, and =cap=.
 The default leaves the call on its original target. To redirect,
-assign the =server= argument or the =cap= argument. The server
-pointer is borrowed: that server must outlive the call. When both
-are set, the server is the target. Result capabilities of a redirect
-stay as that capability returned them.
+fill the =rpc_held_t= =server= argument with =held_from_server= or
+assign the =cap= argument. The server is borrowed: that server must
+outlive the call. When both are set, the server is the target. Result
+capabilities of a redirect stay as that capability returned them.
 
 #+begin_src fortran
 wrapped = rpc_membrane_cap(imported, policy)
@@ -462,8 +495,8 @@ when you omit it, is =membrane revoked=.
 A call that is allowed through wraps result capabilities in the same
 policy. A revoked policy with no redirect fails the call with the
 revoke reason. A client rejection copies =reject_reason= when the
-policy extends =rpc_membrane_reason_policy_t=. A policy that extends
-only =rpc_membrane_policy_t= leaves that reason unset.
+policy has allocated it. =reject_reason= is a component of
+=rpc_membrane_policy_t=.
 
 The counted redirect walk stops after 8 hops. The policy on that hop
 is still asked, and a redirect it returns is forwarded. When that
@@ -498,8 +531,8 @@ message-driven dispatch".
 
 * Procedures
 
-Optional arguments are in brackets. A pointer argument is a Fortran
-pointer, and a null pointer is a legal bootstrap server.
+Optional arguments are in brackets. Omit =bootstrap= when the
+connection exports no server.
 
 | Procedure | Arguments | What you get |
 |---|---|---|
@@ -554,10 +587,9 @@ pointer, and a null pointer is a legal bootstrap server.
 | =rpc_membrane_cap= | =cap, policy [, reverse]= | wrap a client capability |
 | =rpc_membrane_server_init= | =wrapper, inner, policy [, reverse] [, inner_owned]= | wrap a local server |
 | =rpc_membrane_revoke= | =policy [, reason]= | default reason is =membrane revoked= |
-| =inbound_call= | =self, interface_id, method_id, err= | non-zero =err= rejects the call |
-| =outbound_call= | =self, interface_id, method_id, err= | non-zero =err= rejects the call |
-| =inbound_redirect= | =self, interface_id, method_id, server, cap= | borrowed =server=; it must outlive the call |
-| =outbound_redirect= | =self, interface_id, method_id, server, cap= | borrowed =server=; it must outlive the call |
+| =rpc_policy_bind= | =policy [, inbound] [, outbound] [, in_redir] [, out_redir]= | store the policy procedures |
+| =rpc_policy_check_raw= | =raw, interface_id, method_id, err= | non-zero =err= rejects the call |
+| =rpc_policy_redir_raw= | =raw, interface_id, method_id, server, cap= | borrowed =server=; it must outlive the call |
 
 =rpc_membrane_owned_live= and =rpc_shared_owners_live= return counts
 the membrane tests use. They are not part of the call path.

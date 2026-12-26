@@ -13,12 +13,13 @@ with the struct, list, and capability readers.
 
 * Membranes
 
-=rpc_membrane_policy_t= in =src/capnp_rpc.f90= is a local wrapper.
-=inbound_call= and =outbound_call= allow or reject one call.
-=inbound_redirect= and =outbound_redirect= may name another capability,
-and the call goes there. The server pointer is borrowed: that server
-must outlive the call. Result capabilities of a redirect stay as that
-capability returned them.
+=rpc_membrane_policy_t= in =src/capnp_rpc.F90= is the policy shared by
+every wrapper of 1 membrane.
+The =inbound= and =outbound= procedures that =rpc_policy_bind= stores
+allow or reject one call. The =in_redir= and =out_redir= procedures
+may name another capability, and the call goes there. The server is
+borrowed: that server must outlive the call. Result capabilities of a
+redirect stay as that capability returned them.
 
 A call that is allowed through wraps result capabilities in the same
 policy. A wrapper that crosses back through that policy is unwrapped.
@@ -33,10 +34,9 @@ continuation fails the call.
 On a server dispatch, name a local server. A redirect that names an
 import, a local export, or a pipeline capability returns
 =CAPNP_ERR_ARG= from =membrane_dispatch=. =rpc_call_begin= accepts
-those 3 kinds. =rpc_membrane_reason_policy_t= adds =reject_reason=.
-A client deny copies that text only when the policy extends this
-type. A policy that extends only =rpc_membrane_policy_t= leaves the
-abort reason unset.
+those 3 kinds. A client deny copies =reject_reason= when the policy
+has allocated it. =reject_reason= is a component of
+=rpc_membrane_policy_t=.
 
 =rpc_membrane_cap= wraps an imported client. =rpc_membrane_server_init=
 wraps a local server.
@@ -56,11 +56,13 @@ written into an RPC frame.
 
 =capnpc-fortran= emits, for each interface, an =INTERFACE_ID=
 parameter, an =<iface>_client_t=, an =<iface>_<method>_begin= /
-=<iface>_<method>_wait= pair, and an abstract =<iface>_server_t=.
-The generated =dispatch= routes method ordinals to one deferred
-procedure per method. You fill parameters in =_begin=, then you call
-=rpc_call_send=, then =_wait=. =test/generated/adder_capnp.f90= is
-that shape, and =test/test_rpc_typed.f90= calls it.
+=<iface>_<method>_wait= pair, and a concrete =<iface>_server_t=.
+Its =rpc= component is an =rpc_server_t=, and each method is a
+=c_funptr=. The generated =<iface>_dispatch= routes method ordinals to
+the procedure stored for that method. You fill parameters in
+=_begin=, then you call =rpc_call_send=, then =_wait=.
+=test/generated/adder_capnp.f90= is that shape, and
+=test/test_rpc_typed.f90= calls it.
 
 A =-> stream= method pairs the generated =_begin= with
 =rpc_stream_send= and =rpc_stream_finish=. The generator does not

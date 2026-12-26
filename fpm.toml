@@ -30,6 +30,12 @@ name = "walk_heap"
 source-dir = "walk_heap"
 main = "walk_heap.f90"
 
+[[test]]
+name = "assign_fail"
+source-dir = "test"
+main = "assign_fail.f90"
+link = ["dl"]
+
 [fortran]
 implicit-typing = false
 implicit-external = false

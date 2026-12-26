@@ -25,15 +25,12 @@ program capnpc_fortran
    character(len=:), allocatable :: outdir
    logical :: exists
    integer(int64) :: n64
-   integer :: err, i, n, alen
+   integer :: err, i, n
    integer :: diagnostic_unit = error_unit
 
    if (command_argument_count() >= 1) then
-      call get_command_argument(1, length=alen)
-      if (alen < 0) alen = 0
-      allocate (character(len=alen) :: arg)
-      if (alen > 0) call get_command_argument(1, arg)
-      if (alen == 0) then
+      call full_arg(1, arg)
+      if (len(arg) == 0) then
          call read_stdin(bytes, err)
       else if (path_is_dir(arg)) then
          outdir = arg
@@ -85,6 +82,44 @@ program capnpc_fortran
    call release_cli()
 
 contains
+
+   subroutine full_arg(i, s)
+      use, intrinsic :: iso_c_binding, only: c_int, c_char, c_size_t
+      integer, intent(in) :: i
+      character(len=:), allocatable, intent(out) :: s
+      integer(c_size_t) :: n
+      integer(c_int) :: st
+      integer :: alen
+      interface
+         function capnp_cmdline_len(want, nbytes) bind(c, name="capnp_cmdline_len") result(st)
+            import :: c_int, c_size_t
+            integer(c_int), value :: want
+            integer(c_size_t) :: nbytes
+            integer(c_int) :: st
+         end function capnp_cmdline_len
+         function capnp_cmdline_copy(want, buf, cap) bind(c, name="capnp_cmdline_copy") result(st)
+            import :: c_int, c_char, c_size_t
+            integer(c_int), value :: want
+            character(kind=c_char) :: buf(*)
+            integer(c_size_t), value :: cap
+            integer(c_int) :: st
+         end function capnp_cmdline_copy
+      end interface
+
+      st = capnp_cmdline_len(int(i, c_int), n)
+      if (st == 0) then
+         allocate (character(len=int(n)) :: s)
+         if (n > 0_c_size_t) then
+            st = capnp_cmdline_copy(int(i, c_int), s, n)
+         end if
+         if (st == 0) return
+         deallocate (s)
+      end if
+      call get_command_argument(i, length=alen)
+      if (alen < 0) alen = 0
+      allocate (character(len=alen) :: s)
+      if (alen > 0) call get_command_argument(i, s)
+   end subroutine full_arg
 
    subroutine release_cli()
       if (allocated(arg)) deallocate (arg)

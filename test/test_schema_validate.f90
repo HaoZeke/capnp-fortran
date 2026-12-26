@@ -82,6 +82,8 @@ contains
    end subroutine field_by_name
 
    subroutine rename_field(field, newname, err)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: field
       character(len=*), intent(in) :: newname
       integer, intent(out) :: err
@@ -94,7 +96,9 @@ contains
          return
       end if
       do i = 1, len(newname)
-         q%msg%segs(q%seg)%bytes(q%off + i - 1) = int(iachar(newname(i:i)), int8)
+         call capnp_message_table(q%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(q%seg), capnp__sb1, q%msg)
+         capnp__sb1(q%off + i - 1) = int(iachar(newname(i:i)), int8)
       end do
    end subroutine rename_field
 

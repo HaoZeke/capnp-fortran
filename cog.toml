@@ -33,3 +33,4 @@ test = { changelog_title = "Tests" }
 build = { changelog_title = "Build" }
 ci = { changelog_title = "CI" }
 chore = { changelog_title = "Chores" }
+port = { changelog_title = "Portability" }

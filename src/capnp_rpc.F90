@@ -7,6 +7,9 @@
 !> processes exactly one incoming message, so a process can run both
 !> sides of a socketpair deterministically (the tests do), and a plain
 !> server is `do while (ok); call rpc_pump_once(conn, err); end do`.
+#if defined(__GFORTRAN__) || defined(__LFORTRAN__) || (defined(__flang_major__) && __flang_major__ >= 20)
+#define CAPNP_CLASS_SERVER 1
+#endif
 module capnp_rpc
    use capnp
    use capnp_any, only: capability_client_t
@@ -38,12 +41,15 @@ module capnp_rpc
                                    vat_id_t, vat_id_host_get, vat_id_port_get, &
                                    vat_id_host_set, vat_id_port_set
    use, intrinsic :: iso_c_binding, only: c_int, c_long, c_size_t, c_ptr, c_loc, &
-                                       c_f_pointer
+                                       c_f_pointer, c_funptr, c_null_funptr, c_null_ptr, &
+                                       c_f_procpointer, c_funloc, c_associated
    use capnp_posix, only: PX_BAD_FD, px_tcp_connect_host, px_sndbuf, &
                           px_recv_all
    use capnp_rpc_transport, only: rpc_send_message, rpc_recv_message, &
                                  rpc_byte_stream_t, rpc_fd_stream_t, &
-                                 rpc_fd_stream_init
+                                 rpc_fd_stream_init, rpc_byte_stream_init, &
+                                 rpc_stream_close, rpc_stream_recv, rpc_stream_poll, &
+                                 as_byte_stream
    implicit none
    private
 
@@ -55,8 +61,19 @@ module capnp_rpc
    public :: rpc_membrane_policy_t, rpc_membrane_server_t
    public :: rpc_membrane_reason_policy_t
    public :: rpc_membrane_cap, rpc_membrane_server_init, rpc_membrane_revoke
+   public :: membrane_dispatch
+   public :: rpc_held_t, held_clear, held_same, held_live, held_from_server
+   public :: rpc_server_bind, rpc_policy_bind
+   public :: rpc_dispatch_raw, rpc_free_raw
+   public :: rpc_policy_check_raw, rpc_policy_redir_raw
+   public :: RPC_KIND_NONE, RPC_KIND_SERVER, RPC_KIND_MEMBRANE, RPC_KIND_PIPE
    public :: rpc_membrane_owned_live, rpc_shared_owners_live
    public :: rpc_conn_init, rpc_conn_init_stream, rpc_conn_close
+
+   interface rpc_conn_init_stream
+      module procedure rpc_conn_init_bytestream
+      module procedure rpc_conn_init_fdstream
+   end interface rpc_conn_init_stream
    public :: rpc_bootstrap_send, rpc_wait, rpc_result_content, rpc_result_cap
    public :: rpc_call_begin, rpc_call_send, rpc_pipeline_cap
    public :: rpc_finish_send, rpc_release_send
@@ -133,32 +150,57 @@ module capnp_rpc
    !> A pipeline of one of our answers still running.
    integer, parameter :: PIPE_ANSWER = 4
 
-   !> Policy shared by every wrapper belonging to one membrane. Reusing
-   !> the same object gives all wrapped capabilities one revocation
-   !> switch, matching capnp-C++ MembranePolicy identity.
-   !> `inbound_call` and `outbound_call` allow or reject a call.
-   !> `inbound_redirect` and `outbound_redirect` may name another
-   !> capability; the call then goes to that capability. A null server
-   !> and an `RPC_CAP_NONE` cap leave the call on its original target.
-   !> When both are set, the server is the redirect target. The server
-   !> pointer is borrowed: that server must outlive the call. Result
-   !> capabilities of a redirect stay as that capability returned them
-   !> (capnp `membrane.h` lines 69-71).
-   type, abstract :: rpc_membrane_policy_t
+   !> A server, a membrane wrapper, or a pipe proxy. raw addresses the
+   !> whole object. dispatch and free are c_funptr so flang 18.1.3 never
+   !> lowers a polymorphic argument. Compilers that lower class() keep the
+   !> server and call type-bound dispatch when dispatch_fp is null.
+   integer, parameter :: RPC_KIND_NONE = 0
+   integer, parameter :: RPC_KIND_SERVER = 1
+   integer, parameter :: RPC_KIND_MEMBRANE = 2
+   integer, parameter :: RPC_KIND_PIPE = 3
+
+   !> A capability implementation hosted by this vat.
+   !> dispatch_fp is a c_funptr to a procedure. That procedure receives
+   !> c_loc of the whole server. Compilers that lower class() call an
+   !> overriding type-bound dispatch when dispatch_fp is null.
+   type :: rpc_server_t
+      integer :: kind = RPC_KIND_SERVER
+      type(c_funptr) :: dispatch_fp = c_null_funptr
+      type(c_funptr) :: free_fp = c_null_funptr
+#ifdef CAPNP_CLASS_SERVER
+   contains
+      procedure :: dispatch => rpc_server_dispatch_default
+#endif
+   end type rpc_server_t
+
+   type :: rpc_held_t
+      type(c_ptr) :: raw = c_null_ptr
+      integer :: kind = RPC_KIND_NONE
+      type(c_funptr) :: dispatch_fp = c_null_funptr
+      type(c_funptr) :: free_fp = c_null_funptr
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), pointer :: poly => null()
+#endif
+   end type rpc_held_t
+
+   !> Policy shared by every wrapper belonging to one membrane.
+   !> Callbacks are c_funptr values set by the concrete policy. raw
+   !> addresses that concrete policy. reject_reason lives here so a
+   !> parent value still carries a reason-policy denial.
+   type :: rpc_membrane_policy_t
       logical :: revoked = .false.
       character(len=:), allocatable :: revoke_reason
-   contains
-      procedure(rpc_membrane_check_ifc), deferred :: inbound_call
-      procedure(rpc_membrane_check_ifc), deferred :: outbound_call
-      procedure :: inbound_redirect => membrane_policy_no_redirect
-      procedure :: outbound_redirect => membrane_policy_no_redirect
+      character(len=:), allocatable :: reject_reason
+      type(c_funptr) :: inbound_fp = c_null_funptr
+      type(c_funptr) :: outbound_fp = c_null_funptr
+      type(c_funptr) :: in_redir_fp = c_null_funptr
+      type(c_funptr) :: out_redir_fp = c_null_funptr
+      type(c_ptr) :: raw = c_null_ptr
    end type rpc_membrane_policy_t
 
-   !> Extended policy. A client deny copies `reject_reason` when the
-   !> policy is of this type. Extenders of `rpc_membrane_policy_t` keep
-   !> that type's components.
-   type, abstract, extends(rpc_membrane_policy_t) :: rpc_membrane_reason_policy_t
-      character(len=:), allocatable :: reject_reason
+   !> A policy that can fill reject_reason. The component is on the
+   !> parent, so this extension adds no storage of its own.
+   type, extends(rpc_membrane_policy_t) :: rpc_membrane_reason_policy_t
    end type rpc_membrane_reason_policy_t
 
    !> Client-side reference to a remote capability.
@@ -167,14 +209,14 @@ module capnp_rpc
       integer(int64) :: id = 0_int64 ! import id, or question id for pipelines
       integer :: nops = 0
       integer :: ops(0:MAXOPS - 1) = 0 ! getPointerField indices
-      class(rpc_membrane_policy_t), pointer :: membrane => null()
+      type(rpc_membrane_policy_t), pointer :: membrane => null()
       logical :: membrane_reverse = .false.
    end type rpc_cap_t
 
-   !> Unlimited-polymorphic holder so ctx and conn can reference servers
-   !> without a circular type dependency.
+   !> Holder so ctx and conn can reference servers without a circular
+   !> type dependency. s is concrete. kind says what raw addresses.
    type :: rpc_srv_ref_t
-      class(*), pointer :: s => null()
+      type(rpc_held_t) :: s = rpc_held_t()
       !> True when this vat allocated the server and must free it.
       logical :: owned = .false.
    end type rpc_srv_ref_t
@@ -202,26 +244,19 @@ module capnp_rpc
       character(len=:), allocatable :: exc_reason
    end type rpc_call_ctx_t
 
-   !> A capability implementation hosted by this vat.
-   type, abstract :: rpc_server_t
-   contains
-      procedure(rpc_dispatch_ifc), deferred :: dispatch
-   end type rpc_server_t
-
    !> Server capability crossing a membrane. Calls are checked in the
    !> crossing direction. A pass-through call wraps capabilities staged
    !> in results recursively in the same membrane. A redirect sends the
    !> call to the capability the policy named.
    type, extends(rpc_server_t) :: rpc_membrane_server_t
-      class(rpc_server_t), pointer :: inner => null()
-      class(rpc_membrane_policy_t), pointer :: policy => null()
+      type(rpc_held_t) :: inner = rpc_held_t()
+      type(rpc_membrane_policy_t), pointer :: policy => null()
       logical :: reverse = .false.
       logical :: owned = .false.
       logical :: inner_owned = .false.
       !> Live export slots and provisions holding this owned wrapper.
       integer :: refs = 0
    contains
-      procedure :: dispatch => membrane_dispatch
       final :: membrane_owned_final
    end type rpc_membrane_server_t
 
@@ -230,20 +265,34 @@ module capnp_rpc
    integer :: g_membrane_owned_live = 0
 
    abstract interface
-      subroutine rpc_dispatch_ifc(self, ctx, err)
-         import :: rpc_server_t, rpc_call_ctx_t
-         class(rpc_server_t), intent(inout) :: self
+      subroutine rpc_dispatch_raw(raw, ctx, err)
+         import :: c_ptr, rpc_call_ctx_t
+         type(c_ptr), intent(in) :: raw
          type(rpc_call_ctx_t), intent(inout) :: ctx
          integer, intent(out) :: err
-      end subroutine rpc_dispatch_ifc
+      end subroutine rpc_dispatch_raw
 
-      subroutine rpc_membrane_check_ifc(self, interface_id, method_id, err)
-         import :: rpc_membrane_policy_t, int64
-         class(rpc_membrane_policy_t), intent(inout) :: self
+      subroutine rpc_free_raw(raw)
+         import :: c_ptr
+         type(c_ptr), intent(in) :: raw
+      end subroutine rpc_free_raw
+
+      subroutine rpc_policy_check_raw(raw, interface_id, method_id, err)
+         import :: c_ptr, int64
+         type(c_ptr), intent(in) :: raw
          integer(int64), intent(in) :: interface_id
          integer, intent(in) :: method_id
          integer, intent(out) :: err
-      end subroutine rpc_membrane_check_ifc
+      end subroutine rpc_policy_check_raw
+
+      subroutine rpc_policy_redir_raw(raw, interface_id, method_id, server, cap)
+         import :: c_ptr, int64, rpc_held_t, rpc_cap_t
+         type(c_ptr), intent(in) :: raw
+         integer(int64), intent(in) :: interface_id
+         integer, intent(in) :: method_id
+         type(rpc_held_t), intent(inout) :: server
+         type(rpc_cap_t), intent(inout) :: cap
+      end subroutine rpc_policy_redir_raw
 
       !> Return allow=.false. to refuse a third-party dial. A null hook
       !> denies every recorded introduction.
@@ -270,7 +319,7 @@ module capnp_rpc
       !> Pins of resolved proxy exports on this server. C++ keeps the
       !> ClientHook and frees the export id once wire refs reach zero.
       integer :: proxy_pins = 0
-      class(*), pointer :: srv => null()
+      type(rpc_held_t) :: srv = rpc_held_t()
       !> True when dropping the last reference must deallocate srv.
       logical :: owned = .false.
       !> True when another connection's export also owns srv after a
@@ -310,7 +359,7 @@ module capnp_rpc
 
    !> Owners of a server that a handoff exported on two connections.
    type :: rpc_shared_owner_t
-      class(*), pointer :: srv => null()
+      type(rpc_held_t) :: srv = rpc_held_t()
       integer :: owners = 0
       type(rpc_shared_owner_t), pointer :: next => null()
    end type rpc_shared_owner_t
@@ -357,10 +406,10 @@ module capnp_rpc
       !> The Return message, kept until finish. On the heap so readers
       !> of it stay valid when the question table grows.
       type(capnp_message_t), pointer :: retmsg => null()
-      class(rpc_membrane_policy_t), pointer :: membrane => null()
+      type(rpc_membrane_policy_t), pointer :: membrane => null()
       logical :: membrane_reverse = .false.
       !> Local server a membrane redirect sends this question to.
-      class(rpc_server_t), pointer :: membrane_redirect => null()
+      type(rpc_held_t) :: membrane_redirect = rpc_held_t()
    end type rpc_question_slot_t
 
    type :: rpc_answer_slot_t
@@ -543,7 +592,7 @@ module capnp_rpc
       !> The capability itself, not this connection's id for it: the
       !> recipient may well arrive on another connection, where that id
       !> means nothing.
-      class(*), pointer :: srv => null()
+      type(rpc_held_t) :: srv = rpc_held_t()
       integer :: eid = -1
       !> Export on `host` that the provision pins. Accept must not drop
       !> the capability while this pin is held, and must not free the
@@ -629,7 +678,7 @@ module capnp_rpc
    !> no handoff at all. Connections given no vat get one to themselves,
    !> which is what a two-party deployment wants.
    type :: rpc_vat_t
-      type(rpc_provision_slot_t) :: provisions(0:MAXPROV - 1)
+      type(rpc_provision_slot_t) :: provisions(0:MAXPROV - 1) = rpc_provision_slot_t()
    end type rpc_vat_t
 
    !> `id` names the hold in the lists of the calls that share it. `wire`
@@ -667,14 +716,14 @@ module capnp_rpc
 
    type :: rpc_conn_t
       integer :: fd = PX_BAD_FD
-      class(rpc_byte_stream_t), pointer :: transport => null()
-      type(rpc_fd_stream_t) :: own_transport
+      type(rpc_byte_stream_t), pointer :: transport => null()
+      type(rpc_byte_stream_t) :: own_transport
       logical :: dead = .false.
       !> The peer sent a Return for a pipeline-only question. C++ then
       !> sends later pipeline-only calls as ordinary calls.
       logical :: got_high_return = .false.
       character(len=:), allocatable :: abort_reason
-      class(rpc_server_t), pointer :: bootstrap_srv => null()
+      type(rpc_held_t) :: bootstrap_srv = rpc_held_t()
       !> Grows when every slot is taken, as C++ 1.4.0 has no limit.
       type(rpc_export_slot_t), allocatable :: exports(:)
       !> Grows when every id is taken, as C++ 1.4.0 has no limit.
@@ -732,6 +781,176 @@ module capnp_rpc
 
 contains
 
+   function held_live(h) result(yes)
+      type(rpc_held_t), intent(in) :: h
+      logical :: yes
+      yes = c_associated(h%raw)
+   end function held_live
+
+   subroutine held_clear(h)
+      type(rpc_held_t), intent(out) :: h
+   end subroutine held_clear
+
+   subroutine held_release(h)
+      type(rpc_held_t), intent(inout) :: h
+      type(rpc_membrane_server_t), pointer :: mem
+      type(rpc_pipe_proxy_t), pointer :: pipe
+      procedure(rpc_free_raw), pointer :: fp
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), pointer :: srv
+#endif
+      if (.not. c_associated(h%raw)) return
+      if (h%kind == RPC_KIND_MEMBRANE) then
+         call c_f_pointer(h%raw, mem)
+         call free_owned_membrane(mem)
+      else if (h%kind == RPC_KIND_PIPE) then
+         call c_f_pointer(h%raw, pipe)
+         deallocate (pipe)
+      else if (c_associated(h%free_fp)) then
+         call c_f_procpointer(h%free_fp, fp)
+         call fp(h%raw)
+#ifdef CAPNP_CLASS_SERVER
+      else if (associated(h%poly)) then
+         ! An extended server leaves free_fp null. The export owns that allocation.
+         srv => h%poly
+         h%poly => null()
+         deallocate (srv)
+#endif
+      end if
+      call held_clear(h)
+   end subroutine held_release
+
+   subroutine held_from_pipe(h, pipe)
+      type(rpc_held_t), intent(out) :: h
+      type(rpc_pipe_proxy_t), pointer, intent(in) :: pipe
+      h%raw = c_loc(pipe)
+      h%kind = RPC_KIND_PIPE
+   end subroutine held_from_pipe
+
+   subroutine held_from_server(h, srv)
+      type(rpc_held_t), intent(out) :: h
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), target :: srv
+#else
+      type(rpc_server_t), intent(in), target :: srv
+#endif
+      call server_c_loc(srv, h%raw)
+      h%kind = srv%kind
+      if (h%kind == RPC_KIND_NONE) h%kind = RPC_KIND_SERVER
+      h%dispatch_fp = srv%dispatch_fp
+      h%free_fp = srv%free_fp
+#ifdef CAPNP_CLASS_SERVER
+      h%poly => srv
+#endif
+   end subroutine held_from_server
+
+   !> c_loc rejects a polymorphic argument, so take the address of the
+   !> rpc_server_t part.
+   subroutine server_c_loc(srv, raw)
+      type(rpc_server_t), intent(in), target :: srv
+      type(c_ptr), intent(out) :: raw
+      raw = c_loc(srv)
+   end subroutine server_c_loc
+
+   !> Record the procedures that answer calls on this server and free it.
+   !> The parent component is the whole object's address.
+   subroutine rpc_server_bind(srv, dispatch, free)
+      type(rpc_server_t), intent(inout) :: srv
+      procedure(rpc_dispatch_raw) :: dispatch
+      procedure(rpc_free_raw) :: free
+      if (srv%kind == RPC_KIND_NONE) srv%kind = RPC_KIND_SERVER
+      srv%dispatch_fp = c_funloc(dispatch)
+      srv%free_fp = c_funloc(free)
+   end subroutine rpc_server_bind
+
+   !> Record the procedures a membrane policy runs. A missing redirect
+   !> leaves that direction with no replacement capability.
+   subroutine rpc_policy_bind(policy, inbound, outbound, in_redir, out_redir)
+      type(rpc_membrane_policy_t), intent(inout), target :: policy
+      procedure(rpc_policy_check_raw), optional :: inbound
+      procedure(rpc_policy_check_raw), optional :: outbound
+      procedure(rpc_policy_redir_raw), optional :: in_redir
+      procedure(rpc_policy_redir_raw), optional :: out_redir
+      policy%raw = c_loc(policy)
+      if (present(inbound)) policy%inbound_fp = c_funloc(inbound)
+      if (present(outbound)) policy%outbound_fp = c_funloc(outbound)
+      if (present(in_redir)) policy%in_redir_fp = c_funloc(in_redir)
+      if (present(out_redir)) policy%out_redir_fp = c_funloc(out_redir)
+   end subroutine rpc_policy_bind
+
+   subroutine held_dispatch(h, ctx, err)
+      type(rpc_held_t), intent(in) :: h
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      procedure(rpc_dispatch_raw), pointer :: p
+      if (c_associated(h%dispatch_fp)) then
+         call c_f_procpointer(h%dispatch_fp, p)
+         call p(h%raw, ctx, err)
+         return
+      end if
+#ifdef CAPNP_CLASS_SERVER
+      if (associated(h%poly)) then
+         call h%poly%dispatch(ctx, err)
+         return
+      end if
+#endif
+      err = CAPNP_ERR_KIND
+   end subroutine held_dispatch
+
+#ifdef CAPNP_CLASS_SERVER
+   !> Default dispatch returns CAPNP_ERR_KIND.
+   subroutine rpc_server_dispatch_default(self, ctx, err)
+      class(rpc_server_t), intent(inout) :: self
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      err = CAPNP_ERR_KIND
+   end subroutine rpc_server_dispatch_default
+#endif
+
+   function held_same(a, b) result(yes)
+      type(rpc_held_t), intent(in) :: a, b
+      logical :: yes
+      yes = c_associated(a%raw, b%raw)
+   end function held_same
+
+   subroutine policy_check(policy, inbound, interface_id, method_id, err)
+      type(rpc_membrane_policy_t), intent(in) :: policy
+      logical, intent(in) :: inbound
+      integer(int64), intent(in) :: interface_id
+      integer, intent(in) :: method_id
+      integer, intent(out) :: err
+      procedure(rpc_policy_check_raw), pointer :: p
+      type(c_funptr) :: fp
+      fp = policy%outbound_fp
+      if (inbound) fp = policy%inbound_fp
+      if (.not. c_associated(fp)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call c_f_procpointer(fp, p)
+      call p(policy%raw, interface_id, method_id, err)
+   end subroutine policy_check
+
+   subroutine policy_redirect(policy, inbound, interface_id, method_id, server, cap)
+      type(rpc_membrane_policy_t), intent(in) :: policy
+      logical, intent(in) :: inbound
+      integer(int64), intent(in) :: interface_id
+      integer, intent(in) :: method_id
+      type(rpc_held_t), intent(inout) :: server
+      type(rpc_cap_t), intent(inout) :: cap
+      procedure(rpc_policy_redir_raw), pointer :: p
+      type(c_funptr) :: fp
+      fp = policy%out_redir_fp
+      if (inbound) fp = policy%in_redir_fp
+      if (.not. c_associated(fp)) then
+         call held_clear(server)
+         cap = rpc_cap_t()
+         return
+      end if
+      call c_f_procpointer(fp, p)
+      call p(policy%raw, interface_id, method_id, server, cap)
+   end subroutine policy_redirect
+
    ! ------------------------------------------------------------------
    ! Lifecycle
    ! ------------------------------------------------------------------
@@ -739,14 +958,22 @@ contains
    subroutine rpc_conn_init(conn, fd, bootstrap)
       type(rpc_conn_t), intent(inout), target :: conn
       integer, intent(in) :: fd
-      class(rpc_server_t), pointer, intent(in) :: bootstrap
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), optional, target :: bootstrap
+#else
+      type(rpc_server_t), intent(in), optional, target :: bootstrap
+#endif
       if (associated(conn%transport)) call rpc_conn_close(conn)
       conn%fd = fd
-      call rpc_fd_stream_init(conn%own_transport, fd, .true.)
+      call rpc_byte_stream_init(conn%own_transport, fd, .true.)
       conn%transport => conn%own_transport
       conn%dead = .false.
       if (allocated(conn%abort_reason)) deallocate (conn%abort_reason)
-      conn%bootstrap_srv => bootstrap
+      if (present(bootstrap)) then
+         call held_from_server(conn%bootstrap_srv, bootstrap)
+      else
+         call held_clear(conn%bootstrap_srv)
+      end if
       conn%own_vat = rpc_vat_t()
       if (.not. allocated(conn%questions)) allocate (conn%questions(0:MAXQ - 1))
       if (.not. allocated(conn%exports)) allocate (conn%exports(0:MAXE - 1))
@@ -763,20 +990,37 @@ contains
 
    !> Initialize RPC over an application-defined byte stream. The stream
    !> must outlive the connection and its close binding defines ownership.
-   subroutine rpc_conn_init_stream(conn, stream, bootstrap)
+   subroutine rpc_conn_init_fdstream(conn, stream, bootstrap)
       type(rpc_conn_t), intent(inout), target :: conn
-      class(rpc_byte_stream_t), intent(inout), target :: stream
-      class(rpc_server_t), pointer, intent(in) :: bootstrap
+      type(rpc_fd_stream_t), intent(inout), target :: stream
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), optional, target :: bootstrap
+#else
+      type(rpc_server_t), intent(in), optional, target :: bootstrap
+#endif
       if (associated(conn%transport)) call rpc_conn_close(conn)
-      conn%fd = PX_BAD_FD
-      select type (stream)
-      type is (rpc_fd_stream_t)
-         conn%fd = stream%fd
-      end select
+      conn%own_transport = as_byte_stream(stream)
+      call rpc_conn_init_bytestream(conn, conn%own_transport, bootstrap)
+   end subroutine rpc_conn_init_fdstream
+
+   subroutine rpc_conn_init_bytestream(conn, stream, bootstrap)
+      type(rpc_conn_t), intent(inout), target :: conn
+      type(rpc_byte_stream_t), intent(inout), target :: stream
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), optional, target :: bootstrap
+#else
+      type(rpc_server_t), intent(in), optional, target :: bootstrap
+#endif
+      if (associated(conn%transport)) call rpc_conn_close(conn)
+      conn%fd = stream%fd
       conn%transport => stream
       conn%dead = .false.
       if (allocated(conn%abort_reason)) deallocate (conn%abort_reason)
-      conn%bootstrap_srv => bootstrap
+      if (present(bootstrap)) then
+         call held_from_server(conn%bootstrap_srv, bootstrap)
+      else
+         call held_clear(conn%bootstrap_srv)
+      end if
       conn%own_vat = rpc_vat_t()
       if (.not. allocated(conn%questions)) allocate (conn%questions(0:MAXQ - 1))
       if (.not. allocated(conn%exports)) allocate (conn%exports(0:MAXE - 1))
@@ -787,12 +1031,12 @@ contains
       conn%dial_allow => null()
       conn%dial_timeout_ms = 10000
       conn%vat => conn%own_vat
-   end subroutine rpc_conn_init_stream
+   end subroutine rpc_conn_init_bytestream
 
    subroutine rpc_conn_close(conn)
       type(rpc_conn_t), intent(inout), target :: conn
       integer :: i
-      if (associated(conn%transport)) call conn%transport%close()
+      if (associated(conn%transport)) call rpc_stream_close(conn%transport)
       conn%transport => null()
       conn%fd = PX_BAD_FD
       conn%dead = .true.
@@ -866,7 +1110,7 @@ contains
    !> inside.
    function rpc_membrane_cap(cap, policy, reverse) result(wrapped)
       type(rpc_cap_t), intent(in) :: cap
-      class(rpc_membrane_policy_t), pointer, intent(in) :: policy
+      type(rpc_membrane_policy_t), intent(in), target :: policy
       logical, intent(in), optional :: reverse
       type(rpc_cap_t) :: wrapped
       logical :: direction
@@ -888,11 +1132,17 @@ contains
    !> wrapper and every result capability exported through it.
    subroutine rpc_membrane_server_init(wrapper, inner, policy, reverse, inner_owned)
       type(rpc_membrane_server_t), intent(out) :: wrapper
-      class(rpc_server_t), pointer, intent(in) :: inner
-      class(rpc_membrane_policy_t), pointer, intent(in) :: policy
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), target :: inner
+#else
+      type(rpc_server_t), intent(in), target :: inner
+#endif
+      type(rpc_membrane_policy_t), intent(in), target :: policy
       logical, intent(in), optional :: reverse
       logical, intent(in), optional :: inner_owned
-      wrapper%inner => inner
+      wrapper%kind = RPC_KIND_MEMBRANE
+      wrapper%dispatch_fp = c_funloc(membrane_dispatch_raw)
+      call held_from_server(wrapper%inner, inner)
       wrapper%policy => policy
       wrapper%reverse = .false.
       wrapper%owned = .false.
@@ -903,7 +1153,7 @@ contains
 
    !> Revoke every client and server wrapper sharing this policy.
    subroutine rpc_membrane_revoke(policy, reason)
-      class(rpc_membrane_policy_t), intent(inout) :: policy
+      type(rpc_membrane_policy_t), intent(inout), target :: policy
       character(len=*), intent(in), optional :: reason
       policy%revoked = .true.
       if (present(reason)) then
@@ -915,39 +1165,39 @@ contains
 
    !> Default redirect: the call stays on its original target.
    subroutine membrane_policy_no_redirect(self, interface_id, method_id, server, cap)
-      class(rpc_membrane_policy_t), intent(inout) :: self
+      type(rpc_membrane_policy_t), intent(inout), target :: self
       integer(int64), intent(in) :: interface_id
       integer, intent(in) :: method_id
-      class(rpc_server_t), pointer, intent(inout) :: server
+      type(rpc_held_t), intent(inout) :: server
       type(rpc_cap_t), intent(inout) :: cap
       associate (unused_interface_id => interface_id)
       end associate
       associate (unused_method_id => method_id)
       end associate
-      server => null()
+      call held_clear(server)
       cap = rpc_cap_t()
    end subroutine membrane_policy_no_redirect
 
    subroutine membrane_offer(policy, reverse, interface_id, method_id, server, &
                              cap_kind, cap_id, cap_nops, cap_ops, cap_reverse, cap_mem)
-      class(rpc_membrane_policy_t), intent(inout) :: policy
+      type(rpc_membrane_policy_t), intent(inout), target :: policy
       logical, intent(in) :: reverse
       integer(int64), intent(in) :: interface_id
       integer, intent(in) :: method_id
-      class(rpc_server_t), pointer, intent(inout) :: server
+      type(rpc_held_t), intent(inout) :: server
       integer, intent(out) :: cap_kind
       integer(int64), intent(out) :: cap_id
       integer, intent(out) :: cap_nops
       integer, intent(out) :: cap_ops(0:MAXOPS - 1)
       logical, intent(out) :: cap_reverse
-      class(rpc_membrane_policy_t), pointer, intent(out) :: cap_mem
+      type(rpc_membrane_policy_t), pointer, intent(out) :: cap_mem
       type(rpc_cap_t) :: scratch
-      server => null()
+      call held_clear(server)
       scratch = rpc_cap_t()
       if (reverse) then
-         call policy%outbound_redirect(interface_id, method_id, server, scratch)
+         call policy_redirect(policy, .false., interface_id, method_id, server, scratch)
       else
-         call policy%inbound_redirect(interface_id, method_id, server, scratch)
+         call policy_redirect(policy, .true., interface_id, method_id, server, scratch)
       end if
       ! Read the redirect here. The capability value is then copied
       ! field by field onto the call target.
@@ -971,27 +1221,27 @@ contains
       type(rpc_cap_t), intent(in) :: cap
       integer(int64), intent(in) :: interface_id
       integer, intent(in) :: method_id
-      class(rpc_server_t), pointer, intent(out) :: server
+      type(rpc_held_t), intent(out) :: server
       integer, intent(out) :: err
       integer, intent(out) :: out_kind
       integer(int64), intent(out) :: out_id
       integer, intent(out) :: out_nops
       integer, intent(out) :: out_ops(0:MAXOPS - 1)
       logical, intent(out) :: out_reverse
-      class(rpc_membrane_policy_t), pointer, intent(out) :: out_mem
+      type(rpc_membrane_policy_t), pointer, intent(out) :: out_mem
       logical, intent(out) :: revoke_fail
-      class(rpc_server_t), pointer :: srv
-      class(rpc_membrane_policy_t), pointer :: cap_mem, cur_mem
+      type(rpc_held_t) :: srv = rpc_held_t()
+      type(rpc_membrane_policy_t), pointer :: cap_mem, cur_mem
       integer :: steps, cap_kind, cap_nops, cap_ops(0:MAXOPS - 1)
       integer :: cur_kind, cur_nops, cur_ops(0:MAXOPS - 1)
       integer(int64) :: cap_id, cur_id
       logical :: cap_reverse, cur_reverse
       type :: pol_node_t
-         class(rpc_membrane_policy_t), pointer :: p => null()
+         type(rpc_membrane_policy_t), pointer :: p => null()
          type(pol_node_t), pointer :: next => null()
       end type pol_node_t
       type(pol_node_t), pointer :: seen_head
-      server => null()
+      call held_clear(server)
       err = CAPNP_OK
       revoke_fail = .false.
       seen_head => null()
@@ -1006,12 +1256,12 @@ contains
          if (.not. associated(cur_mem)) exit
          call membrane_check(cur_mem, cur_reverse, interface_id, method_id, err)
          if (err /= CAPNP_OK) exit
-         srv => null()
+         call held_clear(srv)
          cap_mem => null()
          call membrane_offer(cur_mem, cur_reverse, interface_id, method_id, srv, &
                              cap_kind, cap_id, cap_nops, cap_ops, cap_reverse, cap_mem)
-         if (associated(srv)) then
-            server => srv
+         if (held_live(srv)) then
+            server = srv
             cur_mem => null()
             cur_reverse = .false.
             exit
@@ -1054,12 +1304,12 @@ contains
             if (associated(cur_mem)) then
                call membrane_check(cur_mem, cur_reverse, interface_id, method_id, err)
                if (err == CAPNP_OK) then
-                  srv => null()
+                  call held_clear(srv)
                   cap_mem => null()
                   call membrane_offer(cur_mem, cur_reverse, interface_id, method_id, srv, &
                                       cap_kind, cap_id, cap_nops, cap_ops, cap_reverse, cap_mem)
-                  if (associated(srv)) then
-                     server => srv
+                  if (held_live(srv)) then
+                     server = srv
                      cur_mem => null()
                      cur_reverse = .false.
                   else if (cap_kind /= RPC_CAP_NONE) then
@@ -1091,11 +1341,10 @@ contains
       call free_seen()
    contains
       subroutine note_policy(pol, again)
-         class(rpc_membrane_policy_t), pointer, intent(in) :: pol
+         type(rpc_membrane_policy_t), intent(in), target :: pol
          logical, intent(out) :: again
          type(pol_node_t), pointer :: node, cur
          again = .false.
-         if (.not. associated(pol)) return
          cur => seen_head
          do while (associated(cur))
             if (associated(cur%p, pol)) then
@@ -1144,12 +1393,12 @@ contains
             cur_reverse = cap_reverse
             call membrane_check(cur_mem, cur_reverse, interface_id, method_id, err)
             if (err /= CAPNP_OK) exit
-            srv => null()
+            call held_clear(srv)
             cap_mem => null()
             call membrane_offer(cur_mem, cur_reverse, interface_id, method_id, srv, &
                                 cap_kind, cap_id, cap_nops, cap_ops, cap_reverse, cap_mem)
-            if (associated(srv)) then
-               server => srv
+            if (held_live(srv)) then
+               server = srv
                cur_mem => null()
                cur_reverse = .false.
                exit
@@ -1175,37 +1424,46 @@ contains
    end subroutine membrane_retarget
 
    subroutine membrane_check(policy, reverse, interface_id, method_id, err)
-      class(rpc_membrane_policy_t), pointer, intent(in) :: policy
+      type(rpc_membrane_policy_t), intent(in), target :: policy
       logical, intent(in) :: reverse
       integer(int64), intent(in) :: interface_id
       integer, intent(in) :: method_id
       integer, intent(out) :: err
-      if (.not. associated(policy)) then
+      if (.false.) then
          err = CAPNP_ERR_ARG
       else if (reverse) then
-         call policy%outbound_call(interface_id, method_id, err)
+         call policy_check(policy, .false., interface_id, method_id, err)
       else
-         call policy%inbound_call(interface_id, method_id, err)
+         call policy_check(policy, .true., interface_id, method_id, err)
       end if
    end subroutine membrane_check
 
+   recursive subroutine membrane_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(rpc_membrane_server_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call membrane_dispatch(self, ctx, err)
+   end subroutine membrane_dispatch_raw
+
    !> A nested membrane calls this again through the inner server.
    recursive subroutine membrane_dispatch(self, ctx, err)
-      class(rpc_membrane_server_t), intent(inout) :: self
+      type(rpc_membrane_server_t), intent(inout), target :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       type :: staged_ptr_t
-         class(*), pointer :: p => null()
+         type(rpc_held_t) :: p = rpc_held_t()
       end type staged_ptr_t
       type(staged_ptr_t), allocatable :: orig(:)
-      class(rpc_server_t), pointer :: redir_srv
-      class(rpc_membrane_policy_t), pointer :: cap_mem
+      type(rpc_held_t) :: redir_srv = rpc_held_t()
+      type(rpc_membrane_policy_t), pointer :: cap_mem
       type(rpc_cap_t) :: redir_cap
       integer :: i, j, cap_kind, cap_nops, cap_ops(0:MAXOPS - 1)
       integer(int64) :: cap_id
       logical :: cap_reverse
       logical :: dup
-      if (.not. associated(self%inner) .or. .not. associated(self%policy)) then
+      if (.not. held_live(self%inner) .or. .not. associated(self%policy)) then
          err = CAPNP_ERR_ARG
          return
       end if
@@ -1215,14 +1473,14 @@ contains
       ! membrane.c++:459 forwards the original context to the redirect
       ! client. membrane.h:69-71 leaves that client's result capabilities
       ! as it returned them.
-      redir_srv => null()
+      call held_clear(redir_srv)
       cap_mem => null()
       call membrane_offer(self%policy, self%reverse, ctx%interface_id, &
                           ctx%method_id, redir_srv, cap_kind, cap_id, &
                           cap_nops, cap_ops, cap_reverse, cap_mem)
-      if (associated(redir_srv)) then
+      if (held_live(redir_srv)) then
          call ctx_reserve(ctx, MAXCAPS)
-         call redir_srv%dispatch(ctx, err)
+         call held_dispatch(redir_srv, ctx, err)
          return
       end if
       redir_cap%kind = cap_kind
@@ -1249,23 +1507,26 @@ contains
          return
       end if
       call ctx_reserve(ctx, MAXCAPS)
-      call self%inner%dispatch(ctx, err)
+      call held_dispatch(self%inner, ctx, err)
       if (err /= CAPNP_OK) return
       allocate (orig(0:max(ctx%nexp, 1) - 1))
       do i = 0, ctx%nexp - 1
-         orig(i)%p => ctx%staged(i)%s
+         orig(i)%p = ctx%staged(i)%s
       end do
       do i = 0, ctx%nexp - 1
          dup = .false.
          do j = 0, i - 1
-            if (associated(orig(j)%p, orig(i)%p)) then
-               ctx%staged(i)%s => ctx%staged(j)%s
+            if (held_same(orig(j)%p, orig(i)%p)) then
+               ctx%staged(i)%s = ctx%staged(j)%s
                if (ctx%staged(i)%owned) then
                   ctx%staged(j)%owned = .true.
-                  select type (w => ctx%staged(j)%s)
-                  type is (rpc_membrane_server_t)
+                  if (ctx%staged(j)%s%kind == RPC_KIND_MEMBRANE) then
+                     block
+                        type(rpc_membrane_server_t), pointer :: w
+                        call c_f_pointer(ctx%staged(j)%s%raw, w)
                      if (w%owned) w%inner_owned = .true.
-                  end select
+                     end block
+                  end if
                end if
                dup = .true.
                exit
@@ -1284,19 +1545,21 @@ contains
    !> Wrap a result capability crossing the membrane. A wrapper crossing
    !> back through the same policy is unwrapped instead of doubled.
    subroutine membrane_wrap_server_ref(srv, policy, reverse, err, inner_owned)
-      class(*), pointer, intent(inout) :: srv
-      class(rpc_membrane_policy_t), pointer, intent(in) :: policy
+      type(rpc_held_t), intent(inout) :: srv
+      type(rpc_membrane_policy_t), intent(in), target :: policy
       logical, intent(in) :: reverse
       integer, intent(out) :: err
       logical, intent(in), optional :: inner_owned
       type(rpc_membrane_server_t), pointer :: wrapper
-      class(rpc_server_t), pointer :: inner
+      type(rpc_held_t) :: inner = rpc_held_t()
       err = CAPNP_OK
-      select type (existing => srv)
-      type is (rpc_membrane_server_t)
+      if (srv%kind == RPC_KIND_MEMBRANE) then
+         block
+            type(rpc_membrane_server_t), pointer :: existing
+            call c_f_pointer(srv%raw, existing)
          if (associated(existing%policy, policy) .and. &
              existing%reverse .neqv. reverse) then
-            inner => existing%inner
+            inner = existing%inner
             ! This pointer is the only holder of an owned wrapper that
             ! was never exported. Dropping it on the floor leaks the
             ! wrapper, and a later use of that memory is not the inner.
@@ -1304,23 +1567,34 @@ contains
                existing%inner_owned = .false.
                deallocate (existing)
             end if
-            srv => inner
+            srv = inner
             return
          end if
-      end select
-      select type (typed => srv)
-      class is (rpc_server_t)
-         inner => typed
-      class default
+         end block
+      end if
+      if (srv%kind /= RPC_KIND_SERVER .and. srv%kind /= RPC_KIND_MEMBRANE) then
          err = CAPNP_ERR_KIND
          return
-      end select
+      end if
+      inner = srv
       allocate (wrapper)
-      call rpc_membrane_server_init(wrapper, inner, policy, reverse, inner_owned)
+      wrapper%kind = RPC_KIND_MEMBRANE
+      wrapper%dispatch_fp = c_funloc(membrane_dispatch_raw)
+      wrapper%inner = inner
+      wrapper%policy => policy
+      wrapper%reverse = reverse
+      wrapper%owned = .false.
+      wrapper%inner_owned = .false.
+      if (present(inner_owned)) wrapper%inner_owned = inner_owned
       wrapper%owned = .true.
       wrapper%refs = 0
       g_membrane_owned_live = g_membrane_owned_live + 1
-      srv => wrapper
+      srv%raw = c_loc(wrapper)
+      srv%kind = RPC_KIND_MEMBRANE
+      srv%dispatch_fp = wrapper%dispatch_fp
+#ifdef CAPNP_CLASS_SERVER
+      srv%poly => null()
+#endif
    end subroutine membrane_wrap_server_ref
 
    subroutine membrane_owned_final(self)
@@ -1335,35 +1609,41 @@ contains
 
    !> One holder of an owned membrane. Unowned servers are the caller's.
    subroutine retain_server(srv)
-      class(*), pointer, intent(in) :: srv
-      if (.not. associated(srv)) return
-      select type (srv)
-      type is (rpc_membrane_server_t)
-         if (srv%owned) srv%refs = srv%refs + 1
-      end select
+      type(rpc_held_t), intent(in) :: srv
+      if (.not. held_live(srv)) return
+      if (srv%kind == RPC_KIND_MEMBRANE) then
+         block
+            type(rpc_membrane_server_t), pointer :: mem
+            call c_f_pointer(srv%raw, mem)
+         if (mem%owned) mem%refs = mem%refs + 1
+         end block
+      end if
    end subroutine retain_server
 
    !> Free an owned membrane wrapper and any owned inner server it holds.
    recursive subroutine free_owned_membrane(w)
       type(rpc_membrane_server_t), pointer, intent(inout) :: w
-      class(rpc_server_t), pointer :: inner
+      type(rpc_held_t) :: inner = rpc_held_t()
       if (.not. associated(w)) return
-      if (w%inner_owned .and. associated(w%inner)) then
-         inner => w%inner
-         w%inner => null()
-         select type (inner)
-         type is (rpc_membrane_server_t)
-            if (inner%owned) then
-               inner%refs = inner%refs - 1
-               if (inner%refs <= 0) call free_owned_membrane(inner)
-            else
-               deallocate (inner)
-            end if
-         class default
-            deallocate (inner)
-         end select
+      if (w%inner_owned .and. held_live(w%inner)) then
+         inner = w%inner
+         call held_clear(w%inner)
+         if (inner%kind == RPC_KIND_MEMBRANE) then
+            block
+               type(rpc_membrane_server_t), pointer :: typed
+               call c_f_pointer(inner%raw, typed)
+               if (typed%owned) then
+                  typed%refs = typed%refs - 1
+                  if (typed%refs <= 0) call free_owned_membrane(typed)
+               else
+                  deallocate (typed)
+               end if
+            end block
+         else
+            call held_release(inner)
+         end if
       else
-         w%inner => null()
+         call held_clear(w%inner)
       end if
       deallocate (w)
       w => null()
@@ -1371,49 +1651,55 @@ contains
 
    !> Drop one holder. The last holder frees the wrapper.
    subroutine release_server(srv)
-      class(*), pointer, intent(inout) :: srv
+      type(rpc_held_t), intent(inout) :: srv
       type(rpc_membrane_server_t), pointer :: w
-      if (.not. associated(srv)) return
-      select type (srv)
-      type is (rpc_membrane_server_t)
-         if (srv%owned) then
-            srv%refs = srv%refs - 1
-            if (srv%refs <= 0) then
-               w => srv
+      if (.not. held_live(srv)) return
+      if (srv%kind == RPC_KIND_MEMBRANE) then
+         block
+            type(rpc_membrane_server_t), pointer :: mem
+            call c_f_pointer(srv%raw, mem)
+         if (mem%owned) then
+            mem%refs = mem%refs - 1
+            if (mem%refs <= 0) then
+               w => mem
                call free_owned_membrane(w)
             end if
          end if
-      end select
-      srv => null()
+         end block
+      end if
+      call held_clear(srv)
    end subroutine release_server
 
    !> Free an owned membrane wrapper that never reached an export slot.
    !> An owned inner server is freed with it; caller-owned inners stay.
    subroutine discard_unexported_wrapper(srv)
-      class(*), pointer, intent(inout) :: srv
+      type(rpc_held_t), intent(inout) :: srv
       type(rpc_membrane_server_t), pointer :: w
-      if (.not. associated(srv)) return
-      select type (srv)
-      type is (rpc_membrane_server_t)
-         if (srv%owned .and. srv%refs <= 0) then
-            w => srv
+      if (.not. held_live(srv)) return
+      if (srv%kind == RPC_KIND_MEMBRANE) then
+         block
+            type(rpc_membrane_server_t), pointer :: mem
+            call c_f_pointer(srv%raw, mem)
+         if (mem%owned .and. mem%refs <= 0) then
+            w => mem
             call free_owned_membrane(w)
-            srv => null()
+            call held_clear(srv)
          end if
-      end select
+         end block
+      end if
    end subroutine discard_unexported_wrapper
 
    subroutine discard_unexported_wrappers(ctx)
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer :: i, j
-      class(*), pointer :: p
+      type(rpc_held_t) :: p = rpc_held_t()
       do i = 0, ctx%nexp - 1
          if (ctx%staged_eids(i) >= 0) cycle
-         if (.not. associated(ctx%staged(i)%s)) cycle
-         p => ctx%staged(i)%s
+         if (.not. held_live(ctx%staged(i)%s)) cycle
+         p = ctx%staged(i)%s
          do j = i + 1, ctx%nexp - 1
-            if (ctx%staged_eids(j) < 0 .and. associated(ctx%staged(j)%s, p)) then
-               ctx%staged(j)%s => null()
+            if (ctx%staged_eids(j) < 0 .and. held_same(ctx%staged(j)%s, p)) then
+               call held_clear(ctx%staged(j)%s)
                ctx%staged(j)%owned = .false.
             end if
          end do
@@ -1427,25 +1713,28 @@ contains
       type(rpc_conn_t), intent(inout) :: conn
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer :: i, j, eid
-      class(*), pointer :: p
+      type(rpc_held_t) :: p = rpc_held_t()
       logical :: was_owned, freed_owned
       do i = 0, ctx%nexp - 1
          eid = ctx%staged_eids(i)
          if (eslot_ok(conn, int(eid, int64))) then
-            p => conn%exports(eid)%srv
+            p = conn%exports(eid)%srv
             was_owned = conn%exports(eid)%owned
-            if (.not. was_owned .and. associated(p)) then
-               select type (p)
-               type is (rpc_membrane_server_t)
-                  was_owned = p%owned
-               end select
+            if (.not. was_owned .and. held_live(p)) then
+               if (p%kind == RPC_KIND_MEMBRANE) then
+                  block
+                     type(rpc_membrane_server_t), pointer :: mem
+                     call c_f_pointer(p%raw, mem)
+                  was_owned = mem%owned
+                  end block
+               end if
             end if
             call drop_export(conn, eid, 1)
             freed_owned = was_owned .and. .not. conn%exports(eid)%used
-            if (freed_owned .and. associated(p)) then
+            if (freed_owned .and. held_live(p)) then
                do j = 0, ctx%nexp - 1
-                  if (associated(ctx%staged(j)%s, p)) then
-                     ctx%staged(j)%s => null()
+                  if (held_same(ctx%staged(j)%s, p)) then
+                     call held_clear(ctx%staged(j)%s)
                      ctx%staged(j)%owned = .false.
                   end if
                end do
@@ -1465,7 +1754,7 @@ contains
          if (eslot_ok(slot%host, int(slot%source_eid, int64))) &
             call drop_export_pin(slot%host, slot%source_eid)
       end if
-      slot%srv => null()
+      call held_clear(slot%srv)
       slot%host => null()
       slot%source_eid = -1
    end subroutine release_provision_pin
@@ -1585,7 +1874,7 @@ contains
             conn%questions(k)%import_handle = -1_int64
             conn%questions(k)%membrane => null()
             conn%questions(k)%membrane_reverse = .false.
-            conn%questions(k)%membrane_redirect => null()
+            call held_clear(conn%questions(k)%membrane_redirect)
             conn%next_qid = int(k + 1, int64)
             qid = int(k, int64)
             return
@@ -1757,7 +2046,7 @@ contains
       logical :: broken, revoke_fail
       character(len=:), allocatable :: breason
       type(rpc_cap_t) :: effective
-      class(rpc_server_t), pointer :: redir_srv
+      type(rpc_held_t) :: redir_srv = rpc_held_t()
       err = CAPNP_OK
       ! Field by field, so clearing a redirect's membrane cannot clear
       ! the caller's capability.
@@ -1767,12 +2056,12 @@ contains
       effective%ops = target%ops
       effective%membrane => target%membrane
       effective%membrane_reverse = target%membrane_reverse
-      redir_srv => null()
+      call held_clear(redir_srv)
       block
          integer :: k, nops, ops(0:MAXOPS - 1)
          integer(int64) :: id
          logical :: rev
-         class(rpc_membrane_policy_t), pointer :: mem
+         type(rpc_membrane_policy_t), pointer :: mem
          mem => null()
          revoke_fail = .false.
          call membrane_retarget(effective, interface_id, method_id, redir_srv, err, &
@@ -1790,18 +2079,17 @@ contains
                if (allocated(effective%membrane%revoke_reason)) &
                   conn%abort_reason = effective%membrane%revoke_reason
             else
-               select type (pol => effective%membrane)
-               class is (rpc_membrane_reason_policy_t)
-                  if (allocated(pol%reject_reason)) &
-                     conn%abort_reason = pol%reject_reason
-               end select
+               if (allocated(effective%membrane%reject_reason)) then
+                  if (allocated(effective%membrane%reject_reason)) &
+                     conn%abort_reason = effective%membrane%reject_reason
+               end if
             end if
          end if
          qid = -1_int64
          return
       end if
       target_id = effective%id
-      if (.not. associated(redir_srv) .and. effective%kind == RPC_CAP_IMPORT) then
+      if (.not. held_live(redir_srv) .and. effective%kind == RPC_CAP_IMPORT) then
          call import_follow(conn, effective%id, target_id, broken, breason)
          if (broken) then
             if (allocated(breason)) conn%abort_reason = breason
@@ -1815,19 +2103,19 @@ contains
          err = CAPNP_ERR_ALLOC
          return
       end if
-      if (.not. associated(redir_srv) .and. effective%kind == RPC_CAP_IMPORT) then
+      if (.not. held_live(redir_srv) .and. effective%kind == RPC_CAP_IMPORT) then
          conn%questions(int(qid))%import_handle = target_id
          call import_wire_id(conn, target_id, wire_id)
          target_id = wire_id
       end if
-      if (associated(redir_srv)) then
+      if (held_live(redir_srv)) then
          conn%questions(int(qid))%membrane => null()
          conn%questions(int(qid))%membrane_reverse = .false.
-         conn%questions(int(qid))%membrane_redirect => redir_srv
+         conn%questions(int(qid))%membrane_redirect = redir_srv
       else
          conn%questions(int(qid))%membrane => effective%membrane
          conn%questions(int(qid))%membrane_reverse = effective%membrane_reverse
-         conn%questions(int(qid))%membrane_redirect => null()
+         call held_clear(conn%questions(int(qid))%membrane_redirect)
       end if
       call capnp_message_init_builder(m, err)
       if (err == CAPNP_OK) msg = message_new_root(m, err)
@@ -1897,7 +2185,7 @@ contains
       ! A membrane redirect is a local call on the capability the policy
       ! returned (membrane.c++:428 and :459).
       if (qslot_ok(conn, qid)) then
-         if (associated(conn%questions(int(qid))%membrane_redirect)) then
+         if (held_live(conn%questions(int(qid))%membrane_redirect)) then
             call fulfill_local_call(conn, -1, m, qid, err, &
                                     conn%questions(int(qid))%membrane_redirect)
             call capnp_message_free(m)
@@ -2085,7 +2373,7 @@ contains
       type(capnp_message_t), intent(inout), target :: callmsg
       integer(int64), intent(in) :: qid
       integer, intent(out) :: err
-      class(rpc_server_t), pointer, intent(in), optional :: redirect
+      type(rpc_held_t), intent(in), optional :: redirect
       type(capnp_message_t), target :: rm
       type(message_t) :: cmsg, rmsg
       type(call_t) :: c
@@ -2122,7 +2410,7 @@ contains
       c = message_call_get(cmsg, err)
       params = call_params_get(c, err)
       direct = .false.
-      if (present(redirect)) direct = associated(redirect)
+      if (present(redirect)) direct = held_live(redirect)
       missing = .false.
       if (.not. direct) then
          if (.not. eslot_ok(conn, int(export_id, int64))) missing = .true.
@@ -2141,8 +2429,8 @@ contains
          dispatched = .false.
          derr = CAPNP_ERR_KIND
          if (present(redirect)) then
-            if (associated(redirect)) then
-               call redirect%dispatch(ctx, derr)
+            if (held_live(redirect)) then
+               call held_dispatch(redirect, ctx, derr)
                dispatched = .true.
             end if
          end if
@@ -2152,11 +2440,10 @@ contains
             at = export_id
             call pin_export(conn, at)
             call dispatch_enter(conn, at)
-            select type (s => conn%exports(at)%srv)
-            class is (rpc_server_t)
-               call s%dispatch(ctx, derr)
+            if (conn%exports(at)%srv%kind == RPC_KIND_SERVER .or. conn%exports(at)%srv%kind == RPC_KIND_MEMBRANE) then
+               call held_dispatch(conn%exports(at)%srv, ctx, derr)
                dispatched = .true.
-            end select
+            end if
             call dispatch_leave(conn, at)
             call drop_export_pin(conn, at)
          end if
@@ -3575,7 +3862,7 @@ contains
       if (allocated(slot%result_released)) deallocate (slot%result_released)
       slot%membrane => null()
       slot%membrane_reverse = .false.
-      slot%membrane_redirect => null()
+      call held_clear(slot%membrane_redirect)
       if (associated(slot%retmsg)) then
          call capnp_message_free(slot%retmsg)
          deallocate (slot%retmsg)
@@ -5209,34 +5496,36 @@ contains
    !> last proxy on a question whose answer is finished ends it.
    recursive subroutine drop_proxy(conn, srv)
       type(rpc_conn_t), intent(inout), target :: conn
-      class(*), pointer, intent(in) :: srv
+      type(rpc_held_t), intent(in) :: srv
       type(rpc_import_node_t), pointer :: node
       logical :: found
       integer :: n, e, q
-      if (.not. associated(srv)) return
-      select type (srv)
-      type is (rpc_pipe_proxy_t)
-         if (.not. srv%settled .and. srv%qid >= 0_int64) then
-            srv%settled = .true.
-            if (qslot_ok(conn, srv%qid)) then
-               q = int(srv%qid)
+      if (.not. held_live(srv)) return
+      if (srv%kind == RPC_KIND_PIPE) then
+         block
+            type(rpc_pipe_proxy_t), pointer :: pipe
+            call c_f_pointer(srv%raw, pipe)
+         if (.not. pipe%settled .and. pipe%qid >= 0_int64) then
+            pipe%settled = .true.
+            if (qslot_ok(conn, pipe%qid)) then
+               q = int(pipe%qid)
                if (plain_question_orphaned(conn, q)) call end_plain_question(conn, q)
             end if
          end if
-         if (srv%eid >= 0) then
-            if (eslot_ok(conn, int(srv%eid, int64))) then
-               if (conn%exports(srv%eid)%used) then
-                  conn%exports(srv%eid)%unindexed = .true.
-                  if (conn%exports(srv%eid)%proxy_pins > 0) &
-                     conn%exports(srv%eid)%proxy_pins = conn%exports(srv%eid)%proxy_pins - 1
+         if (pipe%eid >= 0) then
+            if (eslot_ok(conn, int(pipe%eid, int64))) then
+               if (conn%exports(pipe%eid)%used) then
+                  conn%exports(pipe%eid)%unindexed = .true.
+                  if (conn%exports(pipe%eid)%proxy_pins > 0) &
+                     conn%exports(pipe%eid)%proxy_pins = conn%exports(pipe%eid)%proxy_pins - 1
                end if
             end if
-            call drop_export_pin(conn, srv%eid)
-            srv%eid = -1
+            call drop_export_pin(conn, pipe%eid)
+            pipe%eid = -1
          end if
-         if (srv%import < 0_int64) return
-         call import_find(conn, srv%import, node, found)
-         srv%import = -1_int64
+         if (pipe%import < 0_int64) return
+         call import_find(conn, pipe%import, node, found)
+         pipe%import = -1_int64
          if (.not. found) return
          node%holds = node%holds - 1
          if (node%holds > 0 .or. node%owed <= 0) return
@@ -5247,7 +5536,8 @@ contains
          if (node%refs == 0) node%released = .true.
          if (conn%dead .or. .not. associated(conn%transport)) return
          call send_release(conn, node%wire_id, int(n, int64), e)
-      end select
+         end block
+      end if
    end subroutine drop_proxy
 
    !> Some proxy export still waits on plain forward question `q`.
@@ -5259,10 +5549,13 @@ contains
       if (.not. allocated(conn%exports)) return
       do i = 0, size(conn%exports) - 1
          if (.not. conn%exports(i)%used) cycle
-         select type (px => conn%exports(i)%srv)
-         type is (rpc_pipe_proxy_t)
+         if (conn%exports(i)%srv%kind == RPC_KIND_PIPE) then
+            block
+               type(rpc_pipe_proxy_t), pointer :: px
+               call c_f_pointer(conn%exports(i)%srv%raw, px)
             if (px%qid == int(q, int64) .and. .not. px%settled) any = .true.
-         end select
+            end block
+         end if
          if (any) return
       end do
    end function question_has_proxies
@@ -5300,8 +5593,10 @@ contains
       if (.not. conn%questions(q)%returned) return
       do i = 0, size(conn%exports) - 1
          if (.not. conn%exports(i)%used) cycle
-         select type (px => conn%exports(i)%srv)
-         type is (rpc_pipe_proxy_t)
+         if (conn%exports(i)%srv%kind == RPC_KIND_PIPE) then
+            block
+               type(rpc_pipe_proxy_t), pointer :: px
+               call c_f_pointer(conn%exports(i)%srv%raw, px)
             if (px%qid /= int(q, int64) .or. px%settled) cycle
             px%settled = .true.
             call answer_pipeline_cap(conn, conn%questions(q)%retmsg, px%ops, kind, id, why, e, &
@@ -5324,7 +5619,8 @@ contains
                end if
             end select
             call ready_proxy_loopbacks(conn, i)
-         end select
+            end block
+         end if
       end do
    end subroutine settle_proxies
 
@@ -5544,20 +5840,35 @@ contains
    !> Stage a server for the call's results capTable; returns the cap
    !> index for the content pointer. Export ids are allocated when the
    !> table flushes at send time.
-   function rpc_ctx_export_cap(ctx, srv, err, owned) result(idx)
+   function rpc_ctx_export_held(ctx, held, err, owned) result(idx)
       type(rpc_call_ctx_t), intent(inout) :: ctx
-      class(rpc_server_t), pointer, intent(in) :: srv
+      type(rpc_held_t), intent(in) :: held
       integer, intent(out) :: err
       logical, intent(in), optional :: owned
       integer :: idx
       err = CAPNP_OK
       idx = -1
       call ctx_reserve(ctx, ctx%nexp + 1)
-      ctx%staged(ctx%nexp)%s => srv
+      ctx%staged(ctx%nexp)%s = held
       ctx%staged(ctx%nexp)%owned = .false.
       if (present(owned)) ctx%staged(ctx%nexp)%owned = owned
       idx = ctx%nexp
       ctx%nexp = ctx%nexp + 1
+   end function rpc_ctx_export_held
+
+   function rpc_ctx_export_cap(ctx, srv, err, owned) result(idx)
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), target :: srv
+#else
+      type(rpc_server_t), intent(in), target :: srv
+#endif
+      integer, intent(out) :: err
+      logical, intent(in), optional :: owned
+      type(rpc_held_t) :: held = rpc_held_t()
+      integer :: idx
+      call held_from_server(held, srv)
+      idx = rpc_ctx_export_held(ctx, held, err, owned)
    end function rpc_ctx_export_cap
 
    !> Make room for n staged capabilities; C++ 1.4.0 puts no bound on a
@@ -5670,19 +5981,19 @@ contains
    subroutine rpc_call_export_cap(conn, m, srv, err)
       type(rpc_conn_t), intent(inout), target :: conn
       type(capnp_message_t), intent(inout), target :: m
-      class(rpc_server_t), pointer, intent(in) :: srv
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), target :: srv
+#else
+      type(rpc_server_t), intent(in), target :: srv
+#endif
       integer, intent(out) :: err
       type(message_t) :: msg
       type(call_t) :: c
       type(payload_t) :: pl
       type(capnp_ptr_t) :: ctab
       type(cap_descriptor_t) :: cd
-      class(*), pointer :: any
+      type(rpc_held_t) :: any = rpc_held_t()
       integer :: eid
-      if (.not. associated(srv)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
       msg = message_read_root(m, err)
       if (err /= CAPNP_OK) return
       if (message_which(msg) /= MESSAGE_CALL_TAG) then
@@ -5696,7 +6007,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
-      any => srv
+      call held_from_server(any, srv)
       eid = export_server(conn, any, .false.)
       if (eid < 0) then
          err = CAPNP_ERR_ALLOC
@@ -5718,7 +6029,7 @@ contains
 
    function export_server(conn, srv, owned) result(eid)
       type(rpc_conn_t), intent(inout) :: conn
-      class(*), pointer, intent(in) :: srv
+      type(rpc_held_t), intent(in) :: srv
       logical, intent(in), optional :: owned
       integer :: eid, i, k, n
       type(rpc_export_slot_t), allocatable :: grown(:)
@@ -5730,7 +6041,7 @@ contains
       do i = 0, nexports(conn) - 1
          if (conn%exports(i)%used .and. .not. export_released(conn, i) .and. &
              .not. conn%exports(i)%unindexed) then
-            if (associated(conn%exports(i)%srv, srv)) then
+            if (held_same(conn%exports(i)%srv, srv)) then
                conn%exports(i)%refcount = conn%exports(i)%refcount + 1
                if (own) conn%exports(i)%owned = .true.
                eid = i
@@ -5765,7 +6076,7 @@ contains
             conn%exports(i)%call_pins = 0
             conn%exports(i)%proxy_pins = 0
             call retain_server(srv)
-            conn%exports(i)%srv => srv
+            conn%exports(i)%srv = srv
             conn%exports(i)%owned = own
             conn%exports(i)%shared = .false.
             conn%exports(i)%unindexed = .false.
@@ -5775,7 +6086,7 @@ contains
                   if (k == i) cycle
                   if (.not. conn%exports(k)%used .or. .not. conn%exports(k)%owned) cycle
                   if (conn%exports(k)%refcount > 0) cycle
-                  if (associated(conn%exports(k)%srv, srv)) call share_export_owner(conn%exports(k))
+                  if (held_same(conn%exports(k)%srv, srv)) call share_export_owner(conn%exports(k))
                end do
                call share_export_owner(conn%exports(i))
             end if
@@ -5790,13 +6101,13 @@ contains
    !> lives only on pins, as after a Release of the id.
    logical function has_pinned_owner(conn, srv) result(found)
       type(rpc_conn_t), intent(in) :: conn
-      class(*), pointer, intent(in) :: srv
+      type(rpc_held_t), intent(in) :: srv
       integer :: i
       found = .false.
       do i = 0, nexports(conn) - 1
          if (.not. conn%exports(i)%used .or. .not. conn%exports(i)%owned) cycle
          if (conn%exports(i)%refcount > 0) cycle
-         if (associated(conn%exports(i)%srv, srv)) then
+         if (held_same(conn%exports(i)%srv, srv)) then
             found = .true.
             return
          end if
@@ -6184,6 +6495,7 @@ contains
    end function pump_recv_raw
 
    logical function pump_frame_short(msg) result(yes)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_message_t), intent(in) :: msg
       integer(int64) :: words
       integer :: i
@@ -6191,7 +6503,8 @@ contains
       if (msg%nsegs < 1) return
       words = ((1_int64 + int(msg%nsegs, int64))*4_int64 + 7_int64)/8_int64
       do i = 1, msg%nsegs
-         words = words + msg%segs(i)%len/CAPNP_WORD_BYTES
+         call capnp_message_table(msg, capnp__s1)
+         words = words + capnp__s1(i)%len/CAPNP_WORD_BYTES
       end do
       yes = words <= 8192_int64
    end function pump_frame_short
@@ -6212,13 +6525,17 @@ contains
       end if
       call run_idle_loopbacks(conn, err)
       if (err /= CAPNP_OK) return
-      select type (stream => conn%transport)
-      type is (rpc_fd_stream_t)
-         call pump_recv(stream%fd, m, err, detail, live)
-      class default
-         call rpc_recv_message(conn%transport, m, err, detail=detail)
-         if (err == CAPNP_OK) live = pump_frame_short(m)
-      end select
+      if (associated(conn%transport)) then
+         if (conn%transport%fd /= PX_BAD_FD) then
+            call pump_recv(conn%transport%fd, m, err, detail, live)
+         else
+            call rpc_recv_message(conn%transport, m, err, detail=detail)
+            if (err == CAPNP_OK) live = pump_frame_short(m)
+         end if
+      else
+         err = CAPNP_ERR_IO
+         live = .false.
+      end if
       if (err /= CAPNP_OK) then
          ! No Return is coming for an abandoned Join, so the slot must
          ! not wait for a Finish that the dead peer will never send.
@@ -6299,8 +6616,10 @@ contains
          if (conn%dead .or. .not. associated(conn%transport)) exit
          if (.not. eslot_ok(conn, int(eid, int64))) cycle
          if (.not. conn%exports(eid)%used) cycle
-         select type (px => conn%exports(eid)%srv)
-         type is (rpc_pipe_proxy_t)
+         if (conn%exports(eid)%srv%kind == RPC_KIND_PIPE) then
+            block
+               type(rpc_pipe_proxy_t), pointer :: px
+               call c_f_pointer(conn%exports(eid)%srv%raw, px)
             call capnp_message_init_builder(m, e)
             if (e /= CAPNP_OK) cycle
             msg = message_new_root(m, e)
@@ -6311,7 +6630,8 @@ contains
             if (e == CAPNP_OK) call exception_reason_set(ex, px%reason, e)
             if (e == CAPNP_OK) call rpc_send_message(conn%transport, m, e)
             call capnp_message_free(m)
-         end select
+            end block
+         end if
       end do
    end subroutine send_broken_resolves
 
@@ -6333,7 +6653,7 @@ contains
       end if
       call run_idle_loopbacks(conn, err)
       if (err /= CAPNP_OK) return
-      call conn%transport%poll_in(timeout_ms, readable, err)
+      call rpc_stream_poll(conn%transport, timeout_ms, readable, err)
       if (err /= CAPNP_OK .or. .not. readable) return
       call rpc_pump_once(conn, err)
       handled = err == CAPNP_OK
@@ -6470,11 +6790,11 @@ contains
       rmsg = message_new_root(rm, err)
       r = message_return_init(rmsg, err)
       call return_answer_id_set(r, qid, err)
-      if (.not. associated(conn%bootstrap_srv)) then
+      if (.not. held_live(conn%bootstrap_srv)) then
          call fill_exception(r, 'no bootstrap capability', err)
       else
          ctx%results = return_results_init(r, err)
-         idx = rpc_ctx_export_cap(ctx, conn%bootstrap_srv, err)
+         idx = rpc_ctx_export_held(ctx, conn%bootstrap_srv, err)
          if (err == CAPNP_OK) then
             call payload_content_set(ctx%results, rpc_make_cap_ptr(rm, idx), err)
             if (err == CAPNP_OK) call flush_cap_table(conn, ctx, err)
@@ -6847,9 +7167,9 @@ contains
                   eid = resolved_export(conn, eid)
                   if (eid /= int(id)) then
                      block
-                        class(*), pointer :: rsrv
+                        type(rpc_held_t) :: rsrv = rpc_held_t()
                         integer :: reid
-                        rsrv => conn%exports(eid)%srv
+                        rsrv = conn%exports(eid)%srv
                         reid = export_server(conn, rsrv)
                         if (reid >= 0) then
                            call cap_descriptor_sender_hosted_set(ocd, int(reid, int64), err)
@@ -6862,10 +7182,13 @@ contains
                      block
                         logical :: as_promise
                         as_promise = .false.
-                        select type (px => conn%exports(eid)%srv)
-                        type is (rpc_pipe_proxy_t)
+                        if (conn%exports(eid)%srv%kind == RPC_KIND_PIPE) then
+                           block
+                              type(rpc_pipe_proxy_t), pointer :: px
+                              call c_f_pointer(conn%exports(eid)%srv%raw, px)
                            as_promise = px%aqid >= 0_int64
-                        end select
+                           end block
+                        end if
                         if (as_promise) then
                            call cap_descriptor_sender_promise_set(ocd, id, err)
                         else
@@ -6954,12 +7277,12 @@ contains
          if (.not. live_question(conn, slot%plain_qid)) return
          block
             type(rpc_pipe_proxy_t), pointer :: px
-            class(*), pointer :: srv
+            type(rpc_held_t) :: srv = rpc_held_t()
             integer :: peid
             allocate (px)
             px%qid = slot%plain_qid
             px%ops = fields
-            srv => px
+            call held_from_pipe(srv, px)
             peid = export_server(conn, srv, owned=.true.)
             if (peid < 0) then
                deallocate (px)
@@ -6992,10 +7315,10 @@ contains
          ! The peer released the export and only the pipeline pins it.
          ! C++ exports the cap again under a new id (rpc.c++ exportCap).
          block
-            class(*), pointer :: srv
+            type(rpc_held_t) :: srv = rpc_held_t()
             logical :: own
             integer :: peid
-            srv => conn%exports(int(id))%srv
+            srv = conn%exports(int(id))%srv
             own = conn%exports(int(id))%owned
             if (own) call share_export_owner(conn%exports(int(id)))
             peid = export_server(conn, srv, owned=own)
@@ -7032,8 +7355,10 @@ contains
       integer, intent(in) :: eid
       character(len=:), allocatable, intent(out) :: reason
       broken = .false.
-      select type (px => conn%exports(eid)%srv)
-      type is (rpc_pipe_proxy_t)
+      if (conn%exports(eid)%srv%kind == RPC_KIND_PIPE) then
+         block
+            type(rpc_pipe_proxy_t), pointer :: px
+            call c_f_pointer(conn%exports(eid)%srv%raw, px)
          if (px%settled .and. px%eid < 0 .and. px%import < 0_int64 .and. &
              px%aqid < 0_int64 .and. allocated(px%reason)) then
             if (px%reason /= 'Called null capability.') then
@@ -7041,7 +7366,8 @@ contains
                broken = .true.
             end if
          end if
-      end select
+         end block
+      end if
    end function broken_px_reason
 
    !> Null the cap fields of copied struct `out` whose cap is null, as
@@ -7102,8 +7428,10 @@ contains
       type(rpc_conn_t), intent(in), target :: conn
       integer, intent(in) :: eid
       rid = eid
-      select type (px => conn%exports(eid)%srv)
-      type is (rpc_pipe_proxy_t)
+      if (conn%exports(eid)%srv%kind == RPC_KIND_PIPE) then
+         block
+            type(rpc_pipe_proxy_t), pointer :: px
+            call c_f_pointer(conn%exports(eid)%srv%raw, px)
          if (px%settled .and. px%aqid < 0_int64 .and. px%qid < 0_int64) then
             if (px%eid >= 0) then
                if (eslot_ok(conn, int(px%eid, int64))) then
@@ -7113,17 +7441,21 @@ contains
                if (eslot_ok(conn, int(px%null_eid, int64))) then
                   if (conn%exports(px%null_eid)%used) then
                      ! The slot may hold a new export once the null one went.
-                     select type (nul => conn%exports(px%null_eid)%srv)
-                     type is (rpc_pipe_proxy_t)
-                        if (allocated(nul%reason)) then
-                           if (nul%reason == 'Called null capability.') rid = px%null_eid
-                        end if
-                     end select
+                     if (conn%exports(px%null_eid)%srv%kind == RPC_KIND_PIPE) then
+                        block
+                           type(rpc_pipe_proxy_t), pointer :: nul
+                           call c_f_pointer(conn%exports(px%null_eid)%srv%raw, nul)
+                           if (allocated(nul%reason)) then
+                              if (nul%reason == 'Called null capability.') rid = px%null_eid
+                           end if
+                        end block
+                     end if
                   end if
                end if
             end if
          end if
-      end select
+         end block
+      end if
    end function resolved_export
 
    !> Export `id` names the null cap, directly or through its resolution.
@@ -7136,12 +7468,15 @@ contains
       eid = int(id)
       if (.not. conn%exports(eid)%used .or. conn%exports(eid)%refcount <= 0) return
       eid = resolved_export(conn, eid)
-      select type (px => conn%exports(eid)%srv)
-      type is (rpc_pipe_proxy_t)
+      if (conn%exports(eid)%srv%kind == RPC_KIND_PIPE) then
+         block
+            type(rpc_pipe_proxy_t), pointer :: px
+            call c_f_pointer(conn%exports(eid)%srv%raw, px)
          if (px%settled .and. px%eid < 0 .and. px%import < 0_int64 .and. &
              px%aqid < 0_int64 .and. px%qid < 0_int64 .and. allocated(px%reason)) &
             is_null = px%reason == 'Called null capability.'
-      end select
+         end block
+      end if
    end function forwards_null
 
    !> Write a new promise export that resolves to `reason`, as C++
@@ -7156,7 +7491,7 @@ contains
       logical, intent(in), optional :: promise
       integer, intent(in), optional :: exc_type
       type(rpc_pipe_proxy_t), pointer :: px
-      class(*), pointer :: srv
+      type(rpc_held_t) :: srv = rpc_held_t()
       integer :: peid
       err = CAPNP_OK
       allocate (px)
@@ -7165,7 +7500,7 @@ contains
       if (present(exc_type)) px%exc_type = exc_type
       px%for_broken = .true.
       if (present(promise)) px%for_broken = .not. promise
-      srv => px
+      call held_from_pipe(srv, px)
       peid = export_server(conn, srv, owned=.true.)
       if (peid < 0) then
          deallocate (px)
@@ -7193,15 +7528,18 @@ contains
       integer :: etype
       err = CAPNP_OK
       etype = EXCEPTION_TYPE_FAILED_E
-      select type (px => conn%exports(eid)%srv)
-      type is (rpc_pipe_proxy_t)
+      if (conn%exports(eid)%srv%kind == RPC_KIND_PIPE) then
+         block
+            type(rpc_pipe_proxy_t), pointer :: px
+            call c_f_pointer(conn%exports(eid)%srv%raw, px)
          etype = px%exc_type
          if (px%for_broken .and. conn%exports(eid)%refcount > 0) then
             conn%exports(eid)%refcount = conn%exports(eid)%refcount + 1
             call cap_descriptor_sender_promise_set(ocd, int(eid, int64), err)
             return
          end if
-      end select
+         end block
+      end if
       call write_broken_promise(conn, ocd, reason, err, exc_type=etype)
    end subroutine write_broken_export
 
@@ -7215,25 +7553,28 @@ contains
       integer, intent(in) :: ops(:)
       integer, intent(out) :: err
       type(rpc_pipe_proxy_t), pointer :: px
-      class(*), pointer :: srv
+      type(rpc_held_t) :: srv = rpc_held_t()
       integer :: i, peid
       err = CAPNP_OK
       do i = 0, nexports(conn) - 1
          if (.not. conn%exports(i)%used .or. conn%exports(i)%refcount <= 0) cycle
-         select type (old => conn%exports(i)%srv)
-         type is (rpc_pipe_proxy_t)
+         if (conn%exports(i)%srv%kind == RPC_KIND_PIPE) then
+            block
+               type(rpc_pipe_proxy_t), pointer :: old
+               call c_f_pointer(conn%exports(i)%srv%raw, old)
             if (old%aqid /= aqid) cycle
             if (size(old%ops) /= size(ops)) cycle
             if (any(old%ops /= ops)) cycle
             conn%exports(i)%refcount = conn%exports(i)%refcount + 1
             call cap_descriptor_sender_promise_set(ocd, int(i, int64), err)
             return
-         end select
+            end block
+         end if
       end do
       allocate (px)
       px%aqid = aqid
       px%ops = ops
-      srv => px
+      call held_from_pipe(srv, px)
       peid = export_server(conn, srv, owned=.true.)
       if (peid < 0) then
          deallocate (px)
@@ -7262,7 +7603,7 @@ contains
       type(capnp_ptr_t) :: ops
       integer, allocatable :: qops(:)
       character(len=:), allocatable :: why
-      class(*), pointer :: srv
+      type(rpc_held_t) :: srv = rpc_held_t()
       integer(int64) :: id
       integer :: i, k, kind, e, peid, why_type
       logical :: found, sfound, own
@@ -7272,8 +7613,10 @@ contains
       do i = 0, size(conn%exports) - 1
          if (conn%dead .or. .not. associated(conn%transport)) return
          if (.not. conn%exports(i)%used) cycle
-         select type (px => conn%exports(i)%srv)
-         type is (rpc_pipe_proxy_t)
+         if (conn%exports(i)%srv%kind == RPC_KIND_PIPE) then
+            block
+               type(rpc_pipe_proxy_t), pointer :: px
+               call c_f_pointer(conn%exports(i)%srv%raw, px)
             if (px%aqid /= qid) cycle
             px%aqid = -1_int64
             px%settled = .true.
@@ -7299,7 +7642,7 @@ contains
                      allocate (nul)
                      nul%settled = .true.
                      nul%reason = why
-                     srv => nul
+                     call held_from_pipe(srv, nul)
                      peid = export_server(conn, srv, owned=.true.)
                      if (peid < 0) then
                         deallocate (nul)
@@ -7318,7 +7661,7 @@ contains
                            conn%exports(int(id))%refcount = conn%exports(int(id))%refcount + 1
                            peid = int(id)
                         else
-                           srv => conn%exports(int(id))%srv
+                           srv = conn%exports(int(id))%srv
                            own = conn%exports(int(id))%owned
                            if (own) call share_export_owner(conn%exports(int(id)))
                            peid = export_server(conn, srv, owned=own)
@@ -7370,7 +7713,8 @@ contains
             else if (qslot_ok(conn, px%qid)) then
                if (conn%questions(int(px%qid))%returned) call settle_proxies(conn, int(px%qid))
             end if
-         end select
+            end block
+         end if
       end do
    contains
       subroutine proxy_cap_kind(kind, id, why, why_type, qops, e)
@@ -7380,11 +7724,14 @@ contains
          integer, allocatable, intent(out) :: qops(:)
          integer, intent(inout) :: e
          why_type = EXCEPTION_TYPE_FAILED_E
-         select type (px => conn%exports(i)%srv)
-         type is (rpc_pipe_proxy_t)
+         if (conn%exports(i)%srv%kind == RPC_KIND_PIPE) then
+            block
+               type(rpc_pipe_proxy_t), pointer :: px
+               call c_f_pointer(conn%exports(i)%srv%raw, px)
             call answer_pipeline_cap(conn, rm, px%ops, kind, id, why, e, deferred=.true., &
                                      qops=qops, exc_type=why_type)
-         end select
+            end block
+         end if
          if (e /= CAPNP_OK) then
             kind = PIPE_BROKEN
             if (.not. allocated(why)) why = 'no such capability'
@@ -7469,11 +7816,10 @@ contains
       call dispatch_enter(conn, at)
       dispatched = .false.
       derr = CAPNP_ERR_KIND
-      select type (s => conn%exports(at)%srv)
-      class is (rpc_server_t)
-         call s%dispatch(ctx, derr)
+      if (conn%exports(at)%srv%kind == RPC_KIND_SERVER .or. conn%exports(at)%srv%kind == RPC_KIND_MEMBRANE) then
+         call held_dispatch(conn%exports(at)%srv, ctx, derr)
          dispatched = .true.
-      end select
+      end if
       if (dispatched .and. derr == CAPNP_OK .and. associated(ctx%params%msg)) then
          if (ctx%params%msg%traversal_words < 0_int64) then
             derr = CAPNP_ERR_TRAVERSAL
@@ -8092,7 +8438,7 @@ contains
          node => node%next
       end do
       if (.not. associated(node) .or. .not. associated(conn%transport)) return
-      call conn%transport%poll_in(0, readable, err)
+      call rpc_stream_poll(conn%transport, 0, readable, err)
       if (err /= CAPNP_OK .or. readable) return
       prev => null()
       node => conn%loopback_wait
@@ -8117,8 +8463,10 @@ contains
             msg = message_read_root(node%msg, e)
             if (e == CAPNP_OK) d = message_disembargo_get(msg, e)
             if (e == CAPNP_OK .and. eslot_ok(conn, int(node%proxy_eid, int64))) then
-               select type (px => conn%exports(node%proxy_eid)%srv)
-               type is (rpc_pipe_proxy_t)
+               if (conn%exports(node%proxy_eid)%srv%kind == RPC_KIND_PIPE) then
+                  block
+                     type(rpc_pipe_proxy_t), pointer :: px
+                     call c_f_pointer(conn%exports(node%proxy_eid)%srv%raw, px)
                   if (px%import >= 0_int64) then
                      call import_find(conn, px%import, inode, found)
                      if (found) then
@@ -8134,7 +8482,8 @@ contains
                   if (.not. found .and. px%eid < 0 .and. allocated(px%reason)) then
                      if (px%reason /= 'Called null capability.') why = px%reason
                   end if
-               end select
+                  end block
+               end if
             end if
             if (e == CAPNP_OK) then
                if (found) then
@@ -8365,8 +8714,10 @@ contains
          if (conn%exports(int(eid))%used .and. &
              conn%exports(int(eid))%refcount > 0) out_eid = int(eid)
          if (out_eid >= 0) then
-            select type (px => conn%exports(out_eid)%srv)
-            type is (rpc_pipe_proxy_t)
+            if (conn%exports(out_eid)%srv%kind == RPC_KIND_PIPE) then
+               block
+                  type(rpc_pipe_proxy_t), pointer :: px
+                  call c_f_pointer(conn%exports(out_eid)%srv%raw, px)
                out_eid = -1
                if (px%aqid >= 0_int64) then
                   if (present(pending_qid)) pending_qid = px%aqid
@@ -8396,7 +8747,8 @@ contains
                   if (allocated(px%reason)) reason = px%reason
                   if (present(exc_type)) exc_type = px%exc_type
                end if
-            end select
+               end block
+            end if
          end if
       case (MESSAGE_TARGET_PROMISED_ANSWER_TAG)
          pa = message_target_promised_answer_get(tgt, err)
@@ -8808,7 +9160,11 @@ contains
       type(rpc_conn_t), intent(inout), target :: conn
       integer(int64), intent(in) :: nonce
       type(rpc_conn_t), intent(inout), target :: introduced
-      class(rpc_server_t), pointer, intent(in) :: bootstrap
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), intent(in), optional, target :: bootstrap
+#else
+      type(rpc_server_t), intent(in), optional, target :: bootstrap
+#endif
       integer, intent(out) :: err
       integer :: fd, i
       logical :: allow
@@ -8831,7 +9187,11 @@ contains
             conn%introductions(i)%host(1:conn%introductions(i)%host_len), &
             conn%introductions(i)%port, fd, err, timeout_ms=conn%dial_timeout_ms)
          if (err /= CAPNP_OK) return
-         call rpc_conn_init(introduced, fd, bootstrap)
+         if (present(bootstrap)) then
+            call rpc_conn_init(introduced, fd, bootstrap)
+         else
+            call rpc_conn_init(introduced, fd)
+         end if
          return
       end do
    end subroutine rpc_introduction_dial
@@ -8954,7 +9314,7 @@ contains
          if (.not. conn%vat%provisions(i)%used) then
             conn%vat%provisions(i)%used = .true.
             conn%vat%provisions(i)%nonce = nonce
-            conn%vat%provisions(i)%srv => conn%exports(eid)%srv
+            conn%vat%provisions(i)%srv = conn%exports(eid)%srv
             conn%vat%provisions(i)%eid = eid
             conn%vat%provisions(i)%source_eid = eid
             conn%vat%provisions(i)%host => conn
@@ -9224,14 +9584,14 @@ contains
       type(rpc_conn_t), intent(inout) :: conn
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer :: i, j
-      class(*), pointer :: p
+      type(rpc_held_t) :: p = rpc_held_t()
       logical :: exported, is_membrane
       do i = 0, ctx%nexp - 1
-         if (.not. associated(ctx%staged(i)%s)) cycle
+         if (.not. held_live(ctx%staged(i)%s)) cycle
          do j = 0, i - 1
-            if (associated(ctx%staged(j)%s, ctx%staged(i)%s)) then
+            if (held_same(ctx%staged(j)%s, ctx%staged(i)%s)) then
                if (ctx%staged(i)%owned) ctx%staged(j)%owned = .true.
-               ctx%staged(i)%s => null()
+               call held_clear(ctx%staged(i)%s)
                ctx%staged(i)%owned = .false.
                exit
             end if
@@ -9239,23 +9599,26 @@ contains
       end do
       do i = 0, ctx%nexp - 1
          if (.not. ctx%staged(i)%owned) cycle
-         if (.not. associated(ctx%staged(i)%s)) cycle
-         p => ctx%staged(i)%s
+         if (.not. held_live(ctx%staged(i)%s)) cycle
+         p = ctx%staged(i)%s
          is_membrane = .false.
-         select type (p)
-         type is (rpc_membrane_server_t)
+         if (p%kind == RPC_KIND_MEMBRANE) then
+            block
+               type(rpc_membrane_server_t), pointer :: mem
+               call c_f_pointer(p%raw, mem)
             is_membrane = .true.
-         end select
+            end block
+         end if
          if (is_membrane) cycle
          exported = .false.
          do j = 0, nexports(conn) - 1
-            if (conn%exports(j)%used .and. associated(conn%exports(j)%srv, p)) then
+            if (conn%exports(j)%used .and. held_same(conn%exports(j)%srv, p)) then
                exported = .true.
                exit
             end if
          end do
-         if (.not. exported) deallocate (ctx%staged(i)%s)
-         ctx%staged(i)%s => null()
+         if (.not. exported) call held_release(ctx%staged(i)%s)
+         call held_clear(ctx%staged(i)%s)
          ctx%staged(i)%owned = .false.
       end do
    end subroutine release_unflushed
@@ -10693,10 +11056,13 @@ contains
       end block
       do k = 0, size(conn%exports) - 1
          if (.not. conn%exports(k)%used) cycle
-         select type (px => conn%exports(k)%srv)
-         type is (rpc_pipe_proxy_t)
+         if (conn%exports(k)%srv%kind == RPC_KIND_PIPE) then
+            block
+               type(rpc_pipe_proxy_t), pointer :: px
+               call c_f_pointer(conn%exports(k)%srv%raw, px)
             if (px%eid == i) px%eid = j
-         end select
+            end block
+         end if
       end do
       do k = 0, MAXQ - 1
          call retarget_pins(conn%answers(k), i, j)
@@ -10737,18 +11103,18 @@ contains
 
    !> Count one more export that owns `srv` after a handoff.
    subroutine shared_owner_add(srv)
-      class(*), pointer, intent(in) :: srv
+      type(rpc_held_t), intent(in) :: srv
       type(rpc_shared_owner_t), pointer :: node
       node => g_shared_owners
       do while (associated(node))
-         if (associated(node%srv, srv)) then
+         if (held_same(node%srv, srv)) then
             node%owners = node%owners + 1
             return
          end if
          node => node%next
       end do
       allocate (node)
-      node%srv => srv
+      node%srv = srv
       node%owners = 1
       node%next => g_shared_owners
       g_shared_owners => node
@@ -10756,14 +11122,14 @@ contains
 
    !> Drop one owning export of `srv`. True when it was the last one.
    function shared_owner_drop(srv) result(last)
-      class(*), pointer, intent(in) :: srv
+      type(rpc_held_t), intent(in) :: srv
       logical :: last
       type(rpc_shared_owner_t), pointer :: node, prev
       last = .true.
       prev => null()
       node => g_shared_owners
       do while (associated(node))
-         if (associated(node%srv, srv)) then
+         if (held_same(node%srv, srv)) then
             node%owners = node%owners - 1
             last = node%owners <= 0
             if (last) then
@@ -10794,12 +11160,15 @@ contains
 
    subroutine share_export_owner(slot)
       type(rpc_export_slot_t), intent(inout) :: slot
-      if (slot%shared .or. .not. slot%owned .or. .not. associated(slot%srv)) return
+      if (slot%shared .or. .not. slot%owned .or. .not. held_live(slot%srv)) return
       ! Membranes share cross-connection ownership via `refs`.
-      select type (s => slot%srv)
-      type is (rpc_membrane_server_t)
+      if (slot%srv%kind == RPC_KIND_MEMBRANE) then
+         block
+            type(rpc_membrane_server_t), pointer :: s
+            call c_f_pointer(slot%srv%raw, s)
          return
-      end select
+         end block
+      end if
       call shared_owner_add(slot%srv)
       slot%shared = .true.
    end subroutine share_export_owner
@@ -10808,35 +11177,35 @@ contains
    !> handoff left another export that still owns it.
    subroutine free_owned_export(slot, held)
       type(rpc_export_slot_t), intent(in) :: slot
-      class(*), pointer, intent(inout) :: held
+      type(rpc_held_t), intent(inout) :: held
       logical :: last
       last = .true.
       if (slot%shared) last = shared_owner_drop(held)
-      if (last) deallocate (held)
-      held => null()
+      if (last) call held_release(held)
+      call held_clear(held)
    end subroutine free_owned_export
 
    recursive subroutine drop_export_pin(conn, eid)
       type(rpc_conn_t), intent(inout), target :: conn
       integer, intent(in) :: eid
-      class(*), pointer :: held
+      type(rpc_held_t) :: held = rpc_held_t()
       if (.not. eslot_ok(conn, int(eid, int64))) return
       if (.not. conn%exports(eid)%used) return
       if (conn%exports(eid)%pins <= 0) return
       conn%exports(eid)%pins = conn%exports(eid)%pins - 1
       if (conn%exports(eid)%refcount > 0 .or. conn%exports(eid)%pins > 0) return
-      held => conn%exports(eid)%srv
+      held = conn%exports(eid)%srv
       call drop_proxy(conn, held)
-      select type (held)
-      type is (rpc_membrane_server_t)
-      class default
-         if (conn%exports(eid)%owned .and. associated(held)) &
-            call free_owned_export(conn%exports(eid), held)
-      end select
+      if (held_live(held)) then
+         if (held%kind /= RPC_KIND_MEMBRANE) then
+            if (conn%exports(eid)%owned) &
+               call free_owned_export(conn%exports(eid), held)
+         end if
+      end if
       conn%exports(eid)%used = .false.
       conn%exports(eid)%owned = .false.
       conn%exports(eid)%shared = .false.
-      conn%exports(eid)%srv => null()
+      call held_clear(conn%exports(eid)%srv)
       conn%exports(eid)%refcount = 0
       conn%exports(eid)%pins = 0
       conn%exports(eid)%answer_pins = 0
@@ -10850,27 +11219,27 @@ contains
       type(rpc_conn_t), intent(inout), target :: conn
       integer, intent(in) :: eid, count
       integer :: left
-      class(*), pointer :: held
+      type(rpc_held_t) :: held = rpc_held_t()
       if (.not. eslot_ok(conn, int(eid, int64))) return
       if (.not. conn%exports(eid)%used) return
       if (count <= 0 .or. count > conn%exports(eid)%refcount) return
       left = conn%exports(eid)%refcount - count
       conn%exports(eid)%refcount = left
       if (conn%exports(eid)%refcount <= 0 .and. conn%exports(eid)%pins <= 0) then
-         held => conn%exports(eid)%srv
+         held = conn%exports(eid)%srv
          call drop_proxy(conn, held)
          ! Membranes use their own refcount. Any other owned export is
          ! freed here so close drops a server the peer never Releases.
-         select type (held)
-         type is (rpc_membrane_server_t)
-         class default
-            if (conn%exports(eid)%owned .and. associated(held)) &
-               call free_owned_export(conn%exports(eid), held)
-         end select
+         if (held_live(held)) then
+            if (held%kind /= RPC_KIND_MEMBRANE) then
+               if (conn%exports(eid)%owned) &
+                  call free_owned_export(conn%exports(eid), held)
+            end if
+         end if
          conn%exports(eid)%used = .false.
          conn%exports(eid)%owned = .false.
          conn%exports(eid)%shared = .false.
-         conn%exports(eid)%srv => null()
+         call held_clear(conn%exports(eid)%srv)
          conn%exports(eid)%refcount = 0
          conn%exports(eid)%pins = 0
          conn%exports(eid)%answer_pins = 0
@@ -10964,8 +11333,10 @@ contains
             ! exception (rpc.c++ handleDisembargo whenResolved). A null
             ! cap is already resolved, so it fails the brand check. A
             ! proxy of an answer still running waits for its Return.
-            select type (px => conn%exports(int(eid))%srv)
-            type is (rpc_pipe_proxy_t)
+            if (conn%exports(int(eid))%srv%kind == RPC_KIND_PIPE) then
+               block
+                  type(rpc_pipe_proxy_t), pointer :: px
+                  call c_f_pointer(conn%exports(int(eid))%srv%raw, px)
                if (px%aqid >= 0_int64 .or. (.not. px%settled .and. live_question(conn, px%qid))) then
                   call wait_proxy_loopback(conn, int(eid), tgt, err)
                   return
@@ -11005,7 +11376,8 @@ contains
                      return
                   end if
                end if
-            end select
+               end block
+            end if
          end block
          call abort_conn(conn, &
                          "'Disembargo' of type 'senderLoopback' sent to an " // &

@@ -140,9 +140,15 @@ contains
          caught%stat = 0
          if (allocated(caught%message)) deallocate (caught%message)
          deallocate (caught)
-         caught_it = index(reported, trim(expect)) > 0
       end if
       call c_free(block)
+      after = live_now()
+      ! trim() on the expected message can allocate and, on LFortran, leave
+      ! those bytes on the live-byte counter. Read the counter before that
+      ! comparison, and compare a slice so the length is not rebuilt.
+      if (len_trim(reported) > 0) then
+         caught_it = index(reported, expect(1:len_trim(expect))) > 0
+      end if
       if (.not. caught_it) then
          if (len_trim(reported) == 0) then
             write (detail, '(a,i0,a)') 'walk-heap: plant ', nbytes, &
@@ -153,7 +159,6 @@ contains
          call note(error, trim(detail))
          return
       end if
-      after = live_now()
       if (after /= before) then
          write (detail, '(a,i0,a,i0)') 'walk-heap: plant ', nbytes, &
             ' left the live counter at delta ', after - before
@@ -398,6 +403,8 @@ contains
    !> Point the last chain slot past the segment so the deep walk errors
    !> after it has spilled.
    subroutine corrupt_tail(root, err)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: root
       integer, intent(out) :: err
       type(capnp_ptr_t) :: p
@@ -410,7 +417,9 @@ contains
          if (err /= CAPNP_OK) return
       end do
       slot = p%off + int(p%dwords, int64)*8_int64
-      call cp_put_i64(p%msg%segs(p%seg)%bytes, slot, &
+      call capnp_message_table(p%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      call cp_put_i64(capnp__sb1, slot, &
                       wp_make_struct(1000000_int32, 1_int32, 0_int32))
    end subroutine corrupt_tail
 

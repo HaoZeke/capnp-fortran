@@ -2,7 +2,7 @@
 !> (rpc_call_export_cap): the callee keeps it and calls back into the
 !> caller, and releasing it frees the caller's export.
 module test_rpc_callback
-   use, intrinsic :: iso_c_binding, only: c_int, c_ptr, c_loc
+   use, intrinsic :: iso_c_binding, only: c_int, c_ptr, c_loc, c_f_pointer, c_associated
    use testdrive, only: unittest_type, error_type, check
    use capnp
    use rpc_capnp
@@ -11,25 +11,24 @@ module test_rpc_callback
    implicit none
    private
 
+   public :: bind_echo_srv_t, bind_keeper_srv_t
    public :: collect_rpc_callback
 
    integer(int64), parameter :: KEEPER_IFACE = 515151_int64
    integer(int64), parameter :: ECHO_IFACE = 525252_int64
 
    !> Hosted by the caller: answers echo(n) with n + 1 and counts calls.
-   type, extends(rpc_server_t) :: echo_srv_t
+   type :: echo_srv_t
+   type(rpc_server_t) :: rpc
       integer :: calls = 0
-   contains
-      procedure :: dispatch => echo_dispatch
-   end type echo_srv_t
+end type echo_srv_t
 
    !> Hosted by the callee: keep(cap) remembers the capability it was given.
-   type, extends(rpc_server_t) :: keeper_srv_t
+   type :: keeper_srv_t
+   type(rpc_server_t) :: rpc
       type(rpc_cap_t) :: kept
       logical :: have = .false.
-   contains
-      procedure :: dispatch => keeper_dispatch
-   end type keeper_srv_t
+end type keeper_srv_t
 
    !> The callee's connection (used by its dispatch) and the caller's.
    type(rpc_conn_t), target :: callee, cli_g
@@ -46,7 +45,7 @@ contains
    end subroutine collect_rpc_callback
 
    subroutine echo_dispatch(self, ctx, err)
-      class(echo_srv_t), intent(inout) :: self
+      type(echo_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
@@ -66,7 +65,7 @@ contains
    !> keep(cap): the capability in pointer 0 of the parameters becomes an
    !> import of the callee's connection.
    subroutine keeper_dispatch(self, ctx, err)
-      class(keeper_srv_t), intent(inout) :: self
+      type(keeper_srv_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q, r
@@ -92,7 +91,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(keeper_srv_t), target :: keeper
       type(echo_srv_t), target :: echo
-      class(rpc_server_t), pointer :: boot, ep
+      type(rpc_server_t), pointer :: boot, ep
       type(rpc_cap_t) :: kcap
       type(capnp_message_t), target :: m
       type(payload_t) :: params
@@ -101,13 +100,15 @@ contains
       integer :: fda, fdb, err, eid, i
       integer(int32) :: got
       logical :: handled, ok
+      call bind_keeper_srv_t(keeper)
+      call bind_echo_srv_t(echo)
       call px_socketpair(fda, fdb, err)
       call check(error, err == CAPNP_OK, 'socketpair')
       if (allocated(error)) return
-      boot => keeper
+      boot => keeper%rpc
       call rpc_conn_init(callee, fdb, boot)
       boot => null()
-      call rpc_conn_init(cli_g, fda, boot)
+      call rpc_conn_init(cli_g, fda)
       call rpc_bootstrap_send(cli_g, kcap, err)
       call rpc_pump_once(callee, err)
       call rpc_wait(cli_g, kcap%id, err)
@@ -120,7 +121,7 @@ contains
       s = capnp_new_struct(m, 0, 1, err)
       call capnp_setp(s, 0, rpc_make_cap_ptr(m, 0), err)
       call payload_content_set(params, s, err)
-      ep => echo
+      ep => echo%rpc
       call rpc_call_export_cap(cli_g, m, ep, err)
       call check(error, err == CAPNP_OK, 'rpc_call_export_cap')
       if (allocated(error)) return
@@ -135,7 +136,7 @@ contains
       eid = -1
       do i = 0, size(cli_g%exports) - 1
          if (cli_g%exports(i)%used) then
-            if (associated(cli_g%exports(i)%srv, ep)) eid = i
+            if (c_associated(cli_g%exports(i)%srv%raw, c_loc(echo))) eid = i
          end if
       end do
       call check(error, eid >= 0 .and. keeper%kept%kind == RPC_CAP_IMPORT, &
@@ -232,5 +233,49 @@ contains
       call px_close(afd)
       call px_close(lfd)
    end subroutine run_nodelay
+
+
+   subroutine echo_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(echo_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call echo_dispatch(self, ctx, err)
+   end subroutine echo_srv_t_dispatch_raw
+
+   subroutine echo_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(echo_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine echo_srv_t_free_raw
+
+   subroutine bind_echo_srv_t(obj)
+      type(echo_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc, echo_srv_t_dispatch_raw, echo_srv_t_free_raw)
+   end subroutine bind_echo_srv_t
+
+
+   subroutine keeper_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(keeper_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call keeper_dispatch(self, ctx, err)
+   end subroutine keeper_srv_t_dispatch_raw
+
+   subroutine keeper_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(keeper_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (associated(self)) deallocate (self)
+   end subroutine keeper_srv_t_free_raw
+
+   subroutine bind_keeper_srv_t(obj)
+      type(keeper_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc, keeper_srv_t_dispatch_raw, keeper_srv_t_free_raw)
+   end subroutine bind_keeper_srv_t
 
 end module test_rpc_callback

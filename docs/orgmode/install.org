@@ -5,9 +5,10 @@ You build capnp-fortran with a Fortran 2018 compiler and
 [[https://fpm.fortran-lang.org][fpm]] 0.13 or newer. The package name in =fpm.toml= is =capnp=.
 The executables are =capnpc-fortran= and =capnpf=.
 
-gfortran builds this tree and runs the tests. LLVM flang 18.1.3 and
-LFortran 0.71.0 each stop in =src/=. The sections below name the
-driver and the stop.
+gfortran builds this tree and runs the tests. LFortran 0.71.0 runs
+the suite with the 3 flags in the LFortran section. LLVM flang 18.1.3
+does not lower a polymorphic procedure, so that compiler uses
+=rpc_server_bind=. The sections below name each driver.
 
 =pixi.toml= pins gfortran 13 or newer, fpm 0.13 or newer, fypp, and
 capnproto on =linux-64=. That pin is what CI runs. You can point fpm
@@ -44,7 +45,7 @@ $ fpm build
 $ fpm test < /dev/null
 #+end_src
 
-Redirect standard input from =/dev/null= on that test. =test_gate2=
+Redirect standard input from =/dev/null= on that test. =plugin-release=
 runs =capnpc-fortran= with 1 argument that is not an existing file.
 The plugin then reads =/dev/stdin=. An open terminal keeps that read
 waiting.
@@ -63,25 +64,25 @@ classifies =flang= and =flang-new= as LLVM flang, then executes the
 name you pass. It does not replace =flang= with =flang-new=.
 
 #+begin_src console
-$ fpm test --compiler flang-new
+$ fpm test --compiler flang-new < /dev/null
 #+end_src
 
-That test stops in =src/capnp_rpc_transport.f90= on 1 polymorphic type,
-so it does not finish on this compiler. =fpm build --compiler flang-new=
-does finish. That build leaves the RPC sources out of the library.
-It also writes module files under =build/flang-new_*=.
+flang 18.1.3 does not lower a polymorphic procedure, so this tree
+calls =rpc_server_bind= for that compiler. flang 20 calls type-bound
+=dispatch= when =dispatch_fp= is null. A flang build writes module
+files under =build/flang-new_*= or =build/flang_*=.
 A later =fpm test= runs cases that search =build=.
 =canonical-release= exits 1 on =capnp_arena.mod= under
 =build/flang-new_*=. =unloaded-guard= and =json-unloaded-guard=
-exit 1 on =capnp.mod= there. 7 codegen cases compile with =-I=
+exit 1 on =capnp.mod= there. 8 codegen cases compile with =-I=
 on the directory of the newest =capnp.mod= and exit 1 on that
 file. 4 of the cases are =codegen-suffix-clamp=,
 =codegen-long-annotation-text=, =codegen-void-const=, and
-=codegen-implicit-roundtrip=. 3 more cases are
-=codegen-box-default=, =codegen-box-const=, and
-=codegen-box-any-tag=. gfortran reports that the file is not a
-GNU Fortran module file. Remove =build/flang-new_*= before that
-test.
+=codegen-implicit-roundtrip=. 4 more cases are
+=codegen-box-default=, =codegen-box-const=, =codegen-box-any-tag=,
+and =codegen-rpc-name=. gfortran reports that the file is not a
+GNU Fortran module file. Remove =build/flang-new_*= and
+=build/flang_*= before that test.
 
 flang rejects =-ffree-line-length-none=. CMake passes =-std=f2018=
 when =CMAKE_Fortran_COMPILER_ID= matches =GNU=, =LLVMFlang=, or =Flang=.
@@ -114,20 +115,16 @@ from =/dev/null= on that command.
 $ fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null
 #+end_src
 
-LFortran 0.71.0 stops in =src/capnp_rpc.f90= while deallocating 1
-polymorphic pointer, so that command does not finish on that compiler.
-That command writes =build/lfortran_*= before it stops, including
-=capnp_canonical.mod= and =capnp_arena.mod=. =canonical-release=
-uses the directory of the newest =capnp_canonical.mod=. gfortran
-opens =capnp_arena.mod= there and stops, because the file is not a
-GNU Fortran module file. The command does not write
-=capnp_text.mod= or =capnp_json.mod=, so =unloaded-guard= and
-=json-unloaded-guard= still use the gfortran modules. Remove
-=build/flang-new_*= and =build/lfortran_*= before the gfortran
-suite:
+LFortran 0.71.0 runs that command to the end of the suite.
+The run writes =build/lfortran_*=, including module files gfortran
+cannot read. =canonical-release= uses the directory of the newest
+=capnp_canonical.mod=. gfortran opens =capnp_arena.mod= there and
+stops, because the file is not a GNU Fortran module file. Remove
+=build/flang-new_*=, =build/flang_*=, and =build/lfortran_*= before
+the gfortran suite:
 
 #+begin_src console
-$ rm -rf build/flang-new_* build/lfortran_*
+$ rm -rf build/flang-new_* build/flang_* build/lfortran_*
 $ fpm test < /dev/null
 #+end_src
 
@@ -141,10 +138,14 @@ The =< /dev/null= closes standard input. LFortran reads a program from
 standard input when an invocation names no source file, and an open
 terminal keeps that read waiting.
 
-The CMake test matches the id =GNU=, =LLVMFlang=, or =Flang=.
-The id =LFortran= does not match =Flang=. Use the fpm command above
-for LFortran. =-ffree-line-length-none= is the gfortran form of that
-option. CMake passes it only when the id matches =GNU=.
+CMake matches the executable name =lfortran=, because the id
+=LFortran= does not match =Flang=. That match passes
+=--separate-compilation=, =--cpp=, and =--realloc-lhs-arrays=, and
+it writes module files into =fortran_mods=. The LFortran tools set
+=BUILD_WITH_INSTALL_RPATH=. =-ffree-line-length-none= is the gfortran
+form of the long-line option. CMake passes it only when the id
+matches =GNU=, and it passes =-std=f2018= for =GNU=, =LLVMFlang=,
+and =Flang=.
 
 * fpm
 
@@ -245,6 +246,12 @@ revision = v0.4.5
 Request the dependency and link it. Meson uses the Fortran compiler
 it found, or the compiler in =FC=.
 
+Meson does not recognize LFortran. Point =FC= at
+=scripts/meson-lfortran= when Meson builds this project with LFortran.
+That driver answers Meson's GNU Fortran probes and calls LFortran.
+=CAPNP_LFORTRAN= names the LFortran executable when it is not
+=lfortran= on =PATH=.
+
 #+begin_src meson
 capnp_fortran_dep = dependency(
   'capnp-fortran',
@@ -300,9 +307,10 @@ $ cmake -S . -B build-flang -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=
 $ cmake --build build-flang
 #+end_src
 
-=flang-new= 18.1.3, identified as LLVMFlang, stops on 1 polymorphic type
-in =src/capnp_rpc_transport.f90=, so the build above does not finish
-on that compiler.
+CMake identifies =flang-new= as LLVMFlang and passes =-std=f2018=.
+It does not pass =-ffree-line-length-none= to that compiler.
+An LFortran CMake build matches the executable name and passes
+=--separate-compilation=, =--cpp=, and =--realloc-lhs-arrays=.
 
 The products of a top-level build are:
 

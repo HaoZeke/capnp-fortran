@@ -38,7 +38,7 @@ fpm build && fpm test < /dev/null
 ```
 
 Redirect standard input from `/dev/null`.
-`test_gate2` runs `capnpc-fortran` with 1 argument that is not an existing file, and the plugin reads `/dev/stdin`.
+`plugin-release` runs `capnpc-fortran` with 1 argument that is not an existing file, and the plugin reads `/dev/stdin`.
 
 ## First message
 

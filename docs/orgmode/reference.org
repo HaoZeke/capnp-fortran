@@ -581,7 +581,7 @@ The protocol modules =rpc_capnp=, =rpc_twoparty_capnp=, and =rpc_threeparty_capn
 
 | Procedure | Signature | Notes |
 |-----------+-----------+-------|
-| =rpc_conn_init= | =(conn, fd, bootstrap)= | =bootstrap= is a =class(rpc_server_t), pointer= (may be null) |
+| =rpc_conn_init= | =(conn, fd, bootstrap)= | =bootstrap= may be omitted. On gfortran, LFortran, and flang 20 it is a =class(rpc_server_t)=. On flang 18.1.3 it is a =type(rpc_server_t)= |
 | =rpc_conn_close= | =(conn)= | half-closes and frees tables. An owned export is deallocated. One whose =dispatch= is running is deallocated when that call returns |
 | =rpc_bootstrap_send= | =(conn, cap, err)= | returns a pipeline cap, usable immediately |
 | =rpc_call_begin= | =(conn, target, interface_id, method_id, m, params, qid, err)= | fill =params= content, then send |
@@ -599,8 +599,12 @@ The protocol modules =rpc_capnp=, =rpc_twoparty_capnp=, and =rpc_threeparty_capn
 | =rpc_stream_send= | =(conn, stream, m, qid, err)= | send without waiting; blocks only to retire the oldest call when full |
 | =rpc_stream_finish= | =(conn, stream, err)= | drain the window; first failure wins, later sends fail fast |
 
-Capability implementations extend =rpc_server_t= and implement
-=dispatch(self, ctx, err)=; =ctx= carries =interface_id=, =method_id=, the
+A generated server stores 1 =c_funptr= per method. =rpc_server_bind=
+records the dispatch and free procedures on its =rpc= component.
+On gfortran, LFortran, and flang 20, an extended server calls its
+type-bound =dispatch= when =dispatch_fp= is null. flang 18.1.3 uses
+=rpc_server_bind= because it does not lower that polymorphic call.
+=ctx= carries =interface_id=, =method_id=, the
 resolved =params= content, and the results payload. Pass
 ~owned=.true.~ to =rpc_ctx_export_cap= for a server this vat allocated.
 The export table then frees that server when its refcount reaches zero,
@@ -659,15 +663,17 @@ the call answers with the exception Return. The next call reads a new
 message, so its counter starts at the default again. Bytes past the
 current frame stay in the socket, including when the segment table
 arrives a few bytes at a time.
-=test/test_rpc.f90= procedure =type_size_row= checks the handle layout with =storage_size= and =c_loc=:
-=capnp_ptr_t= is 80 bytes, with =frozen= at offset 68.
-=capnp_message_t= is 248 bytes, with =npad= at offset 240.
+=test/test_rpc.f90= procedure =type_size_row= checks the handle layout with =storage_size= and =c_loc=.
+=capnp_ptr_t= holds its fields in at least 80 bytes, and =frozen= stays at offset 68.
+=capnp_message_t= stores =npad= inside the value, and that field fits
+in the message. =assign_id= follows =npad=.
+Those byte sizes are a compiler choice.
 
 ** Further =capnp_rpc= procedures
 
 | Procedure | Signature | Notes |
 |-----------+-----------+-------|
-| =rpc_conn_init_stream= | =(conn, stream, bootstrap)= | =stream= is a =class(rpc_byte_stream_t)= |
+| =rpc_conn_init_stream= | =(conn, stream, bootstrap)= | =stream= is an =rpc_fd_stream_t= or an =rpc_byte_stream_t= |
 | =rpc_conn_alive= | =(conn) result(logical)= | =.not. conn%dead=, and =transport= is associated |
 | =rpc_conn_reason= | =(conn) result(character)= | allocatable abort text |
 | =rpc_cap_is_settled= | =(cap) result(logical)= | =cap%kind == RPC_CAP_IMPORT= |
@@ -711,11 +717,15 @@ arrives a few bytes at a time.
 =RPC_PERSISTENT_SAVE= is 0.
 =MAXHOST= is 64. =MAXINTRO_HELD= is 256.
 =rpc_call_ctx_t= holds =interface_id=, =method_id=, =params=, =rmsg=, =results=, =answer_id=, =deferred=, =exc_type=, and =exc_reason=.
-=rpc_server_t= is abstract and defers =dispatch(self, ctx, err)=.
-=rpc_membrane_policy_t= defers =inbound_call= and =outbound_call=, both =(self, interface_id, method_id, err)=.
-=inbound_redirect= and =outbound_redirect= are =(self, interface_id, method_id, server, cap)=.
+=rpc_server_t= holds =kind=, =dispatch_fp=, and =free_fp=.
+=rpc_server_bind= stores an =rpc_dispatch_raw= procedure and an =rpc_free_raw= procedure in those 2 =c_funptr= components.
+=rpc_membrane_policy_t= holds =inbound_fp=, =outbound_fp=, =in_redir_fp=, and =out_redir_fp= as =c_funptr= values, and =raw=.
+=rpc_policy_bind= stores them and sets =raw= to =c_loc= of the policy.
+The check procedure is =rpc_policy_check_raw= =(raw, interface_id, method_id, err)=.
+The redirect procedure is =rpc_policy_redir_raw= =(raw, interface_id, method_id, server, cap)=, and =server= is an =rpc_held_t=.
 A null =server= and an =RPC_CAP_NONE= cap leave the call on its original target.
-=rpc_membrane_reason_policy_t= extends that type and adds =reject_reason=.
+=rpc_membrane_reason_policy_t= extends =rpc_membrane_policy_t= and adds no component.
+=reject_reason= is a component of =rpc_membrane_policy_t=.
 =conn%dial_allow= is a procedure pointer =(host, port, allow)=.
 A null =dial_allow= denies every recorded introduction.
 
@@ -742,8 +752,8 @@ A null =dial_allow= denies every recorded introduction.
 ** =capnp_rpc_transport=
 
 =use capnp_rpc_transport=.
-=rpc_byte_stream_t= is abstract and defers =send_all(self, bytes, err)=, =recv_all(self, bytes, err)=, =poll_in(self, timeout_ms, readable, err)=, and =close(self)=.
-=rpc_fd_stream_t= extends it and holds =fd= and =owns_fd=.
+=rpc_byte_stream_t= is a concrete type. =rpc_stream_bind= stores =send_all=, =recv_all=, =poll_in=, and =do_close= as =c_funptr= components. =rpc_fd_stream_t= has the same components and is not an extension of that type.
+The 2 types hold =fd= and =owns_fd=.
 =rpc_fd_stream_init(stream, fd [, owns_fd])= fills that type.
 =rpc_socketpair_streams(a, b, err)= returns two owned =rpc_fd_stream_t= values.
 =rpc_send_message= and =rpc_recv_message= are generic.
@@ -844,9 +854,9 @@ accessor functions over embedded blobs). A group =_select= sets the
 discriminant and zeroes every slot of the group, nested groups included.
 
 Interfaces emit an =INTERFACE_ID= parameter, a =<iface>_client_t= handle,
-per-method =_begin=/=_wait= helpers over the vat, and an abstract
+per-method =_begin=/=_wait= helpers over the vat, and a concrete
 =<iface>_server_t= whose generated dispatch routes method ordinals to
-deferred typed procedures. =-> stream= methods pair the generated
+the =c_funptr= stored for each method. =-> stream= methods pair the generated
 =_begin= with =rpc_stream_send=/=rpc_stream_finish=. The client handle of an
 interface that extends others extends the client handle of its first
 superclass, so the setter of a field of that superclass type takes it.
@@ -1005,8 +1015,7 @@ LFortran runs the suite with separate compilation, the preprocessor, and realloc
 $ fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null
 #+end_src
 
-LFortran 0.71.0 stops in =src/capnp_rpc.f90= while deallocating 1
-polymorphic pointer, so that command does not finish on that compiler.
+LFortran 0.71.0 runs that command to the end of the suite.
 
 * Related pages
 
