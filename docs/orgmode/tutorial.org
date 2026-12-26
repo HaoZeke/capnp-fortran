@@ -85,8 +85,141 @@ a directory: :doc:`codegen`.
 
 Copying a primitive list in 1 call: :doc:`performance`.
 
-A typed ``Adder`` call is ``test/test_rpc_typed.f90`` with the server in
-``test/rpc_adder_impl.f90``. The generated server procedure is
-``add(self, ctx, params, results, err)``. ``ctx`` is
-``type(rpc_call_ctx_t)`` from ``capnp_rpc``. :doc:`rpc` covers the call.
+A typed ``Adder`` call is the next section. :doc:`rpc` covers the call lifecycle.
 #+end_export
+
+* Call an Adder
+
+=schema/adder.capnp= declares =add=, =waitForever=, and =cancellationCount=.
+The generated =adder_server_t= defers 1 procedure per method, so a concrete
+extension implements all 3. Each procedure takes an =rpc_call_ctx_t= after
+=self=. Save this module as =rpc_adder_impl.f90=:
+
+#+begin_src fortran
+module rpc_adder_impl
+   use capnp
+   use capnp_rpc, only: rpc_call_ctx_t
+   use adder_capnp
+   implicit none
+   private
+
+   public :: my_adder_t
+
+   type, extends(adder_server_t) :: my_adder_t
+   contains
+      procedure :: add => my_add
+      procedure :: wait_forever => my_wait_forever
+      procedure :: cancellation_count => my_cancellation_count
+   end type my_adder_t
+
+contains
+
+   subroutine my_add(self, ctx, params, results, err)
+      class(my_adder_t), intent(inout) :: self
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(adder_add_params_t), intent(in) :: params
+      type(adder_add_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      associate (server => self, call => ctx)
+      end associate
+      err = CAPNP_OK
+      call adder_add_results_sum_set(results, &
+                                     adder_add_params_a_get(params) + &
+                                     adder_add_params_b_get(params), err)
+   end subroutine my_add
+
+   subroutine my_wait_forever(self, ctx, params, results, err)
+      class(my_adder_t), intent(inout) :: self
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(adder_wait_forever_params_t), intent(in) :: params
+      type(adder_wait_forever_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      associate (server => self, call => ctx, request => params, reply => results)
+      end associate
+      err = CAPNP_OK
+   end subroutine my_wait_forever
+
+   subroutine my_cancellation_count(self, ctx, params, results, err)
+      class(my_adder_t), intent(inout) :: self
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      type(adder_cancellation_count_params_t), intent(in) :: params
+      type(adder_cancellation_count_results_t), intent(in) :: results
+      integer, intent(out) :: err
+      associate (server => self, call => ctx, request => params)
+      end associate
+      call adder_cancellation_count_results_count_set(results, 0_int64, err)
+   end subroutine my_cancellation_count
+
+end module rpc_adder_impl
+#+end_src
+
+The generated =dispatch= routes the method ordinal to =add=,
+=wait_forever=, or =cancellation_count=. Your code does not read the ordinal.
+
+Save the client as =adder_demo.f90=:
+
+#+begin_src fortran
+program adder_demo
+   use capnp
+   use adder_capnp
+   use capnp_posix
+   use capnp_rpc
+   use rpc_adder_impl
+   implicit none
+
+   type(rpc_conn_t), target :: cli, srv
+   type(my_adder_t), target :: impl
+   class(rpc_server_t), pointer :: boot
+   type(adder_client_t) :: client
+   type(capnp_message_t), target :: m
+   type(adder_add_params_t) :: params
+   type(adder_add_results_t) :: results
+   integer(int64) :: qid
+   integer :: fda, fdb, err
+
+   call px_socketpair(fda, fdb, err)
+   boot => impl
+   call rpc_conn_init(srv, fdb, boot)
+   boot => null()
+   call rpc_conn_init(cli, fda, boot)
+
+   call rpc_bootstrap_send(cli, client%cap, err)
+   call rpc_pump_once(srv, err)
+
+   call adder_add_begin(cli, client, m, params, qid, err)
+   call adder_add_params_a_set(params, 19_int64, err)
+   call adder_add_params_b_set(params, 23_int64, err)
+   call rpc_call_send(cli, m, err)
+   call rpc_pump_once(srv, err)
+
+   call adder_add_wait(cli, qid, results, err)
+   print '(a,i0)', 'sum = ', adder_add_results_sum_get(results)
+
+   call rpc_conn_close(cli)
+   call rpc_conn_close(srv)
+end program adder_demo
+#+end_src
+
+=fpm= 0.13 leaves =capnp_rpc= out of =libcapnp.a= on a plain =fpm build=,
+because =use capnp= does not reference it. Link a program that uses
+=capnp_rpc= only after =fpm build --no-prune=. =schema/adder.capnp=
+imports =/capnp/c++.capnp=, and a pixi prefix keeps that file under its
+own =include/= directory.
+
+#+begin_src console
+$ pixi run -- fpm build --no-prune
+$ eval "$(pixi shell-hook)"
+$ CAPNP_INC="$(dirname "$(dirname "$(command -v capnp)")")/include"
+$ plugin=$(find build -type f -name capnpc-fortran -print -quit)
+$ capnp compile -I"$CAPNP_INC" -o "$plugin" schema/adder.capnp
+$ gfortran $(find build -name capnp_rpc.mod -printf '-I%h ') \
+    schema/adder_capnp.f90 rpc_adder_impl.f90 adder_demo.f90 \
+    $(find build -name libcapnp.a -print -quit) -pthread -o adder_demo
+$ ./adder_demo
+#+end_src
+
+The program prints =sum = 42=. The generated file re-exports
+=schema__adder_capnp= as =adder_capnp=. =capnp_posix= also provides
+=px_tcp_listen=, =px_tcp_accept=, and =px_tcp_connect=. =rpc_serve=
+pumps until the peer disconnects. =test/test_rpc_typed.f90= is the
+suite's second call on the settled import.

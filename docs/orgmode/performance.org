@@ -12,7 +12,8 @@ then copy.
 |------+----------------|
 | =capnp_list_set_items_<T>= / =capnp_list_get_items_<T>= | the whole list, into an array you allocate |
 | =capnp_list_set_slice_<T>= / =capnp_list_get_slice_<T>= | =count= elements from =offset= |
-| =capnp_list_set_all_<U>= / =capnp_list_get_all_<U>= | the whole list; =get_all= allocates =arr= |
+| =capnp_list_set_all_<U>= | the whole list, after a length check, through the slice copy |
+| =capnp_list_get_all_<U>= | allocates =arr=, then reads 1 element at a time |
 
 =<T>= is =i8=, =i16=, =i32=, =i64=, =f32=, =f64=, or =bool=.
 =<U>= is =i8=, =i16=, =i32=, =i64=, or =bool=. There is no
