@@ -4018,7 +4018,7 @@ contains
             in_cmt = .true.
             i = i + 1
          else if (c == '"') then
-            ! 0x"..." is 1 data literal. A newline inside it is whitespace.
+            ! 0x"..." is 1 data literal. A newline here does not fail this scan.
             if (i >= 3) then
                if (sc%s(i - 2:i) == '0x"') then
                   in_str = .true.
