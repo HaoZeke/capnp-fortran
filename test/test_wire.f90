@@ -3551,6 +3551,8 @@ contains
       call capnp_message_free(msg)
    end subroutine test_empty_deserialize_stale
 
+   !> msg = msg on a default builder keeps table_slot 3, bump_cap 8192, bump_gen 1, and arena_a.
+   !> A decoded reader and a view keep assign_id, the segment object, and the byte pointer.
    subroutine test_default_self_assign(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg, dst, fresh, reader, viewed

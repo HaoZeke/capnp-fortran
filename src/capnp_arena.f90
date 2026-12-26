@@ -885,8 +885,8 @@ contains
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_message_t), intent(inout) :: msg
       integer :: i, nseg
-      ! Deserialize does not call init. flang 20 and LFortran 0.71 then
-      ! duplicate msg = msg and replace the segment table while this is 0.
+      ! A reader calls this and does not call init, so assign_id is still 0.
+      ! flang 20 and LFortran 0.71 then replace the segment table on reader = reader.
       if (msg%assign_id == 0_c_intptr_t) call stamp_assign_id(msg)
       if (bump_fast(msg) .and. msg%npad == 0 .and. msg%nsegs <= 1) then
          if (msg%table_slot == 3) call reset_fix(msg)
