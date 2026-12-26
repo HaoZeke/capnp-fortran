@@ -5071,9 +5071,12 @@ contains
             depth = depth - 1
             if (depth == 0) exit
          else if (c == '[') then
+            ! `[2]` inside `(v = 1,, [2])` is still that one parenthesized item.
+            if (depth == 1 .and. brackets == 0) then
+               blank = .false.
+               item_paren = .false.
+            end if
             brackets = brackets + 1
-            blank = .false.
-            item_paren = .false.
          else if (c == ']' .and. brackets > 0) then
             brackets = brackets - 1
          else if (depth == 1 .and. brackets == 0 .and. .not. span_ws(c)) then
