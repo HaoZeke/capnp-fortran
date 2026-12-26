@@ -832,6 +832,12 @@ contains
                  'close then open paren in a list writes nothing', .true.)
       call match(error, '(txt = `a)(b'//achar(10)//')', 'text:binary', &
                  'close then open paren in a raw line writes nothing', .true.)
+      call match(error, '{"txt":"a}{b"}', 'json:binary', &
+                 'close then open brace in a string writes nothing', .true.)
+      call match(error, '{"i32":1} {"txt":"}{"}', 'json:binary', &
+                 'cut json string keeps the earlier message', .true.)
+      call match(error, '{"lt":["a}{b"]}', 'json:binary', &
+                 'close then open brace in a list string writes nothing', .true.)
       call match(error, '(txt = "a)", (i32 = 3))', 'text:binary', &
                  'open paren after a string close paren writes nothing', .true.)
       call match(error, '(txt = "a)", i32 = (3))', 'text:binary', &

@@ -1596,7 +1596,7 @@ contains
       integer, intent(out) :: rc
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
-      integer :: beg, topos, from, count, err
+      integer :: beg, topos, from, count, err, frame
       logical :: soft, number_failed
       rc = 0
       from = 1
@@ -1609,6 +1609,16 @@ contains
             return
          end if
          if (beg == 0) exit
+         ! 1.4.0 counts '{' and starts a comment at '#' or '//' inside a string.
+         ! 1 '}' decreases a positive depth by 1. After a group has returned
+         ! the depth to 0, 1 later '{' ends this frame. When that '{' is at
+         ! or before the end of this value, the cut string does not parse,
+         ! so this message and every later message write 0 bytes.
+         call json_blind_end(text, from, frame)
+         if (frame <= topos) then
+            call fail('json decode failed', rc)
+            return
+         end if
          call capnp_json_decode(sch, idx, text(beg:topos), msg, err, brand_env=benv, &
                                 number_failed=number_failed)
          if (err /= CAPNP_OK) then
@@ -1649,6 +1659,58 @@ contains
       end if
       if (count == 0) call fail('empty input', rc)
    end subroutine json_to_out
+
+   !> 1.4.0 readOneJson. '{' and '}' count. '#' and '//' start a comment
+   !> through the next line feed, including inside a string. endpos is the
+   !> next top-level '{' or len+1.
+   subroutine json_blind_end(text, from, endpos)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: from
+      integer, intent(out) :: endpos
+      integer :: i, n, depth
+      logical :: saw, in_cmt, slash
+      character(len=1) :: c
+      n = len(text)
+      endpos = n + 1
+      i = max(from, 1)
+      depth = 0
+      saw = .false.
+      in_cmt = .false.
+      slash = .false.
+      do while (i <= n)
+         c = text(i:i)
+         if (in_cmt) then
+            if (c == achar(10)) in_cmt = .false.
+            i = i + 1
+            cycle
+         end if
+         if (slash) then
+            slash = .false.
+            if (c == '/') then
+               in_cmt = .true.
+               i = i + 1
+               cycle
+            end if
+         end if
+         if (c == '#') then
+            in_cmt = .true.
+         else if (c == '/') then
+            slash = .true.
+         else if (c == '{') then
+            if (depth == 0 .and. saw) then
+               endpos = i
+               return
+            end if
+            depth = depth + 1
+         else if (c == '}') then
+            if (depth > 0) then
+               depth = depth - 1
+               if (depth == 0) saw = .true.
+            end if
+         end if
+         i = i + 1
+      end do
+   end subroutine json_blind_end
 
    subroutine bytes_to_out(sch, idx, benv, raw, from, to, pretty, seg_words, rc)
       type(capnp_dyn_schema_t), intent(in) :: sch
