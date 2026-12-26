@@ -37,7 +37,8 @@ cd capnp-fortran
 fpm build && fpm test < /dev/null
 ```
 
-`test_gate2` reads standard input. An open terminal keeps that read waiting.
+Redirect standard input from `/dev/null`.
+`test_gate2` runs `capnpc-fortran` with 1 argument that is not an existing file, and the plugin reads `/dev/stdin`.
 
 ## First message
 

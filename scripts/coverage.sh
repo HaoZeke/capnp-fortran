@@ -7,8 +7,8 @@
 # each src_*.gcda in that directory and parse the reports.
 #
 # Usage (repo root):
-#   bash scripts/coverage.sh
-#   pixi run -e coverage coverage
+#   bash scripts/coverage.sh < /dev/null
+#   pixi run -e coverage coverage < /dev/null
 #
 # Outputs under coverage-report/ (or $COVERAGE_OUT_DIR):
 #   summary.txt, coverage.lcov (Codecov), coverage.xml (Cobertura),
