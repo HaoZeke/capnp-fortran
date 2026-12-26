@@ -2268,7 +2268,7 @@ contains
       ch = peek(sc)
       ! `1 (x)` and `1.5 (x)` are calls. capnp 1.4.0 prints nothing.
       ! `+(1)` and `-(1)` are parse errors, so the message stays.
-      ! A plain decimal has no call after it, so the check is skipped.
+      ! A comma, a closer, or the end skips the call check. A space keeps it.
       if (.not. plain_dec_ahead(sc)) then
          if (external_primary(sc)) then
             sc%hard = .true.
@@ -3103,7 +3103,7 @@ contains
       y = index('!$%&*+-./:<=>?@^|~', ch) > 0
    end function is_op_char
 
-   !> True when the next token is a plain decimal and a comma or a closer follows.
+   !> True when the next token is a plain decimal and a comma, a closer, or the end follows.
    !> A space does not count: `1 (x)` is a call. The cursor stays put.
    function plain_dec_ahead(sc) result(y)
       type(scan_t), intent(in) :: sc
