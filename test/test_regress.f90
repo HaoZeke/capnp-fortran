@@ -3943,6 +3943,9 @@ contains
          'cmp_in text:canonical Lst "(u8s = (-inf (x)))"'//achar(10)// &
          'cmp_in text:canonical Grid "(grid = [-08(x)], tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = (v = (-foo(x))), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = ((,), z = 1), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Pg "(g = ((,), c = \"z\"), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = ((,), n = 8)), tag = 4)"'//achar(10)// &
          'cmp_in json:text Num "{\"scores\":null}"'//achar(10)// &
          'cmp_in json:text Num "{\"people\":{}}"'//achar(10)// &
          'cmp_in json:text Num "{\"big\":{}}"'//achar(10)// &

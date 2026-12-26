@@ -4918,7 +4918,7 @@ contains
       logical, intent(out), optional :: failed_out, named_out
       logical :: ok
       integer :: n, one, k, at
-      logical :: named, failed, item_ok
+      logical :: named, failed, item_ok, opened
       kind = 1
       ok = .false.
       if (present(n_out)) n_out = 0
@@ -4939,12 +4939,16 @@ contains
       do
          at = sc%i
          item_ok = .true.
+         ! `((,), z = 1)` is one missed slot, then z. The inner `(,)`
+         ! stops on its comma, so skip that group from its '('.
+         opened = peek(sc) == '('
          if (named_ahead(sc)) then
             call eat_name_eq(sc)
             named = .true.
          end if
          if (.not. parse_expr(sc, k, depth + 1)) then
             item_ok = .false.
+            if (opened) sc%i = at
             if (.not. skip_item(sc)) return
          else
             call skip_ws(sc)
