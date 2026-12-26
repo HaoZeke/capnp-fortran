@@ -6303,7 +6303,7 @@ contains
       clean = .true.
       mark = sc%i
       call skip_ws(sc)
-      if (rejected_blob(sc)) then
+      if (rejected_blob(sc) .or. lex_hard(sc) .or. broken_prefix(sc)) then
          sc%hard = .true.
          clean = .false.
          return
