@@ -51,7 +51,8 @@ module capnp_text
       logical :: hard = .false.
       !> A scalar store happened inside the current shorthand value.
       logical :: hit = .false.
-      !> True after a scalar value is stored. A union arm moves only then.
+      !> True after a value is stored. A union slot moves only then.
+      !> A group arm is selected before that value is stored.
       logical :: wrote = .false.
       !> True when this finished struct is not 1 failed item.
       logical :: struct_ok = .false.
@@ -1087,7 +1088,7 @@ contains
          end if
       end do
       if (parens > 0) call close_parens(sc, parens, err)
-      ! One failed item unwraps to unknown. Any other finished list stays a struct.
+      ! 1 failed item stays unattached. Any other finished struct stays attached.
       if (err == CAPNP_OK) sc%struct_ok = .not. (slots == 1 .and. parsed == 0)
       if (err == CAPNP_OK .and. (held .or. dirty)) err = CAPNP_ERR_ARG
    end subroutine parse_struct
@@ -1354,7 +1355,7 @@ contains
             return
          end if
          if (tok /= 'void') then
-            ! true, false, nan, and inf are literals. A different type is soft.
+            ! true, false, nan, inf, and -inf stay soft. Any other name is hard.
             if (tok /= 'true' .and. tok /= 'false' .and. tok /= 'nan' .and. &
                 tok /= 'inf' .and. tok /= '-inf') sc%hard = .true.
             err = CAPNP_ERR_ARG
@@ -2075,7 +2076,7 @@ contains
             return
          end if
       end if
-      ! `08.5` is the integer token `0` followed by `.5`. A float keeps the dot.
+      ! `08.5` is the integer token `0` followed by `8.5`. A float token keeps the dot.
       if (take_integer_token(sc)) return
       do while (capnp_dec_digit(peek(sc)) >= 0)
          sc%i = sc%i + 1
@@ -2950,7 +2951,7 @@ contains
       end do
    end subroutine drop_skipped_lists
 
-   !> Integer alternative from the 1.4.0 lexer. A following dot or name is a float.
+   !> Integer alternative from the 1.4.0 lexer. A following dot, underscore, or name is not this token.
    function take_integer_token(sc) result(y)
       type(scan_t), intent(inout) :: sc
       logical :: y
