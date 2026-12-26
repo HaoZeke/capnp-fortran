@@ -1221,6 +1221,8 @@ contains
       end if
       slot = field_slot_type(f, err)
       if (err /= CAPNP_OK) return
+      ! A generic parameter uses the binding. Text shorthand then stores.
+      slot = capnp_brand_resolve(env, slot)
       tw = type_which(slot)
       select case (tw)
       case (TYPE_VOID, TYPE_BOOL, TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64, &

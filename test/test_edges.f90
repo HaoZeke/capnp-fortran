@@ -186,7 +186,10 @@ contains
          'struct FL { li @0 :List(Int32); n @1 :Int32 = 9; }'//achar(10)// &
          'struct FG { g :group { gx @0 :Int32 = 4; } n @1 :Int32 = 9; }'//achar(10)// &
          'struct Kid { kid @0 :Kid; }'//achar(10)// &
-         'struct Lead { g :group { v @0 :Int32; } }'//achar(10)
+         'struct Lead { g :group { v @0 :Int32; } }'//achar(10)// &
+         'struct GBox(T) { value @0 :T; label @1 :Text; }'//achar(10)// &
+         'struct Use { bt @0 :GBox(Text); bd @1 :GBox(Data);'//achar(10)// &
+         '  bl @2 :List(GBox(Text)); i32 @3 :Int32; }'//achar(10)
       integer :: err
       if (.not. have_capnp()) then
          call schema_skip(error)
@@ -979,6 +982,20 @@ contains
                  'list application writes nothing', .true.)
       call match(error, '(i32 = ((n = 1)(), 2), u8 = 3)', 'text:binary', &
                  'application tuple stays soft', .true.)
+      call match(error, '(bt = "a")', 'text:binary', &
+                 'generic text shorthand stores', .true., 'Use')
+      call match(error, '(bt = foo)', 'text:binary', &
+                 'generic text name writes nothing', .true., 'Use')
+      call match(error, '(bt = true)', 'text:binary', &
+                 'generic text literal stays soft', .true., 'Use')
+      call match(error, '(bd = foo)', 'text:binary', &
+                 'generic data name writes nothing', .true., 'Use')
+      call match(error, '(bd = "ab")', 'text:binary', &
+                 'generic data string stays soft', .true., 'Use')
+      call match(error, '(bl = ["a"])', 'text:binary', &
+                 'generic list text shorthand stores', .true., 'Use')
+      call match(error, '(bl = [foo])', 'text:binary', &
+                 'generic list name writes nothing', .true., 'Use')
       call match(error, '(i32 = 1)'//achar(10)//'(i32 = 2)', 'text:flat', 'two flat messages')
       call match(error, '{"f64":5.}', 'json:text', 'json trailing dot')
       call match(error, '{"f64":5.e1}', 'json:text', 'json dot exponent')
@@ -1011,17 +1028,21 @@ contains
          '--segment-size=2 json:binary', 'fixed segment size')
    end subroutine run_cpp_match
 
-   subroutine match(error, payload, conv, label, same_bytes)
+   subroutine match(error, payload, conv, label, same_bytes, root)
       type(error_type), allocatable, intent(inout) :: error
       character(len=*), intent(in) :: payload, conv, label
       !> Compare stdout when conversion fails. A 1.6.1 lex error writes none.
       logical, intent(in), optional :: same_bytes
+      !> Root struct name. The default is All.
+      character(len=*), intent(in), optional :: root
       integer :: err
-      character(len=:), allocatable :: cmd, tail
+      character(len=:), allocatable :: cmd, tail, typ
       logical :: full
       if (allocated(error)) return
       full = .false.
       if (present(same_bytes)) full = same_bytes
+      typ = 'All'
+      if (present(root)) typ = root
       call spit(tmp//'/in.txt', payload, err)
       if (err /= 0) then
          call test_failed(error, 'edges: write '//label)
@@ -1034,9 +1055,9 @@ contains
                 //'/ref.out '//tmp//'/ours.out; else true; fi'
       end if
       cmd = capnpf_setup()//' && INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
-         //' && capnp convert -I"$INC" '//conv//' '//tmp//'/all.capnp All < ' &
+         //' && capnp convert -I"$INC" '//conv//' '//tmp//'/all.capnp '//typ//' < ' &
          //tmp//'/in.txt > '//tmp//'/ref.out 2>'//tmp//'/ref.err; echo $? > '//tmp//'/ref.rc' &
-         //' && "$CAP" convert -I"$INC" '//conv//' '//tmp//'/all.capnp All < ' &
+         //' && "$CAP" convert -I"$INC" '//conv//' '//tmp//'/all.capnp '//typ//' < ' &
          //tmp//'/in.txt > '//tmp//'/ours.out 2>'//tmp//'/ours.err; echo $? > '//tmp//'/ours.rc' &
          //' && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc'//tail
       call check_(error, sh(cmd), 'edges: '//label)
