@@ -1865,11 +1865,6 @@ contains
                      cycle
                   end if
                   ! `(1, 2)` is not two fields. The struct stays empty.
-                  ! `(1,, n = 8)` still names a field after the empty slots.
-                  do while (peek(sc) == ',')
-                     sc%i = sc%i + 1
-                     call skip_ws(sc)
-                  end do
                   if (.not. name_assign(sc)) then
                      if (sc%hit) then
                         call clear_inline_group(schema, idx, p, env, err, &
