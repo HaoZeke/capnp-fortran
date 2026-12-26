@@ -1777,13 +1777,13 @@ contains
       call skip_ws(sc)
       mark = sc%i
       ! Unwrap a parenthesis only when it holds 1 item.
-      ! 2 items are a tuple, so a name inside them stays unresolved.
+      ! 0 items, (,), and 2 or more items stay soft unless a suffix follows.
       do
          if (peek(sc) /= '(') exit
          sc%i = sc%i + 1
          call paren_item_count(sc, n_item, sole_empty)
          if (sole_empty .or. n_item /= 1) then
-            ! (tuple).name is still an external constant.
+            ! (tuple).name and (tuple)(params) stay external constants.
             if (suffix_after_items(sc, parens + 1)) then
                sc%hard = .true.
                err = CAPNP_ERR_ARG
