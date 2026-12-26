@@ -69,9 +69,10 @@ module capnp_arena
    public :: capnp_message_nbytes, capnp_host_count_ok
 
    integer(int64), parameter :: DEFAULT_FIRST_WORDS = CAPNP_SUGGESTED_FIRST_SEGMENT_WORDS
-   integer(int64), parameter :: MAX_SEGMENT_WORDS = 536870912_int64
-   ! Last legal first-segment word count. One below the segment cap.
-   integer(int64), parameter :: LAST_LEGAL_SEGMENT_WORDS = MAX_SEGMENT_WORDS - 1_int64
+   ! 29-bit segment word count (Cap'n Proto 1.4.0 common.h). 536870912
+   ! words is 4294967296 bytes and is not a legal count. 536870911 is.
+   integer(int64), parameter :: MAX_SEGMENT_WORDS = 536870911_int64
+   integer(int64), parameter :: LAST_LEGAL_SEGMENT_WORDS = MAX_SEGMENT_WORDS
    type :: capnp_segment_t
       !> Storage, 0-based. `cap` is the byte capacity; len is the used prefix.
       !> owned segments are deallocated by capnp_message_free; views alias

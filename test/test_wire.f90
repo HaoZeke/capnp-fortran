@@ -3048,13 +3048,13 @@ contains
       call capnp_message_table(msg, capnp__s1)
       call check(error, err == CAPNP_ERR_ALLOC .and. capnp__s1(1)%len == len0, 'alloc-in: word count past the segment cap')
       if (allocated(error)) return
-      ! One past the cap, and the cap itself beside an object already in
-      ! the segment. Both are refused before any multi-gigabyte allocate.
-      call capnp_arena_alloc_in(msg, 1, 536870913_int64, off, err)
+      ! One past the 29-bit cap, and the cap itself beside an object already
+      ! in the segment. Both are refused before any multi-gigabyte allocate.
+      call capnp_arena_alloc_in(msg, 1, 536870912_int64, off, err)
       call capnp_message_table(msg, capnp__s1)
       call check(error, err == CAPNP_ERR_ALLOC .and. capnp__s1(1)%len == len0, 'alloc-in: one past the segment cap')
       if (allocated(error)) return
-      call capnp_arena_alloc_in(msg, 1, 536870912_int64, off, err)
+      call capnp_arena_alloc_in(msg, 1, 536870911_int64, off, err)
       call capnp_message_table(msg, capnp__s1)
       call check(error, err == CAPNP_ERR_ALLOC .and. capnp__s1(1)%len == len0, 'alloc-in: full cap does not fit beside the object')
       call capnp_message_free(msg)
