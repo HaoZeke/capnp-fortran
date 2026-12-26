@@ -3616,6 +3616,15 @@ contains
          'cmp_in text:canonical Tail "(4 = 9, scores = [3], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = (5, tag = 4), tag = 9)"'//achar(10)// &
          'cmp_in text:canonical Flag "(b = 1.2.3, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(u8 = 256 junk # ]'//achar(10)// &
+         ', scores = [1, 2], tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (1,) junk, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (1(x)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (1).foo, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (1;2), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (1|2), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Vd "(v = +(1), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [(1,) junk, 5])"'//achar(10)// &
          'cmp_in json:canonical Hold2 "{\"u\":{\"c\":\"a\"},\"u\":{\"b\":4},\"tag\":7}"'//achar(10)// &
          'cmp_in json:text Num "{\"scores\":null}"'//achar(10)// &
          'cmp_in json:text Num "{\"people\":{}}"'//achar(10)// &

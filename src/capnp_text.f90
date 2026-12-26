@@ -3133,6 +3133,11 @@ contains
             call take_tick(sc)
             cycle
          end if
+         ! A byte that is not a Cap'n Proto token. capnp 1.4.0 prints nothing.
+         if (.not. token_byte(c)) then
+            sc%hard = .true.
+            return
+         end if
          sc%i = sc%i + 1
          if (c == '(') then
             nest = nest + 1
@@ -3215,6 +3220,15 @@ contains
                q = achar(0)
             end if
             sc%i = sc%i + 1
+            cycle
+         end if
+         ! A comment or a backtick hides brackets the way the 1.4.0 lexer does.
+         if (c == '#') then
+            call skip_ws(sc)
+            cycle
+         end if
+         if (c == '`') then
+            call take_tick(sc)
             cycle
          end if
          if (depth == 0 .and. (c == ',' .or. c == ')' .or. c == ']')) then
@@ -3328,40 +3342,93 @@ contains
       type(scan_t), intent(inout) :: sc
       integer, intent(in) :: parens
       logical :: y
-      integer :: mark, after
-      character(len=1) :: c
       y = .false.
       call skip_ws(sc)
       if (parens <= 0) then
          y = value_closed(sc)
          return
       end if
-      mark = sc%i
-      if (peek(sc) == ',') then
+      y = paren_stores(sc, parens)
+   end function scalar_ready
+
+   !> True when `.name` is the next suffix.
+   function take_member(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      y = .false.
+      if (peek(sc) /= '.') return
+      sc%i = sc%i + 1
+      call skip_ws(sc)
+      if (.not. is_ident_start(peek(sc))) return
+      sc%i = sc%i + 1
+      do while (is_ident_cont(peek(sc)))
          sc%i = sc%i + 1
+      end do
+      y = .true.
+   end function take_member
+
+   !> True when the parenthesized scalar is stored.
+   !> A finished `.name` or call sets hard. Junk stays unset.
+   function paren_stores(sc, parens) result(y)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: parens
+      logical :: y
+      integer :: mark, nest, after
+      logical :: suffix, closed
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      nest = parens
+      suffix = .false.
+      closed = .true.
+      do
          call skip_ws(sc)
-         if (peek(sc) == ')') then
-            sc%i = mark
-            y = .true.
+         c = peek(sc)
+         if (c == '.') then
+            if (.not. take_member(sc)) then
+               closed = .false.
+               exit
+            end if
+            suffix = .true.
+         else if (c == '(') then
+            call take_paren_group(sc)
+            if (sc%hard) return
+            suffix = .true.
+         else if (c == ',' .and. nest > 0) then
+            sc%i = sc%i + 1
+            call skip_ws(sc)
+            if (peek(sc) /= ')') then
+               closed = .false.
+               exit
+            end if
+         else if (c == ')' .and. nest > 0) then
+            sc%i = sc%i + 1
+            nest = nest - 1
+         else
+            exit
+         end if
+      end do
+      if (sc%hard) return
+      if (.not. closed .or. nest /= 0) then
+         sc%i = mark
+         call release_parens(sc, parens)
+         return
+      end if
+      after = sc%i
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)) then
+         if (suffix) then
+            sc%hard = .true.
             return
          end if
          sc%i = mark
-      end if
-      if (match_paren_tail(sc, parens)) then
-         after = sc%i
-         call skip_ws(sc)
-         c = peek(sc)
-         if (c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)) then
-            sc%i = mark
-            y = .true.
-            return
-         end if
-         sc%i = after
-         call skip_to_delim(sc)
+         y = .true.
          return
       end if
-      call release_parens(sc, parens)
-   end function scalar_ready
+      sc%i = after
+      call skip_to_delim(sc)
+   end function paren_stores
 
    !> True when each open parenthesis has an optional trailing comma and a ).
    function match_paren_tail(sc, parens) result(y)
@@ -3430,13 +3497,14 @@ contains
             if (sc%hard) return
             cycle
          end if
-         if (c == "'") then
-            sc%hard = .true.
-            return
-         end if
          if (c == '`') then
             call take_tick(sc)
             cycle
+         end if
+         ! A byte that is not a Cap'n Proto token. capnp 1.4.0 prints nothing.
+         if (.not. token_byte(c)) then
+            sc%hard = .true.
+            return
          end if
          sc%i = sc%i + 1
          if (c == '(') then
@@ -3805,7 +3873,7 @@ contains
          end if
          sc%i = mark
       end if
-      if (peek(sc) == '-') then
+      if (peek(sc) == '-' .or. peek(sc) == '+') then
          mark = sc%i
          sc%i = sc%i + 1
          call skip_ws(sc)
@@ -4112,6 +4180,13 @@ contains
       logical :: y
       y = is_ident_start(c) .or. (c >= '0' .and. c <= '9')
    end function is_ident_cont
+
+   !> A byte the Cap'n Proto 1.4.0 lexer can put inside a parenthesized token.
+   pure function token_byte(c) result(y)
+      character(len=1), intent(in) :: c
+      logical :: y
+      y = is_ident_cont(c) .or. index('!$%&*+-./:<=>?@^|~()[],', c) > 0
+   end function token_byte
 
    pure function has_alpha_non_hex(tok) result(y)
       character(len=*), intent(in) :: tok
