@@ -197,7 +197,8 @@ module capnp_arena
       integer :: npad = 0
       ! Address of this value. flang 20 and LFortran 0.71 copy dst = dst,
       ! so the arena address differs and the shallow return does not run.
-      ! The copy carries this integer. A match returns before the duplicate.
+      ! The copy includes this integer. The same integer returns before
+      ! the duplicate only when same_snapshot is true.
       integer(c_intptr_t) :: assign_id = 0_c_intptr_t
    end type capnp_message_t
 
