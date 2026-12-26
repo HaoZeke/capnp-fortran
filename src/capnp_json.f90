@@ -22,7 +22,9 @@
 !> An unquoted integer is rounded through a double, as capnp
 !> 1.4.0 does. 9007199254740993 becomes 9007199254740992. A rounded
 !> value that is not an integer, or that does not fit the field, is
-!> an argument error. A quoted integer keeps every digit.
+!> an argument error. A double equal to 2^64 is stored as
+!> 18446744073709551615. An incomplete exponent is stored as 0.
+!> A quoted integer keeps every digit.
 module capnp_json
    use capnp
    use capnp_schema
@@ -96,6 +98,8 @@ module capnp_json
       integer(int8), pointer :: raw(:) => null()
       integer :: i = 1
       integer :: n = 0
+      !> Number tokens recovered as 0.
+      integer :: nbad = 0
    end type scan_t
 
    !> Flags one encode raises while it walks the message.
@@ -213,7 +217,9 @@ contains
       type(scan_t) :: sc
       type(json_dec_t) :: cx
       integer :: dw, pw, nul
+      logical :: token_bad
       err = CAPNP_OK
+      token_bad = .false.
       last_number_failed = .false.
       if (present(number_failed)) number_failed = .false.
       if (.not. schema%loaded) then
@@ -246,6 +252,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      token_bad = sc%nbad > 0
       call capnp_message_free(msg)
       call capnp_message_init_builder(msg, err)
       if (err /= CAPNP_OK) return
@@ -260,7 +267,7 @@ contains
       ! A later type error drops the recoverable number flag, so the
       ! caller prints nothing for this message.
       if (err /= CAPNP_OK) return
-      if (cx%number_bad .or. cx%value_bad) then
+      if (token_bad .or. cx%number_bad .or. cx%value_bad) then
          err = CAPNP_ERR_ARG
          last_number_failed = .true.
          if (present(number_failed)) number_failed = .true.
@@ -2946,10 +2953,8 @@ contains
             sc%i = sc%i + 1
             c = scan_byte(sc)
          end if
-         if (c < iachar('0') .or. c > iachar('9')) then
-            err = CAPNP_ERR_ARG
-            return
-         end if
+         ! capnp 1.4.0 consumeNumber keeps an exponent with no digits.
+         ! parseAs recovers that token as 0.
          do
             c = scan_byte(sc)
             if (c < iachar('0') .or. c > iachar('9')) exit
@@ -2968,6 +2973,11 @@ contains
       end if
       jv%str = sc%s(a:sc%i - 1)
       call capnp_parse_f64(jv%str, jv%num, err)
+      if (err /= CAPNP_OK) then
+         jv%num = 0.0_real64
+         err = CAPNP_OK
+         sc%nbad = sc%nbad + 1
+      end if
    end subroutine parse_number
 
    subroutine bytes_from_array(jv, raw, err)

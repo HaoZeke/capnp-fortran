@@ -696,6 +696,9 @@ contains
                        'exact: reject int64 min minus one')
       call reject_json(error, schema, idx, '{"ubig":18446744073709555712}', &
                        'exact: reject above 2^64')
+      call soft_u64(error, schema, idx, '{"ubig":18446744073709555712}', &
+                    'exact: above 2^64')
+      call soft_u64(error, schema, idx, '{"ubig":1e20}', 'exact: 1e20')
       call reject_json(error, schema, idx, '{"ubig":"-1"}', &
                        'exact: reject uint64 minus one')
       call match_capnp_json(error, schema, idx, '{"big":"9007199254740993"}', &
@@ -1013,6 +1016,43 @@ contains
       call check_(error, err == CAPNP_OK .and. v == expect, label)
       call capnp_message_free(decoded)
    end subroutine read_int
+
+   !> A double above 2^64 saturates to Uint64 max and still fails.
+   subroutine soft_u64(error, schema, idx, js, label)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      character(len=*), intent(in) :: js, label
+      type(capnp_message_t), target :: decoded
+      type(capnp_ptr_t) :: root
+      integer(int8), allocatable :: ours(:), ref(:)
+      integer(int64) :: v
+      integer :: err
+      logical :: soft
+      if (allocated(error)) return
+      call capnp_json_decode(schema, idx, js, decoded, err, number_failed=soft)
+      call check_(error, err == CAPNP_ERR_ARG .and. soft, label//': recoverable')
+      root = capnp_root(decoded, err)
+      v = 0_int64
+      if (err == CAPNP_OK) v = capnp_dyn_get_int(schema, idx, root, 'ubig', err)
+      call check_(error, err == CAPNP_OK .and. v == -1_int64, label//': saturates')
+      call capnp_canonicalize(decoded, ours, err)
+      call spit(tmp//'/over.json', js, err)
+      if (.not. sh('INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
+         //' && capnp convert -I"$INC" json:canonical schema/codec.capnp Sample < ' &
+         //tmp//'/over.json > '//tmp//'/over.can ; test -s '//tmp//'/over.can')) then
+         call test_failed(error, label//': capnp')
+         call capnp_message_free(decoded)
+         return
+      end if
+      call capnp_read_file(tmp//'/over.can', ref, err)
+      if (err == CAPNP_OK .and. allocated(ours) .and. allocated(ref)) then
+         call check_(error, same_i8(ours, ref), label//': canonical')
+      else
+         call check_(error, .false., label//': canonical')
+      end if
+      call capnp_message_free(decoded)
+   end subroutine soft_u64
 
    subroutine reject_json(error, schema, idx, js, label)
       type(error_type), allocatable, intent(inout) :: error

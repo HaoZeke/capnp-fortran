@@ -576,8 +576,9 @@ contains
       call capnp_dyn_free(schema)
    end subroutine run_json_edges
 
-   !> A quoted number that is empty, blank, or a bare sign. capnp 1.4.0
-   !> stores zero, prints the message, and exits 1.
+   !> A quoted number that is empty, blank, or a bare sign, and an
+   !> unquoted number whose exponent has no digits. capnp 1.4.0 stores
+   !> zero, prints the message, and exits 1.
    subroutine run_json_empty_numbers(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema
@@ -598,6 +599,11 @@ contains
       call json_soft_case(error, schema, idx, '{"ubig":"-"}', 'uint64 bare minus')
       call json_soft_case(error, schema, idx, '{"ubig":"+"}', 'uint64 bare plus')
       call json_soft_case(error, schema, idx, '{"ubig":" "}', 'uint64 blank')
+      call json_soft_case(error, schema, idx, '{"wide":1e}', 'incomplete exponent')
+      call json_soft_case(error, schema, idx, '{"wide":1e+}', 'incomplete exponent plus')
+      call json_soft_case(error, schema, idx, '{"wide":1.e}', 'incomplete dotted exponent')
+      call json_soft_case(error, schema, idx, '{"big":7,"wide":1e}', &
+                          'incomplete exponent keeps int64')
       call capnp_dyn_free(schema)
    end subroutine run_json_empty_numbers
 
