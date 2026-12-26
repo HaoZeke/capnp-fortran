@@ -1745,7 +1745,8 @@ contains
                return
             else if (allow_short .and. .not. saw_named) then
                sc%i = mark
-               if (.not. value_slot(sc)) then
+               ! `(,1)` already has an empty slot. The later number is not stored.
+               if (slots > 0 .or. .not. value_slot(sc)) then
                   call skip_bad_slot(sc)
                   if (sc%hard) then
                      err = CAPNP_ERR_ARG
