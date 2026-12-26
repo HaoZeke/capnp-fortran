@@ -2188,7 +2188,9 @@ contains
       err = CAPNP_ERR_ARG
    end subroutine stop_second_token
 
-   !> A soft error drops this value. Later list elements and later fields stay.
+   !> Record the first soft error and parse the next item. A value the
+   !> caller stored stays. A bare exponent is signed 0, and a second
+   !> token stays unset. Later list elements and later fields stay.
    !> 1.6.1 parses each comma-separated item on its own.
    subroutine keep_soft(sc, err)
       type(scan_t), intent(inout) :: sc
@@ -2203,7 +2205,7 @@ contains
    end subroutine keep_soft
 
    !> Leave the scanner on a comma, ')' or ']' at depth 0.
-   !> Brackets opened after this call are nested.
+   !> An opener read here raises depth, and the scan continues inside it.
    subroutine skip_to_delim(sc, err)
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err

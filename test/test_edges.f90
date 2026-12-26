@@ -234,11 +234,11 @@ contains
       call match(error, '(f64 = 09.25)', 'text:binary', 'octal then fraction 9', .true.)
       call match(error, '(f64 = 08e1)', 'text:binary', 'octal then exponent', .true.)
       call match(error, '(f64 = 1 e2)', 'text:binary', 'number then name', .true.)
-      call match(error, '(i32 = 1 2)', 'text:binary', 'two decimal tokens', .true.)
+      call match(error, '(i32 = 1 2)', 'text:binary', '2 decimal tokens', .true.)
       call match(error, '(i32 = 01 8)', 'text:binary', 'octal then digit', .true.)
       call match(error, '(i32 = 1 2, u8 = 3)', 'text:binary', 'second token keeps later field', &
                  .true.)
-      call match(error, '(li32 = [1 2])', 'text:binary', 'list two tokens', .true.)
+      call match(error, '(li32 = [1 2])', 'text:binary', 'list 2 tokens', .true.)
       call match(error, '(li32 = [08.5])', 'text:binary', 'list octal fraction', .true.)
       call match(error, '(li32 = [1, 08, 3])', 'text:binary', 'list octal then value', .true.)
       call match(error, '(li32 = [1, 1 2, 3])', 'text:binary', 'list second token then value', &
