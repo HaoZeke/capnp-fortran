@@ -795,6 +795,9 @@ contains
       type(rpc_membrane_server_t), pointer :: mem
       type(rpc_pipe_proxy_t), pointer :: pipe
       procedure(rpc_free_raw), pointer :: fp
+#ifdef CAPNP_CLASS_SERVER
+      class(rpc_server_t), pointer :: srv
+#endif
       if (.not. c_associated(h%raw)) return
       if (h%kind == RPC_KIND_MEMBRANE) then
          call c_f_pointer(h%raw, mem)
@@ -805,6 +808,13 @@ contains
       else if (c_associated(h%free_fp)) then
          call c_f_procpointer(h%free_fp, fp)
          call fp(h%raw)
+#ifdef CAPNP_CLASS_SERVER
+      else if (associated(h%poly)) then
+         ! An extended server leaves free_fp null. The export owns that allocation.
+         srv => h%poly
+         h%poly => null()
+         deallocate (srv)
+#endif
       end if
       call held_clear(h)
    end subroutine held_release
