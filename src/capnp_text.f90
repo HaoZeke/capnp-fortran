@@ -1353,7 +1353,9 @@ contains
       open_at = sc%i - 1
       call skip_ws(sc)
       call paren_item_count(sc, n_item, sole_empty)
-      ! (value).name is 1 member. The root prints the default struct.
+      ! (value).name and (value)(params) are 1 member, and so is either
+      ! plus a later token. The root prints the default struct.
+      ! A finished member inside a field sets hard. A later token stays soft.
       ! 2 items are a tuple. An unnamed member in that tuple is not resolved.
       if (member_present(sc)) then
          if (.not. (n_item >= 2 .and. .not. sole_empty .and. &
