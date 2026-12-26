@@ -3727,6 +3727,11 @@ contains
          'cmp_in text:canonical GArm "(u = (g = 0x"ab"), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical GArm "(u = (g = 1), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical GArm "(u = (g = -0e0), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = ..foo), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = .(x)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = .5(x)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = .5.e2), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = .5.foo), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = -.foo, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [(foo,)], tag = 4)"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [(([1]))], tag = 7)"'//achar(10)// &

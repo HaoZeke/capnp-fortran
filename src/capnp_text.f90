@@ -4596,6 +4596,13 @@ contains
          sc%i = mark
          return
       end if
+      if (c == '.') then
+         ! `.5.foo` is a member. `..foo`, `.(x)`, and `.5(x)` are not.
+         y = float_dot_member(sc)
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
       call consume_primary(sc)
       call skip_ws(sc)
       c = peek(sc)
@@ -5423,6 +5430,13 @@ contains
          sc%i = mark
          return
       end if
+      if (c == '.') then
+         ! `.5.foo` is a member. `..foo`, `.(x)`, and `.5(x)` are not.
+         y = float_dot_member(sc)
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
       call consume_primary(sc)
       call skip_ws(sc)
       c = peek(sc)
@@ -5430,6 +5444,49 @@ contains
       sc%hard = was
       sc%i = mark
    end function applied_value
+
+   !> `.5.foo` is a member. `.5.e2`, `..foo`, `.(x)`, and `.5(x)` are not.
+   function float_dot_member(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j, k
+      character(len=1) :: c
+      y = .false.
+      j = sc%i
+      if (j > sc%n .or. sc%s(j:j) /= '.') return
+      j = j + 1
+      if (j > sc%n .or. sc%s(j:j) < '0' .or. sc%s(j:j) > '9') return
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c < '0' .or. c > '9') exit
+         j = j + 1
+      end do
+      if (j <= sc%n .and. (sc%s(j:j) == 'e' .or. sc%s(j:j) == 'E')) then
+         j = j + 1
+         if (j <= sc%n .and. (sc%s(j:j) == '+' .or. sc%s(j:j) == '-')) j = j + 1
+         do while (j <= sc%n)
+            c = sc%s(j:j)
+            if (c < '0' .or. c > '9') exit
+            j = j + 1
+         end do
+      end if
+      if (j > sc%n .or. sc%s(j:j) /= '.') return
+      k = j + 1
+      if (k <= sc%n .and. (sc%s(k:k) == 'e' .or. sc%s(k:k) == 'E')) then
+         k = k + 1
+         if (k <= sc%n .and. (sc%s(k:k) == '+' .or. sc%s(k:k) == '-')) k = k + 1
+         do while (k <= sc%n)
+            c = sc%s(k:k)
+            if (c < '0' .or. c > '9') exit
+            k = k + 1
+         end do
+         if (k > sc%n) return
+         c = sc%s(k:k)
+         if (.not. (is_ident_start(c) .or. c == '.')) return
+      end if
+      j = j + 1
+      if (j <= sc%n) y = is_ident_start(sc%s(j:j))
+   end function float_dot_member
 
    !> A value token that capnp 1.4.0 rejects before it prints.
    function hard_value(sc) result(y)
