@@ -4713,6 +4713,11 @@ contains
              capnp_dec_digit(sc%s(sc%i + 1:sc%i + 1)) >= 0) then
             sc%i = sc%i + 1
             ok = consume_frac(sc)
+            ! `-.5(x)` is a parse error. `-.5.foo` is still a member.
+            if (ok) then
+               call skip_ws(sc)
+               if (peek(sc) == '(') ok = .false.
+            end if
             return
          end if
          ok = consume_number(sc)
@@ -7364,9 +7369,36 @@ contains
       type(scan_t), intent(inout) :: sc
       integer, intent(in) :: parens
       if (parens > 0 .and. .not. sc%hard .and. peek(sc) == '.') then
+         ! `(-.foo)` is the same miss as `-.foo`. The message stays.
+         if (minus_before_dot(sc)) return
          if (external_group(sc, parens)) call mark_external(sc)
       end if
    end subroutine reject_dot_group
+
+   !> True when the cursor is on `.name` and a unary minus precedes that dot.
+   function minus_before_dot(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      j = sc%i - 1
+      do while (j >= 1)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j - 1
+      end do
+      if (j < 1 .or. sc%s(j:j) /= '-') return
+      j = sc%i + 1
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j <= sc%n) y = is_ident_start(sc%s(j:j))
+   end function minus_before_dot
 
    !> A finished other name is hard, unless that name starts with `-`.
    !> A literal, or junk after a name, is soft.

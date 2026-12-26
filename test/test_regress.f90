@@ -3733,6 +3733,10 @@ contains
          'cmp_in text:canonical GArm "(u = (g = .5.e2), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical GArm "(u = (g = .5.foo), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = -.foo, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (-.foo), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = ((-.foo)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (-.5(x)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [(-.foo), 5])"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [(foo,)], tag = 4)"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [(([1]))], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = (((foo()) junk)), tag = 9)"'//achar(10)// &
