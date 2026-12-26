@@ -40,8 +40,10 @@ the output past that limit.
 the =budget= argument false and a depth of =huge(0)=, a cycle that
 is entered while a later slot is still pending grows the frame stack
 with no bound. Keep the default budget, or a finite depth, on a
-reader of untrusted data. A builder skips the traversal charge.
-Pointer zeroing stops after 64 levels on both zero-object paths.
+reader of untrusted data. A builder skips the traversal charge and
+has depth =huge(0)=. The same pending slot grows that builder's
+frame stack with the default budget. Pointer zeroing stops after 64
+levels on both zero-object paths.
 
 * Builders
 
