@@ -2441,7 +2441,26 @@ contains
          return
       end if
       if (parens > 0) call close_parens(sc, parens, err)
-      if (err /= CAPNP_OK) return
+      if (err /= CAPNP_OK) then
+         ! `([1] junk)` keeps the later field. The ) closes this value.
+         ! `([1] (x))` and `([1].foo)` write 0 bytes.
+         call skip_ws(sc)
+         if ((peek(sc) == '(' .and. closed_suffix(sc)) .or. &
+             (peek(sc) == '.' .and. member_closed(sc))) then
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (.not. sc%hard) call skip_to_delim(sc)
+         if (.not. sc%hard) then
+            do i = 1, parens
+               call skip_ws(sc)
+               if (peek(sc) == ')') sc%i = sc%i + 1
+            end do
+         end if
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (name_hard) then
          call skip_ws(sc)
          ch = peek(sc)
