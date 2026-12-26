@@ -777,17 +777,21 @@ contains
 
    !> Zero one inline group so a later assignment replaces it. A union
    !> clears discriminant 0 and the non-union fields. Other arms stay.
-   recursive subroutine clear_inline_group(schema, idx, p, env, err)
+   !> all_arms is the junk path: every arm goes, including the text pointer.
+   recursive subroutine clear_inline_group(schema, idx, p, env, err, all_arms)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p
       type(capnp_brand_env_t), intent(in) :: env
       integer, intent(out) :: err
+      logical, intent(in), optional :: all_arms
       type(capnp_ptr_t) :: fl, f, t
       integer :: i, nf, tw, gidx, fd
       integer(int64) :: off
-      logical :: union_group
+      logical :: union_group, every
       err = CAPNP_OK
+      every = .false.
+      if (present(all_arms)) every = all_arms
       if (idx < 1 .or. idx > size(schema%nodes)) then
          err = CAPNP_ERR_ARG
          return
@@ -796,11 +800,16 @@ contains
       if (err /= CAPNP_OK) return
       nf = int(capnp_list_len(fl))
       union_group = node_struct_discriminant_count(schema%nodes(idx)) > 0
+      if (union_group .and. every) then
+         call capnp_set_which(p, &
+            int(node_struct_discriminant_offset(schema%nodes(idx))), 0, err)
+         if (err /= CAPNP_OK) return
+      end if
       do i = 0, nf - 1
          f = capnp_list_get_struct(fl, i, err)
          if (err /= CAPNP_OK) return
          fd = field_discriminant(f)
-         if (union_group .and. fd /= NO_DISCRIMINANT .and. fd /= 0) cycle
+         if (union_group .and. .not. every .and. fd /= NO_DISCRIMINANT .and. fd /= 0) cycle
          if (union_group .and. fd == 0) then
             call capnp_set_which(p, &
                int(node_struct_discriminant_offset(schema%nodes(idx))), 0, err)
@@ -812,7 +821,7 @@ contains
                err = CAPNP_ERR_ARG
                return
             end if
-            call clear_inline_group(schema, gidx, p, env, err)
+            call clear_inline_group(schema, gidx, p, env, err, all_arms=every)
             if (err /= CAPNP_OK) return
             cycle
          end if
@@ -1160,6 +1169,14 @@ contains
          else
             call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
          end if
+         if (.not. sc%hard .and. (err == CAPNP_OK .or. err == CAPNP_ERR_ARG)) then
+            call skip_ws(sc)
+            ch = peek(sc)
+            if (ch /= ',' .and. ch /= ')' .and. ch /= ']' .and. ch /= achar(0)) then
+               call clear_inline_group(schema, idx, p, env, err, all_arms=.true.)
+               if (err == CAPNP_OK) err = CAPNP_ERR_ARG
+            end if
+         end if
          return
       end if
       raw_t = field_slot_type(f, err)
@@ -1172,7 +1189,11 @@ contains
          et = type_list_element(t, err)
          if (err /= CAPNP_OK) return
          call parse_list(schema, et, p, int(off), env, sc, depth, err)
-         if (err == CAPNP_OK .and. .not. sc%hard) call drop_trailing(sc, p, int(off), err)
+         if (.not. sc%hard .and. (err == CAPNP_OK .or. err == CAPNP_ERR_ARG)) then
+            soft = err /= CAPNP_OK
+            call drop_trailing(sc, p, int(off), err)
+            if (err == CAPNP_OK .and. soft) err = CAPNP_ERR_ARG
+         end if
       case (TYPE_STRUCT)
          idx = capnp_codec_find_id(schema, type_type_id(t))
          if (idx == 0) then
@@ -1339,6 +1360,13 @@ contains
          inner = type_list_element(et, err)
          if (err /= CAPNP_OK) return
          call parse_list(schema, inner, lst, int(i), env, sc, depth, err)
+         if (.not. sc%hard .and. (err == CAPNP_OK .or. err == CAPNP_ERR_ARG)) then
+            call skip_ws(sc)
+            if (peek(sc) /= ',' .and. peek(sc) /= ']') then
+               call capnp_setp(lst, int(i), capnp_ptr_t(), err)
+               err = CAPNP_ERR_ARG
+            end if
+         end if
       case (TYPE_STRUCT)
          el = capnp_list_get_struct(lst, int(i), err)
          if (err /= CAPNP_OK) return
