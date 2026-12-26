@@ -620,6 +620,12 @@ contains
                  'named struct value still stores')
       call match(error, '(fe = (col = blue))', 'text:binary', &
                  'named enum field still stores')
+      call match(error, '(txt = (("a".x) "b"), i32 = 4)', 'text:binary', &
+                 'wrapped member then text keeps the later field', .true.)
+      call match(error, '(i32 = ((foo(1)) 2), u8 = 3)', 'text:binary', &
+                 'wrapped application then token keeps the later field', .true.)
+      call match(error, '(i32 = (((5).x) 6), u8 = 3)', 'text:binary', &
+                 'wrapped number member then token keeps the later field', .true.)
       call match(error, '(txt = ("a".x "b"), i32 = 4)', 'text:binary', &
                  'member then text keeps the later field', .true.)
       call match(error, '(box = ((n = 1).x junk), i32 = 4)', 'text:binary', &

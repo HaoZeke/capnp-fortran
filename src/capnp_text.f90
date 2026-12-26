@@ -2379,8 +2379,41 @@ contains
          return
       end if
       c = s(j:j)
-      y = c == ',' .or. c == ')' .or. c == ']'
+      if (c == ',' .or. c == ']') then
+         y = .true.
+         return
+      end if
+      ! A ')' ends the suffix only when no later token sits in the same item.
+      y = closer_finishes(s, n, j)
    end function suffix_ends
+
+   !> True when the ')' at start closes this item.
+   !> A later token after that closing run keeps the suffix unfinished.
+   function closer_finishes(s, n, start) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: n, start
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      j = start
+      if (j > n) return
+      c = s(j:j)
+      if (c /= ')') return
+      do while (c == ')')
+         j = j + 1
+         call adv_gap(s, j)
+         if (j > n) then
+            y = .true.
+            return
+         end if
+         c = s(j:j)
+         if (c == ',' .or. c == ']') then
+            y = .true.
+            return
+         end if
+      end do
+   end function closer_finishes
 
    !> Advance j past 1 balanced () or [] group. j starts on the opener.
    function skip_balanced(s, n, j) result(y)
@@ -3758,7 +3791,9 @@ contains
       if (.not. sc%hard .and. err == CAPNP_OK .and. ok .and. ext) then
          call skip_ws(sc)
          c = peek(sc)
-         y = c == achar(0) .or. c == ',' .or. c == ')' .or. c == ']'
+         ! A field comma ends the value. ')' ends it when no token follows.
+         y = c == achar(0) .or. c == ',' .or. c == ']'
+         if (.not. y .and. c == ')') y = closer_finishes(sc%s, sc%n, sc%i)
       end if
       if (.not. y) then
          sc%hard = was_hard
