@@ -65,7 +65,7 @@ A later `fpm test` runs cases that search `build`.
 4 of the cases are `codegen-suffix-clamp`, `codegen-long-annotation-text`, `codegen-void-const`, and `codegen-implicit-roundtrip`.
 4 more cases are `codegen-box-default`, `codegen-box-const`, `codegen-box-any-tag`, and `codegen-rpc-name`.
 gfortran reports that the file is not a GNU Fortran module file.
-Remove `build/flang-new_*` before that test.
+Remove `build/flang-new_*` and `build/flang_*` before that test.
 
 LFortran. The 3 flags are required. Redirect standard input from `/dev/null`.
 
@@ -77,10 +77,10 @@ LFortran 0.71.0 runs that command to the end of the suite.
 The run writes `build/lfortran_*`, including module files gfortran cannot read.
 `canonical-release` uses the directory of the newest `capnp_canonical.mod`.
 gfortran opens `capnp_arena.mod` there and stops because the file is not a GNU Fortran module file.
-Remove `build/flang-new_*` and `build/lfortran_*` before the gfortran suite.
+Remove `build/flang-new_*`, `build/flang_*`, and `build/lfortran_*` before the gfortran suite.
 
 ```console
-$ rm -rf build/flang-new_* build/lfortran_*
+$ rm -rf build/flang-new_* build/flang_* build/lfortran_*
 $ fpm test < /dev/null
 ```
 
