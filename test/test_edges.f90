@@ -29,8 +29,9 @@ contains
       tmp = '/tmp/capnpf-edges-'//trim(buf)
       ! One assignment per case. An array constructor of these values
       ! leaves the case-name temporaries allocated on gfortran.
-      allocate (testsuite(10))
+      allocate (testsuite(11))
       testsuite(1) = new_unittest("cpp-match", run_cpp_match)
+      testsuite(11) = new_unittest("bare-exponent", run_bare_exponent)
       testsuite(2) = new_unittest("text-layout", run_text_layout)
       testsuite(3) = new_unittest("nest-depth", run_nest_depth)
       testsuite(4) = new_unittest("canonical-depth", run_canonical_depth)
@@ -84,6 +85,57 @@ contains
       if (ios /= 0) err = ios
       close (u)
    end subroutine spit
+
+   !> A bare exponent stores signed 0 and later fields still decode.
+   subroutine run_bare_exponent(error)
+      type(error_type), allocatable, intent(out) :: error
+      character(len=*), parameter :: sch = &
+         '@0xbbbbbbbbbbbbbbbb;'//achar(10)// &
+         'struct F { x @0 :Float32 = 2.5; y @1 :Float64 = 2.5;'// &
+         ' zs @2 :List(Float64); }'
+      integer :: err
+      if (.not. have_capnp()) then
+         call schema_skip(error)
+         return
+      end if
+      if (.not. sh('mkdir -p '//tmp)) then
+         call test_failed(error, 'mkdir')
+         return
+      end if
+      call spit(tmp//'/bare.capnp', sch, err)
+      call check_(error, err == 0, 'bare: schema')
+      call bare_one(error, '(y = 1e)', 'y 1e')
+      call bare_one(error, '(y = -1e)', 'y -1e')
+      call bare_one(error, '(x = 1E-)', 'x 1E-')
+      call bare_one(error, '(y = 1.2e)', 'y 1.2e')
+      call bare_one(error, '(y = 1.e+)', 'y 1.e+')
+      call bare_one(error, '(y = 1e, x = 9)', 'later field')
+      call bare_one(error, '(zs = [1e, 2])', 'list tail')
+      call bare_one(error, '(zs = [-1e, 3])', 'signed list')
+      call bare_one(error, '(y = 1e2)', 'y 1e2')
+      call bare_one(error, '(x = 1.)', 'x 1.')
+      call bare_one(error, '(y = 1ea)', 'y 1ea')
+   end subroutine run_bare_exponent
+
+   subroutine bare_one(error, payload, label)
+      type(error_type), allocatable, intent(inout) :: error
+      character(len=*), intent(in) :: payload, label
+      character(len=:), allocatable :: cmd
+      integer :: err
+      if (allocated(error)) return
+      call spit(tmp//'/in.txt', payload, err)
+      if (err /= 0) then
+         call test_failed(error, 'bare: write '//label)
+         return
+      end if
+      cmd = capnpf_setup()//' && capnp convert text:binary '//tmp//'/bare.capnp F < ' &
+         //tmp//'/in.txt > '//tmp//'/ref.out 2>'//tmp//'/ref.err; echo $? > '//tmp//'/ref.rc' &
+         //' && "$CAP" convert text:binary '//tmp//'/bare.capnp F < ' &
+         //tmp//'/in.txt > '//tmp//'/ours.out 2>'//tmp//'/ours.err; echo $? > '//tmp//'/ours.rc' &
+         //' && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc' &
+         //' && cmp -s '//tmp//'/ref.out '//tmp//'/ours.out'
+      call check_(error, sh(cmd), 'bare: '//label)
+   end subroutine bare_one
 
    subroutine run_cpp_match(error)
       type(error_type), allocatable, intent(out) :: error
@@ -153,6 +205,23 @@ contains
       call match(error, '(li32 = [1a])', 'text:binary', 'list glued number', .true.)
       call match(error, '(li32 = [foo])', 'text:binary', 'list unknown name', .true.)
       call match(error, '(i32 = 08)', 'text:binary', 'bad octal still prints', .true.)
+      call match(error, '(f64 = 08.5)', 'text:binary', 'octal then fraction', .true.)
+      call match(error, '(f64 = 09.25)', 'text:binary', 'octal then fraction 9', .true.)
+      call match(error, '(f64 = 08e1)', 'text:binary', 'octal then exponent', .true.)
+      call match(error, '(f64 = 1 e2)', 'text:binary', 'number then name', .true.)
+      call match(error, '(i32 = 1 2)', 'text:binary', 'two decimal tokens', .true.)
+      call match(error, '(i32 = 01 8)', 'text:binary', 'octal then digit', .true.)
+      call match(error, '(i32 = 1 2, u8 = 3)', 'text:binary', 'second token keeps later field', &
+                 .true.)
+      call match(error, '(li32 = [1 2])', 'text:binary', 'list two tokens', .true.)
+      call match(error, '(li32 = [08.5])', 'text:binary', 'list octal fraction', .true.)
+      call match(error, '(li32 = [1, 08, 3])', 'text:binary', 'list octal then value', .true.)
+      call match(error, '(li32 = [1, 1 2, 3])', 'text:binary', 'list second token then value', &
+                 .true.)
+      call match(error, '(li32 = [1, +1, 3])', 'text:binary', 'list plus then value', .true.)
+      call match(error, '(li32 = [1, 1., 3])', 'text:binary', 'list fraction then value', .true.)
+      call match(error, '(li32 = [1, 08, 3], i32 = 4)', 'text:binary', &
+                 'list fault keeps later field', .true.)
       call match(error, '(i32 = +1)', 'text:binary', 'plus still prints', .true.)
       call match(error, '(f64 = .5)', 'text:binary', 'leading dot still prints', .true.)
       call match(error, '(f64 = 1e)', 'text:binary', 'bare exponent still prints', .true.)

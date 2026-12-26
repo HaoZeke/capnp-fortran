@@ -2,6 +2,7 @@
 module test_parity161
    use testdrive, only: unittest_type, error_type, check, test_failed
    use, intrinsic :: iso_fortran_env, only: int8, int32, int64
+   use, intrinsic :: iso_c_binding, only: c_int, c_long
    use capnp
    use capnp_schema
    use capnp_dynamic
@@ -363,12 +364,58 @@ contains
                         'group-chain-5000-text')
          end if
          call capnp_message_free(msg)
-         call capnp_text_decode(schema, 1, '(g0 = ())', msg, err)
+         call decode_empty_at(schema, 256, err)
          call check_(error, err == CAPNP_OK, 'group-chain-5000-empty')
-         call capnp_message_free(msg)
       end if
       call capnp_dyn_free(schema)
    end subroutine run_schema
+
+   !> Decode (g0 = ()) with the stack limit at limit_kib. The limit is
+   !> restored before the return. Linux RLIMIT_STACK is 3.
+   subroutine decode_empty_at(schema, limit_kib, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: limit_kib
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: msg
+      type, bind(c) :: rlimit_t
+         integer(c_long) :: rlim_cur
+         integer(c_long) :: rlim_max
+      end type rlimit_t
+      interface
+         function c_getrlimit(resource, rlim) bind(c, name='getrlimit') result(rc)
+            import :: c_int, rlimit_t
+            integer(c_int), value :: resource
+            type(rlimit_t), intent(out) :: rlim
+            integer(c_int) :: rc
+         end function c_getrlimit
+         function c_setrlimit(resource, rlim) bind(c, name='setrlimit') result(rc)
+            import :: c_int, rlimit_t
+            integer(c_int), value :: resource
+            type(rlimit_t), intent(in) :: rlim
+            integer(c_int) :: rc
+         end function c_setrlimit
+      end interface
+      type(rlimit_t) :: old, lim
+      integer(c_int) :: rc
+      integer(c_int), parameter :: rlimit_stack = 3_c_int
+      err = CAPNP_OK
+      rc = c_getrlimit(rlimit_stack, old)
+      if (rc /= 0) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      lim = old
+      lim%rlim_cur = int(limit_kib, c_long)*1024_c_long
+      if (lim%rlim_cur > old%rlim_max) lim%rlim_cur = old%rlim_max
+      rc = c_setrlimit(rlimit_stack, lim)
+      if (rc /= 0) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_text_decode(schema, 1, '(g0 = ())', msg, err)
+      call capnp_message_free(msg)
+      rc = c_setrlimit(rlimit_stack, old)
+   end subroutine decode_empty_at
 
    function size_of(schema, id, data_words) result(n)
       type(capnp_dyn_schema_t), intent(in) :: schema

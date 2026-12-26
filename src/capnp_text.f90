@@ -51,6 +51,15 @@ module capnp_text
       character(len=:), allocatable :: body
    end type gwalk_t
 
+   !> One inline group on the clear walk. The chain keeps these on the heap.
+   type :: cwalk_t
+      integer :: idx = 0
+      integer :: i = 0
+      integer :: nf = 0
+      integer :: phase = 0
+      type(capnp_ptr_t) :: fl
+   end type cwalk_t
+
    type :: buf_t
       character(len=:), allocatable :: s
       integer :: n = 0
@@ -66,6 +75,8 @@ module capnp_text
       integer :: list_next = 1
       !> An unresolved name throws in capnp before a message is printed.
       logical :: hard = .false.
+      !> 0 is CAPNP_OK. The first soft error stays here while later items run.
+      integer :: fault = 0
    end type scan_t
 
 contains
@@ -215,9 +226,14 @@ contains
          return
       end if
       call index_lists(sc, err)
-      if (err /= CAPNP_OK) return
+      if (err /= CAPNP_OK) then
+         last_hard = sc%hard
+         if (present(hard_failed)) hard_failed = sc%hard
+         return
+      end if
       if (present(brand_env)) env = brand_env
       call parse_struct(schema, idx, root, env, sc, 0, err, .false.)
+      if (err == CAPNP_OK .and. sc%fault /= CAPNP_OK) err = sc%fault
       last_hard = sc%hard
       if (present(hard_failed)) hard_failed = sc%hard
       if (err /= CAPNP_OK) return
@@ -889,87 +905,150 @@ contains
       call clear_inline_group_in(schema, idx, p, env, seen, err)
    end subroutine clear_inline_group
 
-   recursive subroutine clear_inline_group_in(schema, idx, p, env, seen, err)
+   !> Double the heap frames of one clear walk. The old frames stay put
+   !> until the copy has succeeded.
+   subroutine grow_cwalk(stk, cap, err)
+      type(cwalk_t), pointer, intent(inout) :: stk(:)
+      integer, intent(inout) :: cap
+      integer, intent(out) :: err
+      type(cwalk_t), pointer :: tmp(:)
+      integer :: n, stat
+      err = CAPNP_OK
+      n = cap*2
+      allocate (tmp(n), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      tmp(1:cap) = stk(1:cap)
+      deallocate (stk)
+      stk => tmp
+      cap = n
+   end subroutine grow_cwalk
+
+   !> Frames of this walk live on the heap, so a chain of groups does not
+   !> add 1 call frame per group. seen marks group nodes already entered.
+   !> The walk returns CAPNP_ERR_DEPTH at a repeated node.
+   subroutine clear_inline_group_in(schema, idx, p, env, seen, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p
       type(capnp_brand_env_t), intent(in) :: env
       logical, intent(inout) :: seen(:)
       integer, intent(out) :: err
-      type(capnp_ptr_t) :: fl, f, t
-      integer :: i, nf, tw, gidx
+      type(cwalk_t), pointer :: stk(:)
+      type(capnp_ptr_t) :: f, t
+      integer :: sp, cap, stat, tw, gidx, k
       integer(int64) :: off
+      logical :: down
       err = CAPNP_OK
-      if (idx < 1 .or. idx > size(seen)) then
-         err = CAPNP_ERR_ARG
+      nullify (stk)
+      allocate (stk(8), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
          return
       end if
-      if (seen(idx)) then
-         err = CAPNP_ERR_DEPTH
-         return
-      end if
-      seen(idx) = .true.
-      fl = node_struct_fields(schema%nodes(idx), err)
-      if (err /= CAPNP_OK) goto 90
-      nf = int(capnp_list_len(fl))
-      if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
-         call capnp_set_which(p, &
-            int(node_struct_discriminant_offset(schema%nodes(idx))), 0, err)
-         if (err /= CAPNP_OK) goto 90
-      end if
-      do i = 0, nf - 1
-         f = capnp_list_get_struct(fl, i, err)
-         if (err /= CAPNP_OK) goto 90
-         if (field_which(f) == FIELD_GROUP) then
-            gidx = capnp_codec_find_id(schema, field_group_type_id(f))
-            if (gidx == 0) then
+      cap = 8
+      sp = 1
+      stk(1)%idx = idx
+      stk(1)%phase = 0
+      walk: do
+         down = .false.
+         if (stk(sp)%phase == 0) then
+            if (stk(sp)%idx < 1 .or. stk(sp)%idx > size(seen)) then
                err = CAPNP_ERR_ARG
-               goto 90
+               exit walk
             end if
-            call clear_inline_group_in(schema, gidx, p, env, seen, err)
-            if (err /= CAPNP_OK) goto 90
-            cycle
+            if (seen(stk(sp)%idx)) then
+               err = CAPNP_ERR_DEPTH
+               exit walk
+            end if
+            seen(stk(sp)%idx) = .true.
+            stk(sp)%phase = 1
+            stk(sp)%fl = node_struct_fields(schema%nodes(stk(sp)%idx), err)
+            if (err /= CAPNP_OK) exit walk
+            stk(sp)%nf = int(capnp_list_len(stk(sp)%fl))
+            stk(sp)%i = 0
+            if (node_struct_discriminant_count(schema%nodes(stk(sp)%idx)) > 0) then
+               call capnp_set_which(p, int(node_struct_discriminant_offset( &
+                                           schema%nodes(stk(sp)%idx))), 0, err)
+               if (err /= CAPNP_OK) exit walk
+            end if
          end if
-         if (field_which(f) /= FIELD_SLOT) cycle
-         t = field_slot_type(f, err)
-         if (err /= CAPNP_OK) goto 90
-         t = capnp_brand_resolve(env, t)
-         tw = type_which(t)
-         off = field_slot_offset(f)
-         select case (tw)
-         case (TYPE_VOID)
-         case (TYPE_BOOL)
-            call capnp_set_bool(p, off, .false., err)
-         case (TYPE_INT8)
-            call capnp_set_i8(p, off, 0_int8, err)
-         case (TYPE_INT16)
-            call capnp_set_i16(p, off*2_int64, 0_int16, err)
-         case (TYPE_INT32)
-            call capnp_set_i32(p, off*4_int64, 0_int32, err)
-         case (TYPE_INT64)
-            call capnp_set_i64(p, off*8_int64, 0_int64, err)
-         case (TYPE_UINT8)
-            call capnp_set_u8(p, off, 0_int16, err)
-         case (TYPE_UINT16)
-            call capnp_set_u16(p, off*2_int64, 0_int32, err)
-         case (TYPE_UINT32)
-            call capnp_set_u32(p, off*4_int64, 0_int64, err)
-         case (TYPE_UINT64)
-            call capnp_set_u64(p, off*8_int64, 0_int64, err)
-         case (TYPE_FLOAT32)
-            call capnp_set_f32(p, off*4_int64, 0.0_real32, err)
-         case (TYPE_FLOAT64)
-            call capnp_set_f64(p, off*8_int64, 0.0_real64, err)
-         case (TYPE_ENUM)
-            call capnp_set_u16(p, off*2_int64, 0_int32, err)
-         case (TYPE_TEXT, TYPE_DATA, TYPE_LIST, TYPE_STRUCT, TYPE_INTERFACE, TYPE_ANY_POINTER)
-            call capnp_setp(p, int(off), capnp_ptr_t(), err)
-         case default
-            err = CAPNP_ERR_KIND
-         end select
-         if (err /= CAPNP_OK) goto 90
-      end do
-90    seen(idx) = .false.
+         do while (stk(sp)%i < stk(sp)%nf)
+            f = capnp_list_get_struct(stk(sp)%fl, stk(sp)%i, err)
+            stk(sp)%i = stk(sp)%i + 1
+            if (err /= CAPNP_OK) exit
+            if (field_which(f) == FIELD_GROUP) then
+               gidx = capnp_codec_find_id(schema, field_group_type_id(f))
+               if (gidx == 0) then
+                  err = CAPNP_ERR_ARG
+                  exit
+               end if
+               if (sp >= cap) then
+                  call grow_cwalk(stk, cap, err)
+                  if (err /= CAPNP_OK) exit
+               end if
+               sp = sp + 1
+               stk(sp)%idx = gidx
+               stk(sp)%phase = 0
+               stk(sp)%i = 0
+               stk(sp)%nf = 0
+               down = .true.
+               exit
+            end if
+            if (field_which(f) /= FIELD_SLOT) cycle
+            t = field_slot_type(f, err)
+            if (err /= CAPNP_OK) exit
+            t = capnp_brand_resolve(env, t)
+            tw = type_which(t)
+            off = field_slot_offset(f)
+            select case (tw)
+            case (TYPE_VOID)
+            case (TYPE_BOOL)
+               call capnp_set_bool(p, off, .false., err)
+            case (TYPE_INT8)
+               call capnp_set_i8(p, off, 0_int8, err)
+            case (TYPE_INT16)
+               call capnp_set_i16(p, off*2_int64, 0_int16, err)
+            case (TYPE_INT32)
+               call capnp_set_i32(p, off*4_int64, 0_int32, err)
+            case (TYPE_INT64)
+               call capnp_set_i64(p, off*8_int64, 0_int64, err)
+            case (TYPE_UINT8)
+               call capnp_set_u8(p, off, 0_int16, err)
+            case (TYPE_UINT16)
+               call capnp_set_u16(p, off*2_int64, 0_int32, err)
+            case (TYPE_UINT32)
+               call capnp_set_u32(p, off*4_int64, 0_int64, err)
+            case (TYPE_UINT64)
+               call capnp_set_u64(p, off*8_int64, 0_int64, err)
+            case (TYPE_FLOAT32)
+               call capnp_set_f32(p, off*4_int64, 0.0_real32, err)
+            case (TYPE_FLOAT64)
+               call capnp_set_f64(p, off*8_int64, 0.0_real64, err)
+            case (TYPE_ENUM)
+               call capnp_set_u16(p, off*2_int64, 0_int32, err)
+            case (TYPE_TEXT, TYPE_DATA, TYPE_LIST, TYPE_STRUCT, TYPE_INTERFACE, &
+                  TYPE_ANY_POINTER)
+               call capnp_setp(p, int(off), capnp_ptr_t(), err)
+            case default
+               err = CAPNP_ERR_KIND
+            end select
+            if (err /= CAPNP_OK) exit
+         end do
+         if (err /= CAPNP_OK) exit walk
+         if (down) cycle walk
+         seen(stk(sp)%idx) = .false.
+         sp = sp - 1
+         if (sp < 1) exit walk
+      end do walk
+      if (err /= CAPNP_OK) then
+         do k = sp, 1, -1
+            if (stk(k)%phase >= 1) seen(stk(k)%idx) = .false.
+         end do
+      end if
+      if (associated(stk)) deallocate (stk)
    end subroutine clear_inline_group_in
 
    !> Assign the struct or group's first field from one un-named value.
@@ -1082,6 +1161,7 @@ contains
             sc%i = mark
             err = CAPNP_OK
             call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
+            call keep_soft(sc, err)
             if (err /= CAPNP_OK) return
             call skip_ws(sc)
             if (peek(sc) == ',') then
@@ -1109,6 +1189,7 @@ contains
             if (err /= CAPNP_OK) return
          end if
          call parse_field_value(schema, f, p, env, sc, depth + 1, err)
+         call keep_soft(sc, err)
          if (err /= CAPNP_OK) return
          call skip_ws(sc)
          if (peek(sc) == ',') then
@@ -1232,6 +1313,7 @@ contains
       end if
       do i = 0, n - 1
          call parse_element(schema, et, lst, int(i, int64), env, sc, depth + 1, err)
+         call keep_soft(sc, err)
          if (err /= CAPNP_OK) return
          call skip_ws(sc)
          if (i < n - 1) then
@@ -1352,7 +1434,7 @@ contains
             call capnp_set_bool(p, off, bv, err, default=capnp_def_bool(dv))
          end if
       case (TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64)
-         call read_numeric(sc, tok, err)
+         call read_one_number(sc, tok, err)
          if (err /= CAPNP_OK) return
          call capnp_parse_i64(tok, iv, err, allow_octal=.true.)
          if (err /= CAPNP_OK) then
@@ -1373,7 +1455,7 @@ contains
          end if
          call capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)
       case (TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
-         call read_numeric(sc, tok, err)
+         call read_one_number(sc, tok, err)
          if (err /= CAPNP_OK) return
          call capnp_parse_u64(tok, uv, err, allow_octal=.true.)
          if (err /= CAPNP_OK) then
@@ -1382,11 +1464,22 @@ contains
          end if
          call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
       case (TYPE_FLOAT32)
-         call read_numeric(sc, tok, err)
+         call read_one_number(sc, tok, err)
          if (err /= CAPNP_OK) return
          call parse_text_f32(tok, f32v, err)
          if (err /= CAPNP_OK) then
             call mark_unrecognized(sc, tok)
+            if (.not. sc%hard .and. bare_exponent(tok)) then
+               f32v = 0.0_real32
+               if (tok(1:1) == '-') f32v = transfer(ibset(0_int32, 31), f32v)
+               if (in_list) then
+                  call capnp_list_set_f32(p, ix, f32v, err)
+               else
+                  call capnp_set_f32(p, off*4_int64, f32v, err, &
+                                     default=capnp_def_f32(dv))
+               end if
+               if (err == CAPNP_OK) err = CAPNP_ERR_ARG
+            end if
             return
          end if
          if (in_list) then
@@ -1395,11 +1488,22 @@ contains
             call capnp_set_f32(p, off*4_int64, f32v, err, default=capnp_def_f32(dv))
          end if
       case (TYPE_FLOAT64)
-         call read_numeric(sc, tok, err)
+         call read_one_number(sc, tok, err)
          if (err /= CAPNP_OK) return
          call parse_text_f64(tok, fv, err)
          if (err /= CAPNP_OK) then
             call mark_unrecognized(sc, tok)
+            if (.not. sc%hard .and. bare_exponent(tok)) then
+               fv = 0.0_real64
+               if (tok(1:1) == '-') fv = transfer(ibset(0_int64, 63), fv)
+               if (in_list) then
+                  call capnp_list_set_f64(p, ix, fv, err)
+               else
+                  call capnp_set_f64(p, off*8_int64, fv, err, &
+                                     default=capnp_def_f64(dv))
+               end if
+               if (err == CAPNP_OK) err = CAPNP_ERR_ARG
+            end if
             return
          end if
          if (in_list) then
@@ -1899,7 +2003,7 @@ contains
    subroutine scan_number(sc, err)
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err
-      integer :: nd
+      integer :: nd, at
       character(len=1) :: c
       err = CAPNP_OK
       nd = 0
@@ -1924,6 +2028,24 @@ contains
             return
          end if
       end if
+      ! 0x digits stay 1 token above. A leading 0 is octal and ends
+      ! before 8 or 9. 1.6.1 then reads that digit as another token.
+      at = sc%i
+      if (capnp_dec_digit(peek(sc)) >= 0) then
+         if (peek(sc) == '0') then
+            sc%i = sc%i + 1
+            do while (is_oct_digit(peek(sc)))
+               sc%i = sc%i + 1
+            end do
+         else
+            do while (capnp_dec_digit(peek(sc)) >= 0)
+               sc%i = sc%i + 1
+            end do
+         end if
+         c = peek(sc)
+         if (.not. (is_ident_start(c) .or. c == '.')) return
+         sc%i = at
+      end if
       do while (capnp_dec_digit(peek(sc)) >= 0)
          sc%i = sc%i + 1
          nd = nd + 1
@@ -1944,13 +2066,17 @@ contains
             c = peek(sc)
          end if
          if (capnp_dec_digit(c) < 0) then
-            if (is_ident_start(c) .or. c == '.') sc%hard = .true.
-            err = CAPNP_ERR_ARG
-            return
+            ! 1ea and 1e. are lex errors. 1e, 1e+, and 1E- stay 1 token.
+            if (is_ident_start(c) .or. c == '.') then
+               sc%hard = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         else
+            do while (capnp_dec_digit(peek(sc)) >= 0)
+               sc%i = sc%i + 1
+            end do
          end if
-         do while (capnp_dec_digit(peek(sc)) >= 0)
-            sc%i = sc%i + 1
-         end do
       end if
       if (nd == 0) then
          err = CAPNP_ERR_ARG
@@ -1958,6 +2084,129 @@ contains
       end if
       call mark_number_end(sc, err)
    end subroutine scan_number
+
+   !> 1e, 1.2E+, and -10e. Digits are present, and no digit follows e.
+   pure function bare_exponent(tok) result(y)
+      character(len=*), intent(in) :: tok
+      logical :: y
+      integer :: i, n
+      y = .false.
+      n = len(tok)
+      i = 1
+      if (n == 0) return
+      if (tok(1:1) == '+' .or. tok(1:1) == '-') i = 2
+      if (i > n) return
+      if (tok(i:i) < '0' .or. tok(i:i) > '9') return
+      do while (i <= n)
+         if (tok(i:i) < '0' .or. tok(i:i) > '9') exit
+         i = i + 1
+      end do
+      if (i <= n) then
+         if (tok(i:i) == '.') then
+            i = i + 1
+            do while (i <= n)
+               if (tok(i:i) < '0' .or. tok(i:i) > '9') exit
+               i = i + 1
+            end do
+         end if
+      end if
+      if (i > n) return
+      if (tok(i:i) /= 'e' .and. tok(i:i) /= 'E') return
+      i = i + 1
+      if (i <= n) then
+         if (tok(i:i) == '+' .or. tok(i:i) == '-') i = i + 1
+      end if
+      y = i > n
+   end function bare_exponent
+
+   !> 1 numeric token. A second token leaves the value unset.
+   subroutine read_one_number(sc, tok, err)
+      type(scan_t), intent(inout) :: sc
+      character(len=:), allocatable, intent(out) :: tok
+      integer, intent(out) :: err
+      call read_numeric(sc, tok, err)
+      if (err /= CAPNP_OK) return
+      call stop_second_token(sc, err)
+   end subroutine read_one_number
+
+   !> 1.6.1 reads 1 value from 1 token. ')' ',' and ']' may follow.
+   subroutine stop_second_token(sc, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: err
+      character(len=1) :: c
+      err = CAPNP_OK
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == achar(0) .or. c == ')' .or. c == ',' .or. c == ']') return
+      err = CAPNP_ERR_ARG
+   end subroutine stop_second_token
+
+   !> A soft error drops this value. Later list elements and later fields stay.
+   !> 1.6.1 parses each comma-separated item on its own.
+   subroutine keep_soft(sc, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(inout) :: err
+      integer :: saved
+      if (err /= CAPNP_ERR_ARG .or. sc%hard) return
+      saved = err
+      call skip_to_delim(sc, err)
+      if (err /= CAPNP_OK) return
+      if (sc%fault == CAPNP_OK) sc%fault = saved
+      err = CAPNP_OK
+   end subroutine keep_soft
+
+   !> Leave the scanner on a comma, ')' or ']' at depth 0.
+   !> Brackets opened after this call are nested.
+   subroutine skip_to_delim(sc, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: err
+      integer :: depth
+      character(len=1) :: c
+      logical :: in_str, in_raw, in_cmt
+      err = CAPNP_OK
+      depth = 0
+      in_str = .false.
+      in_raw = .false.
+      in_cmt = .false.
+      do
+         if (sc%i > sc%n) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         c = sc%s(sc%i:sc%i)
+         if (in_cmt) then
+            sc%i = sc%i + 1
+            if (c == achar(10)) in_cmt = .false.
+            cycle
+         end if
+         if (in_str) then
+            if (in_raw) then
+               sc%i = sc%i + 1
+               if (c == achar(10) .or. c == achar(13)) in_str = .false.
+               cycle
+            end if
+            if (c == '\') then
+               sc%i = sc%i + 2
+               cycle
+            end if
+            sc%i = sc%i + 1
+            if (c == '"') in_str = .false.
+            cycle
+         end if
+         if (depth == 0 .and. (c == ',' .or. c == ')' .or. c == ']')) return
+         if (c == '#') then
+            in_cmt = .true.
+         else if (c == '"' .or. c == '`') then
+            in_str = .true.
+            in_raw = c == '`'
+         else if (c == '(' .or. c == '[') then
+            depth = depth + 1
+         else if ((c == ')' .or. c == ']') .and. depth > 0) then
+            depth = depth - 1
+         end if
+         sc%i = sc%i + 1
+      end do
+   end subroutine skip_to_delim
 
    !> 1.6.1 integer and number tokens end before a letter, '_', or '.'.
    subroutine mark_number_end(sc, err)
@@ -2247,9 +2496,10 @@ contains
           c == achar(12) .or. c == achar(13)
    end function is_lex_ws
 
-   !> Consume one 0x"..." token. i starts on 0 and ends after the closing
-   !> quote. 1.6.1 discards space, tab, LF, VT, FF, and CR between byte
-   !> pairs. A gap inside 1 pair is an error. An empty literal is an error.
+   !> Consume one 0x"..." token. i starts on the 0 of 0x" and ends after
+   !> the closing quote. 1.6.1 discards space, tab, LF, VT, FF, and CR
+   !> between byte pairs. A gap inside 1 pair is an error. An empty
+   !> literal is an error.
    subroutine skip_hex_literal(s, i, err)
       character(len=*), intent(in) :: s
       integer, intent(inout) :: i
@@ -2397,6 +2647,7 @@ contains
                ! 1.6.1 reads this as 1 token and discards lexer whitespace
                ! inside it, including a newline.
                if (depth >= MAX_DEPTH) then
+                  sc%hard = .true.
                   err = CAPNP_ERR_ARG
                   return
                end if
@@ -2411,6 +2662,7 @@ contains
          else if (c == '"' .or. c == '`') then
             ! A string is a token. Depth 64 is the 1.6.1 lexer cap.
             if (depth >= MAX_DEPTH) then
+               sc%hard = .true.
                err = CAPNP_ERR_ARG
                return
             end if
@@ -2419,6 +2671,7 @@ contains
             if (depth > 0) item(depth) = .true.
          else if (c == '(' .or. c == '[') then
             if (depth >= MAX_DEPTH) then
+               sc%hard = .true.
                err = CAPNP_ERR_ARG
                return
             end if
@@ -2463,6 +2716,7 @@ contains
             end if
          else if (.not. is_lex_ws(c)) then
             if (depth >= MAX_DEPTH) then
+               sc%hard = .true.
                err = CAPNP_ERR_ARG
                return
             end if
@@ -2636,6 +2890,12 @@ contains
       end do
       err = CAPNP_ERR_ARG
    end subroutine match_close
+
+   pure function is_oct_digit(c) result(y)
+      character(len=1), intent(in) :: c
+      logical :: y
+      y = c >= '0' .and. c <= '7'
+   end function is_oct_digit
 
    pure function is_ident_start(c) result(y)
       character(len=1), intent(in) :: c
