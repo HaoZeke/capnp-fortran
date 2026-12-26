@@ -52,7 +52,7 @@ contains
 
    subroutine collect_depth(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(27))
+      allocate (testsuite(29))
       testsuite(1)%name = "chain-totals"
       testsuite(1)%test => test_chain_totals
       testsuite(2)%name = "chain-copy"
@@ -107,6 +107,10 @@ contains
       testsuite(26)%test => test_cycle_stack
       testsuite(27)%name = "assign-unpooled"
       testsuite(27)%test => test_assign_unpooled
+      testsuite(28)%name = "prefix-detach"
+      testsuite(28)%test => test_prefix_detach
+      testsuite(29)%name = "view-bump"
+      testsuite(29)%test => test_view_bump
    end subroutine collect_depth
 
    subroutine check_(error, cond, name)
@@ -3648,5 +3652,120 @@ contains
       call capnp_message_free(dst)
       call capnp_message_free(src)
    end subroutine test_assign_unpooled
+
+   subroutine test_prefix_detach(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: root
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), target :: storage(0:15)
+      integer(int8), pointer :: buf(:), view(:)
+      integer(int8), allocatable :: framed(:)
+      integer :: err, seg
+      integer(int64) :: off, n, got
+      storage = 7_int8
+      buf => storage
+      call capnp_message_init_builder(msg, err)
+      call check_(error, err == CAPNP_OK, 'prefix: builder')
+      if (allocated(error)) return
+      root = capnp_new_struct(msg, 1, 0, err)
+      call check_(error, err == CAPNP_OK .and. root%seg == 1 .and. &
+                  root%off == 8_int64, 'prefix: struct sits at byte 8')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      got = capnp_get_i64(root, 0_int64)
+      call check_(error, err == CAPNP_OK .and. got == 42_int64, &
+                  'prefix: fast store reads back')
+      if (allocated(error)) return
+      n = capnp_seg_len(msg, 1)
+      call check_(error, n == 16_int64, 'prefix: used length is 16 bytes')
+      if (allocated(error)) return
+      call capnp_message_table(msg, segs)
+      call capnp_segment_view(segs(1), buf, 8_int64)
+      n = capnp_seg_len(msg, 1)
+      call check_(error, n == 8_int64, 'prefix: view length is 8 bytes')
+      if (allocated(error)) return
+      call capnp_arena_alloc(msg, 1_int64, seg, off, err)
+      call check_(error, err == CAPNP_OK .and. seg == 1 .and. off == 8_int64, &
+                  'prefix: next word uses the view tail')
+      if (allocated(error)) return
+      n = capnp_seg_len(msg, 1)
+      call check_(error, n == 16_int64, 'prefix: view used length is 16 bytes')
+      call check_(error, buf(0) == 7_int8 .and. all(buf(8:15) == 0_int8), &
+                  'prefix: the new word is zeroed in the view')
+      call capnp_message_free(msg)
+      if (allocated(error)) return
+
+      call capnp_message_init_builder(msg, err)
+      root = capnp_new_struct(msg, 1, 0, err)
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      call capnp_message_table(msg, segs)
+      call capnp_seg_reserve(segs(1), 64_int64, err)
+      call check_(error, err == CAPNP_OK, 'prefix: unpooled reserve')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 99_int64, err)
+      got = capnp_get_i64(root, 0_int64)
+      call check_(error, err == CAPNP_OK .and. got == 99_int64, &
+                  'prefix: store after reserve')
+      if (allocated(error)) return
+      call capnp_message_table(msg, segs)
+      call capnp_seg_view(segs(1), view, msg)
+      call check_(error, associated(view), 'prefix: loose view')
+      if (allocated(error)) return
+      call check_(error, view(8) == 99_int8 .and. all(view(9:15) == 0_int8), &
+                  'prefix: reserved bytes hold 99')
+      if (allocated(error)) return
+      call capnp_serialize_bytes(msg, framed, err)
+      call check_(error, err == CAPNP_OK .and. size(framed, kind=int64) >= 24_int64 &
+                  .and. framed(16) == 99_int8, 'prefix: framed byte 16 is 99')
+      call capnp_message_free(msg)
+   end subroutine test_prefix_detach
+
+   subroutine test_view_bump(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_segment_t), pointer :: segs(:)
+      type(capnp_ptr_t) :: p
+      integer(int8), target :: storage(0:31)
+      integer(int8), pointer :: view(:)
+      integer :: err
+      integer(int32) :: got
+
+      storage = 9_int8
+      view => storage
+      call capnp_message_init_builder(msg, err)
+      call check_(error, err == CAPNP_OK, "view-bump: builder")
+      if (allocated(error)) return
+      call capnp_message_table(msg, segs)
+      call check_(error, associated(segs), "view-bump: table")
+      if (allocated(error)) return
+      call capnp_segment_view(segs(1), view, 16_int64)
+      call check_(error, segs(1)%len == 16_int64, "view-bump: descriptor length")
+      call check_(error, capnp_seg_len(msg, 1) == 16_int64, &
+                  "view-bump: length follows the view")
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      storage = 9_int8
+      call capnp_message_init_builder(msg, err)
+      call check_(error, err == CAPNP_OK, "view-bump: second builder")
+      if (allocated(error)) return
+      call capnp_message_table(msg, segs)
+      call check_(error, associated(segs), "view-bump: second table")
+      if (allocated(error)) return
+      call capnp_segment_view(segs(1), view, 8_int64)
+      p = capnp_new_struct(msg, 1, 0, err)
+      call check_(error, err == CAPNP_OK, "view-bump: struct")
+      if (allocated(error)) return
+      call capnp_set_i32(p, 0_int64, 42_int32, err)
+      call check_(error, err == CAPNP_OK, "view-bump: store")
+      if (allocated(error)) return
+      got = capnp_get_i32(p, 0_int64)
+      call check_(error, got == 42_int32, "view-bump: load")
+      call check_(error, storage(8) == 42_int8, "view-bump: byte landed in the view")
+      call check_(error, storage(9) == 0_int8, &
+                  "view-bump: the rest of the word was cleared")
+      call capnp_message_free(msg)
+   end subroutine test_view_bump
 
 end module test_depth

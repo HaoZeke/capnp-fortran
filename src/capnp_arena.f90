@@ -63,6 +63,7 @@ module capnp_arena
    public :: capnp_seg_view
    public :: capnp_message_table
    public :: capnp_seg_len
+   public :: bump_live
    public :: capnp_seg_reserve
    public :: capnp_builder_options_t
    public :: capnp_grown_segment_bytes
@@ -122,8 +123,10 @@ module capnp_arena
       integer(int8), allocatable :: arena_a(:), arena_b(:)
       integer :: arena_slot = 0
       integer(int64) :: arena_end = 0_int64
-      ! Used prefix and capacity of segment 1 when that segment is arena_a
-      ! at byte 0. A negative cap selects the slow allocation path.
+      ! bump_len is the byte length and bump_cap is the byte capacity of
+      ! segment 1 while that segment is arena_a at byte 0. A bump_cap
+      ! below 0 skips that direct path. Allocation, loads, stores,
+      ! capnp_seg_len, and capnp_message_free then use the segment table.
       integer(int64) :: bump_len = -1_int64
       integer(int64) :: bump_cap = -1_int64
       ! Flat spare for an overflow loose array. The new bytes are allocated
@@ -160,6 +163,8 @@ module capnp_arena
       integer :: table_slot = 0
       integer :: arena_slot = 0
       integer(int64) :: arena_end = 0_int64
+      integer(int64) :: bump_len = 0_int64
+      integer(int64) :: bump_cap = 0_int64
       integer(c_int64_t) :: spare_tail = 0_c_int64_t
       integer :: nsegs = 0
       logical :: is_builder = .false.
@@ -630,7 +635,7 @@ contains
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_message_t), intent(inout) :: msg
       integer :: i, nseg
-      if (msg%bump_cap >= 0_int64 .and. msg%npad == 0 .and. msg%nsegs <= 1) then
+      if (bump_live(msg) .and. msg%npad == 0 .and. msg%nsegs <= 1) then
          if (allocated(msg%slot_a)) deallocate (msg%slot_a)
          if (allocated(msg%slot_b)) deallocate (msg%slot_b)
          if (allocated(msg%arena_a)) deallocate (msg%arena_a)
@@ -746,7 +751,7 @@ contains
       integer(int64), intent(out) :: byte_off
       integer, intent(out) :: err
       integer, intent(in), optional :: from_seg
-      integer(int64) :: need, cap, used
+      integer(int64) :: need, cap, used, max_bytes
       logical :: force_new
       err = CAPNP_OK
       seg_idx = 0
@@ -757,21 +762,25 @@ contains
          return
       end if
       need = nwords*CAPNP_WORD_BYTES
-      if (.not. present(from_seg) .and. msg%bump_cap >= 0_int64 .and. &
-          msg%nsegs == 1 .and. msg%bump_len >= 0_int64 .and. &
-          msg%bump_len <= msg%bump_cap) then
-         if (need <= msg%bump_cap - msg%bump_len) then
-            if (need > 0_int64) &
-               msg%arena_a(msg%bump_len:msg%bump_len + need - 1_int64) = 0_int8
-            byte_off = msg%bump_len
-            msg%bump_len = msg%bump_len + need
-            if (msg%table_slot == 1 .and. allocated(msg%slot_a)) &
-               msg%slot_a(1)%len = msg%bump_len
-            seg_idx = 1
-            return
+      max_bytes = MAX_SEGMENT_WORDS*CAPNP_WORD_BYTES
+      if (msg%bump_cap >= 0_int64) then
+         if (.not. present(from_seg) .and. msg%nsegs == 1 .and. bump_live(msg)) then
+            if (msg%bump_len <= max_bytes .and. &
+                need <= max_bytes - msg%bump_len .and. &
+                need <= msg%bump_cap - msg%bump_len) then
+               if (need > 0_int64) &
+                  msg%arena_a(msg%bump_len:msg%bump_len + need - 1_int64) = 0_int8
+               byte_off = msg%bump_len
+               msg%bump_len = msg%bump_len + need
+               if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+                  msg%slot_a(1)%len = msg%bump_len
+               else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+                  msg%slot_b(1)%len = msg%bump_len
+               end if
+               seg_idx = 1
+               return
+            end if
          end if
-         if (msg%table_slot == 1 .and. allocated(msg%slot_a)) &
-            msg%slot_a(1)%len = msg%bump_len
          msg%bump_cap = -1_int64
          msg%bump_len = -1_int64
       end if
@@ -806,7 +815,8 @@ contains
          if (associated(capnp__s1) .and. msg%nsegs >= 1 .and. &
              msg%nsegs <= size(capnp__s1)) then
             used = capnp__s1(msg%nsegs)%len
-            if (used >= 0_int64 .and. &
+            if (used >= 0_int64 .and. used <= max_bytes .and. &
+                need <= max_bytes - used .and. &
                 fill_pooled(msg, msg%nsegs, used, need)) then
                byte_off = used
                capnp__s1(msg%nsegs)%len = used + need
@@ -816,7 +826,9 @@ contains
             associate (last => capnp__s1(msg%nsegs))
                call capnp_seg_view(last, capnp__sb1, msg)
                if (associated(capnp__sb1)) then
-                  if (last%len + need <= size(capnp__sb1, kind=int64)) then
+                  if (last%len >= 0_int64 .and. last%len <= max_bytes .and. &
+                      need <= max_bytes - last%len .and. &
+                      last%len + need <= size(capnp__sb1, kind=int64)) then
                      byte_off = last%len
                      if (need > 0_int64) &
                         capnp__sb1(byte_off:byte_off + need - 1) = 0_int8
@@ -1156,6 +1168,40 @@ contains
       end do
    end function capnp_arena_take_pad
 
+   ! True when segment 1 is still arena_a at byte 0 with this length
+   ! and capacity. A view or a loose block is not that prefix.
+   pure function bump_live(msg) result(ok)
+      type(capnp_message_t), intent(in) :: msg
+      logical :: ok
+      integer(int64) :: n
+      ok = .false.
+      if (msg%bump_cap < CAPNP_WORD_BYTES .or. msg%bump_len < 0_int64) return
+      if (msg%bump_len > msg%bump_cap) return
+      if (msg%nsegs < 1) return
+      if (msg%arena_slot /= 1 .or. .not. allocated(msg%arena_a)) return
+      n = size(msg%arena_a, kind=int64)
+      if (n < msg%bump_cap) return
+      if (msg%table_slot == 1) then
+         if (.not. allocated(msg%slot_a)) return
+         if (size(msg%slot_a, kind=int64) < 1_int64) return
+         if (.not. msg%slot_a(1)%owned) return
+         if (msg%slot_a(1)%pool_chunk /= 0) return
+         if (msg%slot_a(1)%pool_at /= 0_int64) return
+         if (msg%slot_a(1)%cap /= msg%bump_cap) return
+         if (msg%slot_a(1)%len /= msg%bump_len) return
+         ok = .true.
+      else if (msg%table_slot == 2) then
+         if (.not. allocated(msg%slot_b)) return
+         if (size(msg%slot_b, kind=int64) < 1_int64) return
+         if (.not. msg%slot_b(1)%owned) return
+         if (msg%slot_b(1)%pool_chunk /= 0) return
+         if (msg%slot_b(1)%pool_at /= 0_int64) return
+         if (msg%slot_b(1)%cap /= msg%bump_cap) return
+         if (msg%slot_b(1)%len /= msg%bump_len) return
+         ok = .true.
+      end if
+   end function bump_live
+
    !> Sum of segment lengths. Saturates at huge(int64) if the sum overflows.
    pure function capnp_seg_len(msg, seg) result(n)
       type(capnp_message_t), intent(in) :: msg
@@ -1163,7 +1209,7 @@ contains
       integer(int64) :: n
       n = 0_int64
       if (seg < 1) return
-      if (seg == 1 .and. msg%bump_cap >= 0_int64) then
+      if (seg == 1 .and. bump_live(msg)) then
          n = msg%bump_len
          return
       end if
@@ -1411,6 +1457,12 @@ contains
       integer, intent(out) :: stat
       integer :: i, nseg, nnew
       stat = 0
+      if (msg%bump_cap >= 0_int64) then
+         if (.not. bump_live(msg)) then
+            msg%bump_cap = -1_int64
+            msg%bump_len = -1_int64
+         end if
+      end if
       call capnp_message_table(msg, capnp__s1)
       if (.not. associated(capnp__s1)) then
          stat = 1
@@ -1548,6 +1600,8 @@ contains
       snap%table_slot = msg%table_slot
       snap%arena_slot = msg%arena_slot
       snap%arena_end = msg%arena_end
+      snap%bump_len = msg%bump_len
+      snap%bump_cap = msg%bump_cap
       snap%spare_tail = msg%spare_tail
       snap%nsegs = msg%nsegs
       snap%is_builder = msg%is_builder
@@ -1575,6 +1629,8 @@ contains
       same = snap%table_slot == msg%table_slot .and. &
              snap%arena_slot == msg%arena_slot .and. &
              snap%arena_end == msg%arena_end .and. &
+             snap%bump_len == msg%bump_len .and. &
+             snap%bump_cap == msg%bump_cap .and. &
              snap%spare_tail == msg%spare_tail .and. &
              snap%nsegs == msg%nsegs .and. &
              (snap%is_builder .eqv. msg%is_builder) .and. &

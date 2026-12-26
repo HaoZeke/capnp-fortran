@@ -13,7 +13,7 @@ module capnp_message
    use capnp_pointer
    use capnp_arena, only: capnp_message_t, capnp_segment_t, &
                           capnp_arena_alloc, capnp_arena_alloc_in, capnp_arena_take_pad, &
-                          capnp_message_table, capnp_seg_len, &
+                          capnp_message_table, capnp_seg_len, bump_live, &
                           capnp_seg_bytes, capnp_seg_view
    use, intrinsic :: iso_c_binding, only: c_ptr, c_size_t, c_loc, c_f_pointer
    implicit none
@@ -1611,7 +1611,7 @@ contains
          call write_ptr_slot(msg, 1, 0_int64, r, err)
          return
       end if
-      if (msg%bump_cap >= 0_int64 .and. q%seg == 1 .and. &
+      if (bump_live(msg) .and. q%seg == 1 .and. &
           q%kind == CAPNP_PK_STRUCT .and. associated(q%msg, msg)) then
          if (cp_get_i64(msg%arena_a, 0_int64) == 0_int64) then
             call cp_put_i64(msg%arena_a, 0_int64, local_ptr_word(q, 0_int64))
@@ -2517,11 +2517,11 @@ contains
       end select
    end subroutine locate_handle
 
+
+
+
    !> Zero the object currently addressed by a slot, unless `q` is that
    !> object (or lives inside it). layout.c++ allocate() line 485.
-
-
-
    subroutine zero_slot_target(msg, seg, slot, q)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
@@ -2532,7 +2532,18 @@ contains
       type(capnp_ptr_t), intent(in) :: q
       integer(int64) :: w
       if (.not. span_ok(msg, seg, slot, 8_int64)) return
-            if (seg == 1 .and. msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (seg == 1 .and. msg%bump_cap >= 0_int64 .and. &
+          msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+         if (size(msg%slot_a) >= 1) then
+            if (msg%slot_a(1)%pool_at == 0_int64 .and. &
+                msg%slot_a(1)%owned .and. &
+                msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          w = cp_get_i64 (msg%arena_a, slot)
       else
       capnp__sg => null()
@@ -2566,6 +2577,7 @@ contains
          w = cp_get_i64 (capnp__sb1, slot)
       end if
       end if
+      end block
       if (w == 0_int64) return
       call zero_pointer_word(msg, seg, slot, w, 0, q)
    end subroutine zero_slot_target
@@ -2623,7 +2635,18 @@ contains
       end if
       if (q%seg == sseg) then
          capnp__w = local_ptr_word(q, slot/8_int64)
-               if (sseg == 1 .and. msg%bump_cap >= 0_int64) then
+               block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (sseg == 1 .and. msg%bump_cap >= 0_int64 .and. &
+          msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+         if (size(msg%slot_a) >= 1) then
+            if (msg%slot_a(1)%pool_at == 0_int64 .and. &
+                msg%slot_a(1)%owned .and. &
+                msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i64 (msg%arena_a, slot, capnp__w)
       else
       capnp__sg => null()
@@ -2657,6 +2680,7 @@ contains
          call cp_put_i64 (capnp__sb1, slot, capnp__w)
       end if
       end if
+      end block
       else
          ! A pad reserved in front of the object is used first. Otherwise
          ! word 0 of a segment opened for this object is that pad. Any
@@ -2832,7 +2856,18 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 1_int64)*8_int64 > data_bits(p)) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          capnp__w = cp_get_i8 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
@@ -2866,6 +2901,7 @@ contains
          capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
       end if
       end if
+      end block
       v = ieor(capnp__w, d)
    end function capnp_get_i8
 
@@ -2899,7 +2935,18 @@ contains
          return
       end if
       capnp__w = ieor(v, d)
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i8 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
@@ -2933,6 +2980,7 @@ contains
          call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
       end if
       end if
+      end block
    end subroutine capnp_set_i8
 
    recursive function capnp_list_get_i8 (p, i, err) result(v)
@@ -2952,7 +3000,18 @@ contains
       v = 0_int8
       base = list_elem_base(p, i, 8, err)
       if (err /= CAPNP_OK) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          v = cp_get_i8 (p%msg%arena_a, base)
       else
       capnp__sg => null()
@@ -2986,6 +3045,7 @@ contains
          v = cp_get_i8 (capnp__sb1, base)
       end if
       end if
+      end block
    end function capnp_list_get_i8
 
    recursive subroutine capnp_list_set_i8 (p, i, v, err)
@@ -3008,7 +3068,18 @@ contains
       end if
       base = list_elem_base(p, i, 8, err)
       if (err /= CAPNP_OK) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i8 (p%msg%arena_a, base, v)
       else
       capnp__sg => null()
@@ -3042,6 +3113,7 @@ contains
          call cp_put_i8 (capnp__sb1, base, v)
       end if
       end if
+      end block
    end subroutine capnp_list_set_i8
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
@@ -3205,7 +3277,18 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 2_int64)*8_int64 > data_bits(p)) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          capnp__w = cp_get_i16 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
@@ -3239,6 +3322,7 @@ contains
          capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
       end if
       end if
+      end block
       v = ieor(capnp__w, d)
    end function capnp_get_i16
 
@@ -3272,7 +3356,18 @@ contains
          return
       end if
       capnp__w = ieor(v, d)
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i16 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
@@ -3306,6 +3401,7 @@ contains
          call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
       end if
       end if
+      end block
    end subroutine capnp_set_i16
 
    recursive function capnp_list_get_i16 (p, i, err) result(v)
@@ -3325,7 +3421,18 @@ contains
       v = 0_int16
       base = list_elem_base(p, i, 16, err)
       if (err /= CAPNP_OK) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          v = cp_get_i16 (p%msg%arena_a, base)
       else
       capnp__sg => null()
@@ -3359,6 +3466,7 @@ contains
          v = cp_get_i16 (capnp__sb1, base)
       end if
       end if
+      end block
    end function capnp_list_get_i16
 
    recursive subroutine capnp_list_set_i16 (p, i, v, err)
@@ -3381,7 +3489,18 @@ contains
       end if
       base = list_elem_base(p, i, 16, err)
       if (err /= CAPNP_OK) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i16 (p%msg%arena_a, base, v)
       else
       capnp__sg => null()
@@ -3415,6 +3534,7 @@ contains
          call cp_put_i16 (capnp__sb1, base, v)
       end if
       end if
+      end block
    end subroutine capnp_list_set_i16
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
@@ -3570,7 +3690,18 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
@@ -3604,6 +3735,7 @@ contains
          capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
       end if
       end if
+      end block
       v = ieor(capnp__w, d)
    end function capnp_get_i32
 
@@ -3637,7 +3769,18 @@ contains
          return
       end if
       capnp__w = ieor(v, d)
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i32 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
@@ -3671,6 +3814,7 @@ contains
          call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
       end if
       end if
+      end block
    end subroutine capnp_set_i32
 
    recursive function capnp_list_get_i32 (p, i, err) result(v)
@@ -3690,7 +3834,18 @@ contains
       v = 0_int32
       base = list_elem_base(p, i, 32, err)
       if (err /= CAPNP_OK) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          v = cp_get_i32 (p%msg%arena_a, base)
       else
       capnp__sg => null()
@@ -3724,6 +3879,7 @@ contains
          v = cp_get_i32 (capnp__sb1, base)
       end if
       end if
+      end block
    end function capnp_list_get_i32
 
    recursive subroutine capnp_list_set_i32 (p, i, v, err)
@@ -3746,7 +3902,18 @@ contains
       end if
       base = list_elem_base(p, i, 32, err)
       if (err /= CAPNP_OK) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i32 (p%msg%arena_a, base, v)
       else
       capnp__sg => null()
@@ -3780,6 +3947,7 @@ contains
          call cp_put_i32 (capnp__sb1, base, v)
       end if
       end if
+      end block
    end subroutine capnp_list_set_i32
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
@@ -3925,7 +4093,18 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 8_int64)*8_int64 > data_bits(p)) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          capnp__w = cp_get_i64 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
@@ -3959,6 +4138,7 @@ contains
          capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
       end if
       end if
+      end block
       v = ieor(capnp__w, d)
    end function capnp_get_i64
 
@@ -3992,7 +4172,18 @@ contains
          return
       end if
       capnp__w = ieor(v, d)
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i64 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
@@ -4026,6 +4217,7 @@ contains
          call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
       end if
       end if
+      end block
    end subroutine capnp_set_i64
 
    recursive function capnp_list_get_i64 (p, i, err) result(v)
@@ -4045,7 +4237,18 @@ contains
       v = 0_int64
       base = list_elem_base(p, i, 64, err)
       if (err /= CAPNP_OK) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          v = cp_get_i64 (p%msg%arena_a, base)
       else
       capnp__sg => null()
@@ -4079,6 +4282,7 @@ contains
          v = cp_get_i64 (capnp__sb1, base)
       end if
       end if
+      end block
    end function capnp_list_get_i64
 
    recursive subroutine capnp_list_set_i64 (p, i, v, err)
@@ -4101,7 +4305,18 @@ contains
       end if
       base = list_elem_base(p, i, 64, err)
       if (err /= CAPNP_OK) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i64 (p%msg%arena_a, base, v)
       else
       capnp__sg => null()
@@ -4135,6 +4350,7 @@ contains
          call cp_put_i64 (capnp__sb1, base, v)
       end if
       end if
+      end block
    end subroutine capnp_list_set_i64
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
@@ -4283,7 +4499,18 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 1_int64)*8_int64 > data_bits(p)) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          capnp__w = cp_get_i8 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
@@ -4317,6 +4544,7 @@ contains
          capnp__w = cp_get_i8 (capnp__sb1, p%off + off)
       end if
       end if
+      end block
       v = ieor(iand(int(capnp__w, int16), 255_int16), d)
    end function capnp_get_u8
 
@@ -4355,7 +4583,18 @@ contains
       u = int(x, int64)
       if (u > 127_int64) u = u - 256_int64
       capnp__w = int(u, int8)
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i8 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
@@ -4389,6 +4628,7 @@ contains
          call cp_put_i8 (capnp__sb1, p%off + off, capnp__w)
       end if
       end if
+      end block
    end subroutine capnp_set_u8
 
    recursive function capnp_get_u16 (p, off, default) result(v)
@@ -4409,7 +4649,18 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 2_int64)*8_int64 > data_bits(p)) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          capnp__w = cp_get_i16 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
@@ -4443,6 +4694,7 @@ contains
          capnp__w = cp_get_i16 (capnp__sb1, p%off + off)
       end if
       end if
+      end block
       v = ieor(iand(int(capnp__w, int32), 65535_int32), d)
    end function capnp_get_u16
 
@@ -4481,7 +4733,18 @@ contains
       u = int(x, int64)
       if (u > 32767_int64) u = u - 65536_int64
       capnp__w = int(u, int16)
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i16 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
@@ -4515,6 +4778,7 @@ contains
          call cp_put_i16 (capnp__sb1, p%off + off, capnp__w)
       end if
       end if
+      end block
    end subroutine capnp_set_u16
 
    recursive function capnp_get_u32 (p, off, default) result(v)
@@ -4535,7 +4799,18 @@ contains
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
@@ -4569,6 +4844,7 @@ contains
          capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
       end if
       end if
+      end block
       v = ieor(iand(int(capnp__w, int64), 4294967295_int64), d)
    end function capnp_get_u32
 
@@ -4607,7 +4883,18 @@ contains
       u = int(x, int64)
       if (u > 2147483647_int64) u = u - 4294967296_int64
       capnp__w = int(u, int32)
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i32 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
@@ -4641,6 +4928,7 @@ contains
          call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
       end if
       end if
+      end block
    end subroutine capnp_set_u32
 
    ! Floats: default XOR applies to the IEEE bit pattern.
@@ -4662,7 +4950,18 @@ contains
       x = cp_bits_f32 (d)
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
@@ -4696,6 +4995,7 @@ contains
          capnp__w = cp_get_i32 (capnp__sb1, p%off + off)
       end if
       end if
+      end block
       x = cp_bits_f32 (ieor(capnp__w, d))
    end function capnp_get_f32
 
@@ -4729,7 +5029,18 @@ contains
          return
       end if
       capnp__w = ieor(cp_f32_bits(x), d)
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i32 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
@@ -4763,6 +5074,7 @@ contains
          call cp_put_i32 (capnp__sb1, p%off + off, capnp__w)
       end if
       end if
+      end block
    end subroutine capnp_set_f32
 
    function capnp_list_get_f32 (p, i, err) result(x)
@@ -4800,7 +5112,18 @@ contains
       x = cp_bits_f64 (d)
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
       if (off < 0_int64 .or. (off + 8_int64)*8_int64 > data_bits(p)) return
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          capnp__w = cp_get_i64 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
@@ -4834,6 +5157,7 @@ contains
          capnp__w = cp_get_i64 (capnp__sb1, p%off + off)
       end if
       end if
+      end block
       x = cp_bits_f64 (ieor(capnp__w, d))
    end function capnp_get_f64
 
@@ -4867,7 +5191,18 @@ contains
          return
       end if
       capnp__w = ieor(cp_f64_bits(x), d)
-            if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64) then
+            block
+      logical :: capnp__fast
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (size(p%msg%slot_a) >= 1) then
+            if (p%msg%slot_a(1)%pool_at == 0_int64 .and. &
+                p%msg%slot_a(1)%owned .and. &
+                p%msg%slot_a(1)%pool_chunk == 0) capnp__fast = .true.
+         end if
+      end if
+      if (capnp__fast) then
          call cp_put_i64 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
@@ -4901,6 +5236,7 @@ contains
          call cp_put_i64 (capnp__sb1, p%off + off, capnp__w)
       end if
       end if
+      end block
    end subroutine capnp_set_f64
 
    function capnp_list_get_f64 (p, i, err) result(x)
