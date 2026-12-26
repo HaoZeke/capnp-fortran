@@ -465,10 +465,10 @@ revoke reason. A client rejection copies =reject_reason= when the
 policy extends =rpc_membrane_reason_policy_t=. A policy that extends
 only =rpc_membrane_policy_t= leaves that reason unset.
 
-A redirect chain follows at most 8 steps. The policy on the last step is
-asked, and a redirect it returns is forwarded. A membrane on that
-redirect is asked before the call proceeds. A repeated policy fails
-the call.
+The counted redirect walk stops after 8 hops. The policy on that hop
+is still asked, and a redirect it returns is forwarded. When that
+redirect has a membrane, the walk continues past those 8 hops. A
+repeated policy object on that continuation fails the call.
 
 On a server =dispatch=, name the local server in the redirect. A
 redirect that names an import, a local export, or a pipeline
