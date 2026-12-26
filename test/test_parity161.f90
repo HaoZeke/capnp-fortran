@@ -2,7 +2,7 @@
 module test_parity161
    use testdrive, only: unittest_type, error_type, check, test_failed
    use, intrinsic :: iso_fortran_env, only: int8, int32, int64
-   use, intrinsic :: iso_c_binding, only: c_int, c_long
+   use, intrinsic :: iso_c_binding, only: c_int, c_long, c_funptr, c_size_t, c_funloc
    use capnp
    use capnp_schema
    use capnp_dynamic
@@ -18,6 +18,8 @@ module test_parity161
    integer(int64), parameter :: ID_INNER = 1003_int64
    integer(int64), parameter :: ID_DECOY = 1004_int64
    integer(int64), parameter :: ID_OTHER = 1005_int64
+   type(capnp_dyn_schema_t), pointer :: limited_schema => null()
+   integer :: limited_err = 0
 
 contains
 
@@ -370,13 +372,13 @@ contains
       call capnp_dyn_free(schema)
    end subroutine run_schema
 
-   !> Decode (g0 = ()) with the stack limit at limit_kib. The limit is
-   !> restored before the return. Linux RLIMIT_STACK is 3.
+   !> Decode (g0 = ()) on 1 new stack of limit_kib KiB. setrlimit does not
+   !> shrink a mapping that is already larger. The soft limit is restored
+   !> before the return. Linux RLIMIT_STACK is 3.
    subroutine decode_empty_at(schema, limit_kib, err)
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(in), target :: schema
       integer, intent(in) :: limit_kib
       integer, intent(out) :: err
-      type(capnp_message_t), target :: msg
       type, bind(c) :: rlimit_t
          integer(c_long) :: rlim_cur
          integer(c_long) :: rlim_max
@@ -394,6 +396,13 @@ contains
             type(rlimit_t), intent(in) :: rlim
             integer(c_int) :: rc
          end function c_setrlimit
+         function c_call_on_stack(bytes, fn) bind(c, name='capnp_test_call_on_stack') &
+            result(rc)
+            import :: c_int, c_size_t, c_funptr
+            integer(c_size_t), value :: bytes
+            type(c_funptr), value :: fn
+            integer(c_int) :: rc
+         end function c_call_on_stack
       end interface
       type(rlimit_t) :: old, lim
       integer(c_int) :: rc
@@ -423,10 +432,30 @@ contains
          rc = c_setrlimit(rlimit_stack, old)
          return
       end if
-      call capnp_text_decode(schema, 1, '(g0 = ())', msg, err)
-      call capnp_message_free(msg)
+      ! setrlimit does not shrink a stack mapping that is already larger
+      ! than the request. The decode runs on a new mapping of that size.
+      limited_err = CAPNP_ERR_ARG
+      limited_schema => schema
+      rc = c_call_on_stack(int(limit_kib, c_size_t)*1024_c_size_t, &
+                           c_funloc(limited_decode))
+      nullify (limited_schema)
+      if (rc /= 0) then
+         err = CAPNP_ERR_ARG
+      else
+         err = limited_err
+      end if
       rc = c_setrlimit(rlimit_stack, old)
    end subroutine decode_empty_at
+
+   subroutine limited_decode() bind(c)
+      type(capnp_message_t), target :: msg
+      if (.not. associated(limited_schema)) then
+         limited_err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_text_decode(limited_schema, 1, '(g0 = ())', msg, limited_err)
+      call capnp_message_free(msg)
+   end subroutine limited_decode
 
    function size_of(schema, id, data_words) result(n)
       type(capnp_dyn_schema_t), intent(in) :: schema
