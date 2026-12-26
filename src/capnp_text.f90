@@ -4917,7 +4917,8 @@ contains
       end if
       if (sc%i < sc%n) then
          c = sc%s(sc%i + 1:sc%i + 1)
-         if (c >= '0' .and. c <= '9') then
+         ! `1.5` and `1.e2` are floats. `1.foo` is a member.
+         if ((c >= '0' .and. c <= '9') .or. c == 'e' .or. c == 'E') then
             sc%i = mark
             return
          end if
