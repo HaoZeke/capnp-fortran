@@ -78,11 +78,10 @@ module capnp_arena
       !> owned segments are deallocated by capnp_message_free; views alias
       !> caller memory, which must outlive the message.
       !> Pooled bytes live in the message arena. Unpooled owned bytes live in
-      !> `loose`. A view
-      !> aliases caller memory. A rank-1
-      !> pointer component would make ALLOCATE of an array of segments allocate
-      !> one heap descriptor per element, and LFortran 0.71.0 does not check
-      !> that allocation. `capnp_seg_bytes` rebuilds the 0-based pointer view.
+      !> `loose`. A view aliases caller memory. A rank-1 pointer component
+      !> would make ALLOCATE of an array of segments allocate one heap
+      !> descriptor per element, and LFortran 0.71.0 does not check that
+      !> allocation. `capnp_seg_bytes` rebuilds the 0-based pointer view.
       type(c_ptr) :: raw = c_null_ptr
       integer(int64) :: cap = 0_int64
       integer(int64) :: len = 0_int64
