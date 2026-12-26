@@ -2551,7 +2551,8 @@ contains
             mark = sc%i
             call parse_struct(schema, idx, el, cenv, sc, depth, err, .true.)
             if (sc%hard .and. sc%defer) then
-               ! `(v = foo) junk` keeps the list. A call after it writes 0 bytes.
+               ! `(v = foo) junk` keeps the list. A finished call or member
+               ! after the group writes 0 bytes. Junk after that member stays.
                at = sc%i
                sc%hard = .false.
                sc%i = mark
@@ -2559,7 +2560,8 @@ contains
                call skip_ws(sc)
                if (peek(sc) /= ',' .and. peek(sc) /= ']' .and. &
                    peek(sc) /= ')' .and. peek(sc) /= achar(0) .and. &
-                   .not. (peek(sc) == '(' .and. closed_suffix(sc))) then
+                   .not. (peek(sc) == '(' .and. closed_suffix(sc)) .and. &
+                   .not. (peek(sc) == '.' .and. member_closed(sc))) then
                   sc%defer = .false.
                   call skip_to_delim(sc)
                   err = CAPNP_ERR_ARG
