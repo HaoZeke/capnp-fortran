@@ -1210,9 +1210,9 @@ contains
       f = capnp_list_get_struct(fl, 0, err)
       if (err /= CAPNP_OK) return
       ! 1 level only. A scalar or text field accepts a bare value.
-      ! A struct, a list, data, or an enum needs its own literal.
-      ! A non-literal name is an external constant. A literal name on an
-      ! enum stays unset and the message is still printed.
+      ! A group, a struct, a list, data, or an enum rejects a bare value.
+      ! A non-literal name is an external constant. A literal name stays
+      ! unset, and the message is still printed.
       if (field_which(f) == FIELD_GROUP) then
          call shorthand_name(sc)
          err = CAPNP_ERR_ARG
