@@ -3948,6 +3948,8 @@ contains
          'cmp_in text:canonical Arm "(u = (g = ((,), n = 8)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Box "(inner = ((v = 1,, [2])), scores = [4], tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = ((v = 1,, [2])), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Deep "(mid = (inner = (,)), tag = 2)"'//achar(10)// &
+         'cmp_in text:canonical Deep "(mid = (inner = (,) junk), tag = 2)"'//achar(10)// &
          'cmp_in json:text Num "{\"scores\":null}"'//achar(10)// &
          'cmp_in json:text Num "{\"people\":{}}"'//achar(10)// &
          'cmp_in json:text Num "{\"big\":{}}"'//achar(10)// &

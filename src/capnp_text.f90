@@ -2042,6 +2042,18 @@ contains
                            if (peek(sc) == ',' .or. peek(sc) == ')' .or. &
                                peek(sc) == ']' .or. peek(sc) == achar(0)) &
                               sc%shaped = .true.
+                        else if (allow_short) then
+                           ! `(inner = (,))` keeps this struct. `(,) junk` does not.
+                           sc%i = at
+                           if (single_empty_slot(sc)) then
+                              call take_paren_group(sc)
+                              if (.not. sc%hard) then
+                                 call skip_ws(sc)
+                                 if (peek(sc) == ',' .or. peek(sc) == ')' .or. &
+                                     peek(sc) == ']' .or. peek(sc) == achar(0)) &
+                                    sc%shaped = .true.
+                              end if
+                           end if
                         end if
                         sc%hard = was_hard
                         sc%i = kept
