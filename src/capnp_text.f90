@@ -5186,8 +5186,10 @@ contains
          end if
          if (c == '`') then
             i = i + 1
-            do while (i <= n .and. s(i:i) /= achar(10) .and. &
-                      s(i:i) /= achar(13))
+            do
+               if (i > n) exit
+               if (s(i:i) == achar(10)) exit
+               if (s(i:i) == achar(13)) exit
                i = i + 1
             end do
             blank = .false.
@@ -5273,8 +5275,10 @@ contains
          end if
          if (c == '`') then
             k = k + 1
-            do while (k <= n .and. s(k:k) /= achar(10) .and. &
-                      s(k:k) /= achar(13))
+            do
+               if (k > n) exit
+               if (s(k:k) == achar(10)) exit
+               if (s(k:k) == achar(13)) exit
                k = k + 1
             end do
             cycle
@@ -7047,8 +7051,10 @@ contains
          if (c == '"') then
             q = c
          else if (c == '`') then
-            do while (j <= n .and. body(j:j) /= achar(10) .and. &
-                      body(j:j) /= achar(13))
+            do
+               if (j > n) exit
+               if (body(j:j) == achar(10)) exit
+               if (body(j:j) == achar(13)) exit
                j = j + 1
             end do
          else if (c == '(') then
@@ -7222,8 +7228,10 @@ contains
          if (c == '"') then
             q = c
          else if (c == '`') then
-            do while (j <= n .and. body(j:j) /= achar(10) .and. &
-                      body(j:j) /= achar(13))
+            do
+               if (j > n) exit
+               if (body(j:j) == achar(10)) exit
+               if (body(j:j) == achar(13)) exit
                j = j + 1
             end do
          else if (c == '[') then
@@ -7445,8 +7453,10 @@ contains
          if (c == '"') then
             q = c
          else if (c == '`') then
-            do while (j <= n .and. body(j:j) /= achar(10) .and. &
-                      body(j:j) /= achar(13))
+            do
+               if (j > n) exit
+               if (body(j:j) == achar(10)) exit
+               if (body(j:j) == achar(13)) exit
                j = j + 1
             end do
          else if (c == '(') then
