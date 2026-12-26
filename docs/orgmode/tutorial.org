@@ -77,8 +77,9 @@ Once that module is in =$moddir=, listing =-I"$moddir"= first makes
 the link look for =schema__addressbook_capnp= and exit 1.
 The same compile without =-J=, run from the repository root, writes
 =addressbook_capnp.mod= in that root.
-With that file present, a later =fpm test= links =tester= against it
-and exits 1.
+When a later =fpm test= compiles a program that uses that module,
+the link looks for those procedures in =addressbook_capnp= and exits 1.
+An =fpm test= that does not recompile still exits 0.
 
 * The program
 
