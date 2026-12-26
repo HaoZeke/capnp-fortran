@@ -3388,6 +3388,8 @@ contains
          'cmp_in text:text Def "(u16 = -9223372036854775808)"'//achar(10)// &
          'cmp_in text:text Def "(u16 = -9223372036854775809)"'//achar(10)// &
          'cmp_in text:text Def "(u16 = -18446744073709551616)"'//achar(10)// &
+         'cmp_in text:text Def "(u16 = (-9223372036854775809), i8 = 4)"'//achar(10)// &
+         'cmp_in text:text Lst "(u8s = [(-1), (-9223372036854775809), 5])"'//achar(10)// &
          'cmp_in text:text Def "(u16 = -1, i8 = 4)"'//achar(10)// &
          'cmp_in text:text Def "(i8 = 128, u16 = 7)"'//achar(10)// &
          'cmp_in text:text Lst "(u8s = [-1, 256, 1])"'//achar(10)// &

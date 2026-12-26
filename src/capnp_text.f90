@@ -1325,10 +1325,14 @@ contains
          end if
          ! A minus sign keeps the wrapped magnitude. 1..2^63 becomes 0.
          ! A magnitude above 2^63 is too big to be negative and is unset.
+         ! The parenthesized group still closes, so the next field stays.
          call capnp_parse_u64(tok, uv, err, allow_octal=.true.)
          neg_min = .false.
          if (err /= CAPNP_OK) then
-            if (.not. neg_magnitude_ok(tok, uv)) return
+            if (.not. neg_magnitude_ok(tok, uv)) then
+               if (parens > 0 .and. .not. sc%hard) call close_parens(sc, parens, perr)
+               return
+            end if
             uv = 0_int64
             neg_min = .true.
             err = CAPNP_OK
