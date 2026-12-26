@@ -123,11 +123,12 @@ on the schema, so =capnp_dyn_getp=, =capnp_dyn_get_any_struct=, and
 The module does not call an RPC method by name.
 =capnp_dyn_set_text= on an enum field stores the enumerant of that
 name as its ordinal. =capnp_dyn_get_int= reads that ordinal. A name
-that is not an enumerant returns =CAPNP_ERR_ARG= and leaves the
-field unchanged. Enumerant annotations are readable. It does not
-walk list elements through a schema-typed element API: you use the
-pointer =capnp_dyn_init_list= returns with the untyped list
-procedures. It does not adopt or disown orphans.
+that is not an enumerant returns =CAPNP_ERR_ARG=. No ordinal is
+stored. An enum field outside a union keeps its stored ordinal. A
+union member becomes the active arm. Enumerant annotations are
+readable. It does not walk list elements through a schema-typed
+element API: you use the pointer =capnp_dyn_init_list= returns with
+the untyped list procedures. It does not adopt or disown orphans.
 
 =capnp_dyn_load= deserializes with a default budget of 1073741824
 words and a depth limit of 256. Pass =traversal_words= when you did
