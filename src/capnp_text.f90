@@ -5788,6 +5788,8 @@ contains
          y = capnp_hex_digit(sc%s(j + 2:j + 2)) < 0
          return
       end if
+      ! `0e0` is a float. `0b` and `0foo` are not tokens.
+      if (c == 'e' .or. c == 'E') return
       y = is_ident_start(c)
    end function broken_prefix
 
