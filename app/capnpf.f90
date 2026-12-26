@@ -1328,16 +1328,18 @@ contains
          ! A '.' name chain that ends at '(' or the end prints the default struct.
          call text_tail(text, topos + 1, resume, junk, member)
          ! 1.4.0 counts '(' and starts a comment at '#' inside a string.
-         ! 1 or more parenthesized groups the lexer accepts write the default struct.
-         ! Anything else in that span writes 0 bytes.
-         ! 1 ')' inside a string returns the depth to 0. 1 later '(' inside
-         ! that string starts the next message. The cut string does not lex,
-         ! so this message and every later message write 0 bytes.
+         ! 1 ')' decreases a positive depth by 1. After a group has
+         ! returned the depth to 0, 1 later '(' ends this frame. When
+         ! that '(' is at or before the end of this message, the cut
+         ! string does not lex, so this message and every later message
+         ! write 0 bytes.
          call capnp_text_blind_end(text, from, frame)
          if (frame <= topos) then
             call fail('text decode failed', rc)
             return
          end if
+         ! 1 or more parenthesized groups the lexer accepts write the default struct.
+         ! Anything else in that span writes 0 bytes.
          if (frame > resume .and. resume <= len(text)) then
             if (frame - 1 >= from) then
                if (.not. nul_lexes(text(from:frame - 1))) then
