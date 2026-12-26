@@ -1530,17 +1530,22 @@ contains
 
    !> Zero the storage of one field. A known union tag does this after
    !> selecting the arm, which drops a member written earlier in the
-   !> object. A void arm has no storage. A group clears its first union
-   !> member and then its other fields.
-   recursive subroutine clear_field(schema, f, p, env, err)
+   !> object. A void arm has no storage. A group clears its active arm,
+   !> then discriminant 0, then the fields that are not in the union.
+   !> disc0_only leaves the active arm, matching 1.4.0 init().
+   recursive subroutine clear_field(schema, f, p, env, err, disc0_only)
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_ptr_t), intent(in) :: f, p
       type(capnp_brand_env_t), intent(in) :: env
       integer, intent(out) :: err
+      logical, intent(in), optional :: disc0_only
       type(capnp_ptr_t) :: t, fl, child
       integer(int64) :: off
       integer :: tw, gidx, i, nf
+      logical :: keep_arm
       err = CAPNP_OK
+      keep_arm = .false.
+      if (present(disc0_only)) keep_arm = disc0_only
       if (field_which(f) == FIELD_GROUP) then
          gidx = capnp_codec_find_id(schema, field_group_type_id(f))
          if (gidx == 0) then
@@ -1550,10 +1555,10 @@ contains
          fl = node_struct_fields(schema%nodes(gidx), err)
          if (err /= CAPNP_OK) return
          nf = int(capnp_list_len(fl))
-         ! Clear the active arm first so switching away from a group drops
-         ! any non-zero inner arm before resetting the discriminant to 0.
+         ! A tag inside this object drops the active arm. A later value of
+         ! the group does not: 1.4.0 init() clears discriminant 0 only.
          if (node_struct_discriminant_count(schema%nodes(gidx)) > 0) then
-            if (active_union_field(schema, gidx, p, child)) then
+            if (.not. keep_arm .and. active_union_field(schema, gidx, p, child)) then
                call clear_field(schema, child, p, env, err)
                if (err /= CAPNP_OK) return
             end if
@@ -1950,6 +1955,73 @@ contains
       end do
    end subroutine struct_matches_any
 
+   !> 1.4.0 decodes a union group into a temporary, inits the destination,
+   !> and copies only the active arm. Other arms of the destination stay.
+   subroutine adopt_union_group(cx, schema, idx, f, p, env, gdisc, jv, depth, err)
+      type(json_dec_t), intent(inout) :: cx
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx, depth
+      type(capnp_ptr_t), intent(in) :: f, p
+      type(capnp_brand_env_t), intent(in) :: env
+      type(disc_opts_t), intent(in) :: gdisc
+      type(jval), intent(in) :: jv
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: tmp
+      type(capnp_ptr_t) :: q, ff
+      type(jval) :: kept
+      integer :: active, saved, i, nkeep, stat
+      err = CAPNP_OK
+      saved = cx%n
+      call capnp_message_init_builder(tmp, err)
+      if (err /= CAPNP_OK) return
+      q = capnp_new_struct(tmp, p%dwords, p%pwords, err)
+      if (err /= CAPNP_OK) then
+         call capnp_message_free(tmp)
+         return
+      end if
+      call fill_struct(cx, schema, idx, q, env, gdisc, jv, depth, .true., err)
+      if (err == CAPNP_OK) then
+         active = capnp_which(q, int(node_struct_discriminant_offset( &
+            schema%nodes(idx))))
+      else
+         active = 0
+      end if
+      call capnp_message_free(tmp)
+      cx%n = saved
+      if (err /= CAPNP_OK) return
+      kept%k = JK_OBJ
+      nkeep = 0
+      if (allocated(jv%kids)) then
+         do i = 1, size(jv%kids)
+            if (allocated(jv%kids(i)%key)) then
+               if (find_union_json_field(schema, idx, jv%kids(i)%key, ff)) then
+                  if (field_discriminant(ff) /= active) cycle
+               end if
+            end if
+            nkeep = nkeep + 1
+         end do
+         allocate (kept%kids(nkeep), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         nkeep = 0
+         do i = 1, size(jv%kids)
+            if (allocated(jv%kids(i)%key)) then
+               if (find_union_json_field(schema, idx, jv%kids(i)%key, ff)) then
+                  if (field_discriminant(ff) /= active) cycle
+               end if
+            end if
+            nkeep = nkeep + 1
+            call clone_jval(kept%kids(nkeep), jv%kids(i), err)
+            if (err /= CAPNP_OK) return
+         end do
+      end if
+      call clear_field(schema, f, p, env, err, disc0_only=.true.)
+      if (err /= CAPNP_OK) return
+      call fill_struct(cx, schema, idx, p, env, gdisc, kept, depth, .true., err)
+   end subroutine adopt_union_group
+
    recursive subroutine fill_field(cx, schema, f, p, env, jv, depth, err)
       type(json_dec_t), intent(inout) :: cx
       type(capnp_dyn_schema_t), intent(in) :: schema
@@ -1974,7 +2046,16 @@ contains
          if (err /= CAPNP_OK) return
          call read_disc_opts(al, gdisc, err)
          if (err /= CAPNP_OK) return
-         call clear_field(schema, f, p, env, err)
+         ! 1.4.0 inits the group, then copies only the temporary's active arm.
+         ! Discriminant 0 and the fields outside the union are cleared.
+         ! Another arm keeps its bits and its pointer.
+         if (node_struct_discriminant_count(schema%nodes(idx)) > 0 .and. &
+             jv%k == JK_OBJ) then
+            call adopt_union_group(cx, schema, idx, f, p, env, gdisc, jv, &
+               depth, err)
+            return
+         end if
+         call clear_field(schema, f, p, env, err, disc0_only=.true.)
          if (err /= CAPNP_OK) return
          call fill_struct(cx, schema, idx, p, env, gdisc, jv, depth, .true., err)
          return

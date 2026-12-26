@@ -932,6 +932,32 @@ contains
                  'default arm keeps the struct pointer', .true.)
       call match(error, '(job = (num = 99), job = (label = "z"))', 'text:binary', &
                  'text arm keeps the number bits', .true.)
+      call match(error, '{"job":{"num":1},"job":{"label":"a"}}', 'json:binary', &
+                 'later json arm keeps the number bits', .true.)
+      call match(error, '{"job":{"label":"a"},"job":{"num":3}}', 'json:binary', &
+                 'later json value keeps the text arm', .true.)
+      call match(error, '{"job":{"num":99},"job":{"none":null}}', 'json:binary', &
+                 'json default arm keeps the number bits', .true.)
+      call match(error, '{"job":{"label":"a"},"job":{"none":null}}', 'json:binary', &
+                 'json default arm keeps the text pointer', .true.)
+      call match(error, '{"job":{"inner":{"n":1}},"job":{"none":null}}', 'json:binary', &
+                 'json default arm keeps the struct pointer', .true.)
+      call match(error, '{"job":{"num":1},"job":{"inner":{"n":2}}}', 'json:binary', &
+                 'json struct arm keeps the number bits', .true.)
+      call match(error, '{"job":{"inner":{"n":1}},"job":{"num":7}}', 'json:binary', &
+                 'json number arm keeps the struct pointer', .true.)
+      call match(error, '{"job":{"num":1,"label":"a"}}', 'json:binary', &
+                 '1 json object drops the earlier arm', .true.)
+      call match(error, '{"job":{"label":"a"},"job":{"label":"b"}}', 'json:binary', &
+                 'later json text replaces the text arm', .true.)
+      call match(error, '{"job":{"num":99},"job":{"num":1,"label":"a"}}', 'json:binary', &
+                 'earlier json number survives a later object', .true.)
+      call match(error, '{"job":{"label":"aa"},"job":{"inner":{"n":1},"none":null}}', &
+                 'json:binary', 'earlier json text survives a later object', .true.)
+      call match(error, '{"job":{"num":99},"job":{"label":"a","num":1}}', 'json:binary', &
+                 'last json arm in the object stores the number', .true.)
+      call match(error, '{"job":{"num":"bad","label":"a"}}', 'json:binary', &
+                 'bad json number still writes the later arm', .true.)
       call match(error, '(i32 = "a".x, u8 = 3)', 'text:binary', &
                  'string member drops the message', .true.)
       call match(error, '(li32 = (.foo, 1), i32 = 4)', 'text:binary', &
