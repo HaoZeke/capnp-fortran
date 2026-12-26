@@ -3622,7 +3622,7 @@ contains
 
    !> True when the value is 1 expression 1.4.0 does not resolve.
    !> A 1-item parenthesis is opened so a suffix inside it is visible.
-   !> 2 items stay a tuple.
+   !> 0 items, (,), and 2 or more items are not opened.
    recursive function unresolved_value(sc) result(y)
       type(scan_t), intent(inout) :: sc
       logical :: y
