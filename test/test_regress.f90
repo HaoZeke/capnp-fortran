@@ -3309,6 +3309,8 @@ contains
             'struct Def { u16 @0 :UInt16 = 411; i8 @1 :Int8 = -7; }'//achar(10)// &
             'struct Lst { u8s @0 :List(UInt8); i8s @1 :List(Int8); }'//achar(10)// &
             'struct Wide { f64 @0 :Float64 = 2.5; }'//achar(10)// &
+            'struct FL { fs @0 :List(Float64); f4 @1 :List(Float32);' &
+            //' tag @2 :Int32; }'//achar(10)// &
             'struct Inn { v @0 :Int32; tag @1 :Int32; }'//achar(10)// &
             'struct Nest { inner @0 :Inn; tag @1 :Int32; }'//achar(10)// &
             'struct Tail { u8 @0 :UInt8; scores @1 :List(Int32);' &
@@ -3971,6 +3973,13 @@ contains
          'cmp_in text:canonical Lst "(u8s = [(-.5.e2), 5])"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = ((.5).e2), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical En "(es = [(true,)], tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical FL "(fs = [(red,)], tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical FL "(f4 = [(red,)], tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical FL "(fs = [((red,))], tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical FL "(fs = [(foo)], tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical FL "(fs = [(red,,)], tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical FL "(fs = [(true,)], tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = (red,), tag = 1)"'//achar(10)// &
          'cmp_in text:canonical Flag "(bs = [(red,)], tag = 1)"'//achar(10)// &
          'cmp_in text:canonical En "(es = [(red,)], tag = 1)"'//achar(10)// &
          'cmp_in json:text Num "{\"scores\":null}"'//achar(10)// &

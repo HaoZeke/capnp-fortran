@@ -3141,7 +3141,7 @@ contains
                f32v = bare_zero32(tok)
                err = CAPNP_OK
             else
-               if (external_name(tok)) call miss_name(sc, tok, 0)
+               if (external_name(tok)) call miss_name(sc, tok, parens)
                if (.not. sc%hard) then
                   if (parens > 0 .or. len(tok) < 1 .or. tok(1:1) /= '-') &
                      sc%shaped = .true.
@@ -3201,7 +3201,7 @@ contains
                fv = bare_zero64(tok)
                err = CAPNP_OK
             else
-               if (external_name(tok)) call miss_name(sc, tok, 0)
+               if (external_name(tok)) call miss_name(sc, tok, parens)
                if (.not. sc%hard) then
                   if (parens > 0 .or. len(tok) < 1 .or. tok(1:1) /= '-') &
                      sc%shaped = .true.
