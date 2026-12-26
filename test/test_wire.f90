@@ -3482,9 +3482,9 @@ contains
 
    subroutine test_default_self_assign(error)
       type(error_type), allocatable, intent(out) :: error
-      type(capnp_message_t), target :: msg, dst
+      type(capnp_message_t), target :: msg, dst, fresh
       type(capnp_ptr_t) :: root, got
-      type(c_ptr) :: arena, dst_arena
+      type(c_ptr) :: arena, dst_arena, fresh_arena
       integer(c_intptr_t) :: id
       integer :: err
       call capnp_message_init_builder(msg, err)
@@ -3545,8 +3545,23 @@ contains
       call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
                  msg%table_slot == 3 .and. msg%bump_cap == 8192_int64, &
                  'self: source stays')
+      if (allocated(error)) return
+      fresh = msg
+      got = capnp_root(fresh, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 allocated(fresh%arena_a) .and. fresh%assign_id /= 0_c_intptr_t .and. &
+                 fresh%assign_id /= msg%assign_id, 'self: fresh copy stamped')
+      if (allocated(error)) return
+      fresh_arena = c_loc(fresh%arena_a)
+      fresh = fresh
+      got = capnp_root(fresh, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 allocated(fresh%arena_a) .and. &
+                 c_associated(fresh_arena, c_loc(fresh%arena_a)), &
+                 'self: fresh msg = msg')
       call capnp_message_free(msg)
       call capnp_message_free(dst)
+      call capnp_message_free(fresh)
    end subroutine test_default_self_assign
 
 end module test_wire

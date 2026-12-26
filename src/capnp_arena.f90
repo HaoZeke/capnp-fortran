@@ -657,6 +657,7 @@ contains
       call capnp_desc_move(c_loc(dst), c_loc(tmp), int(storage_size(dst)/8, c_int64_t))
       call capnp_message_free(tmp)
       dst%assign_id = kept_id
+      if (dst%assign_id == 0_c_intptr_t) call stamp_assign_id(dst)
    end subroutine capnp_message_assign
 
    subroutine message_duplicate(dst, src, stat)
