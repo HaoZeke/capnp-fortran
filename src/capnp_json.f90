@@ -1961,9 +1961,11 @@ contains
 
    !> Decode this object in a temporary and read its active arm.
    !> The temporary is freed. Discriminant 0 and the fields outside
-   !> the union are cleared. Keys for the active arm and for fields
-   !> outside the union are decoded into the destination. Another arm
-   !> keeps its bits and its pointer.
+   !> the union are cleared. A nested group uses that same clear, so
+   !> its non-zero arm keeps its bits and its pointer. A scalar arm
+   !> at discriminant 0 does not stay. Keys for the active arm and
+   !> for fields outside the union are decoded into the destination.
+   !> Another arm of this union keeps its bits and its pointer.
    subroutine adopt_union_group(cx, schema, idx, f, p, env, gdisc, jv, depth, err)
       type(json_dec_t), intent(inout) :: cx
       type(capnp_dyn_schema_t), intent(in) :: schema
@@ -2175,9 +2177,11 @@ contains
             if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
                ! The active arm is read from a temporary decode. That temporary
                ! is freed. Discriminant 0 and the fields outside the union are
-               ! cleared. Keys for the active arm and for fields outside the
-               ! union are decoded into this group. Another arm keeps its bits
-               ! and its pointer.
+               ! cleared. A nested group uses that same clear, so its non-zero
+               ! arm keeps its bits and its pointer. A scalar arm at
+               ! discriminant 0 does not stay. Keys for the active arm and for
+               ! fields outside the union are decoded into this group. Another
+               ! arm of this union keeps its bits and its pointer.
                call adopt_union_group(cx, schema, idx, f, p, env, gdisc, jv, &
                   depth, err)
             else
