@@ -355,17 +355,20 @@ contains
    !> Take nwords from the unused tail of seg. ok is false when the tail
    !> is short, so the caller can open another segment instead of moving
    !> bytes already in this one.
-   function capnp_arena_bump(msg, seg_idx, nwords, byte_off) result(ok)
+   function capnp_arena_bump(msg, seg_idx, nwords, byte_off, zero) result(ok)
       type(capnp_message_t), intent(inout) :: msg
       integer, intent(in) :: seg_idx
       integer(int64), intent(in) :: nwords
       integer(int64), intent(out) :: byte_off
-      logical :: ok
+      logical, intent(in), optional :: zero
+      logical :: ok, do_zero
       ok = .false.
       byte_off = 0_int64
+      do_zero = .true.
+      if (present(zero)) do_zero = zero
       if (.not. msg%is_builder .or. seg_idx < 1 .or. seg_idx > msg%nsegs) return
       if (nwords < 0_int64 .or. nwords > MAX_SEGMENT_WORDS) return
-      ok = seg_try(msg%segs(seg_idx), nwords, byte_off, .true.)
+      ok = seg_try(msg%segs(seg_idx), nwords, byte_off, do_zero)
    end function capnp_arena_bump
 
    subroutine msg_append_segment(msg, cap_bytes, err)

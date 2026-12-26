@@ -23,6 +23,8 @@ program test_text_bulk
    call check_reject()
    call check_zeros()
    call check_dec_limits()
+   call check_reads()
+   call check_decs()
    if (fails /= 0) then
       write (*, *) fails, 'text bulk checks failed'
       stop 1
@@ -438,6 +440,72 @@ contains
          call boom('dec frozen bytes')
       call capnp_message_free(msg)
    end subroutine check_dec_limits
+
+   subroutine check_reads()
+      character(len=20), target :: texts(1:4), got(1:4)
+      character(len=4), target :: short(1:4)
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst
+      integer :: e, i
+      do i = 1, 4
+         call note_at(texts(i), i - 1)
+      end do
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 4_int64, e)
+      call capnp_list_set_texts(lst, texts, e)
+      if (e /= CAPNP_OK) call boom('read set')
+      call capnp_list_get_texts(lst, got, e)
+      if (e /= CAPNP_OK) call boom('read status')
+      do i = 1, 4
+         if (got(i) /= texts(i)) call boom('read text')
+      end do
+      call capnp_list_get_texts(lst, short, e)
+      if (e /= CAPNP_ERR_ARG) call boom('read short')
+      call capnp_message_free(msg)
+   end subroutine check_reads
+
+   subroutine check_decs()
+      integer(int64) :: nums(1:8), wide(0:3)
+      character(len=:), allocatable :: got
+      integer(int8), allocatable :: a(:), b(:)
+      type(capnp_message_t), target :: msg, other
+      type(capnp_ptr_t) :: bag, lst
+      integer :: e, i
+      nums = [0_int64, 7_int64, 42_int64, 1000_int64, 12_int64, 3_int64, &
+              99_int64, 6_int64]
+      call capnp_message_init_builder(msg, e)
+      bag = capnp_new_struct(msg, 0, 1, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 8_int64, e)
+      call capnp_list_set_text_decs(lst, 'note-', nums, 6, '-xxxxxxxx', e)
+      if (e /= CAPNP_OK) call boom('decs set')
+      call capnp_list_get_text(lst, 0, got, e)
+      if (e /= CAPNP_OK .or. got /= 'note-000000-xxxxxxxx') call boom('decs 0')
+      call capnp_list_get_text(lst, 3, got, e)
+      if (e /= CAPNP_OK .or. got /= 'note-001000-xxxxxxxx') call boom('decs 1000')
+      call capnp_setp(bag, 0, lst, e)
+      call capnp_set_root(msg, bag, e)
+      call capnp_canonicalize(msg, a, e)
+      call capnp_message_init_builder(other, e)
+      bag = capnp_new_struct(other, 0, 1, e)
+      lst = capnp_new_list(other, CAPNP_SZ_PTR, 8_int64, e)
+      do i = 1, 8
+         call capnp_list_set_text_dec(lst, i - 1, 'note-', nums(i), 6, &
+                                      '-xxxxxxxx', e)
+      end do
+      call capnp_setp(bag, 0, lst, e)
+      call capnp_set_root(other, bag, e)
+      call capnp_canonicalize(other, b, e)
+      call capnp_message_free(msg)
+      call capnp_message_free(other)
+      call same(a, b, 'decs-canon')
+      wide = [1_int64, 1000000_int64, 8_int64, 20_int64]
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 4_int64, e)
+      call capnp_list_set_text_decs(lst, '', wide, 4, '', e)
+      call capnp_list_get_text(lst, 1, got, e)
+      if (e /= CAPNP_OK .or. got /= '1000000') call boom('decs wider')
+      call capnp_message_free(msg)
+   end subroutine check_decs
 
    subroutine same(a, b, tag)
       integer(int8), intent(in) :: a(:), b(:)
