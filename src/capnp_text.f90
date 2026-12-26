@@ -1811,14 +1811,14 @@ contains
          if (err /= CAPNP_OK) return
          call capnp_parse_u64(tok, uv, err, allow_octal=.true.)
          if (err /= CAPNP_OK) then
-            ! A negative token whose magnitude fits in Int64 clamps to 0.
-            ! A larger magnitude stays at the field default.
+            ! A negative token stores 0 when its low 64 bits are at most 2^63.
+            ! Any other low 64 bits stay at the field default.
             if (len(tok) > 1) then
                if (tok(1:1) == '-') then
                   call capnp_parse_u64(tok(2:), uv, err, allow_octal=.true.)
                   if (err == CAPNP_OK) then
-                     ! A magnitude that fits in Int64, including 2^63, clamps to 0.
-                     ! A larger magnitude is not stored, so the field stays at its default.
+                     ! Low 64 bits from 1 through 2^63 store 0 and return CAPNP_ERR_ARG.
+                     ! Low 64 bits of 0 store 0. Any other pattern is not stored.
                      if (uv > 0_int64 .or. &
                          uv == (-9223372036854775807_int64 - 1_int64)) then
                         uv = 0_int64

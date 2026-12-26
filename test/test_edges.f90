@@ -318,9 +318,9 @@ contains
       call match(error, '(u = (ua = 3, uc = (n = 1)))', 'text:binary', &
                  'union arm leaves the previous data word', .true.)
       call match(error, '(uu = -9223372036854775809)', 'text:binary', &
-                 'unsigned magnitude past Int64 stays default', .true.)
+                 'unsigned magnitude past 2^63 stays default', .true.)
       call match(error, '(uu = -9223372036854775808)', 'text:binary', &
-                 'unsigned magnitude at Int64 stores 0', .true.)
+                 'unsigned magnitude 2^63 stores 0', .true.)
       call match(error, '(u8 = 9223372036854775808)', 'text:binary', &
                  'uint8 magnitude at 2^63 saturates', .true.)
       call match(error, '(u8 = 0x8000000000000000)', 'text:binary', &
