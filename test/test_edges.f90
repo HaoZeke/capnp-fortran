@@ -507,6 +507,32 @@ contains
                  '1 trailing paren drops that message', .true.)
       call match(error, '(count = 1) (count = 2) x', 'text:binary', &
                  '1 trailing name drops that message', .true.)
+      call match(error, '(count = 1).foo', 'text:binary', &
+                 'member suffix writes defaults', .true.)
+      call match(error, '(count = 1).foo.bar', 'text:binary', &
+                 'member chain writes defaults', .true.)
+      call match(error, '(count = 1) . foo . bar', 'text:binary', &
+                 'spaced member chain writes defaults', .true.)
+      call match(error, '(count = 1).foo (count = 2)', 'text:binary', &
+                 'member suffix keeps the next message', .true.)
+      call match(error, '(count = 1) (count = 2).bar', 'text:binary', &
+                 'member suffix on the later message', .true.)
+      call match(error, '(count = 1).foo junk', 'text:binary', &
+                 'member suffix plus a token writes nothing', .true.)
+      call match(error, '(count = 1).', 'text:binary', 'bare dot writes nothing', &
+                 .true.)
+      call match(error, '(count = 1).5', 'text:binary', &
+                 'dot digit writes nothing', .true.)
+      call match(error, '(not valid).foo', 'text:binary', &
+                 'member suffix on a bad tuple writes defaults', .true.)
+      call match(error, '(i32 = 08).foo', 'text:binary', &
+                 'member suffix skips the value', .true.)
+      call match(error, '(count = 1). # c'//achar(10)//'foo', 'text:binary', &
+                 'comment inside a member suffix', .true.)
+      call match(error, '(count = 1).foo (count = 2) x', 'text:binary', &
+                 'member suffix then a dropped message', .true.)
+      call match(error, '(count = 1)#.foo', 'text:binary', &
+                 'dot inside a comment is not a suffix')
       call match(error, '(i32 = 08))', 'text:binary', &
                  'soft value plus paren writes nothing', .true.)
       call match(error, '(li32 = [1, 2]))', 'text:binary', &

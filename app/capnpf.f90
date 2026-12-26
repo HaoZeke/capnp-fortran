@@ -1311,7 +1311,7 @@ contains
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
       integer :: beg, topos, from, count, err, resume, last
-      logical :: hard, soft, junk
+      logical :: hard, soft, junk, member
       rc = 0
       from = 1
       count = 0
@@ -1325,7 +1325,8 @@ contains
          if (beg == 0) exit
          ! 1.4.0 lexes through the next top-level '('. A token in that tail
          ! throws before this message is printed, and the stream stops.
-         call text_tail(text, topos + 1, resume, junk)
+         ! A '.' name is 1 expression, so the default struct is printed.
+         call text_tail(text, topos + 1, resume, junk, member)
          last = resume - 1
          if (last >= from) then
             if (.not. nul_lexes(text(from:last))) then
@@ -1337,8 +1338,13 @@ contains
             call fail('text decode failed', rc)
             return
          end if
-         call capnp_text_decode(sch, idx, text(beg:topos), msg, err, brand_env=benv, &
-                                hard_failed=hard)
+         if (member) then
+            call capnp_text_decode(sch, idx, '()', msg, err, brand_env=benv, &
+                                   hard_failed=hard)
+         else
+            call capnp_text_decode(sch, idx, text(beg:topos), msg, err, &
+                                   brand_env=benv, hard_failed=hard)
+         end if
          if (err /= CAPNP_OK) then
             ! A reported error still prints the recovered message. An
             ! unresolved name throws before any output.
@@ -1368,6 +1374,8 @@ contains
          call emit_one(sch, idx, benv, msg, root, to, pretty, seg_words, rc)
          call capnp_message_free(msg)
          if (rc /= 0) return
+         ! A member suffix is not a tuple. 1.4.0 still prints this message.
+         if (member) soft = .true.
          count = count + 1
          from = resume
       end do
@@ -1379,19 +1387,42 @@ contains
    end subroutine text_to_out
 
    !> 1.4.0 keeps tokens after a value in that message. The next message
-   !> starts at '('. Whitespace, a BOM, and a comment are not tokens.
-   subroutine text_tail(text, from, resume, junk)
+   !> starts at '('. A '.' name chain is 1 expression, so the default
+   !> struct is still printed. Whitespace, a BOM, and a comment are not tokens.
+   subroutine text_tail(text, from, resume, junk, member)
       character(len=*), intent(in) :: text
       integer, intent(in) :: from
       integer, intent(out) :: resume
-      logical, intent(out) :: junk
+      logical, intent(out) :: junk, member
       integer :: i, n
-      character(len=1) :: c
-      logical :: in_cmt
       junk = .false.
+      member = .false.
       n = len(text)
       resume = n + 1
       i = from
+      call skip_tail(text, i, n)
+      if (i > n) return
+      if (text(i:i) == '(') then
+         resume = i
+         return
+      end if
+      if (text(i:i) == '.') then
+         if (member_chain(text, i, n)) then
+            member = .true.
+            if (i <= n) resume = i
+            return
+         end if
+      end if
+      junk = .true.
+   end subroutine text_tail
+
+   !> Advance past whitespace, a '#' comment, and a UTF-8 BOM.
+   subroutine skip_tail(text, i, n)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      integer, intent(in) :: n
+      character(len=1) :: c
+      logical :: in_cmt
       in_cmt = .false.
       do while (i <= n)
          c = text(i:i)
@@ -1407,22 +1438,62 @@ contains
          else if (i + 2 <= n) then
             if (text(i:i + 2) == char(239)//char(187)//char(191)) then
                i = i + 3
-            else if (c == '(') then
-               resume = i
-               return
             else
-               junk = .true.
                return
             end if
-         else if (c == '(') then
-            resume = i
-            return
          else
-            junk = .true.
             return
          end if
       end do
-   end subroutine text_tail
+   end subroutine skip_tail
+
+   !> True when i starts a '.' name chain and then '(' or the end.
+   logical function member_chain(text, i, n)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      integer, intent(in) :: n
+      member_chain = .false.
+      do
+         if (i > n) exit
+         if (text(i:i) /= '.') exit
+         i = i + 1
+         call skip_tail(text, i, n)
+         if (.not. take_ident(text, i, n)) return
+         call skip_tail(text, i, n)
+      end do
+      if (i > n .or. text(i:i) == '(') member_chain = .true.
+   end function member_chain
+
+   !> Consume 1 ASCII identifier. i is left on the following character.
+   logical function take_ident(text, i, n)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      integer, intent(in) :: n
+      character(len=1) :: c
+      take_ident = .false.
+      if (i > n) return
+      c = text(i:i)
+      if (.not. id_start(c)) return
+      take_ident = .true.
+      i = i + 1
+      do while (i <= n)
+         c = text(i:i)
+         if (.not. id_cont(c)) exit
+         i = i + 1
+      end do
+   end function take_ident
+
+   pure function id_start(c) result(y)
+      character(len=1), intent(in) :: c
+      logical :: y
+      y = (c >= 'A' .and. c <= 'Z') .or. (c >= 'a' .and. c <= 'z') .or. c == '_'
+   end function id_start
+
+   pure function id_cont(c) result(y)
+      character(len=1), intent(in) :: c
+      logical :: y
+      y = id_start(c) .or. (c >= '0' .and. c <= '9')
+   end function id_cont
 
    !> Whether every NUL in s is one the Cap'n Proto lexer reads: a raw
    !> byte of a double-quoted string or of a # comment.
