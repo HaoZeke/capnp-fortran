@@ -3270,7 +3270,10 @@ contains
             'struct Hold { u :union { a @0 :Int32; b @1 :Text; } }'//achar(10)// &
             'const on :Hold = (u = (a = 7));'//achar(10)// &
             'const off :Hold = (u = (b = "z"));'//achar(10)// &
-            'const tiny :Float32 = 1.401298464324817e-45;'//achar(10)
+            'const tiny :Float32 = 1.401298464324817e-45;'//achar(10)// &
+            'struct Def { u16 @0 :UInt16 = 411; i8 @1 :Int8 = -7; }'//achar(10)// &
+            'struct Lst { u8s @0 :List(UInt8); i8s @1 :List(Int8); }'//achar(10)// &
+            'struct Wide { f64 @0 :Float64 = 2.5; }'//achar(10)
       call spit(tmp//'/parity.capnp', src, err)
       if (err /= CAPNP_OK) then
          call test_failed(error, 'parity schema')
@@ -3375,6 +3378,27 @@ contains
          'cmp_in json:text Num "{\"u16\":\"18446744073709551615\"}"'//achar(10)// &
          'cmp_in text:text Num "(u16 = 18446744073709551615)"'//achar(10)// &
          'cmp_in text:text Num "(u8 = 9223372036854775808)"'//achar(10)// &
+         'cmp_in text:text Def "(u16 = -1)"'//achar(10)// &
+         'cmp_in text:canonical Def "(u16 = -1)"'//achar(10)// &
+         'cmp_in text:text Def "(u16 = -0)"'//achar(10)// &
+         'cmp_in text:text Def "(u16 = -0x10)"'//achar(10)// &
+         'cmp_in text:text Def "(u16 = -010)"'//achar(10)// &
+         'cmp_in text:text Def "(u16 = -9223372036854775808)"'//achar(10)// &
+         'cmp_in text:text Def "(u16 = -9223372036854775809)"'//achar(10)// &
+         'cmp_in text:text Def "(u16 = -18446744073709551616)"'//achar(10)// &
+         'cmp_in text:text Def "(u16 = -1, i8 = 4)"'//achar(10)// &
+         'cmp_in text:text Def "(i8 = 128, u16 = 7)"'//achar(10)// &
+         'cmp_in text:text Lst "(u8s = [-1, 256, 1])"'//achar(10)// &
+         'cmp_in text:text Lst "(i8s = [128, -129, 4])"'//achar(10)// &
+         'cmp_in text:text Num "(i8 = 128, u8 = 9)"'//achar(10)// &
+         'cmp_in text:text Num "(u8 = -1, i8 = 3)"'//achar(10)// &
+         'cmp_in text:text Num "(u8 = 256 junk)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = foo)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 1x)"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = foo)"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = NaN)"'//achar(10)// &
+         'cmp_in text:text Wide "(f64 = inf)"'//achar(10)// &
+         'cmp_in text:text Num "(i8 = inf)"'//achar(10)// &
          'cmp_in json:text Num "{\"scores\":null}"'//achar(10)// &
          'cmp_in json:text Num "{\"people\":{}}"'//achar(10)// &
          'cmp_in json:text Num "{\"big\":{}}"'//achar(10)// &

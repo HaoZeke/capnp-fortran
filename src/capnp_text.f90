@@ -854,8 +854,9 @@ contains
       type(capnp_ptr_t) :: f
       character(len=:), allocatable :: name
       integer :: fd, parens, mark
-      logical :: saw_named
+      logical :: saw_named, held
       err = CAPNP_OK
+      held = .false.
       if (depth > depth_cap(p)) then
          err = CAPNP_ERR_DEPTH
          return
@@ -927,7 +928,14 @@ contains
             if (err /= CAPNP_OK) return
          end if
          call parse_field_value(schema, f, p, env, sc, depth + 1, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            ! A recovered integer still leaves the comma or the close paren.
+            if (sc%hard .or. err /= CAPNP_ERR_ARG) return
+            call skip_ws(sc)
+            if (peek(sc) /= ',' .and. peek(sc) /= ')') return
+            held = .true.
+            err = CAPNP_OK
+         end if
          call skip_ws(sc)
          if (peek(sc) == ',') then
             sc%i = sc%i + 1
@@ -941,6 +949,7 @@ contains
          end if
       end do
       if (parens > 0) call close_parens(sc, parens, err)
+      if (err == CAPNP_OK .and. held) err = CAPNP_ERR_ARG
    end subroutine parse_struct
 
    recursive subroutine parse_field_value(schema, f, p, env, sc, depth, err)
@@ -1019,7 +1028,9 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: lst, et
       integer :: n, i, at, parens
+      logical :: held
       err = CAPNP_OK
+      held = .false.
       if (depth > depth_cap(parent)) then
          err = CAPNP_ERR_DEPTH
          return
@@ -1050,7 +1061,13 @@ contains
       end if
       do i = 0, n - 1
          call parse_element(schema, et, lst, int(i, int64), env, sc, depth + 1, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            if (sc%hard .or. err /= CAPNP_ERR_ARG) return
+            call skip_ws(sc)
+            if (peek(sc) /= ',' .and. peek(sc) /= ']') return
+            held = .true.
+            err = CAPNP_OK
+         end if
          call skip_ws(sc)
          if (i < n - 1) then
             if (peek(sc) /= ',') then
@@ -1069,6 +1086,7 @@ contains
          return
       end if
       if (parens > 0) call close_parens(sc, parens, err)
+      if (err == CAPNP_OK .and. held) err = CAPNP_ERR_ARG
    end subroutine parse_list
 
    recursive subroutine parse_element(schema, et, lst, i, env, sc, depth, err)
@@ -1128,8 +1146,8 @@ contains
       integer(int64) :: iv, uv
       real(real64) :: fv
       real(real32) :: f32v
-      integer :: tw, ord, parens
-      logical :: bv
+      integer :: tw, ord, parens, perr
+      logical :: bv, neg_min
       err = CAPNP_OK
       parens = 0
       call skip_ws(sc)
@@ -1163,6 +1181,15 @@ contains
       case (TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
+         if (external_name(tok)) then
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (.not. value_closed(sc)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
          call capnp_parse_i64(tok, iv, err, allow_octal=.true.)
          if (err /= CAPNP_OK) then
             ! A magnitude past Int64 saturates. Anything else stays zero.
@@ -1181,14 +1208,39 @@ contains
       case (TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
+         if (external_name(tok)) then
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (.not. value_closed(sc)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         ! A minus sign keeps the wrapped magnitude. 1..2^63 becomes 0.
+         ! A magnitude above 2^63 is too big to be negative and is unset.
          call capnp_parse_u64(tok, uv, err, allow_octal=.true.)
-         if (err /= CAPNP_OK) return
+         neg_min = .false.
+         if (err /= CAPNP_OK) then
+            if (.not. neg_magnitude_ok(tok, uv)) return
+            uv = 0_int64
+            neg_min = .true.
+            err = CAPNP_OK
+         end if
          call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
+         if (err == CAPNP_OK .and. neg_min) err = CAPNP_ERR_ARG
       case (TYPE_FLOAT32)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
+         if (.not. value_closed(sc)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
          call parse_text_f32(tok, f32v, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            if (external_name(tok)) sc%hard = .true.
+            return
+         end if
          if (in_list) then
             call capnp_list_set_f32(p, ix, f32v, err)
          else
@@ -1197,8 +1249,15 @@ contains
       case (TYPE_FLOAT64)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
+         if (.not. value_closed(sc)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
          call parse_text_f64(tok, fv, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            if (external_name(tok)) sc%hard = .true.
+            return
+         end if
          if (in_list) then
             call capnp_list_set_f64(p, ix, fv, err)
          else
@@ -1231,7 +1290,10 @@ contains
       case default
          err = CAPNP_ERR_KIND
       end select
-      if (err == CAPNP_OK .and. parens > 0) call close_parens(sc, parens, err)
+      if (parens > 0 .and. .not. sc%hard) then
+         call close_parens(sc, parens, perr)
+         if (err == CAPNP_OK) err = perr
+      end if
    end subroutine store_scalar
 
    subroutine parse_text_f64(tok, fv, err)
@@ -1681,6 +1743,12 @@ contains
       else
          call scan_number(sc, err)
          if (err /= CAPNP_OK) return
+         ! `1x` is not a token. capnp 1.4.0 fails before it prints.
+         if (is_ident_start(peek(sc))) then
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
          if (sc%i <= a) then
             err = CAPNP_ERR_ARG
             return
@@ -2202,6 +2270,67 @@ contains
       end do
       err = CAPNP_ERR_ARG
    end subroutine match_close
+
+   !> A name other than the float tokens nan, inf, and -inf. capnp 1.4.0
+   !> resolves that name as an external constant and throws before printing.
+   function external_name(tok) result(y)
+      character(len=*), intent(in) :: tok
+      logical :: y
+      y = has_alpha_non_hex(tok)
+      if (tok == 'nan' .or. tok == 'inf' .or. tok == '-inf') y = .false.
+   end function external_name
+
+   !> True when the next character closes a value: comma, parenthesis, bracket.
+   function value_closed(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      character(len=1) :: c
+      call skip_ws(sc)
+      c = peek(sc)
+      y = c == ',' .or. c == ')' .or. c == ']'
+   end function value_closed
+
+   !> Magnitude 0..2^63 of a negative integer literal. The lexer wraps mod 2^64.
+   function neg_magnitude_ok(tok, mag) result(y)
+      character(len=*), intent(in) :: tok
+      integer(int64), intent(in) :: mag
+      logical :: y
+      integer(int64), parameter :: sign = int(z'8000000000000000', int64)
+      y = .false.
+      if (len(tok) < 2) return
+      if (tok(1:1) /= '-') return
+      if (.not. text_int_body(tok(2:))) return
+      if (iand(mag, sign) /= 0_int64 .and. mag /= sign) return
+      y = .true.
+   end function neg_magnitude_ok
+
+   pure function text_int_body(body) result(y)
+      character(len=*), intent(in) :: body
+      logical :: y
+      integer :: i
+      y = .false.
+      if (len(body) == 0) return
+      if (len(body) >= 2 .and. body(1:1) == '0' .and. &
+          (body(2:2) == 'x' .or. body(2:2) == 'X')) then
+         if (len(body) < 3) return
+         do i = 3, len(body)
+            if (capnp_hex_digit(body(i:i)) < 0) return
+         end do
+         y = .true.
+         return
+      end if
+      if (body(1:1) == '0' .and. len(body) >= 2) then
+         do i = 2, len(body)
+            if (capnp_oct_digit(body(i:i)) < 0) return
+         end do
+         y = .true.
+         return
+      end if
+      do i = 1, len(body)
+         if (body(i:i) < '0' .or. body(i:i) > '9') return
+      end do
+      y = .true.
+   end function text_int_body
 
    pure function is_ident_start(c) result(y)
       character(len=1), intent(in) :: c
