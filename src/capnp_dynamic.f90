@@ -2104,17 +2104,23 @@ contains
       end select
    end function any_accepts
 
-   subroutine capnp_dyn_setp(schema, idx, p, fname, value, err)
+   subroutine capnp_dyn_setp(schema, idx, p, fname, value, err, adopt)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p, value
       character(len=*), intent(in) :: fname
       integer, intent(out) :: err
+      !> JSON group adopt. A null struct arm uses the schema size.
+      !> A null text, data, or list arm stays null.
+      logical, intent(in), optional :: adopt
       type(capnp_ptr_t) :: f, t, elem, stored
+      logical :: do_adopt
+      do_adopt = .false.
+      if (present(adopt)) do_adopt = adopt
       call dyn_field(schema, idx, fname, f, err)
       if (err /= CAPNP_OK) return
       if (field_which(f) == FIELD_GROUP) then
-         call dyn_set_group(schema, idx, p, f, value, err)
+         call dyn_set_group(schema, idx, p, f, value, do_adopt, err)
          return
       end if
       t = field_slot_type(f, err)
@@ -2241,10 +2247,11 @@ contains
    !> the group as init does, then copy the active union member and every
    !> other member that has a value. value is a struct handle that holds
    !> the group, as capnp_dyn_getp returns it.
-   subroutine dyn_set_group(schema, idx, p, f, value, err)
+   subroutine dyn_set_group(schema, idx, p, f, value, adopt, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p, f, value
+      logical, intent(in) :: adopt
       integer, intent(out) :: err
       integer :: gidx
       call dyn_init_target(schema, idx, p, f, capnp_ptr_t(), TYPE_STRUCT, err)
@@ -2268,7 +2275,7 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      call dyn_copy_group(schema, gidx, value, p, 0, err)
+      call dyn_copy_group(schema, gidx, value, p, 0, adopt, err)
    end subroutine dyn_set_group
 
    !> A group value is addressed through the struct that contains it, so
@@ -2290,12 +2297,13 @@ contains
       end do
    end function dyn_group_value_ok
 
-   recursive subroutine dyn_copy_group(schema, gidx, src, dst, depth, err)
+   recursive subroutine dyn_copy_group(schema, gidx, src, dst, depth, adopt, err)
       use capnp_union, only: capnp_which
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: gidx
       type(capnp_ptr_t), intent(in) :: src, dst
       integer, intent(in) :: depth
+      logical, intent(in) :: adopt
       integer, intent(out) :: err
       type(capnp_ptr_t) :: fl, f
       integer(int64) :: i
@@ -2316,7 +2324,7 @@ contains
          if (err /= CAPNP_OK) return
          if (field_discriminant(f) == NO_DISCRIMINANT) cycle
          if (field_discriminant(f) /= disc) cycle
-         call dyn_copy_member(schema, gidx, f, src, dst, .true., depth, err)
+         call dyn_copy_member(schema, gidx, f, src, dst, .true., depth, adopt, err)
          if (err /= CAPNP_OK) return
          exit
       end do
@@ -2324,20 +2332,23 @@ contains
          f = capnp_list_get_struct(fl, int(i), err)
          if (err /= CAPNP_OK) return
          if (field_discriminant(f) /= NO_DISCRIMINANT) cycle
-         call dyn_copy_member(schema, gidx, f, src, dst, .false., depth, err)
+         call dyn_copy_member(schema, gidx, f, src, dst, .false., depth, adopt, err)
          if (err /= CAPNP_OK) return
       end do
    end subroutine dyn_copy_group
 
    !> One dst.set(field, src.get(field)) of the group copy. Data bits are
    !> copied raw: both sides share the field default. A null pointer is
-   !> skipped unless it is the active arm, which C++ sets from the read
-   !> default: the schema default, or an empty Text, Data, List or struct.
-   recursive subroutine dyn_copy_member(schema, gidx, f, src, dst, active, depth, err)
+   !> skipped unless it is the active arm. set() then writes the schema
+   !> default, or an empty Text, Data, List, or 0-word struct. adopt()
+   !> writes that default too. A null struct with no default is allocated
+   !> at the schema size. A null text, data, or list stays null.
+   recursive subroutine dyn_copy_member(schema, gidx, f, src, dst, active, depth, &
+                                         adopt, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: gidx, depth
       type(capnp_ptr_t), intent(in) :: f, src, dst
-      logical, intent(in) :: active
+      logical, intent(in) :: active, adopt
       integer, intent(out) :: err
       type(capnp_ptr_t) :: t, q, elem
       integer(int64) :: off
@@ -2352,7 +2363,7 @@ contains
          end if
          call dyn_clear_slots(schema, cidx, dst, depth + 1, .false., err)
          if (err /= CAPNP_OK) return
-         call dyn_copy_group(schema, cidx, src, dst, depth + 1, err)
+         call dyn_copy_group(schema, cidx, src, dst, depth + 1, adopt, err)
          return
       end if
       t = field_slot_type(f, err)
@@ -2379,6 +2390,19 @@ contains
             if (err /= CAPNP_OK) return
          end if
          if (q%kind == CAPNP_PK_NULL .and. active) then
+            if (adopt) then
+               if (type_which(t) /= TYPE_STRUCT) return
+               cidx = dyn_node_by_id(schema, type_type_id(t))
+               if (cidx == 0) then
+                  q = capnp_new_struct(dst%msg, 0, 0, err)
+               else
+                  q = capnp_new_struct(dst%msg, &
+                     node_struct_data_words(schema%nodes(cidx)), &
+                     node_struct_pointer_count(schema%nodes(cidx)), err)
+                  if (err == CAPNP_OK) q%schema_id = node_id(schema%nodes(cidx))
+               end if
+               if (err /= CAPNP_OK) return
+            else
             select case (type_which(t))
             case (TYPE_TEXT)
                q = capnp_new_list(dst%msg, CAPNP_SZ_BYTE, 1_int64, err)
@@ -2401,6 +2425,7 @@ contains
                end if
             end select
             if (err /= CAPNP_OK) return
+            end if
          else if (q%kind /= CAPNP_PK_NULL .and. q%kind /= CAPNP_PK_CAP) then
             q = capnp_copy(dst%msg, q, err)
             if (err /= CAPNP_OK) return

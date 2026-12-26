@@ -233,7 +233,22 @@ contains
          '  inner :group { union { q @0 :Text; p @1 :Int32; } r @2 :Int32; }'//achar(10)// &
          '  n @3 :Int32; } } }'//achar(10)// &
          'struct Side { g :group { union { a @0 :Int32; b @1 :Text; }'//achar(10)// &
-         '  extra :group { union { p @2 :Int32; q @3 :Text; } r @4 :Int32; } } }'//achar(10)
+         '  extra :group { union { p @2 :Int32; q @3 :Text; } r @4 :Int32; } } }'//achar(10)// &
+         'struct BoxU { g :group { u :union { box @0 :Box; n @1 :Int32; }'//achar(10)// &
+         '  extra @2 :Int32 = 5; } }'//achar(10)// &
+         'struct OwnU { g :group { union { box @0 :Box; n @1 :Int32; }'//achar(10)// &
+         '  extra @2 :Int32 = 5; } }'//achar(10)// &
+         'struct TextU { g :group { u :union { q @0 :Text; n @1 :Int32; }'//achar(10)// &
+         '  extra @2 :Int32 = 5; } }'//achar(10)// &
+         'struct ListU { g :group { u :union { xs @0 :List(Int32); n @1 :Int32; }'//achar(10)// &
+         '  extra @2 :Int32 = 5; } }'//achar(10)// &
+         'struct DefU { g :group { union { box @0 :Box = (n = 2, m = 6); n @1 :Int32; }'//achar(10)// &
+         '  extra @2 :Int32 = 5; } }'//achar(10)// &
+         'struct WrapU { g :group { union {'//achar(10)// &
+         '  inner :group { u :union { box @0 :Box; n @1 :Int32; } }'//achar(10)// &
+         '  other @2 :Int32; } } }'//achar(10)// &
+         'struct SideU { g :group { union { a @0 :Int32; b @1 :Text; }'//achar(10)// &
+         '  side :group { u :union { box @2 :Box; n @3 :Int32; } } } }'//achar(10)
       integer :: err
       if (.not. have_capnp()) then
          call schema_skip(error)
@@ -1071,6 +1086,28 @@ contains
                  'non-union group keeps the inner text', .true., root='Side')
       call match(error, '{"g":{"extra":{"p":3,"r":4}},"g":{"a":1}}', 'json:binary', &
                  'non-union group clears discriminant 0', .true., root='Side')
+      call match(error, '{"g":{"extra":8}}', 'json:binary', &
+                 'nested group allocates the discriminant 0 struct', .true., root='BoxU')
+      call match(error, '{"g":{"u":{"box":{"n":1}}},"g":{"extra":8}}', 'json:binary', &
+                 'later group value replaces the discriminant 0 struct', .true., root='BoxU')
+      call match(error, '{"g":{"u":{"n":3}},"g":{"extra":8}}', 'json:binary', &
+                 'later group value clears the scalar arm', .true., root='BoxU')
+      call match(error, '{"g":{"extra":8}}', 'json:binary', &
+                 'union group allocates the discriminant 0 struct', .true., root='OwnU')
+      call match(error, '{"g":{"box":{"n":1}},"g":{"extra":8}}', 'json:binary', &
+                 'later union value replaces the discriminant 0 struct', .true., root='OwnU')
+      call match(error, '{"g":{"extra":8}}', 'json:binary', &
+                 'nested group leaves the discriminant 0 text null', .true., root='TextU')
+      call match(error, '{"g":{"u":{"q":"a"}},"g":{"extra":8}}', 'json:binary', &
+                 'later group value clears the text arm', .true., root='TextU')
+      call match(error, '{"g":{"extra":8}}', 'json:binary', &
+                 'nested group leaves the discriminant 0 list null', .true., root='ListU')
+      call match(error, '{"g":{"extra":8}}', 'json:binary', &
+                 'union group copies the discriminant 0 struct default', .true., root='DefU')
+      call match(error, '{"g":{}}', 'json:binary', &
+                 'group arm allocates the nested discriminant 0 struct', .true., root='WrapU')
+      call match(error, '{"g":{"b":"B"}}', 'json:binary', &
+                 'non-union group allocates the discriminant 0 struct', .true., root='SideU')
       call match(error, '(i32 = "a".x, u8 = 3)', 'text:binary', &
                  'string member drops the message', .true.)
       call match(error, '(li32 = (.foo, 1), i32 = 4)', 'text:binary', &

@@ -2027,7 +2027,87 @@ contains
       call clear_field(schema, f, p, env, err, disc0_only=.true.)
       if (err /= CAPNP_OK) return
       call fill_struct(cx, schema, idx, p, env, gdisc, kept, depth, .true., err)
+      if (err /= CAPNP_OK) return
+      ! The active arm may be absent from the object. adopt() still
+      ! materializes a null struct at the schema size. A null text,
+      ! data, or list stays null.
+      call materialize_union(schema, idx, p, err)
    end subroutine adopt_union_group
+
+   !> 1.4.0 Builder::adopt of one group. The active arm is adopted, and so
+   !> is every nested group outside the union. A null struct is allocated
+   !> at the schema size. A schema default is copied. A null text, data,
+   !> or list stays null.
+   recursive subroutine materialize_union(schema, idx, p, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: fl, f
+      integer :: i, nf, active
+      err = CAPNP_OK
+      if (idx < 1) return
+      fl = node_struct_fields(schema%nodes(idx), err)
+      if (err /= CAPNP_OK) return
+      nf = int(capnp_list_len(fl))
+      active = NO_DISCRIMINANT
+      if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
+         active = capnp_which(p, &
+            int(node_struct_discriminant_offset(schema%nodes(idx))))
+      end if
+      do i = 0, nf - 1
+         f = capnp_list_get_struct(fl, i, err)
+         if (err /= CAPNP_OK) return
+         if (field_discriminant(f) == active .or. &
+             (field_which(f) == FIELD_GROUP .and. &
+              field_discriminant(f) == NO_DISCRIMINANT)) then
+            call materialize_arm(schema, f, p, err)
+            if (err /= CAPNP_OK) return
+         end if
+      end do
+   end subroutine materialize_union
+
+   recursive subroutine materialize_arm(schema, f, p, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_ptr_t), intent(in) :: f, p
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: t, q, dv
+      integer :: sidx, slot, tw
+      err = CAPNP_OK
+      if (field_which(f) == FIELD_GROUP) then
+         sidx = capnp_codec_find_id(schema, field_group_type_id(f))
+         if (sidx == 0) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         call materialize_union(schema, sidx, p, err)
+         return
+      end if
+      t = field_slot_type(f, err)
+      if (err /= CAPNP_OK) return
+      tw = type_which(t)
+      if (tw /= TYPE_STRUCT .and. tw /= TYPE_TEXT .and. tw /= TYPE_DATA .and. &
+          tw /= TYPE_LIST) return
+      slot = int(field_slot_offset(f))
+      q = capnp_getp(p, slot, err)
+      if (err /= CAPNP_OK .or. q%kind /= CAPNP_PK_NULL) return
+      dv = field_slot_default(f, err)
+      if (err /= CAPNP_OK) return
+      if (dv%kind /= CAPNP_PK_NULL) q = value_pointer(dv, err)
+      if (err /= CAPNP_OK) return
+      if (q%kind == CAPNP_PK_NULL) then
+         if (tw /= TYPE_STRUCT) return
+         sidx = capnp_codec_find_id(schema, type_type_id(t))
+         if (sidx == 0) return
+         q = capnp_new_struct(p%msg, node_struct_data_words(schema%nodes(sidx)), &
+            node_struct_pointer_count(schema%nodes(sidx)), err)
+         if (err /= CAPNP_OK) return
+      else
+         q = capnp_copy(p%msg, q, err)
+         if (err /= CAPNP_OK) return
+      end if
+      call capnp_setp(p, slot, q, err)
+   end subroutine materialize_arm
 
    !> A group with no union is decoded into a temporary and adopted.
    !> init() clears discriminant 0 and the fields outside the union.
@@ -2061,7 +2141,7 @@ contains
       call fill_struct(cx, schema, idx, q, env, gdisc, jv, depth, .true., err)
       cx%n = saved
       if (err == CAPNP_OK) then
-         call capnp_dyn_setp(schema, owner, p, nm, q, err)
+         call capnp_dyn_setp(schema, owner, p, nm, q, err, adopt=.true.)
       end if
       call capnp_message_free(tmp)
    end subroutine adopt_plain_group
