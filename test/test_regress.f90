@@ -3289,7 +3289,15 @@ contains
             'struct Grid { grid @0 :List(List(Int32)); tag @1 :Int32; }' &
             //achar(10)// &
             'struct G { union { box :group { x @0 :Int32; y @1 :Int32; }' &
-            //' s @2 :Text; n @3 :Int32; } tag @4 :Int32; }'//achar(10)
+            //' s @2 :Text; n @3 :Int32; } tag @4 :Int32; }'//achar(10)// &
+            'struct Vd { v @0 :Void; tag @1 :Int32; }'//achar(10)// &
+            'struct USt { u :union { inner @0 :Inn; n @1 :Int32;' &
+            //' s @2 :Text; } tag @3 :Int32; }'//achar(10)// &
+            'struct Deep { mid @0 :Nest; tag @1 :Int32; }'//achar(10)// &
+            'struct Two { a @0 :Inn; b @1 :Inn; tag @2 :Int32; }'//achar(10)// &
+            'struct InnL { v @0 :Int32; scores @1 :List(Int32); }'//achar(10)// &
+            'struct Box { inner @0 :InnL; scores @1 :List(Int32);' &
+            //' tag @2 :Int32; }'//achar(10)
       call spit(tmp//'/parity.capnp', src, err)
       if (err /= CAPNP_OK) then
          call test_failed(error, 'parity schema')
@@ -3490,6 +3498,64 @@ contains
          'cmp_in text:canonical Grid "(grid = [1 (x), 2], tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Grid "(grid = [1.5, 2], tag = 5)"'//achar(10)// &
          'cmp_in text:canonical G "(s = \"a\", box = (x = 1, y = 2), tag = 3)"' &
+         //achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 256 (x)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [1 (x)])"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 1 }, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 1; x, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 1 \\x, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 1 \", i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 1 '', i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 0x1_, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 0x1g, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num $''(u8 = 256 (\x60a)\n) junk, i8 = 3)'''//achar(10)// &
+         'cmp_in text:canonical Num $''(u8 = 256 (\x60a)b\x60), i8 = 3)'''//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [1,,2])"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [,1])"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = 08.5)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 08.5, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Def "(, i8 = 4)"'//achar(10)// &
+         'cmp_in text:canonical Def "(,)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [1.foo, 2])"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = -nan)"'//achar(10)// &
+         'cmp_in text:canonical Wide "(f64 = -foo)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 1.foo, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = (1, 2), i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = (1), i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = foo, tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = true junk, tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = (true, false), tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Vd "(v = foo, tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Vd "(v = true, tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Txt "(t = foo, tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Txt "(t = \"ab\" junk, tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Dat "(d = 0x\"zz\", tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Dat "(d = 0x\"\", tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Dat "(d = true, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical En "(e = foo, tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical En "(e = 1, tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical En "(e = , tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = nan, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(u8 = true, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(u8 = false, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(u8 = void, tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(u8 = (true), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(u8 = -foo, tag = 7)"'//achar(10)// &
+         'cmp_in text:text Num "(u8 = 1e, i8 = 4)"'//achar(10)// &
+         'cmp_in text:text Num "(people = [\"a\", inf, \"b\"], i8 = 3)"'//achar(10)// &
+         'cmp_in text:text Num "(scores = [1, 2] junk, i8 = 3)"'//achar(10)// &
+         'cmp_in text:text Num "(scores = [1] [2], i8 = 4)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = 1, tag = 4) junk, tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = 1).foo, tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = 1)(x), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = 1) {x}, tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = 1).5, tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical USt "(u = (inner = (v = 1) junk, n = 4), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical USt "(u = (n = 1, inner = (v = 1) junk), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical USt "(u = (s = \"a\", n = 1), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Deep "(mid = (inner = (v = 1) junk, tag = 9), tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Two "(a = (v = 1) junk, b = (v = 2), tag = 3)"'//achar(10)// &
+         'cmp_in text:canonical Box "(inner = (scores = [1]) junk, scores = [2, 3], tag = 4)"' &
          //achar(10)// &
          'cmp_in json:text Num "{\"scores\":null}"'//achar(10)// &
          'cmp_in json:text Num "{\"people\":{}}"'//achar(10)// &
