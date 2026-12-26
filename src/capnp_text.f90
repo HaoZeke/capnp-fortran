@@ -4464,8 +4464,10 @@ contains
       if (present(named_out)) named_out = named
    end function read_group
 
-   !> 0 reads the value. 1 is one external constant. 2 is an unnamed tuple.
-   !> 3 is a parse error. The cursor stays put.
+   !> 0 reads the value. 1 is 1 external constant.
+   !> 2 is an unnamed tuple, or a group that did not close.
+   !> 3 is a parse error. 4 is junk after an unnamed group.
+   !> The cursor stays put.
    function paren_fate(sc) result(fate)
       type(scan_t), intent(inout) :: sc
       integer :: fate
