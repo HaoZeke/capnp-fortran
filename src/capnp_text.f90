@@ -4059,7 +4059,8 @@ contains
 
    !> Walk 1 double-quoted string. i starts on the opening quote and ends
    !> after the closer when the string is valid. A raw newline, an unknown
-   !> escape, or a short \x escape leaves bad true.
+   !> escape, a \x escape that is not 2 hex digits, or no closer leaves
+   !> bad true.
    subroutine lex_check_string(s, i, bad)
       character(len=*), intent(in) :: s
       integer, intent(inout) :: i
