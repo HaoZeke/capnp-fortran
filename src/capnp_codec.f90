@@ -18,6 +18,7 @@ module capnp_codec
 
    public :: capnp_fmt_f64, capnp_fmt_f32
    public :: capnp_fmt_i64, capnp_fmt_u64
+   public :: capnp_plain_int_list
    public :: capnp_parse_f64, capnp_parse_f32, capnp_parse_i64, capnp_parse_u64
    public :: capnp_cescape_text, capnp_cescape_data, capnp_cunescape
    public :: capnp_as_i8, capnp_as_i16, capnp_as_i32u
@@ -191,6 +192,86 @@ contains
       if (buf(n + 1:n + 1) == '0') n = n + 1
       s = buf(n + 1:20)
    end subroutine capnp_fmt_u64
+
+   subroutine capnp_put_i64(v, dst, n)
+      integer(int64), intent(in) :: v
+      character(len=*), intent(out) :: dst
+      integer, intent(out) :: n
+      character(len=20) :: body
+      integer :: nb
+      if (v == int(z'8000000000000000', int64)) then
+         dst(1:20) = '-9223372036854775808'
+         n = 20
+         return
+      end if
+      if (v < 0_int64) then
+         call capnp_put_u64(-v, body, nb)
+         dst(1:1) = '-'
+         dst(2:nb + 1) = body(1:nb)
+         n = nb + 1
+      else
+         call capnp_put_u64(v, dst, n)
+      end if
+   end subroutine capnp_put_i64
+
+   subroutine capnp_put_u64(bits, dst, n)
+      integer(int64), intent(in) :: bits
+      character(len=*), intent(out) :: dst
+      integer, intent(out) :: n
+      character(len=20) :: rev
+      integer(int64) :: x, q
+      integer :: r, k
+      if (bits == 0_int64) then
+         dst(1:1) = '0'
+         n = 1
+         return
+      end if
+      x = bits
+      k = 0
+      if (iand(bits, int(z'8000000000000000', int64)) == 0_int64) then
+         do while (x >= 100_int64)
+            r = int(mod(x, 100_int64))
+            x = x/100_int64
+            k = k + 2
+            rev(k - 1:k - 1) = dig2s(r*2 + 2:r*2 + 2)
+            rev(k:k) = dig2s(r*2 + 1:r*2 + 1)
+         end do
+         if (x >= 10_int64) then
+            r = int(x)
+            k = k + 2
+            rev(k - 1:k - 1) = dig2s(r*2 + 2:r*2 + 2)
+            rev(k:k) = dig2s(r*2 + 1:r*2 + 1)
+         else
+            k = k + 1
+            rev(k:k) = achar(iachar('0') + int(x))
+         end if
+      else
+         do
+            call u64_divmod100(x, q, r)
+            k = k + 2
+            rev(k - 1:k - 1) = dig2s(r*2 + 2:r*2 + 2)
+            rev(k:k) = dig2s(r*2 + 1:r*2 + 1)
+            x = q
+            if (iand(x, int(z'8000000000000000', int64)) == 0_int64) then
+               if (x < 100_int64) exit
+            end if
+         end do
+         if (x >= 10_int64) then
+            r = int(x)
+            k = k + 2
+            rev(k - 1:k - 1) = dig2s(r*2 + 2:r*2 + 2)
+            rev(k:k) = dig2s(r*2 + 1:r*2 + 1)
+         else if (x > 0_int64) then
+            k = k + 1
+            rev(k:k) = achar(iachar('0') + int(x))
+         end if
+      end if
+      do r = 1, k
+         dst(r:r) = rev(k - r + 1:k - r + 1)
+      end do
+      n = k
+   end subroutine capnp_put_u64
+
 
    !> The C numeric locale, created once. A null result means newlocale failed.
    function c_numeric_locale() result(loc)
@@ -708,6 +789,226 @@ contains
       if (err /= CAPNP_OK) return
       if (neg .and. v /= 0_int64) err = CAPNP_ERR_ARG
    end subroutine capnp_parse_u64
+
+   logical function capnp_plain_int_list(et, lst, sep, quote64, out, err) result(done)
+      type(capnp_ptr_t), intent(in) :: et, lst
+      character(len=*), intent(in) :: sep
+      logical, intent(in) :: quote64
+      character(len=:), allocatable, intent(out) :: out
+      integer, intent(out) :: err
+      integer :: tw, dmax, n, m, nd, stat, qextra, seplen, i
+      integer(int64) :: nlen, need
+      logical :: quoted
+      character(len=:), allocatable :: buf
+      character(len=20) :: tmp
+      integer(int8), allocatable :: a8(:)
+      integer(int16), allocatable :: a16(:)
+      integer(int32), allocatable :: a32(:)
+      integer(int64), allocatable :: a64(:)
+      done = .false.
+      err = CAPNP_OK
+      out = ''
+      tw = type_which(et)
+      select case (tw)
+      case (TYPE_INT8); dmax = 4
+      case (TYPE_INT16); dmax = 6
+      case (TYPE_INT32); dmax = 11
+      case (TYPE_INT64); dmax = 20
+      case (TYPE_UINT8); dmax = 3
+      case (TYPE_UINT16); dmax = 5
+      case (TYPE_UINT32); dmax = 10
+      case (TYPE_UINT64); dmax = 20
+      case default
+         return
+      end select
+      nlen = capnp_list_len(lst)
+      if (nlen < 0_int64 .or. nlen > int(huge(n), int64)) return
+      n = int(nlen)
+      if (n == 0) then
+         out = '[]'
+         done = .true.
+         return
+      end if
+      quoted = quote64 .and. (tw == TYPE_INT64 .or. tw == TYPE_UINT64)
+      qextra = 0
+      if (quoted) qextra = 2
+      seplen = len(sep)
+      need = 2_int64 + int(n, int64)*int(dmax + qextra, int64)
+      if (n > 1) need = need + int(n - 1, int64)*int(seplen, int64)
+      if (need > int(huge(n), int64)) return
+      allocate (character(len=int(need)) :: buf, stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         done = .true.
+         return
+      end if
+      buf(1:1) = '['
+      m = 1
+      select case (tw)
+      case (TYPE_INT8, TYPE_UINT8)
+         allocate (a8(0:n - 1), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            done = .true.
+            return
+         end if
+         call capnp_list_get_items_i8(lst, a8, err)
+         if (err /= CAPNP_OK) then
+            err = CAPNP_OK
+            return
+         end if
+         do i = 0, n - 1
+            call app_sep(i)
+            if (tw == TYPE_UINT8) then
+               call app_u(int(capnp_u_of_i8(a8(i)), int64))
+            else
+               call app_s(int(a8(i), int64))
+            end if
+            if (err /= CAPNP_OK) then
+               done = .true.
+               return
+            end if
+         end do
+      case (TYPE_INT16, TYPE_UINT16)
+         allocate (a16(0:n - 1), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            done = .true.
+            return
+         end if
+         call capnp_list_get_items_i16(lst, a16, err)
+         if (err /= CAPNP_OK) then
+            err = CAPNP_OK
+            return
+         end if
+         do i = 0, n - 1
+            call app_sep(i)
+            if (tw == TYPE_UINT16) then
+               call app_u(int(capnp_u_of_i16(a16(i)), int64))
+            else
+               call app_s(int(a16(i), int64))
+            end if
+            if (err /= CAPNP_OK) then
+               done = .true.
+               return
+            end if
+         end do
+      case (TYPE_INT32, TYPE_UINT32)
+         allocate (a32(0:n - 1), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            done = .true.
+            return
+         end if
+         call capnp_list_get_items_i32(lst, a32, err)
+         if (err /= CAPNP_OK) then
+            err = CAPNP_OK
+            return
+         end if
+         do i = 0, n - 1
+            call app_sep(i)
+            if (tw == TYPE_UINT32) then
+               call app_u(capnp_u_of_i32(a32(i)))
+            else
+               call app_s(int(a32(i), int64))
+            end if
+            if (err /= CAPNP_OK) then
+               done = .true.
+               return
+            end if
+         end do
+      case (TYPE_INT64, TYPE_UINT64)
+         allocate (a64(0:n - 1), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            done = .true.
+            return
+         end if
+         call capnp_list_get_items_i64(lst, a64, err)
+         if (err /= CAPNP_OK) then
+            err = CAPNP_OK
+            return
+         end if
+         do i = 0, n - 1
+            call app_sep(i)
+            if (tw == TYPE_UINT64) then
+               call app_u(a64(i))
+            else
+               call app_s(a64(i))
+            end if
+            if (err /= CAPNP_OK) then
+               done = .true.
+               return
+            end if
+         end do
+      end select
+      if (m >= len(buf)) then
+         err = CAPNP_ERR_ALLOC
+         done = .true.
+         return
+      end if
+      m = m + 1
+      buf(m:m) = ']'
+      out = buf(1:m)
+      done = .true.
+   contains
+      subroutine app_sep(k)
+         integer, intent(in) :: k
+         if (k == 0 .or. err /= CAPNP_OK) return
+         if (int(m, int64) + int(seplen, int64) > int(len(buf), int64)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         buf(m + 1:m + seplen) = sep
+         m = m + seplen
+      end subroutine app_sep
+
+      subroutine app_u(bits)
+         integer(int64), intent(in) :: bits
+         integer :: extra
+         if (err /= CAPNP_OK) return
+         extra = 0
+         if (quoted) extra = 2
+         call capnp_put_u64(bits, tmp, nd)
+         if (int(m, int64) + int(nd + extra, int64) > int(len(buf), int64)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         if (quoted) then
+            m = m + 1
+            buf(m:m) = '"'
+         end if
+         buf(m + 1:m + nd) = tmp(1:nd)
+         m = m + nd
+         if (quoted) then
+            m = m + 1
+            buf(m:m) = '"'
+         end if
+      end subroutine app_u
+
+      subroutine app_s(v)
+         integer(int64), intent(in) :: v
+         integer :: extra
+         if (err /= CAPNP_OK) return
+         extra = 0
+         if (quoted) extra = 2
+         call capnp_put_i64(v, tmp, nd)
+         if (int(m, int64) + int(nd + extra, int64) > int(len(buf), int64)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         if (quoted) then
+            m = m + 1
+            buf(m:m) = '"'
+         end if
+         buf(m + 1:m + nd) = tmp(1:nd)
+         m = m + nd
+         if (quoted) then
+            m = m + 1
+            buf(m:m) = '"'
+         end if
+      end subroutine app_s
+   end function capnp_plain_int_list
 
    subroutine capnp_cescape_text(str, out, err)
       character(len=*), intent(in) :: str

@@ -1306,6 +1306,10 @@ contains
          return
       end if
       nlen = capnp_list_len(lst)
+      if (indent == 0) then
+         if (capnp_plain_int_list(et, lst, ', ', .false., out, err)) return
+         if (err /= CAPNP_OK) return
+      end if
       n = 0
       do i = 0_int64, nlen - 1_int64
          call enc_element(flags, schema, et, lst, i, env, next_ind(indent), MODE_BARE, depth + 1, el, err)

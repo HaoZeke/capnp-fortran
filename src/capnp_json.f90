@@ -111,6 +111,8 @@ module capnp_json
    type :: json_enc_t
       !> A pointer has the wrong kind for its schema type.
       logical :: kind_bad = .false.
+      !> Compact output writes an integer list in 1 pass.
+      logical :: compact = .false.
    end type json_enc_t
 
    !> State of one decode.
@@ -193,6 +195,7 @@ contains
       end if
       do_pretty = .true.
       if (present(pretty)) do_pretty = pretty
+      cx%compact = .not. do_pretty
       if (present(brand_env)) env = brand_env
       call build_struct(cx, schema, idx, p, env, no_disc, 0, 0, root, err)
       if (err /= CAPNP_OK) return
@@ -772,6 +775,14 @@ contains
       if (type_which(et) == TYPE_VOID) then
          if (nlen > 0_int64) jv%nrepeat = nlen
          return
+      end if
+      if (cx%compact) then
+         if (capnp_plain_int_list(et, lst, ',', .true., jv%str, err)) then
+            if (err /= CAPNP_OK) return
+            jv%k = JK_RAW
+            return
+         end if
+         if (err /= CAPNP_OK) return
       end if
       n = 0
       do i = 0_int64, nlen - 1_int64
