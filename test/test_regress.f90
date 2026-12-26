@@ -3954,6 +3954,9 @@ contains
          'cmp_in text:canonical Arm "(u = (g = (-.5.e2)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [(-.5.e2), 5])"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = ((.5).e2), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical En "(es = [(true,)], tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(bs = [(red,)], tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical En "(es = [(red,)], tag = 1)"'//achar(10)// &
          'cmp_in json:text Num "{\"scores\":null}"'//achar(10)// &
          'cmp_in json:text Num "{\"people\":{}}"'//achar(10)// &
          'cmp_in json:text Num "{\"big\":{}}"'//achar(10)// &

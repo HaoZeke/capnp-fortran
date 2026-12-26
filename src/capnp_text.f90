@@ -3226,7 +3226,11 @@ contains
                ! A finished name that is not an enumerant is an external constant.
                ! A comma inside `(true, false)` is a tuple, so the message stays.
                if (parens > 0) then
-                  if (external_group(sc, parens)) call mark_external(sc)
+                  ! `(true,)` is the literal true. Close it, then throw.
+                  if (external_group(sc, parens)) then
+                     call release_parens(sc, parens)
+                     call mark_external(sc)
+                  end if
                else if (name_finished(sc)) then
                   call mark_external(sc)
                end if
@@ -7960,7 +7964,11 @@ contains
       if (.not. literal_name(tok) .and. .not. sc%hard) then
          if (len(tok) == 0 .or. tok(1:1) /= '-') then
             if (parens > 0) then
-               if (external_group(sc, parens)) call mark_external(sc)
+               ! `(red,)` on a bool is the name red. Close it, then throw.
+               if (external_group(sc, parens)) then
+                  call release_parens(sc, parens)
+                  call mark_external(sc)
+               end if
             else if (name_finished(sc)) then
                call mark_external(sc)
             end if
