@@ -189,7 +189,33 @@ contains
          'struct Lead { g :group { v @0 :Int32; } }'//achar(10)// &
          'struct GBox(T) { value @0 :T; label @1 :Text; }'//achar(10)// &
          'struct Use { bt @0 :GBox(Text); bd @1 :GBox(Data);'//achar(10)// &
-         '  bl @2 :List(GBox(Text)); i32 @3 :Int32; }'//achar(10)
+         '  bl @2 :List(GBox(Text)); i32 @3 :Int32; }'//achar(10)// &
+         'struct Nest {'//achar(10)// &
+         '  g :group {'//achar(10)// &
+         '    u :union { unone @0 :Void; ulabel @1 :Text; unum @2 :Int32 = 42; }'//achar(10)// &
+         '    extra @3 :Int32 = 7;'//achar(10)// &
+         '  }'//achar(10)// &
+         '}'//achar(10)// &
+         'struct Wrap {'//achar(10)// &
+         '  g :group {'//achar(10)// &
+         '    union { wnone @0 :Void; wlabel @1 :Text; }'//achar(10)// &
+         '    inn :group {'//achar(10)// &
+         '      union { inone @2 :Void; ilabel @3 :Text; inum @4 :Int32 = 42; }'//achar(10)// &
+         '    }'//achar(10)// &
+         '  }'//achar(10)// &
+         '}'//achar(10)// &
+         'struct HoldU {'//achar(10)// &
+         '  g :group {'//achar(10)// &
+         '    box :group { union { bnone @0 :Void; blabel @1 :Text; } }'//achar(10)// &
+         '    other @2 :Text;'//achar(10)// &
+         '  }'//achar(10)// &
+         '}'//achar(10)// &
+         'struct Row {'//achar(10)// &
+         '  g :group {'//achar(10)// &
+         '    u :union { none @0 :Void; label @1 :Text; num @2 :Int32 = 42; }'//achar(10)// &
+         '  }'//achar(10)// &
+         '}'//achar(10)// &
+         'struct Rows { items @0 :List(Row); }'//achar(10)
       integer :: err
       if (.not. have_capnp()) then
          call schema_skip(error)
@@ -958,6 +984,24 @@ contains
                  'last json arm in the object stores the number', .true.)
       call match(error, '{"job":{"num":"bad","label":"a"}}', 'json:binary', &
                  'bad json number still writes the later arm', .true.)
+      call match(error, '{"g":{"u":{"unum":1}},"g":{"u":{"ulabel":"a"}}}', 'json:binary', &
+                 'nested json arm keeps the number bits', .true., root='Nest')
+      call match(error, '{"g":{"u":{"ulabel":"a"}},"g":{"u":{"unum":3}}}', 'json:binary', &
+                 'nested json value keeps the text arm', .true., root='Nest')
+      call match(error, '{"g":{"u":{"unum":99}},"g":{"extra":8}}', 'json:binary', &
+                 'nested json default arm keeps the number bits', .true., root='Nest')
+      call match(error, '{"g":{"u":{"ulabel":"a"}},"g":{}}', 'json:binary', &
+                 'nested json empty group keeps the text pointer', .true., root='Nest')
+      call match(error, '{"g":{"u":{"unum":1,"ulabel":"a"}}}', 'json:binary', &
+                 '1 nested json object drops the earlier arm', .true., root='Nest')
+      call match(error, '{"g":{"wlabel":"L","inn":{"ilabel":"B"}},"g":{"wlabel":"L2"}}', &
+                 'json:binary', 'later json group keeps the inner text', .true., root='Wrap')
+      call match(error, '{"g":{"inn":{"ilabel":"B"}},"g":{"inn":{"inum":1}}}', 'json:binary', &
+                 'inner json number keeps the text pointer', .true., root='Wrap')
+      call match(error, '{"g":{"box":{"blabel":"hi"}},"g":{"other":"a"}}', 'json:binary', &
+                 'json group arm keeps the text pointer', .true., root='HoldU')
+      call match(error, '{"items":[{"g":{"u":{"num":1}},"g":{"u":{"label":"a"}}}]}', &
+                 'json:binary', 'list json arm keeps the number bits', .true., root='Rows')
       call match(error, '(i32 = "a".x, u8 = 3)', 'text:binary', &
                  'string member drops the message', .true.)
       call match(error, '(li32 = (.foo, 1), i32 = 4)', 'text:binary', &
