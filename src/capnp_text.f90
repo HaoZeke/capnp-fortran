@@ -2176,6 +2176,13 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
+         ! `@4`, `.5`, and a bare `-` are not a new group.
+         ! `(g = (n = 8), g = @4)` keeps n. `.foo` still writes 0 bytes.
+         if (soft_skipped_group(sc)) then
+            call skip_to_delim(sc)
+            err = CAPNP_ERR_ARG
+            return
+         end if
          call clear_inline_group(schema, idx, p, env, err)
          if (err /= CAPNP_OK) return
          if (peek(sc) == '(') then
@@ -7443,6 +7450,31 @@ contains
       end if
       sc%i = mark
    end function group_arm_skipped
+
+   !> `@4`, `.5`, `..foo`, and a bare `-` are not a new group value.
+   !> `.foo` and `.5.foo` still throw, so those stay false.
+   function soft_skipped_group(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      if (.not. group_arm_skipped(sc)) return
+      if (peek(sc) /= '.') then
+         y = .true.
+         return
+      end if
+      if (float_dot_member(sc)) return
+      j = sc%i + 1
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j <= sc%n .and. is_ident_start(sc%s(j:j))) return
+      y = .true.
+   end function soft_skipped_group
 
    !> True when `inf` is the next token. `-info` stays false.
    function inf_at(sc) result(y)

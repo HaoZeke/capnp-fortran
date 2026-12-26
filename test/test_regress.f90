@@ -3788,6 +3788,10 @@ contains
          'cmp_in text:canonical GArm "(u = (g = @4 (x)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = @4 (x), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = \$4(x), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = (n = 8), g = @4, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = (n = 8), g = .5, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = (n = 8), g = -, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Pg "(g = (c = \"z\"), g = @4, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = (,,1, n = 8)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = (,,1, n = 8), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = (1,, n = 8), tag = 4)"'//achar(10)// &
