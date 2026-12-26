@@ -1625,6 +1625,15 @@ contains
             call fail('json decode failed', rc)
             return
          end if
+         ! A # or // comment, including one that starts inside a string, can
+         ! swallow this value's closer. 1.4.0 then keeps the later bytes in
+         ! this frame. The JSON parser stops at NUL. Any other non-space byte
+         ! after the value is input remains, so this message and every later
+         ! message write 0 bytes.
+         if (json_tail_remains(text, topos + 1, frame - 1)) then
+            call fail('json decode failed', rc)
+            return
+         end if
          call capnp_json_decode(sch, idx, text(beg:topos), msg, err, brand_env=benv, &
                                 number_failed=number_failed)
          if (err /= CAPNP_OK) then
@@ -1717,6 +1726,31 @@ contains
          i = i + 1
       end do
    end subroutine json_blind_end
+
+   !> True when the JSON parser would see a byte after the value and inside
+   !> the readOneJson frame. Space, tab, CR, and LF do not count. NUL ends
+   !> the parser, so bytes after that NUL belong to the next frame.
+   pure function json_tail_remains(text, a, b) result(bad)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: a, b
+      logical :: bad
+      integer :: i
+      character(len=1) :: c
+      bad = .false.
+      if (a > b .or. a < 1) return
+      i = a
+      do while (i <= b .and. i <= len(text))
+         c = text(i:i)
+         if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. c == achar(13)) then
+            i = i + 1
+         else if (c == achar(0)) then
+            return
+         else
+            bad = .true.
+            return
+         end if
+      end do
+   end function json_tail_remains
 
    subroutine bytes_to_out(sch, idx, benv, raw, from, to, pretty, seg_words, rc)
       type(capnp_dyn_schema_t), intent(in) :: sch

@@ -862,6 +862,14 @@ contains
                  'cut json string keeps the earlier message', .true.)
       call match(error, '{"lt":["a}{b"]}', 'json:binary', &
                  'close then open brace in a list string writes nothing', .true.)
+      call match(error, '{"txt":"http://x"} {"i32":4}', 'json:binary', &
+                 'slash comment in a string drops the later object', .true.)
+      call match(error, '{"txt":"http://x"}'//achar(10)//'{"i32":4}', 'json:binary', &
+                 'slash comment through a line feed drops the later object', .true.)
+      call match(error, '{"txt":"a # z"} {"i32":4}', 'json:binary', &
+                 'hash comment in a string drops the later object', .true.)
+      call match(error, '{"txt":"a/#b"} {"i32":2}', 'json:binary', &
+                 'hash after a slash in a string drops the later object', .true.)
       call match(error, '(txt = "a)", (i32 = 3))', 'text:binary', &
                  'open paren after a string close paren writes nothing', .true.)
       call match(error, '(txt = "a)", i32 = (3))', 'text:binary', &

@@ -2566,9 +2566,14 @@ contains
          call test_failed(error, 'mkdir')
          return
       end if
+      ! 1.4.0 starts a comment at // or # inside a string, and counts '{'.
+      ! Those 3 rows are 1 frame that does not parse, so both tools write
+      ! 0 bytes. A later object after a finished value is a second message.
       call check_stream('url', '{"display_name":"http://x"}'//achar(10)//'{"big":"3"}')
       call check_stream('hash', '{"display_name":"#x"}'//achar(10)//'{"big":"3"}')
       call check_stream('brace', '{"display_name":"{"}'//achar(10)//'{"big":"3"}')
+      call check_stream('plain', '{"display_name":"ok"}'//achar(10)//'{"big":"3"}')
+      call check_stream('one slash', '{"display_name":"http:/x"}'//achar(10)//'{"big":"3"}')
    contains
       subroutine check_stream(label, payload)
          character(len=*), intent(in) :: label, payload
@@ -2580,11 +2585,15 @@ contains
             return
          end if
          if (.not. sh(cap_setup() &
+            //' && capnp convert json:json --short schema/codec.capnp Sample' &
+            //' < '//tmp//'/js.in > '//tmp//'/js.ref 2>'//tmp//'/js.rerr; echo $? > ' &
+            //tmp//'/js.ref.rc' &
             //' && "$CAP" convert json:json --short schema/codec.capnp Sample' &
-            //' < '//tmp//'/js.in > '//tmp//'/js.out 2>'//tmp//'/js.ferr' &
-            //' && test "$(wc -l < '//tmp//'/js.out)" = 2' &
-            //' && grep -q ''"big":"3"'' '//tmp//'/js.out')) then
-            call test_failed(error, 'cli-json-stream: valid '//label)
+            //' < '//tmp//'/js.in > '//tmp//'/js.out 2>'//tmp//'/js.ferr; echo $? > ' &
+            //tmp//'/js.ours.rc' &
+            //' && cmp -s '//tmp//'/js.ref.rc '//tmp//'/js.ours.rc' &
+            //' && cmp -s '//tmp//'/js.ref '//tmp//'/js.out')) then
+            call test_failed(error, 'cli-json-stream: '//label)
          end if
       end subroutine check_stream
    end subroutine run_cli_json_stream
