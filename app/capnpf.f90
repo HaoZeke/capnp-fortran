@@ -1650,7 +1650,8 @@ contains
                call capnp_message_free(msg)
                soft = .true.
                count = count + 1
-               ! Bytes after a NUL stay in this readOneJson frame.
+               ! The next message starts at the readOneJson cut, not at the
+               ! value's last byte. A NUL inside the frame drops the rest.
                from = frame
                cycle
             end if
@@ -1736,8 +1737,9 @@ contains
    end subroutine json_blind_end
 
    !> True when the JSON parser would see a byte after the value and inside
-   !> the readOneJson frame. Space, tab, CR, and LF do not count. NUL ends
-   !> the parser, so bytes after that NUL belong to the next frame.
+   !> the readOneJson frame. Space, tab, CR, and LF do not count. The scan
+   !> stops at NUL, so a NUL is not a tail error. The next message starts
+   !> at the frame cut. Bytes before that cut stay in this frame.
    pure function json_tail_remains(text, a, b) result(bad)
       character(len=*), intent(in) :: text
       integer, intent(in) :: a, b
