@@ -145,6 +145,7 @@ does.
 | =capnp_list_len= | =(l) result(int64)= | |
 | =capnp_list_getp= | =(l, i, err) result(q)= | element of a PTR list |
 | =capnp_list_get_struct= | =(l, i, err) result(q)= | composite element; upgrades primitive lists to struct views |
+| =capnp_list_set_struct_i32= | =(l, off, arr, err)= | 1 int32 field of every struct element |
 | =capnp_copy= | =(dstmsg, src, err [, caps, from_seg, src_ncaps, why]) result(q)= | =copyPointer= into another message. A far pad is followed before nesting |
 | =capnp_copy_root= | =(dstmsg, srcmsg, err [, why]) result(q)= | =copyPointer= of the source root word, then =setRoot= so the copy is the destination root |
 | =capnp_upgrade= | =(host, slot, obj, dwords, pwords, err [, as_list])= | widen a builder struct or struct list in place |
@@ -171,6 +172,19 @@ null list stays null. A bit list, including an empty one, and any other
 pointer kind return =CAPNP_ERR_KIND= and do not allocate. =slot= below
 zero is the root. =as_list= selects the struct-list rules. Readers and
 frozen handles are not written.
+
+=capnp_list_set_struct_i32= writes 1 int32 field of every element.
+=off= is the byte offset in the element data section.
+=size(arr)= equals the list length, and the element at =lbound(arr, 1)= is list element 0.
+The stored bits match =capnp_set_u32= with no default.
+A composite list uses the struct stride.
+A primitive list uses the element stride when the field fits in the element.
+A length other than the list length returns =CAPNP_ERR_ARG=.
+An offset outside the data section returns =CAPNP_ERR_BOUNDS=.
+A 1 byte element and a 2 byte element return =CAPNP_ERR_BOUNDS=.
+A pointer list, a bit list, and a pointer-only struct return =CAPNP_ERR_KIND=.
+A frozen handle returns =CAPNP_ERR_ARG=.
+A failed check leaves the message bytes unchanged.
 
 * Field accessors (=capnp_message=)
 

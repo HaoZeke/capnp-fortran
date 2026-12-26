@@ -27,6 +27,7 @@ module capnp_message
    public :: capnp_getp_struct_why, capnp_getp_list_why, capnp_hasp, capnp_setp
    public :: capnp_new_struct, capnp_new_list, capnp_new_composite_list
    public :: capnp_list_len, capnp_count_fits, capnp_list_getp, capnp_list_get_struct
+   public :: capnp_list_set_struct_i32
    public :: capnp_get_text, capnp_set_text, capnp_get_data, capnp_set_data
    public :: capnp_get_bool, capnp_set_bool
    public :: capnp_list_get_bool, capnp_list_set_bool
@@ -1665,6 +1666,127 @@ contains
       end select
       if (err == CAPNP_OK) q%frozen = p%frozen
    end function capnp_list_get_struct
+
+   !> One int32 field of every element. off is a byte offset in the data
+   !> section. The stored bits match capnp_set_u32 with no default.
+   recursive subroutine capnp_list_set_struct_i32(p, off, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int32), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: n, stride, limit, need, base, i, jump, span64, avail
+      integer :: sb
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) return
+         call capnp_list_set_struct_i32(r, off, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%kind /= CAPNP_PK_LIST .or. .not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      n = p%nelem
+      if (size(arr, kind=int64) /= n) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (n == 0_int64) return
+      stride = -1_int64
+      limit = -1_int64
+      if (p%esize == CAPNP_SZ_COMPOSITE) then
+         if (p%dwords < 1 .and. p%dbits < 0_int64) then
+            err = CAPNP_ERR_KIND
+            return
+         end if
+         stride = int(p%dwords + p%pwords, int64)*8_int64
+         if (p%dbits >= 0_int64) then
+            limit = p%dbits
+         else
+            limit = int(p%dwords, int64)*64_int64
+         end if
+      else if (p%esize == CAPNP_SZ_BYTE .or. p%esize == CAPNP_SZ_TWO .or. &
+               p%esize == CAPNP_SZ_FOUR .or. p%esize == CAPNP_SZ_EIGHT) then
+         sb = capnp_list_step_bits(p%esize)
+         stride = int(sb/8, int64)
+         limit = int(sb, int64)
+      else
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (off < 0_int64 .or. off > huge(0_int64)/8_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if ((off + 4_int64)*8_int64 > limit) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (stride < 4_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (n > 1_int64) then
+         if (stride > (huge(0_int64) - (off + 4_int64))/(n - 1_int64)) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      end if
+      need = (n - 1_int64)*stride + off + 4_int64
+      if (.not. list_seg_ok(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      avail = p%msg%segs(p%seg)%len - p%off
+      if (p%off < 0_int64 .or. avail < 0_int64 .or. need > avail) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      bytes => p%msg%segs(p%seg)%bytes
+      base = p%off + off
+      if (host_little() .and. mod(stride, 4_int64) == 0_int64 .and. &
+          mod(base, 4_int64) == 0_int64) then
+         if (stride == 4_int64 .and. is_contiguous(arr)) then
+            call capnp_memcpy(c_loc(bytes(base)), c_loc(arr(0)), &
+                              int(n*4_int64, c_size_t))
+         else
+            block
+               integer(int32), pointer :: view(:)
+               integer :: span, j
+               view => null()
+               jump = stride/4_int64
+               span64 = (n - 1_int64)*jump + 1_int64
+               if (span64 <= int(huge(span), int64)) then
+                  span = int(span64)
+                  call c_f_pointer(c_loc(bytes(base)), view, [span])
+                  if (jump == 1_int64) then
+                     view(1:span) = arr(0_int64:n - 1_int64)
+                  else
+                     do i = 0_int64, n - 1_int64
+                        j = 1 + int(i*jump)
+                        view(j) = arr(i)
+                     end do
+                  end if
+               else
+                  do i = 0_int64, n - 1_int64
+                     call cp_put_i32(bytes, base + i*stride, arr(i))
+                  end do
+               end if
+            end block
+         end if
+      else
+         do i = 0_int64, n - 1_int64
+            call cp_put_i32(bytes, base + i*stride, arr(i))
+         end do
+      end if
+   end subroutine capnp_list_set_struct_i32
 
    !> Element i of a pointer list (alias of capnp_getp for lists).
    function capnp_list_getp(p, i, err) result(q)
