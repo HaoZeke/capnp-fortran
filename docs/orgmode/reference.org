@@ -716,7 +716,8 @@ Those byte sizes are a compiler choice.
 =RPC_PERSISTENT_SAVE= is 0.
 =MAXHOST= is 64. =MAXINTRO_HELD= is 256.
 =rpc_call_ctx_t= holds =interface_id=, =method_id=, =params=, =rmsg=, =results=, =answer_id=, =deferred=, =exc_type=, and =exc_reason=.
-=rpc_server_t= is abstract and defers =dispatch(self, ctx, err)=.
+=rpc_server_t= holds =kind=, =dispatch_fp=, and =free_fp=.
+=rpc_server_bind= stores an =rpc_dispatch_raw= procedure and an =rpc_free_raw= procedure in those 2 =c_funptr= components.
 =rpc_membrane_policy_t= defers =inbound_call= and =outbound_call=, both =(self, interface_id, method_id, err)=.
 =inbound_redirect= and =outbound_redirect= are =(self, interface_id, method_id, server, cap)=.
 A null =server= and an =RPC_CAP_NONE= cap leave the call on its original target.

@@ -56,10 +56,11 @@ written into an RPC frame.
 
 =capnpc-fortran= emits, for each interface, an =INTERFACE_ID=
 parameter, an =<iface>_client_t=, an =<iface>_<method>_begin= /
-=<iface>_<method>_wait= pair, and an abstract =<iface>_server_t=.
-The generated =dispatch= routes method ordinals to one deferred
-procedure per method. You fill parameters in =_begin=, then you call
-=rpc_call_send=, then =_wait=. =test/generated/adder_capnp.f90= is
+=<iface>_<method>_wait= pair, and a concrete =<iface>_server_t=.
+Its =rpc= component is an =rpc_server_t=, and each method is a
+=c_funptr=. The generated =<iface>_dispatch= routes method ordinals to
+the procedure stored for that method. You fill parameters in
+=_begin=, then you call =rpc_call_send=, then =_wait=. =test/generated/adder_capnp.f90= is
 that shape, and =test/test_rpc_typed.f90= calls it.
 
 A =-> stream= method pairs the generated =_begin= with
