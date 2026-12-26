@@ -418,6 +418,7 @@ end subroutine allow_local
 conn%dial_allow => allow_local
 call rpc_introduction_dial(conn, nonce, introduced, err=err)
 call rpc_accept_send(introduced, nonce, .false., qid, err)
+call rpc_wait(introduced, qid, err)
 call rpc_introduction_done(conn, nonce, err)
 #+end_src
 
