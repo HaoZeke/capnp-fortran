@@ -11,7 +11,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(63))
+      allocate (testsuite(64))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -138,6 +138,8 @@ contains
       testsuite(62)%test => test_packed_empty_tail
       testsuite(63)%name = "text-placement"
       testsuite(63)%test => test_text_placement
+      testsuite(64)%name = "text-list-identity"
+      testsuite(64)%test => test_text_list_identity
    end subroutine collect_wire
 
    !> Text of 256 bytes and longer, and a replacement, stays in the pointer
@@ -3304,5 +3306,115 @@ contains
       call capnp_message_free(msg)
       call capnp_message_free(rmsg)
    end subroutine test_total_size_alias
+
+   !> List(Text) canonical bytes match Cap'n Proto C++ 1.4.0.
+   !> The four elements are empty, one byte, 20 bytes, and 40 bytes.
+   !> A 2-word first segment stores the same values behind far pointers.
+   !> An occupied slot is replaced. A composite list is the upgrade view.
+   subroutine test_text_list_identity(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: root, lst, el
+      character(len=:), allocatable :: got
+      integer :: err
+      call build_four(msg, root, lst, 1024_int64, err)
+      call check(error, err == CAPNP_OK, 'text list: near build')
+      if (allocated(error)) return
+      call expect_canon(error, msg, 'test/fixtures/text-list-identity.canon.bin', &
+                        'text list: near canonical')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      call build_four(msg, root, lst, 2_int64, err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs > 1, 'text list: far segments')
+      if (allocated(error)) return
+      call capnp_list_get_text(lst, 0, got, err)
+      call check(error, err == CAPNP_OK .and. len(got) == 0, 'text list: empty far element')
+      if (allocated(error)) return
+      call capnp_list_get_text(lst, 2, got, err)
+      call check(error, err == CAPNP_OK .and. got == repeat('b', 20), &
+                 'text list: 20-byte far element')
+      if (allocated(error)) return
+      call capnp_list_get_text(lst, 3, got, err)
+      call check(error, err == CAPNP_OK .and. got == repeat('c', 40), &
+                 'text list: 40-byte far element')
+      if (allocated(error)) return
+      call expect_canon(error, msg, 'test/fixtures/text-list-identity.canon.bin', &
+                        'text list: far canonical')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      root = capnp_new_struct(msg, 0, 1, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 2_int64, err)
+      call capnp_list_set_text(lst, 0, 'keep', err)
+      call capnp_list_set_text(lst, 1, repeat('Q', 30), err)
+      call capnp_list_set_text(lst, 1, 'z', err)
+      call capnp_list_get_text(lst, 1, got, err)
+      call check(error, err == CAPNP_OK .and. got == 'z', 'text list: occupied slot')
+      if (allocated(error)) return
+      call capnp_setp(root, 0, lst, err)
+      call capnp_set_root(msg, root, err)
+      call expect_canon(error, msg, 'test/fixtures/text-list-occupied.canon.bin', &
+                        'text list: occupied canonical')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err, first_words=2_int64)
+      root = capnp_new_struct(msg, 0, 1, err)
+      lst = capnp_new_composite_list(msg, 2_int64, 0, 1, err)
+      call capnp_list_set_text(lst, 0, 'left', err)
+      call capnp_list_set_text(lst, 1, '', err)
+      el = capnp_list_get_struct(lst, 0, err)
+      call capnp_get_text(el, 0, got, err)
+      call check(error, err == CAPNP_OK .and. got == 'left', 'text list: composite view')
+      if (allocated(error)) return
+      call capnp_list_get_text(lst, 1, got, err)
+      call check(error, err == CAPNP_OK .and. len(got) == 0, 'text list: composite empty')
+      if (allocated(error)) return
+      call capnp_setp(root, 0, lst, err)
+      call capnp_set_root(msg, root, err)
+      call expect_canon(error, msg, 'test/fixtures/text-list-composite.canon.bin', &
+                        'text list: composite canonical')
+      call capnp_message_free(msg)
+   end subroutine test_text_list_identity
+
+   subroutine build_four(msg, root, lst, first, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_ptr_t), intent(out) :: root, lst
+      integer(int64), intent(in) :: first
+      integer, intent(out) :: err
+      call capnp_message_init_builder(msg, err, first_words=first)
+      if (err /= CAPNP_OK) return
+      root = capnp_new_struct(msg, 0, 1, err)
+      if (err /= CAPNP_OK) return
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 4_int64, err)
+      if (err /= CAPNP_OK) return
+      call capnp_list_set_text(lst, 0, '', err)
+      if (err /= CAPNP_OK) return
+      call capnp_list_set_text(lst, 1, 'a', err)
+      if (err /= CAPNP_OK) return
+      call capnp_list_set_text(lst, 2, repeat('b', 20), err)
+      if (err /= CAPNP_OK) return
+      call capnp_list_set_text(lst, 3, repeat('c', 40), err)
+      if (err /= CAPNP_OK) return
+      call capnp_setp(root, 0, lst, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_root(msg, root, err)
+   end subroutine build_four
+
+   subroutine expect_canon(error, msg, path, label)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), intent(inout), target :: msg
+      character(len=*), intent(in) :: path, label
+      integer(int8), allocatable :: got(:), exp(:)
+      integer :: err
+      call capnp_read_file(path, exp, err)
+      call check(error, err == CAPNP_OK, label//' fixture')
+      if (allocated(error)) return
+      call capnp_canonicalize(msg, got, err)
+      call check(error, err == CAPNP_OK .and. size(got) == size(exp), label//' size')
+      if (allocated(error)) return
+      call check(error, all(got == exp), label)
+   end subroutine expect_canon
 
 end module test_wire

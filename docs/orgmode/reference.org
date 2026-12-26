@@ -234,6 +234,7 @@ A positive length calls the slice copy.
 | =capnp_set_text= | =(p, slot, str, err)= | writes NUL-terminated byte list |
 | =capnp_text_len= | =(p, slot, err) result(int64)= | length without copying, NUL excluded |
 | =capnp_list_get_text= / =capnp_list_set_text= | =(l, i, str, err)= | =List(Text)= elements |
+| =capnp_list_set_texts= | =(l, texts, err)= | 1 rank-1 character array, 1 element per list slot |
 | =capnp_get_data= | =(p, slot, b, err)= | allocates and copies |
 | =capnp_set_data= | =(p, slot, b, err)= | |
 | =capnp_get_data_view= | =(p, slot, view, err)= | zero-copy pointer slice into the message segment |
