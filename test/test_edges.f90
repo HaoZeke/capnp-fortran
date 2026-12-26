@@ -321,6 +321,12 @@ contains
                  'unsigned magnitude past Int64 stays default', .true.)
       call match(error, '(uu = -9223372036854775808)', 'text:binary', &
                  'unsigned magnitude at Int64 stores 0', .true.)
+      call match(error, '(u8 = 9223372036854775808)', 'text:binary', &
+                 'uint8 magnitude at 2^63 saturates', .true.)
+      call match(error, '(u8 = 0x8000000000000000)', 'text:binary', &
+                 'uint8 hex magnitude at 2^63 saturates', .true.)
+      call match(error, '(u8 = 18446744073709551615, i32 = 4)', 'text:binary', &
+                 'uint8 magnitude at 2^64-1 keeps the later field', .true.)
       call match(error, '(hold = (b = 1))', 'text:binary', &
                  'bool expression keeps the struct', .true.)
       call match(error, '(hold = (b = 08))', 'text:binary', &

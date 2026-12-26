@@ -1810,6 +1810,22 @@ contains
             call mark_unrecognized(sc, tok)
             return
          end if
+         ! [2^63, 2^64) is above every narrower unsigned maximum.
+         if (uv < 0_int64 .and. tw /= TYPE_UINT64) then
+            if (tw == TYPE_UINT8) then
+               uv = 255_int64
+            else if (tw == TYPE_UINT16) then
+               uv = 65535_int64
+            else
+               uv = 4294967295_int64
+            end if
+            call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
+            if (err == CAPNP_OK) then
+               sc%wrote = .true.
+               err = CAPNP_ERR_ARG
+            end if
+            return
+         end if
          call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
       case (TYPE_FLOAT32)
          call read_one_number(sc, tok, err)
