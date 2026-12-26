@@ -11,6 +11,7 @@ program test_struct_bulk
    call check_wide(4096)
    call check_prim()
    call check_errors()
+   call check_empty()
    if (fails /= 0) then
       write (*, *) fails, 'struct bulk checks failed'
       stop 1
@@ -161,6 +162,58 @@ contains
       call note(err == CAPNP_ERR_ARG, 'errors: empty length')
       call capnp_message_free(msg)
    end subroutine check_errors
+
+   subroutine check_empty()
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst
+      integer(int32), target :: none(1:0), one(0:0)
+      integer :: err
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_BIT, 0_int64, err)
+      call capnp_list_set_struct_i32(lst, 0_int64, none, err)
+      call note(err == CAPNP_ERR_KIND, 'empty: bit list')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 0_int64, err)
+      call capnp_list_set_struct_i32(lst, 0_int64, none, err)
+      call note(err == CAPNP_ERR_KIND, 'empty: pointer list')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_BYTE, 0_int64, err)
+      call capnp_list_set_struct_i32(lst, 0_int64, none, err)
+      call note(err == CAPNP_ERR_BOUNDS, 'empty: byte list')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_TWO, 0_int64, err)
+      call capnp_list_set_struct_i32(lst, 0_int64, none, err)
+      call note(err == CAPNP_ERR_BOUNDS, 'empty: two-byte list')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_composite_list(msg, 0_int64, 0, 1, err)
+      call capnp_list_set_struct_i32(lst, 0_int64, none, err)
+      call note(err == CAPNP_ERR_KIND, 'empty: pointer-only struct')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_composite_list(msg, 0_int64, 1, 0, err)
+      call capnp_list_set_struct_i32(lst, 8_int64, none, err)
+      call note(err == CAPNP_ERR_BOUNDS, 'empty: offset 8')
+      call capnp_list_set_struct_i32(lst, 0_int64, none, err)
+      call note(err == CAPNP_OK, 'empty: offset 0')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      lst = capnp_new_list(msg, CAPNP_SZ_FOUR, 0_int64, err)
+      call capnp_list_set_struct_i32(lst, 0_int64, none, err)
+      call note(err == CAPNP_OK, 'empty: int32 list')
+      call capnp_list_set_struct_i32(lst, 0_int64, one, err)
+      call note(err == CAPNP_ERR_ARG, 'empty: long array')
+      call capnp_message_free(msg)
+   end subroutine check_empty
 
    subroutine build_bulk(msg, n, dwords, pwords, off0, a, off1, b)
       type(capnp_message_t), intent(inout), target :: msg

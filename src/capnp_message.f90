@@ -1845,7 +1845,6 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
-      if (n == 0_int64) return
       stride = -1_int64
       limit = -1_int64
       if (p%esize == CAPNP_SZ_COMPOSITE) then
@@ -1880,6 +1879,7 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
+      if (n == 0_int64) return
       if (n > 1_int64) then
          if (stride > (huge(0_int64) - (off + 4_int64))/(n - 1_int64)) then
             err = CAPNP_ERR_BOUNDS
