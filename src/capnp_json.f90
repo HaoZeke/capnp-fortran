@@ -1779,6 +1779,11 @@ contains
                            if (field_discriminant(old_f) /= field_discriminant(f)) then
                               call clear_field(schema, old_f, p, env, err, all_arms=.true.)
                               if (err /= CAPNP_OK) return
+                           else if (field_which(f) == FIELD_GROUP) then
+                              ! Same group arm. Every nested arm clears.
+                              ! A new parent key sets discriminant 0 first.
+                              call clear_field(schema, f, p, env, err, all_arms=.true.)
+                              if (err /= CAPNP_OK) return
                            end if
                         end if
                      end if

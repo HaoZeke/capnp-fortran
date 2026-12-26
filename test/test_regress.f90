@@ -2532,6 +2532,7 @@ contains
       call check_case('Root', '{"u":{"sub":{"a":3},"num":42}}')
       call check_case('Root', '{"u":{"num":42,"sub":{"a":3}}}')
       call check_case('Root', '{"u":{"grp":{"x":1,"iu":{"isub":{"a":2}}},"none":null}}')
+      call check_case('Root', '{"u":{"grp":{"x":1,"iu":{"isub":{"a":2}}},"grp":{"x":2}}}')
       call check_case('Root', '{"d":{"dsub":{"a":3},"kind":"dnone"}}')
       call check_case('Root', '{"d":{"dnum":42,"kind":"dnone"}}')
       call check_case('Root', '{"g":{"fsub":{"a":3},"fnone":null}}')
