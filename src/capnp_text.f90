@@ -1849,6 +1849,19 @@ contains
                      end if
                      exit
                   end if
+                  ! `(1,, tag = 3)` keeps tag. The hole is not the next value.
+                  if (peek(sc) == ',') then
+                     if (sc%hit) then
+                        call clear_inline_group(schema, idx, p, env, err, &
+                           all_arms=.true.)
+                        if (err /= CAPNP_OK) return
+                     end if
+                     slots = slots + 1
+                     held = .true.
+                     dirty = .true.
+                     err = CAPNP_OK
+                     cycle
+                  end if
                   ! `(1, 2)` is not two fields. The struct stays empty.
                   if (.not. name_assign(sc)) then
                      if (sc%hit) then
@@ -4728,6 +4741,71 @@ contains
       if (capnp_dec_digit(c) >= 0) ok = consume_number(sc)
    end function parse_base
 
+   !> True when an empty slot is followed by `name =` in this group.
+   !> The cursor stays put. A name inside a nested group does not count.
+   function name_after_hole(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: saved, depth, brackets
+      logical :: esc
+      character(len=1) :: c, q
+      y = .false.
+      saved = sc%i
+      depth = 0
+      brackets = 0
+      q = achar(0)
+      esc = .false.
+      do
+         if (sc%i > sc%n) exit
+         c = sc%s(sc%i:sc%i)
+         if (q /= achar(0)) then
+            if (esc) then
+               esc = .false.
+            else if (c == achar(92)) then
+               esc = .true.
+            else if (c == q) then
+               q = achar(0)
+            end if
+            sc%i = sc%i + 1
+            cycle
+         end if
+         if (c == '#') then
+            call skip_ws(sc)
+            cycle
+         end if
+         if (c == '`') then
+            call take_tick(sc)
+            cycle
+         end if
+         if (c == '"') then
+            q = c
+            sc%i = sc%i + 1
+            cycle
+         end if
+         if (depth == 0 .and. brackets == 0 .and. is_ident_start(c)) then
+            call eat_ident(sc)
+            call skip_ws(sc)
+            if (peek(sc) == '=') then
+               y = .true.
+               exit
+            end if
+            cycle
+         end if
+         if (c == '(') then
+            depth = depth + 1
+         else if (c == ')') then
+            if (depth == 0) exit
+            depth = depth - 1
+         else if (c == '[') then
+            brackets = brackets + 1
+         else if (c == ']' .and. brackets > 0) then
+            brackets = brackets - 1
+         end if
+         sc%i = sc%i + 1
+      end do
+      sc%i = saved
+   end function name_after_hole
+
    recursive function read_group(sc, kind, depth, n_out, failed_out, &
          named_out) result(ok)
       type(scan_t), intent(inout) :: sc
@@ -4772,7 +4850,11 @@ contains
                if (.not. skip_item(sc)) return
             end if
          end if
-         if (sc%i == at) return
+         if (sc%i == at) then
+            ! `(,, n = 7)` has an empty slot. A later name is still read.
+            ! `(,)` and `(,,1)` stay one missed group.
+            if (peek(sc) /= ',' .or. .not. name_after_hole(sc)) return
+         end if
          n = n + 1
          if (n == 1 .and. item_ok) one = k
          if (.not. item_ok) failed = .true.
