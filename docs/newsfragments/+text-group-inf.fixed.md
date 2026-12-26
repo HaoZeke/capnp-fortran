@@ -1,0 +1,2 @@
+-inf selects a union group arm and stores the float.
+-info, -nan, and +inf leave that arm unset.

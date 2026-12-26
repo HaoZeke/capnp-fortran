@@ -3357,7 +3357,11 @@ contains
             'struct OU { inner @0 :IU; tag @1 :Int32 = 9; }'//achar(10)// &
             'struct Arm { u :union { a @0 :UInt16;' &
             //' g :group { z @1 :UInt16 = 411; n @2 :Int32 = 3; } }' &
-            //' tag @3 :Int32 = 9; }'//achar(10)
+            //' tag @3 :Int32 = 9; }'//achar(10)// &
+            'struct FArm { u :union { a @0 :Int32;' &
+            //' g :group { v @1 :Float64; } } tag @2 :Int32; }'//achar(10)// &
+            'struct Fg { g :group { v @0 :Float64 = 2.5; }' &
+            //' tag @1 :Int32; }'//achar(10)
       call spit(tmp//'/parity.capnp', src, err)
       if (err /= CAPNP_OK) then
          call test_failed(error, 'parity schema')
@@ -3751,6 +3755,15 @@ contains
          'cmp_in text:canonical Arm "(u = (g = 1), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = 0x"ab"), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = (,,1)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = -inf), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = - inf), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = -inf junk), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = +inf), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = -info), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = -inf), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical FArm "(u = (g = -inf), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Fg "(g = -inf, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Fg "(g = +inf, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = (,,1, n = 8)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = (,,1, n = 8), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = (1,, n = 8), tag = 4)"'//achar(10)// &

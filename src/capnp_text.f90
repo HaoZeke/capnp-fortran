@@ -1529,7 +1529,7 @@ contains
             return
          end if
          ! `+1`, `.5`, `08`, and a bare `-` are not expressions.
-         ! `0x"ab"` is one value, so that arm is selected.
+         ! `0x"ab"` and `-inf` are one value, so that arm is selected.
          call skip_ws(sc)
          if ((peek(sc) == '(' .or. blob_at(sc) .or. &
               .not. shorthand_rejected(sc)) .and. &
@@ -7075,7 +7075,8 @@ contains
    end subroutine consume_blob
 
    !> `+1`, `.5`, `08`, and a bare `-` leave a union group arm unset.
-   !> `-1`, `-0x10`, and `0x"ab"` still select that arm.
+   !> `-1`, `-0x10`, `-inf`, and `0x"ab"` still select that arm.
+   !> `-info` and `-nan` do not.
    function group_arm_skipped(sc) result(y)
       type(scan_t), intent(inout) :: sc
       logical :: y
@@ -7097,6 +7098,9 @@ contains
             y = capnp_hex_digit(peek(sc)) < 0
          else if (c == '.') then
             y = .true.
+         else if (inf_at(sc)) then
+            ! `-inf` is a float. `-info` is a name, so the arm stays unset.
+            y = .false.
          else
             y = capnp_dec_digit(c) < 0
          end if
@@ -7106,6 +7110,19 @@ contains
       end if
       sc%i = mark
    end function group_arm_skipped
+
+   !> True when `inf` is the next token. `-info` stays false.
+   function inf_at(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      y = .false.
+      if (sc%i + 2 > sc%n) return
+      if (sc%s(sc%i:sc%i + 2) /= 'inf') return
+      if (sc%i + 3 <= sc%n) then
+         if (is_ident_cont(sc%s(sc%i + 3:sc%i + 3))) return
+      end if
+      y = .true.
+   end function inf_at
 
    !> True when a group shorthand is not 1 value. The previous group stays.
    function shorthand_rejected(sc) result(y)
@@ -7131,8 +7148,11 @@ contains
          sc%i = sc%i + 1
          ! `- 1` is the integer -1. `-(1)` is not that integer.
          ! `-1.e2` is one float. The exponent stays with that number.
+         ! `-inf` is one float. `-info` is a name.
          call skip_ws(sc)
-         if (capnp_dec_digit(peek(sc)) >= 0) then
+         if (inf_at(sc)) then
+            sc%i = sc%i + 3
+         else if (capnp_dec_digit(peek(sc)) >= 0) then
             if (.not. consume_number(sc)) then
                do while (capnp_dec_digit(peek(sc)) >= 0 .or. peek(sc) == '.')
                   sc%i = sc%i + 1
