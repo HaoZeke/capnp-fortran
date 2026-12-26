@@ -3682,6 +3682,10 @@ contains
          'cmp_in text:canonical Grid "(grid = [(red (x))], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = (0x"ab"), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = (v = [1]), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Hold2 "(foo, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical LH "(items = [(a = 1)], tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical LH "(items = [(red (x))], tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical LH "(items = [foo], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Grid "(grid = [(0X"ab")], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [(,1)], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Flag "(@4 (x), tag = 4)"'//achar(10)// &

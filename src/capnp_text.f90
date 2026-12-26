@@ -2517,6 +2517,24 @@ contains
          call capnp_brand_enter(env, et, cenv, err)
          if (err /= CAPNP_OK) return
          call skip_ws(sc)
+         ! A union group has no scalar shorthand. A finished name in the
+         ! list still writes 0 bytes. The same text at the root keeps the
+         ! message. true, false, void, nan, and inf stay in the list.
+         if (opens_on_group(schema, idx)) then
+            if (peek(sc) == '(') then
+               if (paren_fate(sc) == 1) then
+                  sc%hard = .true.
+                  sc%defer = .true.
+                  err = CAPNP_ERR_ARG
+                  return
+               end if
+            else if (external_primary(sc) .or. union_list_name(sc)) then
+               sc%hard = .true.
+               sc%defer = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         end if
          if (peek(sc) == '(') then
             ! `((foo).bar)`, `(.foo)`, and `([1].foo)` are external.
             ! `name =` is a struct. Do not scan that element to its end.
@@ -6919,6 +6937,53 @@ contains
       if (i + 2 > sc%n) return
       y = sc%s(i:i + 2) == '0X"'
    end function upper_blob_paren
+
+   !> True when the first field is a group, so a bare value is not shorthand.
+   function opens_on_group(schema, idx) result(y)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      logical :: y
+      type(capnp_ptr_t) :: fl, f
+      integer :: err
+      y = .false.
+      if (idx < 1 .or. idx > size(schema%nodes)) return
+      fl = node_struct_fields(schema%nodes(idx), err)
+      if (err /= CAPNP_OK) return
+      if (capnp_list_len(fl) < 1) return
+      f = capnp_list_get_struct(fl, 0, err)
+      if (err /= CAPNP_OK) return
+      y = field_which(f) == FIELD_GROUP
+   end function opens_on_group
+
+   !> A bare name at a list separator. true, false, void, nan, and inf stay.
+   function union_list_name(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark, err
+      character(len=:), allocatable :: name
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      call skip_ws(sc)
+      if (.not. is_ident_start(peek(sc))) then
+         sc%i = mark
+         return
+      end if
+      call read_ident(sc, name, err)
+      if (err /= CAPNP_OK) then
+         sc%i = mark
+         return
+      end if
+      if (name == 'true' .or. name == 'false' .or. name == 'void' .or. &
+          name == 'nan' .or. name == 'inf') then
+         sc%i = mark
+         return
+      end if
+      call skip_ws(sc)
+      c = peek(sc)
+      y = c == ',' .or. c == ']' .or. c == ')' .or. c == achar(0)
+      sc%i = mark
+   end function union_list_name
 
    !> An external name throws only when the enclosing list is finished.
    subroutine mark_external(sc)
