@@ -238,7 +238,7 @@ and capnp-C++:
 | Capability pointers on the wire | yes | yes | yes |
 | RPC level 1 (calls, cap tables, promise pipelining, embargo echo) | no | yes | yes (`capnp_rpc`, two-party) |
 | RPC level 2 (`Persistent.save`) | no | partial | yes (`rpc_persistent_save_begin` / `_wait`, app-defined SturdyRef and Owner) |
-| RPC level 3 (three-party: `Provide`/`Accept`, vines, embargo) | no | post-1.4.0 only | yes (`rpc-threeparty.capnp`, VatId dialing, live three-vat TCP handoff) |
+| RPC level 3 (three-party: `Provide`/`Accept`, vines, embargo) | no | no | yes (`rpc-threeparty.capnp`, VatId dialing, live three-vat TCP handoff) |
 | RPC level 4 (`Join`, reference equality) | no | no | sender emits Join; a received Join is answered with Unimplemented, as in 1.4.0 |
 | `-> stream` flow control and cancellation | no | yes | yes (`rpc_stream_t`, windowed, Finish cancellation) |
 | Capability membranes | no | yes | partial (call checks, redirect, shared revocation, recursive result caps, unwrap on return) |
@@ -340,9 +340,10 @@ would pass every self-built test.
 Capnp-C++ 1.4.0 implements `TwoPartyVatNetwork`, whose
 `rpc-twoparty.capnp` IDs intentionally cannot name a third party. It has
 no `Provide` or `Accept` handling, so no live 1.4.0 level 3 peer test is
-possible. Upstream added level 3 later. This project's
-`rpc-threeparty.capnp` is a separate network parameterization rather
-than a claim that it interoperates with C++ 1.4.0 three-party routing.
+possible. Cap'n Proto C++ 1.6.1 and the master branch on 2026-12-26
+answer `Provide`, `Accept`, and `Join` with `Message.unimplemented`.
+This project's `rpc-threeparty.capnp` is a separate network
+parameterization.
 
 Level 4 is `Join`: asking whether several capabilities are one object.
 A received Join is answered with Unimplemented, as in Cap'n Proto 1.4.0.
