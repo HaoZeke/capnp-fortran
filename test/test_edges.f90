@@ -345,7 +345,7 @@ contains
    end subroutine json_depth
 
    !> Depth 63 still matches capnp 1.4.0. A value inside 64 parentheses
-   !> is a parse error, as in the 1.6.1 lexer, including a thousand-deep value.
+   !> is a parse error, as in the 1.6.1 lexer, including a value at depth 1000.
    subroutine run_text_depth(error)
       type(error_type), allocatable, intent(out) :: error
       character(len=*), parameter :: sch = &

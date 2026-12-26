@@ -192,8 +192,8 @@ contains
          call capnp_dyn_free(schema)
          return
       end if
-      ! Seventy groups share one data word. Text of that shape is past the
-      ! 1.6.1 lexer, so the value is written on the struct.
+      ! 70 groups share 1 data word. Text for those 70 groups is a 1.6.1
+      ! parse error, so the value is written on the struct.
       call capnp_message_init_builder(msg, err)
       if (err == CAPNP_OK) root = capnp_dyn_new_root(schema, idx, msg, err)
       if (err == CAPNP_OK) call capnp_set_u32(root, 0_int64, 1_int64, err)

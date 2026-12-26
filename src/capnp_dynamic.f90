@@ -2938,9 +2938,9 @@ contains
       chk%grp_parent(chk%ngrp) = parent_id
    end subroutine dyn_bind_group
 
-   !> Raise a struct to at least these sizes. A group that grows pulls its
-   !> scope up with it, which is how a nested group reaches the struct that
-   !> owns the storage.
+   !> Raise a struct to at least these data-word and pointer counts. A
+   !> group applies the same counts to its scope, so each nested group
+   !> raises the struct that stores the words.
    recursive subroutine dyn_require_struct_size(nodes, id, dwords, pwords, err)
       type(capnp_ptr_t), intent(in) :: nodes(:)
       integer(int64), intent(in) :: id
