@@ -1328,8 +1328,8 @@ contains
          ! A '.' name chain that ends at '(' or the end prints the default struct.
          call text_tail(text, topos + 1, resume, junk, member)
          ! 1.4.0 counts '(' and starts a comment at '#' inside a string.
-         ! The glued groups are 1 expression, so the default struct is written.
-         ! A token after those groups writes 0 bytes.
+         ! 1 or more parenthesized groups the lexer accepts write the default struct.
+         ! Anything else in that span writes 0 bytes.
          ! 1 ')' inside a string returns the depth to 0. 1 later '(' inside
          ! that string starts the next message. The cut string does not lex,
          ! so this message and every later message write 0 bytes.
