@@ -344,8 +344,8 @@ contains
       call check_(error, sh(cmd), 'edges: json depth '//trim(buf))
    end subroutine json_depth
 
-   !> 63 nested structs still match capnp 1.4.0. One more level is a
-   !> 1.6.1 parse error, while 1.4.0 still decodes it.
+   !> Depth 63 still matches capnp 1.4.0. A value inside 64 parentheses
+   !> is a parse error, as in the 1.6.1 lexer, including a thousand-deep value.
    subroutine run_text_depth(error)
       type(error_type), allocatable, intent(out) :: error
       character(len=*), parameter :: sch = &
@@ -363,7 +363,8 @@ contains
       call spit(tmp//'/node.capnp', sch, err)
       call check_(error, err == 0, 'text-depth: schema')
       call text_depth(error, 63, .true.)
-      call text_depth(error, 101, .false.)
+      call text_depth(error, 64, .false.)
+      call text_depth(error, 1000, .false.)
    end subroutine run_text_depth
 
    subroutine text_depth(error, depth, agree)

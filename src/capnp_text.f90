@@ -1898,8 +1898,7 @@ contains
       end do
    end subroutine read_data
 
-   !> Grow the bracket stack. capnp 1.4.0 accepts nests far past 64, up to
-   !> the process stack, so a fixed buffer would reject those inputs.
+   !> Open delimiters stop at MAX_DEPTH, the 1.6.1 lexer cap.
    subroutine push_bracket(stk, depth, ch, err)
       character(len=1), allocatable, intent(inout) :: stk(:)
       integer, intent(inout) :: depth
@@ -1908,6 +1907,10 @@ contains
       character(len=1), allocatable :: grown(:)
       integer :: n, stat
       err = CAPNP_OK
+      if (depth >= MAX_DEPTH) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (.not. allocated(stk)) then
          allocate (stk(16), stat=stat)
          if (stat /= 0) then

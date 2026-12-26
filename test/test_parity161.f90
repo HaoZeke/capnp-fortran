@@ -41,10 +41,10 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t) :: schema
       type(capnp_message_t) :: msg
-      type(capnp_ptr_t) :: root
+      type(capnp_ptr_t) :: root, inner
       character(len=:), allocatable :: src, text
       integer(int8), allocatable :: bytes(:)
-      integer :: err, sink, box, nest
+      integer :: err, sink, box, nest, chain
       integer(int64) :: got
       if (.not. have_capnp()) then
          call schema_skip(error)
@@ -54,13 +54,16 @@ contains
             'struct Sink { count @0 :UInt32; scores @1 :List(Int32);'// &
             ' label @2 :Text; }'//achar(10)// &
             'struct Box { kid @0 :Box; }'//achar(10)// &
-            'struct Nest { sub @0 :List(Nest); }'//achar(10)
+            'struct Nest { sub @0 :List(Nest); }'//achar(10)// &
+            'struct Chain { v @0 :UInt32; next @1 :Chain; }'//achar(10)
       call compile_src(error, schema, src)
       if (allocated(error)) return
       sink = capnp_dyn_find(schema, 'Sink', err)
       box = capnp_dyn_find(schema, 'Box', err)
       nest = capnp_dyn_find(schema, 'Nest', err)
-      call check_(error, sink > 0 .and. box > 0 .and. nest > 0, 'schema')
+      chain = capnp_dyn_find(schema, 'Chain', err)
+      call check_(error, sink > 0 .and. box > 0 .and. nest > 0 .and. chain > 0, &
+                  'schema')
       if (allocated(error)) then
          call capnp_dyn_free(schema)
          return
@@ -74,6 +77,16 @@ contains
       call capnp_message_free(msg)
       call expect_arg(error, schema, sink, &
                       repeat('(', 64)//'count = 1'//repeat(')', 64), 'paren-64-value')
+      text = '(next = '//repeat('(', 62)//'1'//repeat(')', 62)//')'
+      call capnp_text_decode(schema, chain, text, msg, err)
+      root = capnp_root(msg, err)
+      inner = capnp_dyn_getp(schema, chain, root, 'next', err)
+      got = -1_int64
+      if (err == CAPNP_OK) got = capnp_dyn_get_int(schema, chain, inner, 'v', err)
+      call check_(error, err == CAPNP_OK .and. got == 1_int64, 'bare-63')
+      call capnp_message_free(msg)
+      call expect_arg(error, schema, chain, &
+                      '(next = '//repeat('(', 63)//'1'//repeat(')', 63)//')', 'bare-64')
       call expect_arg(error, schema, sink, &
                       repeat('(', 4000)//'count = 1'//repeat(')', 4000), 'paren-4000')
       call expect_ok(error, schema, box, kid_text(64), 'kid-64')
