@@ -1245,16 +1245,37 @@ contains
       select case (tw)
       case (TYPE_VOID)
          call read_ident(sc, tok, err)
-         if (err /= CAPNP_OK) return
-         if (tok /= 'void') err = CAPNP_ERR_ARG
+         if (err /= CAPNP_OK) then
+            if (is_ident_start(peek(sc))) sc%hard = .true.
+            return
+         end if
+         if (tok /= 'void') then
+            ! true, false, nan, and inf are literals. A different type is soft.
+            if (tok /= 'true' .and. tok /= 'false' .and. tok /= 'nan' .and. &
+                tok /= 'inf' .and. tok /= '-inf') sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (.not. scalar_ready(sc, parens)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
       case (TYPE_BOOL)
          call read_ident(sc, tok, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            if (is_ident_start(peek(sc))) sc%hard = .true.
+            return
+         end if
          if (tok == 'true') then
             bv = .true.
          else if (tok == 'false') then
             bv = .false.
          else
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1267,11 +1288,11 @@ contains
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
          if (external_name(tok)) then
-            sc%hard = .true.
+            if (tok(1:1) /= '-') sc%hard = .true.
             err = CAPNP_ERR_ARG
             return
          end if
-         if (.not. value_closed(sc)) then
+         if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1294,11 +1315,11 @@ contains
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
          if (external_name(tok)) then
-            sc%hard = .true.
+            if (tok(1:1) /= '-') sc%hard = .true.
             err = CAPNP_ERR_ARG
             return
          end if
-         if (.not. value_closed(sc)) then
+         if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1317,13 +1338,13 @@ contains
       case (TYPE_FLOAT32)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
-         if (.not. value_closed(sc)) then
+         if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
          call parse_text_f32(tok, f32v, err)
          if (err /= CAPNP_OK) then
-            if (external_name(tok)) sc%hard = .true.
+            if (external_name(tok) .and. tok(1:1) /= '-') sc%hard = .true.
             return
          end if
          if (in_list) then
@@ -1334,13 +1355,13 @@ contains
       case (TYPE_FLOAT64)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
-         if (.not. value_closed(sc)) then
+         if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
             return
          end if
          call parse_text_f64(tok, fv, err)
          if (err /= CAPNP_OK) then
-            if (external_name(tok)) sc%hard = .true.
+            if (external_name(tok) .and. tok(1:1) /= '-') sc%hard = .true.
             return
          end if
          if (in_list) then
@@ -1350,7 +1371,14 @@ contains
          end if
       case (TYPE_TEXT)
          call read_string(sc, s, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            if (is_ident_start(peek(sc))) sc%hard = .true.
+            return
+         end if
+         if (.not. scalar_ready(sc, parens)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
          if (in_list) then
             call capnp_list_set_text(p, int(ix), s, err)
          else
@@ -1358,7 +1386,14 @@ contains
          end if
       case (TYPE_DATA)
          call read_data(sc, raw, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            if (is_ident_start(peek(sc))) sc%hard = .true.
+            return
+         end if
+         if (.not. scalar_ready(sc, parens)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
          if (in_list) then
             call capnp_set_data(p, int(ix), raw, err)
          else
@@ -1366,7 +1401,14 @@ contains
          end if
       case (TYPE_ENUM)
          call parse_enum(schema, t, sc, ord, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            if (.not. is_num_start(peek(sc))) sc%hard = .true.
+            return
+         end if
+         if (.not. scalar_ready(sc, parens)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
          if (in_list) then
             call capnp_list_set_i16(p, ix, capnp_as_i16(ord), err)
          else
@@ -2001,6 +2043,8 @@ contains
                sc%i = sc%i + 1
                d2 = capnp_hex_digit(peek(sc))
                if (d1 < 0 .or. d2 < 0) then
+                  ! `0x"zz"` never becomes a token. capnp 1.4.0 prints nothing.
+                  sc%hard = .true.
                   err = CAPNP_ERR_ARG
                   return
                end if
@@ -2023,6 +2067,7 @@ contains
                n = n + 1
             end do
             if (n == 0) then
+               sc%hard = .true.
                err = CAPNP_ERR_ARG
                return
             end if
