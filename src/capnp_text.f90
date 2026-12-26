@@ -1684,6 +1684,11 @@ contains
       end do
       call mark_dot_name(sc)
       if (sc%hard) then
+         ! 2 items inside () are a soft type mismatch. The name is not resolved.
+         if (outer_tuple(sc, mark)) then
+            sc%hard = .false.
+            sc%i = mark
+         end if
          err = CAPNP_ERR_ARG
          return
       end if
@@ -2445,6 +2450,24 @@ contains
       logical :: y
       y = index('!$%&*+-./:<=>?@^|~', ch) > 0
    end function is_op_char
+
+   !> True when the value opened at mark holds 2 or more items.
+   function outer_tuple(sc, mark) result(y)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: mark
+      logical :: y
+      integer :: saved, n_item
+      logical :: sole_empty
+      y = .false.
+      if (mark < 1 .or. mark > sc%n) return
+      if (sc%s(mark:mark) /= '(') return
+      saved = sc%i
+      sc%i = mark + 1
+      call paren_item_count(sc, n_item, sole_empty)
+      sc%i = saved
+      if (sole_empty) return
+      y = n_item >= 2
+   end function outer_tuple
 
    !> .name is an absolute name. 1.4.0 writes no message.
    !> .5 and .e+ stay soft errors.

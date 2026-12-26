@@ -274,6 +274,14 @@ contains
       call match(error, '(v = .foo)', 'text:binary', 'void absolute name', .true.)
       call match(error, '(li32 = .foo)', 'text:binary', 'list absolute name', .true.)
       call match(error, '(b = (.foo))', 'text:binary', 'parenthesized absolute name', .true.)
+      call match(error, '(b = (.foo, true), i32 = 4)', 'text:binary', &
+                 'absolute name tuple keeps the later field', .true.)
+      call match(error, '(b = ((.foo), true))', 'text:binary', &
+                 'wrapped absolute name tuple stays soft', .true.)
+      call match(error, '(b = (.foo, true)) (i32 = 4)', 'text:binary', &
+                 'absolute name tuple then the next message', .true.)
+      call match(error, '(li32 = [(.foo, 1), 4])', 'text:binary', &
+                 'list tuple with an absolute name keeps the tail', .true.)
       call match(error, '(b = .5)', 'text:binary', 'bool leading dot stays soft', .true.)
       call match(error, '(lt = ["a", .foo])', 'text:binary', 'text list absolute name', .true.)
       call match(error, '(le = [red, .blue])', 'text:binary', 'enum list absolute name', .true.)
