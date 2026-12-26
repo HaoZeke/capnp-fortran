@@ -1310,8 +1310,8 @@ contains
       integer, intent(out) :: rc
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
-      integer :: beg, topos, from, count, err, nbeg, nto, last
-      logical :: hard, soft
+      integer :: beg, topos, from, count, err, resume, last
+      logical :: hard, soft, junk
       rc = 0
       from = 1
       count = 0
@@ -1323,12 +1323,17 @@ contains
             return
          end if
          if (beg == 0) exit
-         ! capnp 1.4.0 lexes a message with the text up to the next one. A
-         ! NUL its lexer cannot read there fails before the message prints.
-         call capnp_text_span(text, topos + 1, nbeg, nto, err)
-         last = len(text)
-         if (err == CAPNP_OK .and. nbeg > 0) last = nbeg - 1
-         if (.not. nul_lexes(text(from:last))) then
+         ! 1.4.0 lexes through the next top-level '('. A token in that tail
+         ! throws before this message is printed, and the stream stops.
+         call text_tail(text, topos + 1, resume, junk)
+         last = resume - 1
+         if (last >= from) then
+            if (.not. nul_lexes(text(from:last))) then
+               call fail('text decode failed', rc)
+               return
+            end if
+         end if
+         if (junk) then
             call fail('text decode failed', rc)
             return
          end if
@@ -1346,7 +1351,7 @@ contains
                   ! 1.4.0 prints this message, then reads the next one.
                   soft = .true.
                   count = count + 1
-                  from = topos + 1
+                  from = resume
                   cycle
                end if
             end if
@@ -1364,7 +1369,7 @@ contains
          call capnp_message_free(msg)
          if (rc /= 0) return
          count = count + 1
-         from = topos + 1
+         from = resume
       end do
       if (count == 0) then
          call fail('empty input', rc)
@@ -1372,6 +1377,52 @@ contains
          call fail('text decode failed', rc)
       end if
    end subroutine text_to_out
+
+   !> 1.4.0 keeps tokens after a value in that message. The next message
+   !> starts at '('. Whitespace, a BOM, and a comment are not tokens.
+   subroutine text_tail(text, from, resume, junk)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: from
+      integer, intent(out) :: resume
+      logical, intent(out) :: junk
+      integer :: i, n
+      character(len=1) :: c
+      logical :: in_cmt
+      junk = .false.
+      n = len(text)
+      resume = n + 1
+      i = from
+      in_cmt = .false.
+      do while (i <= n)
+         c = text(i:i)
+         if (in_cmt) then
+            if (c == achar(10)) in_cmt = .false.
+            i = i + 1
+         else if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. &
+                  c == achar(11) .or. c == achar(12) .or. c == achar(13)) then
+            i = i + 1
+         else if (c == '#') then
+            in_cmt = .true.
+            i = i + 1
+         else if (i + 2 <= n) then
+            if (text(i:i + 2) == char(239)//char(187)//char(191)) then
+               i = i + 3
+            else if (c == '(') then
+               resume = i
+               return
+            else
+               junk = .true.
+               return
+            end if
+         else if (c == '(') then
+            resume = i
+            return
+         else
+            junk = .true.
+            return
+         end if
+      end do
+   end subroutine text_tail
 
    !> Whether every NUL in s is one the Cap'n Proto lexer reads: a raw
    !> byte of a double-quoted string or of a # comment.

@@ -389,6 +389,26 @@ contains
       call match(error, '(uu = -08)', 'text:binary', 'negative broken octal', .true.)
       call match(error, '(uu = -1)', 'text:binary', 'negative unsigned', .true.)
       call match(error, '(uu = -0x10)', 'text:binary', 'negative hex unsigned', .true.)
+      call match(error, '(count = 1))', 'text:binary', 'trailing paren writes nothing', &
+                 .true.)
+      call match(error, '(count = 1),', 'text:binary', 'trailing comma writes nothing', &
+                 .true.)
+      call match(error, '(count = 1) x', 'text:binary', 'trailing name writes nothing', &
+                 .true.)
+      call match(error, '(count = 1) (count = 2))', 'text:binary', &
+                 '1 trailing paren drops that message', .true.)
+      call match(error, '(count = 1) (count = 2) x', 'text:binary', &
+                 '1 trailing name drops that message', .true.)
+      call match(error, '(i32 = 08))', 'text:binary', &
+                 'soft value plus paren writes nothing', .true.)
+      call match(error, '(li32 = [1, 2]))', 'text:binary', &
+                 'list close plus paren writes nothing', .true.)
+      call match(error, '(count = 1) # c'//achar(10)//')', 'text:binary', &
+                 'paren after a comment writes nothing', .true.)
+      call match(error, '(count = 1) # c'//achar(10)//'(count = 2)', 'text:binary', &
+                 'comment between 2 messages')
+      call match(error, '(i32 = 08) (u8 = 3)', 'text:binary', &
+                 'soft value then the next message', .true.)
       call match(error, '(i32 = +1)', 'text:binary', 'plus still prints', .true.)
       call match(error, '(f64 = .5)', 'text:binary', 'leading dot still prints', .true.)
       call match(error, '(f64 = 1e)', 'text:binary', 'bare exponent still prints', .true.)
