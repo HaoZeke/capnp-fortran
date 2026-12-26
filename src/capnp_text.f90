@@ -4592,6 +4592,12 @@ contains
          c = sc%s(j:j)
          if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. c == achar(13)) then
             j = j + 1
+         else if (c == '#') then
+            do
+               j = j + 1
+               if (j > sc%n) return
+               if (sc%s(j:j) == achar(10)) exit
+            end do
          else if (c == '(') then
             depth = depth + 1
             j = j + 1

@@ -3845,6 +3845,12 @@ contains
          'cmp_in text:canonical Tail "(scores = (([],,)), tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Tail "(scores = ([2],, [3]), tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Tail "(scores = (([2],, [3])), tag = 7)"'//achar(10)// &
+         'cmp_nl text:canonical Tail ''(scores = (# c\n([],)), tag = 7)''' &
+         //achar(10)// &
+         'cmp_nl text:canonical Tail ''(scores = (# )\n([2])), tag = 7)''' &
+         //achar(10)// &
+         'cmp_nl text:canonical Tail ''(scores = (# c\n([2],, [3])), tag = 7)''' &
+         //achar(10)// &
          'cmp_in text:canonical Grid "(grid = ([],,), tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Unk "(foo = ([],,), scores = [4], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Box "(scores = ([],,), tag = 5)"'//achar(10)// &
