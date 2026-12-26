@@ -1287,10 +1287,12 @@ contains
       case (TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
-         if (external_name(tok)) then
-            if (tok(1:1) /= '-') sc%hard = .true.
-            err = CAPNP_ERR_ARG
-            return
+         if (has_alpha_non_hex(tok)) then
+            if (external_name(tok)) then
+               if (tok(1:1) /= '-') sc%hard = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
          end if
          if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
@@ -1314,10 +1316,12 @@ contains
       case (TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
-         if (external_name(tok)) then
-            if (tok(1:1) /= '-') sc%hard = .true.
-            err = CAPNP_ERR_ARG
-            return
+         if (has_alpha_non_hex(tok)) then
+            if (external_name(tok)) then
+               if (tok(1:1) /= '-') sc%hard = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
          end if
          if (.not. scalar_ready(sc, parens)) then
             err = CAPNP_ERR_ARG
@@ -2685,7 +2689,8 @@ contains
       type(scan_t), intent(inout) :: sc
       logical :: y
       character(len=1) :: c
-      call skip_ws(sc)
+      c = peek(sc)
+      if (c /= ',' .and. c /= ')' .and. c /= ']') call skip_ws(sc)
       c = peek(sc)
       y = c == ',' .or. c == ')' .or. c == ']'
    end function value_closed
