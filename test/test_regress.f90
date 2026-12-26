@@ -3588,6 +3588,7 @@ contains
          'cmp_in text:canonical Sig "(i8 = (1,), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (-08), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (+1), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (-foo), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical GArm "(u = (a = 4, g = (b = 1) junk), tag = 7)"'//achar(10)// &
          'cmp_in text:canonical UDat "(u = (s = \"a\", d = 0xzz), tag = 1)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 1))"'//achar(10)// &
