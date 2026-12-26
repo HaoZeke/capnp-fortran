@@ -3121,8 +3121,9 @@ contains
       if (jpeek(sc) == 'e' .or. jpeek(sc) == 'E') then
          sc%i = sc%i + 1
          if (jpeek(sc) == '+' .or. jpeek(sc) == '-') sc%i = sc%i + 1
-         ! 1.4.0 keeps a bare exponent in the token. The float parse then
-         ! fails, the value is 0, and the message is still written.
+         ! 1.4.0 keeps a bare exponent in the token. This branch sets
+         ! the value to 0 and returns before capnp_parse_f64. The
+         ! message is still written.
          if (capnp_dec_digit(jpeek(sc)) < 0) then
             jv%str = sc%s(a:sc%i - 1)
             jv%num = 0.0_real64
