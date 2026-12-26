@@ -254,7 +254,9 @@ contains
          '  b @3 :Int32; } } }'//achar(10)// &
          'struct DefG { g :group { union { t @0 :Text = "fallback";'//achar(10)// &
          '  n @1 :Int32; } x @2 :Int32; } }'//achar(10)// &
-         'struct BoxArm { g :group { union { box @0 :Box; n @1 :Int32; } } }'//achar(10)
+         'struct BoxArm { g :group { union { box @0 :Box; n @1 :Int32; } } }'//achar(10)// &
+         'struct Bits { i8 @0 :Int8; i16 @1 :Int16; i32 @2 :Int32;'//achar(10)// &
+         '  u8 @3 :UInt8; u16 @4 :UInt16; u32 @5 :UInt32; li8 @6 :List(Int8); }'//achar(10)
       integer :: err
       if (.not. have_capnp()) then
          call schema_skip(error)
@@ -878,14 +880,18 @@ contains
                  '2 slashes in a string drop the later object', .true.)
       call match(error, '{"txt":"a/'//achar(10)//'/b"} {"i32":1}', 'json:binary', &
                  'a slash, a line feed, then a slash drops the later object', .true.)
-      call match(error, '{"txt":"a/b"}{"i32":2}', 'json:binary', &
-                 '1 slash in a string keeps both messages', .true.)
+      call match(error, '{"txt":"a/"'//achar(10)//'b/c"}{"i32":2}', 'json:binary', &
+                 '1 slash stays pending across a line feed', .true.)
       call match(error, '{"txt":"a/b/c"}'//achar(0)//'{"i32":2}', 'json:binary', &
                  'a later slash then NUL keeps the first message', .true.)
       call match(error, '{"i32":1}'//achar(0)//'{"i32":2}', 'json:binary', &
                  'NUL between objects keeps both messages', .true.)
+      call match(error, '{"txt":"a#b"}{"i32":2}', 'json:binary', &
+                 'hash tight against the next object drops it', .true.)
       call match(error, '{"txt":"{x"}{"i32":2}', 'json:binary', &
                  'an open brace in a string drops the later object', .true.)
+      call match(error, '{"txt":"a/b"}{"i32":2}', 'json:binary', &
+                 '1 slash in a string keeps both messages', .true.)
       call match(error, '{"txt":"x}"}{"i32":2}', 'json:binary', &
                  '1 close brace in a string keeps both messages', .true.)
       call match(error, '(txt = "a)", (i32 = 3))', 'text:binary', &
@@ -1279,6 +1285,28 @@ contains
                  'json number 128 saturates an int8', .true.)
       call match(error, '(i8 = 128)', 'text:binary', &
                  'text int8 128 still saturates', .true.)
+      call match(error, '{"i8":"-200"}', 'json:binary', &
+                 'quoted int8 -200 keeps the low byte', .true., root='Bits')
+      call match(error, '{"i8":"255"}', 'json:binary', &
+                 'quoted int8 255 keeps the low byte', .true., root='Bits')
+      call match(error, '{"i8":"-9223372036854775808"}', 'json:binary', &
+                 'quoted int8 min int64 keeps the low byte', .true., root='Bits')
+      call match(error, '{"i16":"32768"}', 'json:binary', &
+                 'quoted int16 32768 keeps the low bits', .true., root='Bits')
+      call match(error, '{"i32":"-9223372036854775808"}', 'json:binary', &
+                 'quoted int32 min int64 keeps the low bits', .true., root='Bits')
+      call match(error, '{"u8":"18446744073709551615"}', 'json:binary', &
+                 'quoted uint8 max keeps the low byte', .true., root='Bits')
+      call match(error, '{"u8":"  -2"}', 'json:binary', &
+                 'quoted uint8 spaced minus keeps the low byte', .true., root='Bits')
+      call match(error, '{"u16":"65536"}', 'json:binary', &
+                 'quoted uint16 65536 keeps the low bits', .true., root='Bits')
+      call match(error, '{"u32":"4294967296"}', 'json:binary', &
+                 'quoted uint32 2^32 keeps the low bits', .true., root='Bits')
+      call match(error, '{"u32":"  -2"}', 'json:binary', &
+                 'quoted uint32 spaced minus keeps the low bits', .true., root='Bits')
+      call match(error, '{"li8":["128","-129"]}', 'json:binary', &
+                 'quoted int8 list keeps the low bytes', .true., root='Bits')
       call match(error, '{"col":65537}', 'json:text', 'enum 65537')
       call match(error, '{"col":-2}', 'json:text', 'enum minus two')
       call match(error, '{"col":70000}', 'json:text', 'enum 70000')
