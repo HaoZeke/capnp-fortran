@@ -1311,10 +1311,11 @@ contains
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
       integer :: beg, topos, from, count, err, nbeg, nto, last
-      logical :: hard
+      logical :: hard, soft
       rc = 0
       from = 1
       count = 0
+      soft = .false.
       do
          call capnp_text_span(text, from, beg, topos, err)
          if (err /= CAPNP_OK) then
@@ -1342,8 +1343,11 @@ contains
                   call emit_one(sch, idx, benv, msg, root, to, pretty, seg_words, rc)
                   call capnp_message_free(msg)
                   if (rc /= 0) return
-                  call fail('text decode failed', rc)
-                  return
+                  ! 1.4.0 prints this message, then reads the next one.
+                  soft = .true.
+                  count = count + 1
+                  from = topos + 1
+                  cycle
                end if
             end if
             call capnp_message_free(msg)
@@ -1362,7 +1366,11 @@ contains
          count = count + 1
          from = topos + 1
       end do
-      if (count == 0) call fail('empty input', rc)
+      if (count == 0) then
+         call fail('empty input', rc)
+      else if (soft) then
+         call fail('text decode failed', rc)
+      end if
    end subroutine text_to_out
 
    !> Whether every NUL in s is one the Cap'n Proto lexer reads: a raw

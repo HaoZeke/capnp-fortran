@@ -75,6 +75,8 @@ module capnp_text
       integer :: list_next = 1
       !> An unresolved name throws in capnp before a message is printed.
       logical :: hard = .false.
+      !> A bare token failed. One such field leaves its struct unset.
+      logical :: syntax = .false.
       !> 0 is CAPNP_OK. The first soft error stays here while later items run.
       integer :: fault = 0
    end type scan_t
@@ -1114,9 +1116,11 @@ contains
       logical, intent(in) :: allow_short
       type(capnp_ptr_t) :: f
       character(len=:), allocatable :: name
-      integer :: fd, parens, mark
+      integer :: fd, parens, mark, n_assign, n_syntax
       logical :: saw_named
       err = CAPNP_OK
+      n_assign = 0
+      n_syntax = 0
       if (depth > depth_cap(p)) then
          err = CAPNP_ERR_DEPTH
          return
@@ -1166,9 +1170,12 @@ contains
             end if
             sc%i = mark
             err = CAPNP_OK
+            sc%syntax = .false.
             call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
             call keep_soft(sc, err)
             if (err /= CAPNP_OK) return
+            n_assign = 1
+            if (sc%syntax) n_syntax = 1
             call skip_ws(sc)
             if (peek(sc) == ',') then
                sc%i = sc%i + 1
@@ -1198,9 +1205,12 @@ contains
                call capnp_dyn_select(schema, idx, p, name, err)
                if (err /= CAPNP_OK) return
             end if
+            sc%syntax = .false.
             call parse_field_value(schema, f, p, env, sc, depth + 1, err)
             call keep_soft(sc, err)
             if (err /= CAPNP_OK) return
+            n_assign = n_assign + 1
+            if (sc%syntax) n_syntax = n_syntax + 1
          end if
          call skip_ws(sc)
          if (peek(sc) == ',') then
@@ -1215,6 +1225,12 @@ contains
          end if
       end do
       if (parens > 0) call close_parens(sc, parens, err)
+      ! 1 assignment whose expression did not parse is not a struct value.
+      if (err == CAPNP_OK .and. n_assign == 1 .and. n_syntax == 1) then
+         sc%syntax = .true.
+      else if (err == CAPNP_OK) then
+         sc%syntax = .false.
+      end if
    end subroutine parse_struct
 
    recursive subroutine parse_field_value(schema, f, p, env, sc, depth, err)
@@ -1275,6 +1291,11 @@ contains
             call parse_first_field(schema, idx, q, cenv, sc, depth + 1, err)
          end if
          if (err /= CAPNP_OK) return
+         ! 1 failed expression in 1 field leaves the struct unset.
+         if (sc%syntax) then
+            sc%syntax = .false.
+            return
+         end if
          ! A shorthand that does not match leaves the field at its default.
          call capnp_setp(p, int(off), q, err)
       case default
@@ -1344,6 +1365,7 @@ contains
          return
       end if
       if (parens > 0) call close_parens(sc, parens, err)
+      if (err == CAPNP_OK) sc%syntax = .false.
    end subroutine parse_list
 
    recursive subroutine parse_element(schema, et, lst, i, env, sc, depth, err)
@@ -1418,9 +1440,15 @@ contains
       select case (tw)
       case (TYPE_VOID)
          call reject_glued_number(sc, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call note_token_fault(sc, parens, mark)
+            return
+         end if
          call read_ident(sc, tok, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call note_token_fault(sc, parens, mark)
+            return
+         end if
          if (tok /= 'void') then
             ! An unrecognized name is an external constant.
             sc%hard = .true.
@@ -1430,9 +1458,15 @@ contains
          end if
       case (TYPE_BOOL)
          call reject_glued_number(sc, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call note_token_fault(sc, parens, mark)
+            return
+         end if
          call read_ident(sc, tok, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call note_token_fault(sc, parens, mark)
+            return
+         end if
          if (tok == 'true') then
             bv = .true.
          else if (tok == 'false') then
@@ -1451,7 +1485,10 @@ contains
          end if
       case (TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64)
          call read_one_number(sc, tok, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call note_token_fault(sc, parens, mark)
+            return
+         end if
          call seal_parens(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          call capnp_parse_i64(tok, iv, err, allow_octal=.true.)
@@ -1474,18 +1511,37 @@ contains
          call capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)
       case (TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
          call read_one_number(sc, tok, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call note_token_fault(sc, parens, mark)
+            return
+         end if
          call seal_parens(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          call capnp_parse_u64(tok, uv, err, allow_octal=.true.)
          if (err /= CAPNP_OK) then
+            ! 1.4.0 clamps a negative integer token to 0. A broken token stays unset.
+            if (len(tok) > 1) then
+               if (tok(1:1) == '-') then
+                  call capnp_parse_u64(tok(2:), uv, err, allow_octal=.true.)
+                  if (err == CAPNP_OK .and. uv /= 0_int64) then
+                     uv = 0_int64
+                     call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
+                     if (err == CAPNP_OK) err = CAPNP_ERR_ARG
+                     return
+                  end if
+                  err = CAPNP_ERR_ARG
+               end if
+            end if
             call mark_unrecognized(sc, tok)
             return
          end if
          call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
       case (TYPE_FLOAT32)
          call read_one_number(sc, tok, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call note_token_fault(sc, parens, mark)
+            return
+         end if
          call seal_parens(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          call parse_text_f32(tok, f32v, err)
@@ -1511,7 +1567,10 @@ contains
          end if
       case (TYPE_FLOAT64)
          call read_one_number(sc, tok, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call note_token_fault(sc, parens, mark)
+            return
+         end if
          call seal_parens(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          call parse_text_f64(tok, fv, err)
@@ -1537,7 +1596,10 @@ contains
          end if
       case (TYPE_TEXT)
          call read_string(sc, s, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call note_token_fault(sc, parens, mark)
+            return
+         end if
          call seal_parens(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          if (in_list) then
@@ -1547,7 +1609,10 @@ contains
          end if
       case (TYPE_DATA)
          call read_data(sc, raw, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call note_token_fault(sc, parens, mark)
+            return
+         end if
          call seal_parens(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          if (in_list) then
@@ -1557,7 +1622,10 @@ contains
          end if
       case (TYPE_ENUM)
          call parse_enum(schema, t, sc, ord, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call note_token_fault(sc, parens, mark)
+            return
+         end if
          call seal_parens(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          if (in_list) then
@@ -1587,6 +1655,20 @@ contains
       end if
       parens = 0
    end subroutine seal_parens
+
+   !> A failed token inside () is one value. The scan returns to '('.
+   !> A bare failed token is a syntax fault.
+   subroutine note_token_fault(sc, parens, mark)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: parens, mark
+      if (sc%hard) return
+      if (parens > 0) then
+         sc%i = mark
+         sc%syntax = .false.
+      else
+         sc%syntax = .true.
+      end if
+   end subroutine note_token_fault
 
    subroutine parse_text_f64(tok, fv, err)
       character(len=*), intent(in) :: tok
@@ -2009,6 +2091,57 @@ contains
       y = index('!$%&*+-./:<=>?@^|~', ch) > 0
    end function is_op_char
 
+   !> .name is an absolute name. 1.4.0 writes no message.
+   !> .5 and .e+ stay soft errors.
+   subroutine mark_dot_name(sc)
+      type(scan_t), intent(inout) :: sc
+      integer :: j
+      character(len=1) :: c
+      j = sc%i
+      if (j > sc%n) return
+      if (sc%s(j:j) /= '.') return
+      do
+         j = j + 1
+         call adv_gap(sc%s, j)
+         if (j > sc%n) return
+         if (.not. is_ident_start(sc%s(j:j))) return
+         j = j + 1
+         do while (j <= sc%n)
+            if (.not. is_ident_cont(sc%s(j:j))) exit
+            j = j + 1
+         end do
+         call adv_gap(sc%s, j)
+         if (j > sc%n) then
+            sc%hard = .true.
+            return
+         end if
+         c = sc%s(j:j)
+         if (c == '.') cycle
+         if (c == ',' .or. c == ')' .or. c == ']') sc%hard = .true.
+         return
+      end do
+   end subroutine mark_dot_name
+
+   subroutine adv_gap(s, j)
+      character(len=*), intent(in) :: s
+      integer, intent(inout) :: j
+      do
+         if (j > len(s)) return
+         if (s(j:j) == ' ' .or. s(j:j) == achar(9) .or. s(j:j) == achar(10) .or. &
+             s(j:j) == achar(11) .or. s(j:j) == achar(12) .or. s(j:j) == achar(13)) then
+            j = j + 1
+         else if (s(j:j) == '#') then
+            do
+               j = j + 1
+               if (j > len(s)) return
+               if (s(j:j) == achar(10)) exit
+            end do
+         else
+            return
+         end if
+      end do
+   end subroutine adv_gap
+
    subroutine read_numeric(sc, tok, err)
       type(scan_t), intent(inout) :: sc
       character(len=:), allocatable, intent(out) :: tok
@@ -2027,6 +2160,13 @@ contains
          neg = .true.
          sc%i = sc%i + 1
          call skip_ws(sc)
+      end if
+      if (.not. neg .and. peek(sc) == '.') then
+         call mark_dot_name(sc)
+         if (sc%hard) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
       end if
       a = sc%i
       if (is_ident_start(peek(sc))) then

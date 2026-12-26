@@ -115,6 +115,22 @@ contains
       call bare_one(error, '(y = 1e2)', 'y 1e2')
       call bare_one(error, '(x = 1.)', 'x 1.')
       call bare_one(error, '(y = 1ea)', 'y 1ea')
+      call bare_one(error, '(y = 1e.)', 'y 1e.')
+      call bare_one(error, '(y = (1e), x = 9)', 'paren later')
+      call bare_one(error, '(y = (-1e), x = 9)', 'signed paren')
+      call bare_one(error, '(y = (1e,), x = 9)', 'paren comma')
+      call bare_one(error, '(y = (1e, 2), x = 9)', 'tuple unset')
+      call bare_one(error, '(zs = [(1e), 2])', 'list paren')
+      call bare_one(error, '(zs = [(-1e), 3])', 'list signed paren')
+      call bare_one(error, '(zs = [(-1e, 2), 3])', 'list tuple')
+      call bare_one(error, '(y = .e)', 'dot e')
+      call bare_one(error, '(y = .foo)', 'dot foo')
+      call bare_one(error, '(y = .e, x = 9)', 'dot e later')
+      call bare_one(error, '(y = .5e, x = 9)', 'dot 5e')
+      call bare_one(error, '(y = .e+)', 'dot e plus')
+      call bare_one(error, '(y = -.e)', 'signed dot e')
+      call bare_one(error, '(y = 1e) (x = 1)', 'next message')
+      call bare_one(error, '(y = 1ea) (x = 1)', 'hard stops stream')
    end subroutine run_bare_exponent
 
    subroutine bare_one(error, payload, label)
@@ -142,11 +158,13 @@ contains
       character(len=*), parameter :: sch = &
          'using Json = import "/capnp/compat/json.capnp";'//achar(10)// &
          '@0x9a1b2c3d4e5f6071;'//achar(10)// &
+         'struct Box { n @0 :Int32 = 9; m @1 :Int32 = 4; }'//achar(10)// &
          'struct All {'//achar(10)// &
          '  i8 @0 :Int8; u8 @1 :UInt8; i32 @2 :Int32; i64 @3 :Int64; u64 @4 :UInt64;'//achar(10)// &
          '  f64 @5 :Float64; txt @6 :Text; dat @7 :Data;'//achar(10)// &
          '  hx @8 :Data $Json.hex; b64 @9 :Data $Json.base64; col @10 :Color;'//achar(10)// &
-         '  li32 @11 :List(Int32); b @12 :Bool; v @13 :Void;'//achar(10)// &
+         '  li32 @11 :List(Int32); b @12 :Bool; v @13 :Void; box @14 :Box;'//achar(10)// &
+         '  uu @15 :UInt64 = 17; count @16 :Int32 = -7; ratio @17 :Float64 = 2.5;'//achar(10)// &
          '}'//achar(10)// &
          'enum Color { red @0; blue @1; }'//achar(10)
       integer :: err
@@ -247,6 +265,30 @@ contains
       call match(error, '(li32 = [1, 1., 3])', 'text:binary', 'list fraction then value', .true.)
       call match(error, '(li32 = [1, 08, 3], i32 = 4)', 'text:binary', &
                  'list fault keeps later field', .true.)
+      call match(error, '(li32 = [(08), 3])', 'text:binary', &
+                 'paren octal keeps next element', .true.)
+      call match(error, '(li32 = [(010), (08), 4])', 'text:binary', &
+                 'paren octal between values', .true.)
+      call match(error, '(li32 = [(08,), 3])', 'text:binary', &
+                 'paren octal trailing comma', .true.)
+      call match(error, '(li32 = [(010, 6), 3])', 'text:binary', &
+                 'paren octal tuple drops head', .true.)
+      call match(error, '(count = (010, 6))', 'text:binary', &
+                 'paren octal tuple stays unset', .true.)
+      call match(error, '(count = (08), ratio = 1.25)', 'text:binary', &
+                 'paren octal keeps later field', .true.)
+      call match(error, '(count = (010,))', 'text:binary', 'paren octal trailing comma')
+      call match(error, '(box = (n = 08))', 'text:binary', &
+                 'struct sole octal stays unset', .true.)
+      call match(error, '(box = (n = 08), count = 4)', 'text:binary', &
+                 'struct sole octal keeps field', .true.)
+      call match(error, '(box = (n = 08, m = 6))', 'text:binary', &
+                 'struct octal keeps sibling', .true.)
+      call match(error, '(box = (n = 010))', 'text:binary', 'struct octal value')
+      call match(error, '(uu = -010)', 'text:binary', 'negative octal unsigned', .true.)
+      call match(error, '(uu = -08)', 'text:binary', 'negative broken octal', .true.)
+      call match(error, '(uu = -1)', 'text:binary', 'negative unsigned', .true.)
+      call match(error, '(uu = -0x10)', 'text:binary', 'negative hex unsigned', .true.)
       call match(error, '(i32 = +1)', 'text:binary', 'plus still prints', .true.)
       call match(error, '(f64 = .5)', 'text:binary', 'leading dot still prints', .true.)
       call match(error, '(f64 = 1e)', 'text:binary', 'bare exponent still prints', .true.)
