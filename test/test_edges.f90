@@ -339,6 +339,50 @@ contains
                  'unparsed group value leaves the arm', .true.)
       call match(error, '(arm = (empty = .5))', 'text:binary', &
                  'dot number leaves the group arm', .true.)
+      call match(error, '(arm = (empty = "a"))', 'text:binary', &
+                 'string expression selects the group arm', .true.)
+      call match(error, '(arm = (empty = [1]))', 'text:binary', &
+                 'list expression selects the group arm', .true.)
+      call match(error, '(arm = (a = 4, empty = 08))', 'text:binary', &
+                 'broken group value keeps the prior arm', .true.)
+      call match(error, '(arm = (empty = (08)))', 'text:binary', &
+                 'parenthesized broken group value selects the arm', .true.)
+      call match(error, '(arm = (empty = -true))', 'text:binary', &
+                 'minus name leaves the group arm unset', .true.)
+      call match(error, '(g = (gx = 1), g = 08)', 'text:binary', &
+                 'broken group value keeps the earlier bits', .true.)
+      call match(error, '(g = (gx = 1), g = -"hi")', 'text:binary', &
+                 'minus string keeps the earlier group bits', .true.)
+      call match(error, '(box = (n = "hi"))', 'text:binary', &
+                 'string keeps the struct', .true.)
+      call match(error, '(box = (n = "a" "b"))', 'text:binary', &
+                 'adjacent strings keep the struct', .true.)
+      call match(error, '(box = (n = [1]))', 'text:binary', &
+                 'list keeps the struct', .true.)
+      call match(error, '(box = (n = 0x"61"))', 'text:binary', &
+                 'data literal keeps the struct', .true.)
+      call match(error, '(box = (m = "hi"))', 'text:binary', &
+                 'second field string keeps the struct', .true.)
+      call match(error, '(box = (n = "hi"), i32 = 4)', 'text:binary', &
+                 'string struct keeps the later field', .true.)
+      call match(error, '(box = (n = -true))', 'text:binary', &
+                 'minus name leaves the struct unset', .true.)
+      call match(error, '(box = (n = -"hi"))', 'text:binary', &
+                 'minus string leaves the struct unset', .true.)
+      call match(error, '(box = (n = -inf))', 'text:binary', &
+                 'minus inf keeps the struct', .true.)
+      call match(error, '(hold = (b = -"hi"))', 'text:binary', &
+                 'minus string leaves the bool struct unset', .true.)
+      call match(error, '(u = (uc = "hi"))', 'text:binary', &
+                 'struct arm keeps the union struct', .true.)
+      call match(error, '(u = (uc = (n = "hi")))', 'text:binary', &
+                 'wrong type inside a struct arm', .true.)
+      call match(error, '(job = (inner = (n = "hi")))', 'text:binary', &
+                 'wrong type selects the struct arm', .true.)
+      call match(error, '(job = (label = "z", num = "hi"))', 'text:binary', &
+                 'wrong type leaves the earlier text', .true.)
+      call match(error, '(arm = (a = "hi"))', 'text:binary', &
+                 'wrong type keeps the default arm', .true.)
       call match(error, '(b = false junk, i32 = 4)', 'text:binary', &
                  'second token leaves the bool and keeps i32', .true.)
       call match(error, '(box = (n = 1) junk, i32 = 4)', 'text:binary', &

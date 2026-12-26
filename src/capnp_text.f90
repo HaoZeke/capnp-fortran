@@ -1371,8 +1371,8 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         ! init() replaces the previous group, restoring defaults.
-         ! A union arm is selected at that init, before the value is read.
+         ! The value is 1 expression, so init replaces the previous group.
+         ! A union arm is selected at that init.
          call clear_inline_group(schema, idx, p, env, err)
          if (err /= CAPNP_OK) return
          fd = field_discriminant(f)
@@ -1772,7 +1772,7 @@ contains
       case (TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64)
          call read_one_number(sc, tok, err)
          if (err /= CAPNP_OK) then
-            call note_token_fault(sc, parens, mark)
+            call note_number_fault(sc, parens, mark)
             return
          end if
          call seal_parens(sc, parens, mark, err)
@@ -1783,6 +1783,7 @@ contains
             call capnp_parse_u64(tok, iv, err, allow_octal=.true.)
             if (err /= CAPNP_OK) then
                call mark_unrecognized(sc, tok)
+               if (minus_word(tok)) sc%syntax = .true.
                return
             end if
             if (tok(1:1) == '-') then
@@ -1801,7 +1802,7 @@ contains
       case (TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
          call read_one_number(sc, tok, err)
          if (err /= CAPNP_OK) then
-            call note_token_fault(sc, parens, mark)
+            call note_number_fault(sc, parens, mark)
             return
          end if
          call seal_parens(sc, parens, mark, err)
@@ -1836,6 +1837,7 @@ contains
                end if
             end if
             call mark_unrecognized(sc, tok)
+            if (minus_word(tok)) sc%syntax = .true.
             return
          end if
          ! [2^63, 2^64) is above every narrower unsigned maximum.
@@ -1858,7 +1860,7 @@ contains
       case (TYPE_FLOAT32)
          call read_one_number(sc, tok, err)
          if (err /= CAPNP_OK) then
-            call note_token_fault(sc, parens, mark)
+            call note_number_fault(sc, parens, mark)
             return
          end if
          call seal_parens(sc, parens, mark, err)
@@ -1880,6 +1882,7 @@ contains
                   err = CAPNP_ERR_ARG
                end if
             end if
+            if (minus_word(tok)) sc%syntax = .true.
             return
          end if
          if (in_list) then
@@ -1890,7 +1893,7 @@ contains
       case (TYPE_FLOAT64)
          call read_one_number(sc, tok, err)
          if (err /= CAPNP_OK) then
-            call note_token_fault(sc, parens, mark)
+            call note_number_fault(sc, parens, mark)
             return
          end if
          call seal_parens(sc, parens, mark, err)
@@ -1912,6 +1915,7 @@ contains
                   err = CAPNP_ERR_ARG
                end if
             end if
+            if (minus_word(tok)) sc%syntax = .true.
             return
          end if
          if (in_list) then
@@ -2059,6 +2063,15 @@ contains
       sc%i = at
       call note_token_fault(sc, parens, mark)
    end subroutine note_or_expr
+
+   !> read_one_number may keep a partial token, so the scan returns to mark.
+   !> 1 expression of the wrong type, such as "a" or [1], is still 1 item.
+   subroutine note_number_fault(sc, parens, mark)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: parens, mark
+      sc%i = mark
+      call note_or_expr(sc, parens, mark)
+   end subroutine note_number_fault
 
    !> A hard error leaves the scan where it is.
    !> A soft failure inside () returns the scan to '(' and sets syntax false.
@@ -2883,7 +2896,11 @@ contains
       else if (c == '.') then
          call take_dot(sc, ok, err)
          if (err /= CAPNP_OK .or. .not. ok) return
-      else if (c == '-' .or. (c >= '0' .and. c <= '9') .or. is_ident_start(c)) then
+      else if (c == '-') then
+         ! '-' applies to a number or to inf. A name or a string is not an expression.
+         call take_minus(sc, ok, err)
+         if (err /= CAPNP_OK .or. .not. ok) return
+      else if ((c >= '0' .and. c <= '9') .or. is_ident_start(c)) then
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) then
             ! 0x"..." is one binary literal. The number scan stops on the quote.
@@ -2916,6 +2933,49 @@ contains
          end if
       end do
    end subroutine take_expr
+
+   !> '-' applies to a number or to inf.
+   subroutine take_minus(sc, ok, err)
+      type(scan_t), intent(inout) :: sc
+      logical, intent(out) :: ok
+      integer, intent(out) :: err
+      character(len=:), allocatable :: tok
+      integer :: at
+      err = CAPNP_OK
+      ok = .false.
+      if (peek(sc) /= '-') return
+      at = sc%i
+      sc%i = sc%i + 1
+      call skip_ws(sc)
+      if (is_ident_start(peek(sc))) then
+         call read_ident(sc, tok, err)
+         if (err /= CAPNP_OK) return
+         ok = tok == 'inf'
+         return
+      end if
+      call scan_number(sc, err)
+      if (sc%hard) return
+      if (err == CAPNP_OK .and. sc%i > at + 1) ok = .true.
+      err = CAPNP_OK
+   end subroutine take_minus
+
+   !> '-' followed by a name other than inf is not an expression.
+   pure function minus_word(tok) result(y)
+      character(len=*), intent(in) :: tok
+      logical :: y
+      integer :: i
+      y = .false.
+      if (len(tok) < 2) return
+      if (tok(1:1) /= '-') return
+      if (.not. is_ident_start(tok(2:2))) return
+      i = 3
+      do while (i <= len(tok))
+         if (.not. is_ident_cont(tok(i:i))) return
+         i = i + 1
+      end do
+      if (tok(2:) == 'inf') return
+      y = .true.
+   end function minus_word
 
    !> True when one expression ends at a comma, a closer, or the end.
    !> A hard error raised while looking stays set.
