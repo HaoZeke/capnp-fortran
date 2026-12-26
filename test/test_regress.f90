@@ -3765,6 +3765,7 @@ contains
          'cmp_in text:canonical Fg "(g = -inf, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Fg "(g = +inf, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = (,, n = 7), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = (n = 7,,), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = (,, n = 7)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = (.5(x))), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = (v = .5(x)), tag = 9)"'//achar(10)// &
