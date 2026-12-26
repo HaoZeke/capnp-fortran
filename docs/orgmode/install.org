@@ -41,10 +41,11 @@ $ fpm build
 $ fpm test
 #+end_src
 
-CMake adds =-std=f2018= and =-ffree-line-length-none= when
-=CMAKE_Fortran_COMPILER_ID= matches =GNU=. The fpm build does not add
-those two flags. The sources already compile as free-form Fortran 2018
-under the flags fpm passes.
+CMake adds =-std=f2018= when =CMAKE_Fortran_COMPILER_ID= matches
+=GNU=, =LLVMFlang=, or =Flang=. It adds =-ffree-line-length-none=
+only when the id matches =GNU=. The fpm build does not add those
+flags. The sources already compile as free-form Fortran 2018 under
+the flags fpm passes.
 
 ** flang
 
