@@ -1066,6 +1066,7 @@ contains
    end subroutine clear_inline_group_in
 
    !> A non-literal name, a member, or an application has no constant here.
+   !> A later token is a parse error, so that name is not resolved.
    !> true, false, void, nan, and inf stay a type mismatch.
    subroutine shorthand_name(sc)
       type(scan_t), intent(inout) :: sc
@@ -1075,7 +1076,8 @@ contains
          return
       end if
       if (.not. ident_start(sc)) return
-      if (.not. literal_here(sc)) sc%hard = .true.
+      if (literal_here(sc)) return
+      if (ident_closed(sc)) sc%hard = .true.
    end subroutine shorthand_name
 
    !> Assign the struct or group's first field from one un-named value.
@@ -1223,7 +1225,7 @@ contains
       logical, intent(in) :: allow_short
       type(capnp_ptr_t) :: f, slot_t
       character(len=:), allocatable :: name
-      integer :: fd, parens, mark, n_items, n_named, tw, n_item
+      integer :: fd, parens, mark, n_items, n_named, tw, n_item, open_at
       logical :: saw_named, positional_ok, named_ok, defer, sole_empty
       err = CAPNP_OK
       n_items = 0
@@ -1237,13 +1239,18 @@ contains
       if (err /= CAPNP_OK) return
       parens = 0
       saw_named = .false.
+      open_at = sc%i - 1
       call skip_ws(sc)
-      ! (value).name is 1 member, and so is that member plus a later token.
-      ! The root prints the default struct. A finished field value throws.
+      call paren_item_count(sc, n_item, sole_empty)
+      ! (value).name is 1 member. The root prints the default struct.
+      ! 2 items are a tuple. An unnamed member in that tuple is not resolved.
       if (member_present(sc)) then
-         if (depth > 0 .and. wrapped_member(sc)) sc%hard = .true.
-         err = CAPNP_ERR_ARG
-         return
+         if (.not. (n_item >= 2 .and. .not. sole_empty .and. &
+                    .not. suffix_after_open(sc, open_at))) then
+            if (depth > 0 .and. wrapped_member(sc)) sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
       end if
       ! Unwrap a parenthesis only when it holds 1 item.
       ! (,) is 1 empty item and is not a wrapper.
@@ -2160,8 +2167,12 @@ contains
          else if (depth == 0 .and. c == ')') then
             j = j + 1
             left = left - 1
-            y = suffix_at(sc%s, j)
-            if (y) return
+            ! A suffix is external only when it finishes the item.
+            ! A later token is a parse error.
+            if (suffix_at(sc%s, j)) then
+               y = suffix_ends(sc%s, sc%n, j)
+               return
+            end if
             cycle
          end if
          if (c == '(' .or. c == '[') then
@@ -2289,6 +2300,20 @@ contains
       logical :: y
       y = member_body(sc%s, sc%n, sc%i)
    end function wrapped_member
+
+   !> True when .name or (params) follows the parenthesis at open_at.
+   function suffix_after_open(sc, open_at) result(y)
+      type(scan_t), intent(in) :: sc
+      integer, intent(in) :: open_at
+      logical :: y
+      integer :: j
+      y = .false.
+      if (open_at < 1 .or. open_at > sc%n) return
+      if (sc%s(open_at:open_at) /= '(') return
+      j = open_at
+      if (.not. skip_balanced(sc%s, sc%n, j)) return
+      y = suffix_starts(sc%s, sc%n, j)
+   end function suffix_after_open
 
    !> True when a parenthesized value is followed by .name or (params).
    !> A later token does not erase the suffix.
@@ -3562,6 +3587,30 @@ contains
       end if
       sc%i = sc%i + 1
    end subroutine consume_one_string
+
+   !> True when the ident at the scanner ends at a comma, a closer, or the end.
+   function ident_closed(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      j = sc%i
+      if (j > sc%n) return
+      if (.not. is_ident_start(sc%s(j:j))) return
+      j = j + 1
+      do while (j <= sc%n)
+         if (.not. is_ident_cont(sc%s(j:j))) exit
+         j = j + 1
+      end do
+      call adv_gap(sc%s, j)
+      if (j > sc%n) then
+         y = .true.
+         return
+      end if
+      c = sc%s(j:j)
+      y = c == ',' .or. c == ')' .or. c == ']'
+   end function ident_closed
 
    !> True when the ident at the scanner is true, false, void, nan, or inf.
    function literal_here(sc) result(y)

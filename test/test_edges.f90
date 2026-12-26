@@ -624,6 +624,36 @@ contains
                  'member then text keeps the later field', .true.)
       call match(error, '(box = ((n = 1).x junk), i32 = 4)', 'text:binary', &
                  'member junk inside parens keeps the later field', .true.)
+      call match(error, '(box = ((n = 1).x, m = 2))', 'text:binary', &
+                 'unnamed member keeps the named field', .true.)
+      call match(error, '(box = ((n = 1)(), m = 2))', 'text:binary', &
+                 'unnamed application keeps the named field', .true.)
+      call match(error, '(box = ((n = 1).x junk, m = 2))', 'text:binary', &
+                 'unnamed member junk keeps the named field', .true.)
+      call match(error, '(box = (((n = 1).x), m = 2))', 'text:binary', &
+                 'wrapped unnamed member keeps the named field', .true.)
+      call match(error, '(u = ((ua = 1).x, ua = 2))', 'text:binary', &
+                 'unnamed member keeps the union arm', .true.)
+      call match(error, '(g = ((gx = 1).x, gx = 2))', 'text:binary', &
+                 'unnamed member keeps the group field', .true.)
+      call match(error, '(fs = (foo junk), i32 = 4)', 'text:binary', &
+                 'shorthand name junk keeps the later field', .true.)
+      call match(error, '(fe = (red junk), i32 = 4)', 'text:binary', &
+                 'enum name junk keeps the later field', .true.)
+      call match(error, '(fs = (import "a" "b"), i32 = 4)', 'text:binary', &
+                 'import with a second string keeps the later field', .true.)
+      call match(error, '(i32 = ((n = 1).x junk), u8 = 3)', 'text:binary', &
+                 'member junk keeps the later field', .true.)
+      call match(error, '(li32 = [((n = 1).x junk), 2])', 'text:binary', &
+                 'list member junk keeps the tail', .true.)
+      call match(error, '(fss = [(foo junk)])', 'text:binary', &
+                 'list shorthand junk keeps the list', .true.)
+      call match(error, '(fs = (foo junk), i32 = 4) (u8 = 3)', 'text:binary', &
+                 'shorthand junk keeps the next message', .true.)
+      call match(error, '(box = (n = (m = 1).x))', 'text:binary', &
+                 'named member still writes nothing', .true.)
+      call match(error, '(fs = (foo), i32 = 4)', 'text:binary', &
+                 'finished shorthand name still writes nothing', .true.)
       call match(error, '(b = (true.x false), i32 = 4)', 'text:binary', &
                  'member then name keeps the later field', .true.)
       call match(error, '(i32 = (foo(1) 2), u8 = 3)', 'text:binary', &
