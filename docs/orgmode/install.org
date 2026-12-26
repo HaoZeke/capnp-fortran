@@ -82,12 +82,17 @@ when =CMAKE_Fortran_COMPILER_ID= matches =GNU=, =LLVMFlang=, or =Flang=.
 It passes =-ffree-line-length-none= only when the id matches =GNU=.
 You do not pass a further flag for the RPC slot types. The sources
 clear each field of an =rpc_question_slot_t=. =retmsg= there is a
-pointer with a default initializer, and =flang-new= 18.1.3 does not
-reject the empty constructor for that pointer. When that pointer has
-no initializer, =flang-new= 18.1.3 still accepts the empty constructor
-and =gfortran= rejects it. =flang-new= rejects an empty constructor
-when a component is a derived type by value and that component has
-no default initializer. =rpc_answer_slot_t= stores =retmsg= by value.
+pointer with a default initializer. =flang-new= 18.1.3, =gfortran=
+13.3.0, and =gfortran= 15.2.0 accept that empty constructor. When
+that pointer has no initializer, =flang-new= 18.1.3 still accepts
+the empty constructor and the 2 =gfortran= compilers reject it.
+=capnp_message_t= has default initialization. =flang-new= 18.1.3
+rejects an empty constructor for a by-value component of that type
+when the declaration has no initializer. =gfortran= 13.3.0 and
+=gfortran= 15.2.0 accept that constructor. Those 3 compilers
+reject a by-value component whose type has no default
+initialization. =rpc_answer_slot_t= stores =retmsg= by value, and
+=flang-new= rejects that empty constructor.
 
 ** LFortran
 
