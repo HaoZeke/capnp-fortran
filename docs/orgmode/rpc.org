@@ -15,8 +15,9 @@ The same connection handles 4 levels:
 - Level 2. =Persistent.save=. The SturdyRef and the owner are values
   your application defines. This runtime does not restore a SturdyRef.
 - Level 3. =Provide=, =Accept=, and =thirdPartyHosted= introductions,
-  using =schema/rpc-threeparty.capnp=. Cap'n Proto C++ 1.4.0 has no
-  =Provide= or =Accept=, so this is not a live test against that release.
+  using =schema/rpc-threeparty.capnp=. Cap'n Proto C++ 1.4.0 answers
+  =Provide= and =Accept= with =Unimplemented=, so this is not a live
+  test against that release.
 - Level 4. =rpc_join_send= emits a Join set. A Join you receive is
   answered with =Unimplemented=, as in Cap'n Proto 1.4.0, and the
   connection keeps serving.
