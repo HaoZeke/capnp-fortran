@@ -415,10 +415,10 @@ an integer, or that does not fit the field, is an error.
 recovered value is Int64 min. ={"ubig":18446744073709551615}= and
 ={"ubig":18446744073709551616}= are accepted and stored as
 18446744073709551615. Both doubles equal 2^64. The quoted form of
-18446744073709551615 stays exact. A double greater than 2^64 is still
-stored as 18446744073709551615, and both tools then print a recovered
-message and exit 1. capnp 1.4.0 reports =Value out-of-range=. This
-decoder reports =json decode failed=.
+18446744073709551615 stays exact. A double greater than 2^64 in a
+Uint64 field is still stored as 18446744073709551615, and both tools
+then print a recovered message and exit 1. capnp 1.4.0 reports
+=Value out-of-range=. This decoder reports =json decode failed=.
 
 * capnpf
 

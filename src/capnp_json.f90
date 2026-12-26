@@ -22,8 +22,10 @@
 !> An unquoted integer is rounded through a double, as capnp
 !> 1.4.0 does. 9007199254740993 becomes 9007199254740992. A rounded
 !> value that is not an integer, or that does not fit the field, is
-!> an argument error. A double equal to 2^64 is stored as
-!> 18446744073709551615. An incomplete exponent is stored as 0.
+!> an argument error. A Uint64 field stores
+!> 18446744073709551615 when the double equals 2^64. An integer or
+!> float value stores 0 when an unquoted exponent has no digits, and
+!> the decode reports a recoverable failure.
 !> A quoted integer keeps every digit.
 module capnp_json
    use capnp

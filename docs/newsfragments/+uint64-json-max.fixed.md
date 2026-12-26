@@ -1,1 +1,1 @@
-An unquoted JSON integer whose double is 2^64 is stored as 18446744073709551615.
+A Uint64 field stores 18446744073709551615 when an unquoted JSON number's double equals 2^64.
