@@ -13,7 +13,8 @@ with the struct, list, and capability readers.
 
 * Membranes
 
-=rpc_membrane_policy_t= in =src/capnp_rpc.F90= is a local wrapper.
+=rpc_membrane_policy_t= in =src/capnp_rpc.F90= is the policy shared by
+every wrapper of 1 membrane.
 The =inbound= and =outbound= procedures that =rpc_policy_bind= stores
 allow or reject one call. The =in_redir= and =out_redir= procedures
 may name another capability, and the call goes there. The server is
@@ -59,8 +60,9 @@ parameter, an =<iface>_client_t=, an =<iface>_<method>_begin= /
 Its =rpc= component is an =rpc_server_t=, and each method is a
 =c_funptr=. The generated =<iface>_dispatch= routes method ordinals to
 the procedure stored for that method. You fill parameters in
-=_begin=, then you call =rpc_call_send=, then =_wait=. =test/generated/adder_capnp.f90= is
-that shape, and =test/test_rpc_typed.f90= calls it.
+=_begin=, then you call =rpc_call_send=, then =_wait=.
+=test/generated/adder_capnp.f90= is that shape, and
+=test/test_rpc_typed.f90= calls it.
 
 A =-> stream= method pairs the generated =_begin= with
 =rpc_stream_send= and =rpc_stream_finish=. The generator does not

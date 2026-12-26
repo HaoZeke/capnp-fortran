@@ -264,11 +264,29 @@ call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), err)
 call payload_content_set(ctx%results, s, err)
 #+end_src
 
-=spawned_dispatch= is an =rpc_dispatch_raw= procedure and
-=spawned_free= is an =rpc_free_raw= procedure. =spawned_free= receives
-=c_loc= of the server and deallocates it.
-The export keeps the server address after =dispatch= returns, so the
-server is allocated and not a local variable of =dispatch=.
+=spawned_dispatch= is an =rpc_dispatch_raw= procedure.
+=spawned_free= is an =rpc_free_raw= procedure. It receives =c_loc= of
+the server and deallocates it.
+The export keeps the server address after =dispatch= returns.
+The 2 procedures are in the same module as the export.
+The module uses =iso_c_binding=, =capnp=, =capnp_rpc=, and =rpc_capnp=.
+
+#+begin_src fortran
+subroutine spawned_dispatch(raw, ctx, err)
+   type(c_ptr), intent(in) :: raw
+   type(rpc_call_ctx_t), intent(inout) :: ctx
+   integer, intent(out) :: err
+   err = CAPNP_OK
+end subroutine spawned_dispatch
+
+subroutine spawned_free(raw)
+   type(c_ptr), intent(in) :: raw
+   type(rpc_server_t), pointer :: self
+   call c_f_pointer(raw, self)
+   deallocate (self)
+end subroutine spawned_free
+#+end_src
+
 Pass =owned=.true.= when this vat allocated the server. The export
 table frees it when the refcount reaches 0. =rpc_conn_close= drops
 every export, because the peer will not send =Release=. A server
@@ -396,7 +414,7 @@ subroutine allow_local(host, port, allow)
 end subroutine allow_local
 
 conn%dial_allow => allow_local
-call rpc_introduction_dial(conn, nonce, introduced, boot, err)
+call rpc_introduction_dial(conn, nonce, introduced, err=err)
 call rpc_accept_send(introduced, nonce, .false., qid, err)
 call rpc_introduction_done(conn, nonce, err)
 #+end_src

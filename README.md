@@ -469,7 +469,7 @@ Membranes cover part of `capnp/membrane.h`. A policy can allow or reject
 an inbound or outbound call. The `in_redir` and `out_redir` procedures
 that `rpc_policy_bind` stores may name another capability, and the call
 goes to that capability.
-The server pointer is borrowed: that server must outlive the call.
+The server is borrowed: that server must outlive the call.
 Server dispatch follows a redirect that names a local server. A redirect
 that names an import, a local export, or a pipeline capability returns
 `CAPNP_ERR_ARG` from that dispatch. `rpc_call_begin` accepts those three
