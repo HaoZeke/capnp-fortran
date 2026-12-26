@@ -1512,10 +1512,11 @@ contains
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err
       integer :: fd, perr
-      logical :: saved, mine, group_arm
+      logical :: saved, mine, group_arm, arm_kept
       err = CAPNP_OK
       saved = sc%wrote
       sc%wrote = .false.
+      arm_kept = .false.
       fd = field_discriminant(f)
       group_arm = fd /= NO_DISCRIMINANT .and. field_which(f) == FIELD_GROUP
       ! setInUnion writes the discriminant and leaves the previous arm.
@@ -1540,9 +1541,17 @@ contains
                sc%hit = .false.
                return
             end if
+            arm_kept = .true.
          end if
       end if
       call parse_field_value(schema, f, p, env, sc, depth, err)
+      ! `(,,1)` clears the group bits and would drop the arm. 1.4.0 keeps it.
+      perr = err
+      if (arm_kept) then
+         call capnp_set_which(p, &
+            int(node_struct_discriminant_offset(schema%nodes(idx))), fd, err)
+         if (err == CAPNP_OK) err = perr
+      end if
       mine = sc%wrote
       perr = err
       sc%wrote = saved
@@ -1648,9 +1657,10 @@ contains
             end if
             if (peek(sc) == ')') then
                sc%i = sc%i + 1
-               ! `(([1]))` is the list `[1]`. The extra closers stay with it.
+               ! `(([1]))` is the list `[1]`. Close the wrapper, then the next field.
                if (parens > 0) call close_parens(sc, parens, err)
                err = CAPNP_ERR_ARG
+               sc%struct_ok = .false.
                return
             end if
             if (peek(sc) == ',') then
@@ -2082,9 +2092,11 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         if (fate /= 0) then
+         if (fate /= 0 .and. .not. (fate == 2 .and. &
+             node_struct_discriminant_count(schema%nodes(idx)) > 0)) then
             ! A positional tuple stores nothing. A member or a bare name throws.
             ! A parse error still leaves the cleared group in place.
+            ! `(g = (,,1))` is fate 2 on a union. Parse that arm below.
             call clear_inline_group(schema, idx, p, env, err)
             if (err /= CAPNP_OK) return
             if (fate == 1) sc%hard = .true.
@@ -4509,6 +4521,12 @@ contains
       was = sc%hard
       call skip_ws(sc)
       c = peek(sc)
+      ! `@4 (x)` is not an application. The next field stays.
+      if (sigil_char(c)) then
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
       if (c == '+') then
          ! `+1(x)` is not an application.
          sc%i = mark
@@ -4559,13 +4577,6 @@ contains
       ! `import "file"` is an external constant. capnp 1.4.0 prints nothing.
       if (import_closed(sc)) y = .true.
       if (y) then
-         sc%hard = was
-         sc%i = mark
-         return
-      end if
-      ! `@4 (x)` is a missed ordinal, not a call. The next field stays.
-      call skip_ws(sc)
-      if (sigil_char(peek(sc))) then
          sc%hard = was
          sc%i = mark
          return
