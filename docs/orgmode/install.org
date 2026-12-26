@@ -54,12 +54,12 @@ fpm 0.13 treats the compiler name =flang= as LLVM Flang (=flang-new=).
 $ fpm test --compiler flang
 #+end_src
 
-flang rejects =-ffree-line-length-none=. The build must not pass that
-flag to flang. =CMakeLists.txt= still adds =-std=f2018= and
-=-ffree-line-length-none= when =CMAKE_Fortran_COMPILER_ID= matches
-=LLVMFlang= or =Flang=. You do not pass a further flag for the RPC
-slot types. The sources clear each field of an =rpc_question_slot_t=.
-flang rejects an empty =rpc_question_slot_t()= constructor.
+flang rejects =-ffree-line-length-none=. CMake passes =-std=f2018=
+when =CMAKE_Fortran_COMPILER_ID= matches =GNU=, =LLVMFlang=, or =Flang=.
+It passes =-ffree-line-length-none= only when the id matches =GNU=.
+You do not pass a further flag for the RPC slot types. The sources
+clear each field of an =rpc_question_slot_t=. flang rejects an empty
+=rpc_question_slot_t()= constructor.
 
 ** LFortran
 
@@ -69,6 +69,9 @@ from =/dev/null= on that command.
 #+begin_src console
 $ fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null
 #+end_src
+
+LFortran 0.71.0 stops in =src/capnp_rpc.f90= while deallocating 1
+polymorphic pointer, so that command does not finish on that compiler.
 
 =--separate-compilation= writes 1 object per source file. fpm links
 those objects. =--cpp= preprocesses =src/capnp_endian.F90=, which uses
@@ -83,7 +86,7 @@ terminal keeps that read waiting.
 The CMake test matches the id =GNU=, =LLVMFlang=, or =Flang=.
 The id =LFortran= does not match =Flang=. Use the fpm command above
 for LFortran. =-ffree-line-length-none= is the gfortran form of that
-option. The build must not pass it to flang.
+option. CMake passes it only when the id matches =GNU=.
 
 * fpm
 
@@ -233,6 +236,10 @@ $ cmake --build build-cmake
 $ cmake -S . -B build-flang -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=flang
 $ cmake --build build-flang
 #+end_src
+
+flang 18.1.3, identified as LLVMFlang, stops on 1 polymorphic type in
+=src/capnp_rpc_transport.f90=, so the flang build above does not finish
+on that compiler.
 
 The products of a top-level build are:
 

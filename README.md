@@ -46,6 +46,9 @@ LFortran. The 3 flags are required. Redirect standard input from `/dev/null`.
 $ fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null
 ```
 
+LFortran 0.71.0 stops in `src/capnp_rpc.f90` while deallocating 1
+polymorphic pointer, so that command does not finish on that compiler.
+
 `--separate-compilation` writes 1 object per file, which is what fpm links. `--cpp` preprocesses `src/capnp_endian.F90` (`#ifdef __OPTIMIZE__`). `--realloc-lhs-arrays` reallocates allocatable arrays and deferred-length characters on assignment. `< /dev/null` closes standard input so an LFortran invocation that reads a program from the terminal does not wait. Flag-by-flag notes, Meson, CMake, and pkg-config are in the [install page](docs/orgmode/install.org).
 
 Live codec and codegen comparisons need the standard schemas beside `capnp` (`include/capnp/compat/json.capnp`) and, for the C++ parity cases, `capnp.pc`, `g++`, `pkg-config`, and `python3`. Debian and Ubuntu put the compiler in `capnproto` and those schemas plus `capnp.pc` in `libcapnp-dev`:
@@ -108,6 +111,10 @@ $ cmake --build build-cmake
 $ cmake -S . -B build-flang -DCMAKE_BUILD_TYPE=Release -DCMAKE_Fortran_COMPILER=flang
 $ cmake --build build-flang
 ```
+
+flang 18.1.3 stops on 1 polymorphic type in `src/capnp_rpc_transport.f90`,
+so that flang build does not finish on that compiler.
+CMake passes `-ffree-line-length-none` only when the compiler id is GNU.
 
 `CAPNP_FORTRAN_BUILD_PLUGIN` defaults to ON for a top-level build and OFF under FetchContent. `CAPNP_FORTRAN_BUILD_SHARED` and `CAPNP_FORTRAN_INSTALL` are the other two options. CMake installs `.mod` files under `include/capnp_fortran` (underscore). That directory name is not the Meson one.
 

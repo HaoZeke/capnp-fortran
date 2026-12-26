@@ -16,8 +16,10 @@ constructor =rpc_question_slot_t()= when a component has no default
 initializer. The sources clear those RPC slots field by field. The note
 is in =CHANGELOG.md= under 0.2.3.
 
-With LFortran you pass this flag string to the test suite:
-=fpm test --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null=.
+With LFortran you select that compiler and pass this flag string:
+=fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null=.
+LFortran 0.71.0 stops in =src/capnp_rpc.f90= while deallocating 1
+polymorphic pointer, so that command does not finish on that compiler.
 
 * Build, compile, and run
 

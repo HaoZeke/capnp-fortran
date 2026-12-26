@@ -1002,8 +1002,11 @@ flang rejects =-ffree-line-length-none=. The build must not pass that flag to fl
 LFortran runs the suite with separate compilation, the preprocessor, and realloc-lhs arrays:
 
 #+begin_src console
-$ fpm test --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null
+$ fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays" < /dev/null
 #+end_src
+
+LFortran 0.71.0 stops in =src/capnp_rpc.f90= while deallocating 1
+polymorphic pointer, so that command does not finish on that compiler.
 
 * Related pages
 
