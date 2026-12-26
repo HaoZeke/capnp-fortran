@@ -1,5 +1,6 @@
 !> Allocation-failure rows for the new status returns.
-!> One row covers the builder's first segment table.
+!> One row covers the default builder's arena allocation.
+!> That builder keeps its 2 segment slots inline, so the table is not a heap allocation.
 !> One row covers growth of that table.
 !> One row covers an empty byte decode.
 !> One row covers an empty view decode.
@@ -21,7 +22,7 @@ program alloc_status
    character(len=512) :: line
    character(len=32) :: rows(12), row, arg
    !> Proved counts in row order. A short count means that branch was not reached.
-   integer, parameter :: want(12) = [2, 2, 1, 1, 2, 1, 9, 8, 10, 6, 2, 1]
+   integer, parameter :: want(12) = [1, 2, 1, 1, 2, 1, 9, 8, 10, 6, 2, 1]
    integer :: n, i, rc, indices, proved, crashes, stat
    integer :: total_crashes
 

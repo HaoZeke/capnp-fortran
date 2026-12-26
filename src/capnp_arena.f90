@@ -121,7 +121,12 @@ module capnp_arena
       ! the live slot. move_alloc is not used: on LFortran it can stop
       ! when the array move's own allocation fails.
       type(capnp_segment_t), allocatable :: slot_a(:), slot_b(:)
+      ! 1 selects slot_a and 2 selects slot_b.
+      ! 3 selects fix_a, the inline table of a default builder.
+      ! That table is part of this value, so a parent copy has its own
+      ! segment 1 and a view of the copy does not write the source.
       integer :: table_slot = 0
+      type(capnp_segment_t) :: fix_a(2)
       ! Owned segment bytes live in an allocatable arena, also released
       ! at scope exit. The arena is a 0-based byte array so a field store
       ! can index it. Once that arena exists, a later segment that needs
@@ -133,11 +138,14 @@ module capnp_arena
       ! segment 1 while that segment is arena_a at byte 0.
       ! bump_gen is the generation of that prefix.
       ! bump_fast is true only when bump_gen is not 0, bump_cap is at
-      ! least 0, the live segment table is allocated with a segment 1,
-      ! and that segment's bump_at equals bump_gen.
+      ! least 0, and segment 1's bump_at equals bump_gen.
+      ! slot_a and slot_b supply that element only when the table is
+      ! allocated and its size is at least 1.
+      ! fix_a is a 2 element component, so element 1 is present.
       ! note_bump adds 1 to bump_gen, replaces a non-positive result with
-      ! 1, and stores that value in segment 1 of the live table when that
-      ! table is allocated and its size is at least 1.
+      ! 1, and stores that value in segment 1 of the live table.
+      ! For slot_a and slot_b that store runs when the table is allocated
+      ! and its size is at least 1.
       ! Direct allocation writes arena_a when bump_fast is true, from_seg
       ! is absent, nsegs is 1, bump_len is at least 0 and at most
       ! bump_cap, and the request has at least 1 word and fits in the
@@ -248,13 +256,9 @@ contains
       msg%segment_words = DEFAULT_FIRST_WORDS
       msg%next_words = DEFAULT_FIRST_WORDS
       nbytes = DEFAULT_FIRST_WORDS*CAPNP_WORD_BYTES
-      allocate (msg%slot_a(2), stat=stat)
-      if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
-         err = CAPNP_ERR_ALLOC
-         call capnp_message_free(msg)
-         return
-      end if
-      msg%table_slot = 1
+      ! 2 inline slots, so segment 2 is reserved before nsegs grows.
+      ! No heap table: segment 1's bump_at is a fixed offset.
+      msg%table_slot = 3
       msg%nsegs = 1
       allocate (msg%arena_a(0_int64:nbytes - 1_int64), stat=stat)
       if (stat /= 0 .or. .not. allocated(msg%arena_a)) then
@@ -264,13 +268,13 @@ contains
       end if
       msg%arena_slot = 1
       msg%arena_end = nbytes
-      call arena_slot_base(msg%arena_a, msg%slot_a(1)%raw)
-      msg%slot_a(1)%cap = nbytes
-      msg%slot_a(1)%len = CAPNP_WORD_BYTES
-      msg%slot_a(1)%owned = .true.
-      msg%slot_a(1)%pool_at = 0_int64
-      msg%slot_a(1)%pool_chunk = 0
-      msg%slot_a(1)%far_pad = .false.
+      call arena_slot_base(msg%arena_a, msg%fix_a(1)%raw)
+      msg%fix_a(1)%cap = nbytes
+      msg%fix_a(1)%len = CAPNP_WORD_BYTES
+      msg%fix_a(1)%owned = .true.
+      msg%fix_a(1)%pool_at = 0_int64
+      msg%fix_a(1)%pool_chunk = 0
+      msg%fix_a(1)%far_pad = .false.
       msg%bump_cap = nbytes
       msg%bump_len = CAPNP_WORD_BYTES
       call note_bump(msg)
@@ -387,7 +391,9 @@ contains
       type(capnp_message_t), intent(inout) :: msg
       msg%bump_gen = msg%bump_gen + 1_int64
       if (msg%bump_gen <= 0_int64) msg%bump_gen = 1_int64
-      if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+      if (msg%table_slot == 3) then
+         msg%fix_a(1)%bump_at = msg%bump_gen
+      else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
          if (size(msg%slot_a) >= 1) msg%slot_a(1)%bump_at = msg%bump_gen
       else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
          if (size(msg%slot_b) >= 1) msg%slot_b(1)%bump_at = msg%bump_gen
@@ -432,7 +438,9 @@ contains
    subroutine capnp_message_table(msg, segs)
       type(capnp_message_t), intent(in), target :: msg
       type(capnp_segment_t), pointer, intent(out) :: segs(:)
-      if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+      if (msg%table_slot == 3) then
+         segs => msg%fix_a
+      else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
          segs => msg%slot_a
       else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
          segs => msg%slot_b
@@ -448,7 +456,9 @@ contains
       integer :: stat
       if (c_associated(c_loc(dst), c_loc(src))) return
       ! gfortran 13 passes a shallow temporary for dst = dst.
-      if (dst%table_slot == 1 .and. src%table_slot == 1) then
+      if (dst%table_slot == 3 .and. src%table_slot == 3) then
+         if (c_associated(c_loc(dst%fix_a), c_loc(src%fix_a))) return
+      else if (dst%table_slot == 1 .and. src%table_slot == 1) then
          if (allocated(dst%slot_a) .and. allocated(src%slot_a)) then
             if (c_associated(c_loc(dst%slot_a), c_loc(src%slot_a))) return
          end if
@@ -693,6 +703,7 @@ contains
       type(capnp_message_t), intent(inout) :: msg
       integer :: i, nseg
       if (bump_fast(msg) .and. msg%npad == 0 .and. msg%nsegs <= 1) then
+         if (msg%table_slot == 3) call reset_fix(msg)
          if (allocated(msg%slot_a)) deallocate (msg%slot_a)
          if (allocated(msg%slot_b)) deallocate (msg%slot_b)
          if (allocated(msg%arena_a)) deallocate (msg%arena_a)
@@ -732,6 +743,7 @@ contains
                call capnp_bytes_free(capnp__s1(i)%raw)
          end do
       end if
+      if (msg%table_slot == 3) call reset_fix(msg)
       call table_drop(msg)
       call arena_drop(msg)
       msg%nsegs = 0
@@ -760,7 +772,13 @@ contains
       integer(int64) :: at, cap, base, narena
       ok = .false.
       if (seg_idx < 1 .or. byte_off < 0_int64 .or. nbytes < 0_int64) return
-      if (msg%table_slot == 1) then
+      if (msg%table_slot == 3) then
+         if (seg_idx > size(msg%fix_a)) return
+         if (.not. msg%fix_a(seg_idx)%owned) return
+         if (msg%fix_a(seg_idx)%pool_chunk /= 0) return
+         at = msg%fix_a(seg_idx)%pool_at
+         cap = msg%fix_a(seg_idx)%cap
+      else if (msg%table_slot == 1) then
          if (.not. allocated(msg%slot_a)) return
          if (seg_idx > size(msg%slot_a)) return
          if (.not. msg%slot_a(seg_idx)%owned) return
@@ -832,7 +850,9 @@ contains
                   msg%arena_a(msg%bump_len:msg%bump_len + need - 1_int64) = 0_int8
                byte_off = msg%bump_len
                msg%bump_len = msg%bump_len + need
-               if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+               if (msg%table_slot == 3) then
+                  msg%fix_a(1)%len = msg%bump_len
+               else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
                   msg%slot_a(1)%len = msg%bump_len
                else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
                   msg%slot_b(1)%len = msg%bump_len
@@ -1242,6 +1262,10 @@ contains
       logical :: ok
       ok = .false.
       if (msg%bump_gen == 0_int64 .or. msg%bump_cap < 0_int64) return
+      if (msg%table_slot == 3) then
+         ok = msg%fix_a(1)%bump_at == msg%bump_gen
+         return
+      end if
       if (msg%table_slot == 1) then
          if (.not. allocated(msg%slot_a)) return
          if (size(msg%slot_a) < 1) return
@@ -1266,7 +1290,14 @@ contains
       if (msg%arena_slot /= 1 .or. .not. allocated(msg%arena_a)) return
       n = size(msg%arena_a, kind=int64)
       if (n < msg%bump_cap) return
-      if (msg%table_slot == 1) then
+      if (msg%table_slot == 3) then
+         if (.not. msg%fix_a(1)%owned) return
+         if (msg%fix_a(1)%pool_chunk /= 0) return
+         if (msg%fix_a(1)%pool_at /= 0_int64) return
+         if (msg%fix_a(1)%cap /= msg%bump_cap) return
+         if (msg%fix_a(1)%len /= msg%bump_len) return
+         ok = .true.
+      else if (msg%table_slot == 1) then
          if (.not. allocated(msg%slot_a)) return
          if (size(msg%slot_a, kind=int64) < 1_int64) return
          if (.not. msg%slot_a(1)%owned) return
@@ -1296,6 +1327,11 @@ contains
       if (seg < 1) return
       if (seg == 1 .and. bump_fast(msg) .and. msg%bump_len >= 0_int64) then
          n = msg%bump_len
+         return
+      end if
+      if (msg%table_slot == 3) then
+         if (seg > size(msg%fix_a)) return
+         n = msg%fix_a(seg)%len
          return
       end if
       if (msg%table_slot == 1) then
@@ -1500,6 +1536,23 @@ contains
          n = (nbytes + 7_int64)/8_int64
       end if
    end function round_words
+
+   ! Drop inline-table ownership. The slots themselves stay in the message.
+   subroutine reset_fix(msg)
+      type(capnp_message_t), intent(inout) :: msg
+      integer :: i
+      do i = 1, 2
+         if (allocated(msg%fix_a(i)%loose)) deallocate (msg%fix_a(i)%loose)
+         msg%fix_a(i)%raw = c_null_ptr
+         msg%fix_a(i)%owned = .false.
+         msg%fix_a(i)%cap = 0_int64
+         msg%fix_a(i)%len = 0_int64
+         msg%fix_a(i)%pool_at = -1_int64
+         msg%fix_a(i)%pool_chunk = 0
+         msg%fix_a(i)%far_pad = .false.
+         msg%fix_a(i)%bump_at = 0_int64
+      end do
+   end subroutine reset_fix
 
    subroutine table_bind(msg)
       type(capnp_message_t), intent(inout) :: msg

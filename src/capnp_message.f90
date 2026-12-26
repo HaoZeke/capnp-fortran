@@ -1611,8 +1611,18 @@ contains
          call write_ptr_slot(msg, 1, 0_int64, r, err)
          return
       end if
-      if (bump_fast(msg) .and. q%seg == 1 .and. &
-          q%kind == CAPNP_PK_STRUCT .and. associated(q%msg, msg)) then
+      if (q%seg == 1 .and. q%kind == CAPNP_PK_STRUCT .and. &
+          associated(q%msg, msg) .and. msg%bump_gen /= 0_int64 .and. &
+          msg%bump_cap >= 0_int64) then
+         if (msg%table_slot == 3) then
+            if (msg%fix_a(1)%bump_at /= msg%bump_gen) then
+               call write_ptr_slot(msg, 1, 0_int64, q, err)
+               return
+            end if
+         else if (.not. bump_fast(msg)) then
+            call write_ptr_slot(msg, 1, 0_int64, q, err)
+            return
+         end if
          if (cp_get_i64(msg%arena_a, 0_int64) == 0_int64) then
             call cp_put_i64(msg%arena_a, 0_int64, local_ptr_word(q, 0_int64))
             err = CAPNP_OK
@@ -2534,12 +2544,23 @@ contains
       if (.not. span_ok(msg, seg, slot, 8_int64)) return
             block
       logical :: capnp__fast
-      capnp__fast = seg == 1 .and. bump_fast(msg)
+      capnp__fast = .false.
+      if (seg == 1 .and. msg%bump_gen /= 0_int64 .and. &
+          msg%bump_cap >= 0_int64) then
+         if (msg%table_slot == 3) then
+            capnp__fast = msg%fix_a(1)%bump_at == msg%bump_gen
+         else
+            capnp__fast = bump_fast(msg)
+         end if
+      end if
       if (capnp__fast) then
          w = cp_get_i64 (msg%arena_a, slot)
       else
       capnp__sg => null()
-      if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+      if (msg%table_slot == 3) then
+         if (seg >= 1 .and. seg <= size(msg%fix_a)) &
+            capnp__sg => msg%fix_a(seg)
+      else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
          if (seg >= 1 .and. seg <= size(msg%slot_a)) &
             capnp__sg => msg%slot_a(seg)
       else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
@@ -2629,12 +2650,23 @@ contains
          capnp__w = local_ptr_word(q, slot/8_int64)
                block
       logical :: capnp__fast
-      capnp__fast = sseg == 1 .and. bump_fast(msg)
+      capnp__fast = .false.
+      if (sseg == 1 .and. msg%bump_gen /= 0_int64 .and. &
+          msg%bump_cap >= 0_int64) then
+         if (msg%table_slot == 3) then
+            capnp__fast = msg%fix_a(1)%bump_at == msg%bump_gen
+         else
+            capnp__fast = bump_fast(msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i64 (msg%arena_a, slot, capnp__w)
       else
       capnp__sg => null()
-      if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+      if (msg%table_slot == 3) then
+         if (sseg >= 1 .and. sseg <= size(msg%fix_a)) &
+            capnp__sg => msg%fix_a(sseg)
+      else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
          if (sseg >= 1 .and. sseg <= size(msg%slot_a)) &
             capnp__sg => msg%slot_a(sseg)
       else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
@@ -2842,12 +2874,23 @@ contains
       if (off < 0_int64 .or. (off + 1_int64)*8_int64 > data_bits(p)) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          capnp__w = cp_get_i8 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -2913,12 +2956,23 @@ contains
       capnp__w = ieor(v, d)
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i8 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -2970,12 +3024,23 @@ contains
       if (err /= CAPNP_OK) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          v = cp_get_i8 (p%msg%arena_a, base)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -3030,12 +3095,23 @@ contains
       if (err /= CAPNP_OK) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i8 (p%msg%arena_a, base, v)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -3231,12 +3307,23 @@ contains
       if (off < 0_int64 .or. (off + 2_int64)*8_int64 > data_bits(p)) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          capnp__w = cp_get_i16 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -3302,12 +3389,23 @@ contains
       capnp__w = ieor(v, d)
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i16 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -3359,12 +3457,23 @@ contains
       if (err /= CAPNP_OK) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          v = cp_get_i16 (p%msg%arena_a, base)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -3419,12 +3528,23 @@ contains
       if (err /= CAPNP_OK) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i16 (p%msg%arena_a, base, v)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -3612,12 +3732,23 @@ contains
       if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -3683,12 +3814,23 @@ contains
       capnp__w = ieor(v, d)
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i32 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -3740,12 +3882,23 @@ contains
       if (err /= CAPNP_OK) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          v = cp_get_i32 (p%msg%arena_a, base)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -3800,12 +3953,23 @@ contains
       if (err /= CAPNP_OK) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i32 (p%msg%arena_a, base, v)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -3983,12 +4147,23 @@ contains
       if (off < 0_int64 .or. (off + 8_int64)*8_int64 > data_bits(p)) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          capnp__w = cp_get_i64 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -4054,12 +4229,23 @@ contains
       capnp__w = ieor(v, d)
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i64 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -4111,12 +4297,23 @@ contains
       if (err /= CAPNP_OK) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          v = cp_get_i64 (p%msg%arena_a, base)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -4171,12 +4368,23 @@ contains
       if (err /= CAPNP_OK) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i64 (p%msg%arena_a, base, v)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -4357,12 +4565,23 @@ contains
       if (off < 0_int64 .or. (off + 1_int64)*8_int64 > data_bits(p)) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          capnp__w = cp_get_i8 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -4433,12 +4652,23 @@ contains
       capnp__w = int(u, int8)
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i8 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -4491,12 +4721,23 @@ contains
       if (off < 0_int64 .or. (off + 2_int64)*8_int64 > data_bits(p)) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          capnp__w = cp_get_i16 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -4567,12 +4808,23 @@ contains
       capnp__w = int(u, int16)
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i16 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -4625,12 +4877,23 @@ contains
       if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -4701,12 +4964,23 @@ contains
       capnp__w = int(u, int32)
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i32 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -4760,12 +5034,23 @@ contains
       if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -4831,12 +5116,23 @@ contains
       capnp__w = ieor(cp_f32_bits(x), d)
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i32 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -4906,12 +5202,23 @@ contains
       if (off < 0_int64 .or. (off + 8_int64)*8_int64 > data_bits(p)) return
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          capnp__w = cp_get_i64 (p%msg%arena_a, p%off + off)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
@@ -4977,12 +5284,23 @@ contains
       capnp__w = ieor(cp_f64_bits(x), d)
             block
       logical :: capnp__fast
-      capnp__fast = p%seg == 1 .and. bump_fast(p%msg)
+      capnp__fast = .false.
+      if (p%seg == 1 .and. p%msg%bump_gen /= 0_int64 .and. &
+          p%msg%bump_cap >= 0_int64) then
+         if (p%msg%table_slot == 3) then
+            capnp__fast = p%msg%fix_a(1)%bump_at == p%msg%bump_gen
+         else
+            capnp__fast = bump_fast(p%msg)
+         end if
+      end if
       if (capnp__fast) then
          call cp_put_i64 (p%msg%arena_a, p%off + off, capnp__w)
       else
       capnp__sg => null()
-      if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= size(p%msg%fix_a)) &
+            capnp__sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
          if (p%seg >= 1 .and. p%seg <= size(p%msg%slot_a)) &
             capnp__sg => p%msg%slot_a(p%seg)
       else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
