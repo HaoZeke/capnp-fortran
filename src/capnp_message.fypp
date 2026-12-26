@@ -3939,7 +3939,10 @@ contains
       end do
    end function dec_nd
 
-   !> that fits in a segment tail when every number fits in width digits.
+   !> Fill a List(Text) from 1 lead, 1 width, and 1 trail.
+   !> size(nums) equals the list length. nums(lbound(nums, 1)) is list element 0.
+   !> A clear little-endian pointer list writes each fitting text into the
+   !> segment tail when every number fits in width digits.
    !> An occupied slot, a composite element, or a wider number uses
    !> capnp_list_set_text_dec.
    recursive subroutine capnp_list_set_text_decs(p, lead, nums, width, trail, err)
