@@ -70,11 +70,17 @@ That test stops in =src/capnp_rpc_transport.f90= on 1 polymorphic type,
 so it does not finish on this compiler. =fpm build --compiler flang-new=
 does finish. That build leaves the RPC sources out of the library.
 It also writes module files under =build/flang-new_*=.
-A later =fpm test= runs 3 cases that search =build=.
+A later =fpm test= runs cases that search =build=.
 =canonical-release= exits 1 on =capnp_arena.mod= under
 =build/flang-new_*=. =unloaded-guard= and =json-unloaded-guard=
-exit 1 on =capnp.mod= there. gfortran reports that the file is not
-a GNU Fortran module file. Remove =build/flang-new_*= before that
+exit 1 on =capnp.mod= there. 7 codegen cases compile with =-I=
+on the directory of the newest =capnp.mod= and exit 1 on that
+file. 4 of the cases are =codegen-suffix-clamp=,
+=codegen-long-annotation-text=, =codegen-void-const=, and
+=codegen-implicit-roundtrip=. 3 more cases are
+=codegen-box-default=, =codegen-box-const=, and
+=codegen-box-any-tag=. gfortran reports that the file is not a
+GNU Fortran module file. Remove =build/flang-new_*= before that
 test.
 
 flang rejects =-ffree-line-length-none=. CMake passes =-std=f2018=
