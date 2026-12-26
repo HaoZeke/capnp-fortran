@@ -222,6 +222,13 @@ contains
       sc%s => text
       sc%n = len(text)
       sc%i = 1
+      ! 1.4.0 rejects a character that cannot start a token.
+      call lex_token_chars(sc, err)
+      if (err /= CAPNP_OK) then
+         last_hard = sc%hard
+         if (present(hard_failed)) hard_failed = sc%hard
+         return
+      end if
       ! The 1.6.1 lexer rejects a glued number before it resolves a field.
       call lex_glued_numbers(sc, err)
       if (err /= CAPNP_OK) then
@@ -3209,6 +3216,68 @@ contains
       sc%i = at
       err = CAPNP_OK
    end subroutine reject_glued_number
+
+   !> 1.4.0 fails the message when a code character cannot start a token.
+   !> A string, a raw string, and a comment may hold that character.
+   subroutine lex_token_chars(sc, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: err
+      integer :: i
+      character(len=1) :: c
+      logical :: in_cmt, in_str, in_raw
+      err = CAPNP_OK
+      in_cmt = .false.
+      in_str = .false.
+      in_raw = .false.
+      i = 1
+      do while (i <= sc%n)
+         c = sc%s(i:i)
+         if (in_cmt) then
+            if (c == achar(10)) in_cmt = .false.
+            i = i + 1
+            cycle
+         end if
+         if (in_str) then
+            if (in_raw) then
+               if (c == achar(10) .or. c == achar(13)) in_str = .false.
+               i = i + 1
+               cycle
+            end if
+            if (c == '\') then
+               i = i + 2
+               cycle
+            else if (c == '"') then
+               in_str = .false.
+            end if
+            i = i + 1
+            cycle
+         end if
+         if (c == '#') then
+            in_cmt = .true.
+            i = i + 1
+         else if (c == '"' .or. c == '`') then
+            in_str = .true.
+            in_raw = c == '`'
+            i = i + 1
+         else if (is_lex_ws(c) .or. is_ident_start(c) .or. is_op_char(c) .or. &
+                  (c >= '0' .and. c <= '9') .or. c == '(' .or. c == ')' .or. &
+                  c == '[' .or. c == ']' .or. c == ',') then
+            i = i + 1
+         else if (i + 2 <= sc%n) then
+            if (sc%s(i:i + 2) == char(239)//char(187)//char(191)) then
+               i = i + 3
+            else
+               sc%hard = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         else
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+      end do
+   end subroutine lex_token_chars
 
    !> A glued number anywhere in the text is a lex error, including after
    !> an unknown field. Strings and comments do not contain tokens.

@@ -357,6 +357,18 @@ contains
                  'text list name writes nothing', .true.)
       call match(error, '(i32 = 1) junk', 'text:binary', &
                  'trailing name writes nothing', .true.)
+      call match(error, '(i32 = ''a'')', 'text:binary', &
+                 'single quote writes nothing', .true.)
+      call match(error, '(i32 = 1;)', 'text:binary', &
+                 'semicolon writes nothing', .true.)
+      call match(error, '(i32 = {1})', 'text:binary', &
+                 'brace writes nothing', .true.)
+      call match(error, '(i32 = 1\2)', 'text:binary', &
+                 'backslash writes nothing', .true.)
+      call match(error, '(txt = "it''s")', 'text:binary', &
+                 'quote inside text still prints', .true.)
+      call match(error, '(i32 = 1) # it''s', 'text:binary', &
+                 'quote inside comment still prints', .true.)
       call match(error, '(i32 = 1) (i32 = 2) junk', 'text:binary', &
                  'trailing name keeps the earlier message', .true.)
       call match(error, '(u = (uc = (n = 08)))', 'text:binary', &
