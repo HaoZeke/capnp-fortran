@@ -1701,14 +1701,30 @@ contains
       integer(int64) :: iv, uv
       real(real64) :: fv
       real(real32) :: f32v
-      integer :: tw, ord, parens, mark
-      logical :: bv
+      integer :: tw, ord, parens, mark, n_item
+      logical :: bv, sole_empty
       err = CAPNP_OK
       parens = 0
       call skip_ws(sc)
       mark = sc%i
-      do while (peek(sc) == '(')
+      ! Unwrap a parenthesis only when it holds 1 item.
+      ! 2 items are a tuple, so a name inside them stays unresolved.
+      do
+         if (peek(sc) /= '(') exit
          sc%i = sc%i + 1
+         call paren_item_count(sc, n_item, sole_empty)
+         if (sole_empty .or. n_item /= 1) then
+            ! (tuple).name is still an external constant.
+            if (suffix_after_items(sc, parens + 1)) then
+               sc%hard = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
+            sc%i = mark
+            sc%syntax = .false.
+            err = CAPNP_ERR_ARG
+            return
+         end if
          parens = parens + 1
          call skip_ws(sc)
       end do
@@ -1739,10 +1755,9 @@ contains
             ! 1 name inside () is an external constant.
             ! A second value is a soft type mismatch.
             ! true, false, void, nan, and inf stay soft on a type miss.
-            call name_or_tuple(sc, parens, mark, err)
-            if (sc%hard .and. literal_name(tok)) sc%hard = .false.
+            call name_suffix_or_tuple(sc, parens, mark, tok, .true., err)
          else
-            call seal_parens(sc, parens, mark, err)
+            call accept_scalar(sc, parens, mark, err)
          end if
       case (TYPE_BOOL)
          call reject_glued_number(sc, err)
@@ -1760,11 +1775,10 @@ contains
          else if (tok == 'false') then
             bv = .false.
          else
-            call name_or_tuple(sc, parens, mark, err)
-            if (sc%hard .and. literal_name(tok)) sc%hard = .false.
+            call name_suffix_or_tuple(sc, parens, mark, tok, .true., err)
             return
          end if
-         call seal_parens(sc, parens, mark, err)
+         call accept_scalar(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          if (in_list) then
             call capnp_list_set_bool(p, ix, bv, err)
@@ -1777,7 +1791,7 @@ contains
             call note_number_fault(sc, parens, mark)
             return
          end if
-         call seal_parens(sc, parens, mark, err)
+         call accept_scalar(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          call capnp_parse_i64(tok, iv, err, allow_octal=.true.)
          if (err /= CAPNP_OK) then
@@ -1807,7 +1821,7 @@ contains
             call note_number_fault(sc, parens, mark)
             return
          end if
-         call seal_parens(sc, parens, mark, err)
+         call accept_scalar(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          call capnp_parse_u64(tok, uv, err, allow_octal=.true.)
          if (err /= CAPNP_OK) then
@@ -1865,7 +1879,7 @@ contains
             call note_number_fault(sc, parens, mark)
             return
          end if
-         call seal_parens(sc, parens, mark, err)
+         call accept_scalar(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          call parse_text_f32(tok, f32v, err)
          if (err /= CAPNP_OK) then
@@ -1898,7 +1912,7 @@ contains
             call note_number_fault(sc, parens, mark)
             return
          end if
-         call seal_parens(sc, parens, mark, err)
+         call accept_scalar(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          call parse_text_f64(tok, fv, err)
          if (err /= CAPNP_OK) then
@@ -1932,8 +1946,7 @@ contains
                call note_or_expr(sc, parens, mark)
                return
             end if
-            call name_or_tuple(sc, parens, mark, err)
-            if (sc%hard .and. literal_name(tok)) sc%hard = .false.
+            call name_suffix_or_tuple(sc, parens, mark, tok, .true., err)
             return
          end if
          call read_string(sc, s, err)
@@ -1941,7 +1954,7 @@ contains
             call note_or_expr(sc, parens, mark)
             return
          end if
-         call seal_parens(sc, parens, mark, err)
+         call accept_scalar(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          if (in_list) then
             call capnp_list_set_text(p, int(ix), s, err)
@@ -1955,8 +1968,7 @@ contains
                call note_or_expr(sc, parens, mark)
                return
             end if
-            call name_or_tuple(sc, parens, mark, err)
-            if (sc%hard .and. literal_name(tok)) sc%hard = .false.
+            call name_suffix_or_tuple(sc, parens, mark, tok, .true., err)
             return
          end if
          call read_data(sc, raw, err)
@@ -1964,7 +1976,7 @@ contains
             call note_or_expr(sc, parens, mark)
             return
          end if
-         call seal_parens(sc, parens, mark, err)
+         call accept_scalar(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          if (in_list) then
             call capnp_set_data(p, int(ix), raw, err)
@@ -1982,7 +1994,7 @@ contains
             if (err /= CAPNP_OK) then
                ! An enum does not treat true, false, void, nan, or inf as
                ! literals, so a parenthesized one stays an external constant.
-               call name_or_tuple(sc, parens, mark, err)
+               call name_suffix_or_tuple(sc, parens, mark, tok, .false., err)
                return
             end if
          else
@@ -1992,7 +2004,7 @@ contains
                return
             end if
          end if
-         call seal_parens(sc, parens, mark, err)
+         call accept_scalar(sc, parens, mark, err)
          if (err /= CAPNP_OK) return
          if (in_list) then
             call capnp_list_set_i16(p, ix, capnp_as_i16(ord), err)
@@ -2005,39 +2017,187 @@ contains
       if (err == CAPNP_OK) sc%wrote = .true.
    end subroutine store_scalar
 
-   !> Close value parentheses before the scalar is stored.
-   !> A second value rewinds to the opening parenthesis and stores nothing.
-   subroutine seal_parens(sc, parens, mark, err)
+   !> True when .name or (params) follows index j.
+   function suffix_at(s, j) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: j
+      logical :: y
+      integer :: k
+      y = .false.
+      k = j
+      call adv_gap(s, k)
+      if (k > len(s)) return
+      if (s(k:k) == '(') then
+         y = .true.
+         return
+      end if
+      if (s(k:k) /= '.') return
+      k = k + 1
+      call adv_gap(s, k)
+      if (k > len(s)) return
+      y = is_ident_start(s(k:k))
+   end function suffix_at
+
+   !> True when a suffix sits after nclose closing parentheses.
+   function suffix_after_items(sc, nclose) result(y)
+      type(scan_t), intent(in) :: sc
+      integer, intent(in) :: nclose
+      logical :: y
+      integer :: j, depth, left
+      logical :: in_str, in_raw, in_cmt
+      character(len=1) :: c
+      y = .false.
+      if (nclose <= 0) return
+      j = sc%i
+      left = nclose
+      depth = 0
+      in_str = .false.
+      in_raw = .false.
+      in_cmt = .false.
+      do while (j <= sc%n .and. left > 0)
+         c = sc%s(j:j)
+         if (in_cmt) then
+            j = j + 1
+            if (c == achar(10)) in_cmt = .false.
+            cycle
+         end if
+         if (in_str) then
+            if (in_raw) then
+               j = j + 1
+               if (c == achar(10) .or. c == achar(13)) in_str = .false.
+               cycle
+            end if
+            if (c == '\') then
+               j = j + 2
+               cycle
+            end if
+            j = j + 1
+            if (c == '"') in_str = .false.
+            cycle
+         end if
+         if (c == '#') then
+            in_cmt = .true.
+            j = j + 1
+            cycle
+         else if (c == '"' .or. c == '`') then
+            in_str = .true.
+            in_raw = c == '`'
+            j = j + 1
+            cycle
+         else if (depth == 0 .and. c == ')') then
+            j = j + 1
+            left = left - 1
+            y = suffix_at(sc%s, j)
+            if (y) return
+            cycle
+         end if
+         if (c == '(' .or. c == '[') then
+            depth = depth + 1
+         else if ((c == ')' .or. c == ']') .and. depth > 0) then
+            depth = depth - 1
+         end if
+         j = j + 1
+      end do
+   end function suffix_after_items
+
+   !> .name or (params) after a value is an external constant.
+   function external_suffix(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      j = sc%i
+      call adv_gap(sc%s, j)
+      if (j > sc%n) return
+      c = sc%s(j:j)
+      if (c == '(') then
+         y = .true.
+         return
+      end if
+      if (c /= '.') return
+      j = j + 1
+      call adv_gap(sc%s, j)
+      if (j > sc%n) return
+      y = is_ident_start(sc%s(j:j))
+   end function external_suffix
+
+   !> Close 1 parenthesis. A suffix between layers is an external constant.
+   subroutine close_one_scalar(sc, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: err
+      integer :: n
+      n = 1
+      call close_parens(sc, n, err)
+   end subroutine close_one_scalar
+
+   !> Close 1-item parentheses, then reject a suffix or a second token.
+   subroutine accept_scalar(sc, parens, mark, err)
       type(scan_t), intent(inout) :: sc
       integer, intent(inout) :: parens
       integer, intent(in) :: mark
       integer, intent(out) :: err
       err = CAPNP_OK
-      if (parens <= 0) return
-      call close_parens(sc, parens, err)
-      if (err /= CAPNP_OK) then
-         sc%i = mark
+      do while (parens > 0)
+         if (external_suffix(sc)) then
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         call close_one_scalar(sc, err)
+         if (err /= CAPNP_OK) then
+            if (suffix_after_items(sc, parens)) sc%hard = .true.
+            if (.not. sc%hard) sc%i = mark
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         parens = parens - 1
+      end do
+      if (external_suffix(sc)) then
+         sc%hard = .true.
          err = CAPNP_ERR_ARG
          return
       end if
-      parens = 0
-   end subroutine seal_parens
+      call stop_second_token(sc, err)
+   end subroutine accept_scalar
 
-   !> 1 name inside () is an external constant.
-   !> A second value is a soft type mismatch, and the name stays unresolved.
-   subroutine name_or_tuple(sc, parens, mark, err)
+   !> A suffix on a name is an external constant. A bare literal name is not.
+   !> An enum passes soften false, so true, false, void, nan, and inf stay hard.
+   subroutine name_suffix_or_tuple(sc, parens, mark, tok, soften, err)
       type(scan_t), intent(inout) :: sc
       integer, intent(inout) :: parens
       integer, intent(in) :: mark
+      character(len=*), intent(in) :: tok
+      logical, intent(in) :: soften
       integer, intent(out) :: err
-      sc%hard = .false.
-      if (parens > 0) then
-         call seal_parens(sc, parens, mark, err)
-         if (err /= CAPNP_OK) return
-      end if
+      err = CAPNP_OK
+      do while (parens > 0)
+         if (external_suffix(sc)) then
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         call close_one_scalar(sc, err)
+         if (err /= CAPNP_OK) then
+            if (suffix_after_items(sc, parens)) sc%hard = .true.
+            if (.not. sc%hard) then
+               sc%i = mark
+               sc%hard = .false.
+            end if
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         parens = parens - 1
+         if (external_suffix(sc)) then
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+      end do
       sc%hard = .true.
       err = CAPNP_ERR_ARG
-   end subroutine name_or_tuple
+      if (soften .and. literal_name(tok)) sc%hard = .false.
+   end subroutine name_suffix_or_tuple
 
    !> 1 well-formed expression of the wrong type is still 1 item.
    !> A broken token uses note_token_fault.
@@ -2066,12 +2226,13 @@ contains
       call note_token_fault(sc, parens, mark)
    end subroutine note_or_expr
 
-   !> read_one_number may keep a partial token, so the scan returns to mark.
+   !> read_one_number may keep a partial token, so a bare value returns to mark.
+   !> Inside (), the scan stays put so a member suffix can set the hard flag.
    !> 1 expression of the wrong type, such as "a" or [1], is still 1 item.
    subroutine note_number_fault(sc, parens, mark)
       type(scan_t), intent(inout) :: sc
       integer, intent(in) :: parens, mark
-      sc%i = mark
+      if (parens <= 0) sc%i = mark
       call note_or_expr(sc, parens, mark)
    end subroutine note_number_fault
 
@@ -2083,6 +2244,10 @@ contains
       integer, intent(in) :: parens, mark
       if (sc%hard) return
       if (parens > 0) then
+         if (suffix_after_items(sc, parens)) then
+            sc%hard = .true.
+            return
+         end if
          sc%i = mark
          sc%syntax = .false.
       else
@@ -2763,6 +2928,8 @@ contains
       call skip_ws(sc)
       c = peek(sc)
       if (c == achar(0) .or. c == ')' .or. c == ',' .or. c == ']') return
+      ! .name and (params) are a member and an application. Both are external.
+      if (external_suffix(sc)) sc%hard = .true.
       err = CAPNP_ERR_ARG
    end subroutine stop_second_token
 

@@ -282,6 +282,28 @@ contains
                  'absolute name tuple then the next message', .true.)
       call match(error, '(li32 = [(.foo, 1), 4])', 'text:binary', &
                  'list tuple with an absolute name keeps the tail', .true.)
+      call match(error, '(b = (true.x))', 'text:binary', &
+                 'bool member writes nothing', .true.)
+      call match(error, '(b = ((true).x))', 'text:binary', &
+                 'layered bool member writes nothing', .true.)
+      call match(error, '(i32 = (5).x)', 'text:binary', &
+                 'int member writes nothing', .true.)
+      call match(error, '(i32 = (foo(1)), u8 = 3)', 'text:binary', &
+                 'application writes nothing', .true.)
+      call match(error, '(i32 = (5)extra, u8 = 3)', 'text:binary', &
+                 'paren junk keeps the later field', .true.)
+      call match(error, '(i32 = (08).x)', 'text:binary', &
+                 'broken octal member writes nothing', .true.)
+      call match(error, '(i32 = (5, 6).x)', 'text:binary', &
+                 'tuple member writes nothing', .true.)
+      call match(error, '(col = (true, red), i32 = 4)', 'text:binary', &
+                 'enum literal tuple keeps later', .true.)
+      call match(error, '(le = [(true), red])', 'text:binary', &
+                 'enum list literal writes nothing', .true.)
+      call match(error, '(txt = ''ab'')', 'text:binary', &
+                 'text single quote writes nothing', .true.)
+      call match(error, '(i32 = 4, txt = ''z'')', 'text:binary', &
+                 'single quote drops the earlier field', .true.)
       call match(error, '(b = .5)', 'text:binary', 'bool leading dot stays soft', .true.)
       call match(error, '(lt = ["a", .foo])', 'text:binary', 'text list absolute name', .true.)
       call match(error, '(le = [red, .blue])', 'text:binary', 'enum list absolute name', .true.)
