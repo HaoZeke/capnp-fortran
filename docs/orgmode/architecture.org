@@ -106,11 +106,12 @@ round-trip through the other.
 
 * Code generator: two-pass emission
 
-=capnpc-fortran= (=app/capnpc_emit.f90=, driven by
-=app/capnpc_schema.f90=) is a =capnp compile -o= plugin. It reads
-a serialized =CodeGeneratorRequest= from stdin with accessors written
-in this runtime. =capnpc-c= reads its request the same way. The plugin
-does not need generated code for the schema of its own input.
+=capnpc-fortran= (=app/main.f90= and =app/capnpc_emit.f90=) is a
+=capnp compile -o= plugin. It reads a serialized
+=CodeGeneratorRequest= from stdin with accessors in
+=src/capnp_schema.f90=. =capnpc-c= reads its request the same way.
+The plugin does not need generated code for the schema of its own
+input.
 
 Emission for each requested file walks the node graph twice:
 
