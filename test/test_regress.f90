@@ -3717,6 +3717,23 @@ contains
          'cmp_in text:canonical UGp "(g = ((-1)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = (-1,), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical UGp "(g = ((,1)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = +1), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = .5), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = -), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = 08), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = 0x"ab"), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = 1), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = -0e0), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = -.foo, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical LInn "(items = [(foo,)], tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical LInn "(items = [(([1]))], tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (((foo()) junk)), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = import \"/capnp/c++.capnp\"(x), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = import \"/capnp/c++.capnp\".foo, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = @4 (x), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Flag "($4(x), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical LInn "(items = [(1,,2)], tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Wrap "(inner = ([1]), tag = 9, scores = [1])"'//achar(10)// &
          'cmp_in text:canonical Sig "((foo))"'//achar(10)// &
          'cmp_in text:canonical Sig "((0X10), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [((foo).bar)], tag = 4)"'//achar(10)// &

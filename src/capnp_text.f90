@@ -1527,7 +1527,12 @@ contains
             sc%hit = .false.
             return
          end if
-         if (peek(sc) == '(' .or. .not. shorthand_rejected(sc)) then
+         ! `+1`, `.5`, `08`, and a bare `-` are not expressions.
+         ! `0x"ab"` is one value, so that arm is selected.
+         call skip_ws(sc)
+         if ((peek(sc) == '(' .or. blob_at(sc) .or. &
+              .not. shorthand_rejected(sc)) .and. &
+             .not. group_arm_skipped(sc)) then
             call capnp_set_which(p, &
                int(node_struct_discriminant_offset(schema%nodes(idx))), fd, err)
             if (err /= CAPNP_OK) then
@@ -1643,6 +1648,8 @@ contains
             end if
             if (peek(sc) == ')') then
                sc%i = sc%i + 1
+               ! `(([1]))` is the list `[1]`. The extra closers stay with it.
+               if (parens > 0) call close_parens(sc, parens, err)
                err = CAPNP_ERR_ARG
                return
             end if
@@ -1839,11 +1846,16 @@ contains
                            all_arms=.true.)
                         if (err /= CAPNP_OK) return
                      end if
-                     call skip_to_delim(sc)
-                     if (sc%hard) then
-                        sc%struct_ok = .false.
-                        return
-                     end if
+                     ! `(1,, 2)` is one missed group. The inner comma stays here.
+                     do
+                        call skip_to_delim(sc)
+                        if (sc%hard) then
+                           sc%struct_ok = .false.
+                           return
+                        end if
+                        if (peek(sc) /= ',') exit
+                        sc%i = sc%i + 1
+                     end do
                      call skip_ws(sc)
                      if (peek(sc) == ')') sc%i = sc%i + 1
                      sc%shaped = .true.
@@ -1959,7 +1971,8 @@ contains
                   end if
                   call skip_ws(sc)
                   if (.not. sign_group_at(sc, vmark) .and. &
-                      .not. minus_name_at(sc, vmark)) then
+                      .not. minus_name_at(sc, vmark) .and. &
+                      .not. dash_dot_at(sc, vmark)) then
                      if ((peek(sc) == '.' .or. peek(sc) == '(') .and. closed_suffix(sc)) then
                         sc%hard = .true.
                         sc%defer = .true.
@@ -2095,6 +2108,8 @@ contains
                call clear_inline_group(schema, idx, p, env, err)
                if (err /= CAPNP_OK) return
                call take_paren_group(sc)
+               ! The bracket inside the group is not the next list field.
+               call drop_lists_through(sc)
                err = CAPNP_ERR_ARG
                return
             end if
@@ -2205,6 +2220,8 @@ contains
             dotf = ch == '.'
             if (ch == '[') then
                call take_paren_group(sc)
+               ! The bracket inside the group is not the next list field.
+               call drop_lists_through(sc)
                err = CAPNP_ERR_ARG
                return
             end if
@@ -2571,9 +2588,17 @@ contains
             end if
          end if
          if (peek(sc) == '(') then
-            ! `((foo).bar)`, `(.foo)`, and `([1].foo)` are external.
+            ! `(foo,)` is the name `foo`. A trailing comma is not a second slot.
             ! `name =` is a struct. Do not scan that element to its end.
             ! Junk after the group still keeps the element.
+            if (.not. element_is_named(sc) .and. paren_closed_miss(sc)) then
+               call take_paren_group(sc)
+               sc%hard = .true.
+               sc%defer = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
+            ! `((foo).bar)`, `(.foo)`, and `([1].foo)` are external.
             if (elem_external_shape(sc)) then
                if (paren_closed_miss(sc)) then
                   sc%hard = .true.
@@ -4463,7 +4488,12 @@ contains
       end if
       call skip_ws(sc)
       c = peek(sc)
-      y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      if (c == '(' .or. c == '.') then
+         ! `import "..."(x)` and `import "...".foo` are external.
+         y = closed_suffix(sc)
+      else
+         y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      end if
       sc%hard = was
       sc%i = mark
    end function import_closed
@@ -4529,6 +4559,13 @@ contains
       ! `import "file"` is an external constant. capnp 1.4.0 prints nothing.
       if (import_closed(sc)) y = .true.
       if (y) then
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
+      ! `@4 (x)` is a missed ordinal, not a call. The next field stays.
+      call skip_ws(sc)
+      if (sigil_char(peek(sc))) then
          sc%hard = was
          sc%i = mark
          return
@@ -4791,6 +4828,11 @@ contains
          return
       end if
       if (failed) then
+         fate = 3
+         return
+      end if
+      ! `(((foo()) junk))` is the same miss as `((foo()) junk)`.
+      if (kind == 3) then
          fate = 3
          return
       end if
@@ -6725,6 +6767,35 @@ contains
           applied_value(sc) .or. paren_closed_miss(sc)
    end function composite_hard
 
+   !> `$ @ * % & ^ ! ~ ? :` open an ordinal slot, not a name.
+   function sigil_char(c) result(y)
+      character(len=1), intent(in) :: c
+      logical :: y
+      y = c == '$' .or. c == '@' .or. c == '*' .or. c == '%' .or. c == '&' .or. &
+          c == '^' .or. c == '!' .or. c == '~' .or. c == '?' .or. c == ':'
+   end function sigil_char
+
+   !> True when `(name = ...)` is this element. The cursor stays put.
+   function element_is_named(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark, err
+      character(len=:), allocatable :: name
+      y = .false.
+      mark = sc%i
+      if (peek(sc) /= '(') return
+      sc%i = sc%i + 1
+      call skip_ws(sc)
+      if (is_ident_start(peek(sc))) then
+         call read_ident(sc, name, err)
+         if (err == CAPNP_OK) then
+            call skip_ws(sc)
+            y = peek(sc) == '='
+         end if
+      end if
+      sc%i = mark
+   end function element_is_named
+
    !> True when `name =` is the next slot.
    function name_assign(sc) result(y)
       type(scan_t), intent(inout) :: sc
@@ -6775,6 +6846,39 @@ contains
          sc%i = sc%i + 1
       end do
    end subroutine consume_blob
+
+   !> `+1`, `.5`, `08`, and a bare `-` leave a union group arm unset.
+   !> `-1`, `-0x10`, and `0x"ab"` still select that arm.
+   function group_arm_skipped(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == '+' .or. c == '.') then
+         y = .true.
+      else if (c == '-') then
+         sc%i = sc%i + 1
+         call skip_ws(sc)
+         c = peek(sc)
+         if (c == '0' .and. sc%i < sc%n .and. &
+             sc%s(sc%i + 1:sc%i + 1) == 'x') then
+            sc%i = sc%i + 2
+            y = capnp_hex_digit(peek(sc)) < 0
+         else if (c == '.') then
+            y = .true.
+         else
+            y = capnp_dec_digit(c) < 0
+         end if
+      else if (c == '0' .and. sc%i < sc%n) then
+         c = sc%s(sc%i + 1:sc%i + 1)
+         if (c == '8' .or. c == '9') y = .true.
+      end if
+      sc%i = mark
+   end function group_arm_skipped
 
    !> True when a group shorthand is not 1 value. The previous group stays.
    function shorthand_rejected(sc) result(y)
@@ -6935,6 +7039,8 @@ contains
             sc%hard = .true.
             return
          end if
+         ! `$4(x)` and `$4.foo` are the same missed slot as `$4 (x)`.
+         if (c == '(' .or. c == '.') exit
          sc%i = sc%i + 1
       end do
       call skip_ws(sc)
@@ -7531,6 +7637,32 @@ contains
       sc%hard = was
       sc%i = mark
    end subroutine unfinished_value
+
+   !> True when the value at `at` is `-.name`. That is not a member.
+   function dash_dot_at(sc, at) result(y)
+      type(scan_t), intent(in) :: sc
+      integer, intent(in) :: at
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      j = at
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j > sc%n .or. sc%s(j:j) /= '-') return
+      j = j + 1
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j <= sc%n) y = sc%s(j:j) == '.'
+   end function dash_dot_at
 
    !> `-foo` is a signed name. `-inf` and `-(1)` are not.
    function minus_name_at(sc, at) result(y)
