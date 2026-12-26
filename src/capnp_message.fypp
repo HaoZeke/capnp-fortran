@@ -3666,7 +3666,7 @@ contains
       integer, intent(out) :: err
       character(len=256) :: buf
       integer :: nlead, ntrail, nd, k, n
-      integer(int64) :: v
+      integer(int64) :: v, nb
       nlead = len(lead)
       ntrail = len(trail)
       if (num < 0_int64 .or. width < 1 .or. width > 20) then
@@ -3680,11 +3680,12 @@ contains
          nd = nd + 1
       end do
       if (width > nd) nd = width
-      n = nlead + nd + ntrail
-      if (n < 1 .or. n > len(buf)) then
+      nb = int(nlead, int64) + int(nd, int64) + int(ntrail, int64)
+      if (nb < 1_int64 .or. nb > int(len(buf), int64)) then
          err = CAPNP_ERR_ARG
          return
       end if
+      n = int(nb)
       if (nlead > 0) buf(1:nlead) = lead
       v = num
       do k = nd, 1, -1
