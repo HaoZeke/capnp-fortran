@@ -713,17 +713,29 @@ contains
    end subroutine enc_element
 
    !> Zero one inline group so a later assignment replaces it. Wire zeros
-   !> read back as schema defaults.
-   recursive subroutine clear_inline_group(schema, idx, p, env, err)
+   !> read back as schema defaults. depth counts group steps. A scope cycle
+   !> would otherwise recurse without bound; one step per node is enough.
+   recursive subroutine clear_inline_group(schema, idx, p, env, err, depth)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p
       type(capnp_brand_env_t), intent(in) :: env
       integer, intent(out) :: err
+      integer, intent(in), optional :: depth
       type(capnp_ptr_t) :: fl, f, t
-      integer :: i, nf, tw, gidx
+      integer :: i, nf, tw, gidx, d
       integer(int64) :: off
       err = CAPNP_OK
+      d = 0
+      if (present(depth)) d = depth
+      if (.not. allocated(schema%nodes)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (d > size(schema%nodes)) then
+         err = CAPNP_ERR_DEPTH
+         return
+      end if
       if (idx < 1 .or. idx > size(schema%nodes)) then
          err = CAPNP_ERR_ARG
          return
@@ -745,7 +757,7 @@ contains
                err = CAPNP_ERR_ARG
                return
             end if
-            call clear_inline_group(schema, gidx, p, env, err)
+            call clear_inline_group(schema, gidx, p, env, err, d + 1)
             if (err /= CAPNP_OK) return
             cycle
          end if

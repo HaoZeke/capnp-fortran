@@ -245,6 +245,7 @@ contains
    subroutine run_schema(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t) :: schema
+      type(capnp_message_t) :: msg
       integer :: err, words, ptrs
       call load_offset(schema, 4294967295_int64, err)
       call check_(error, err == CAPNP_ERR_ARG .and. .not. schema%loaded, 'offset-wrap')
@@ -283,6 +284,14 @@ contains
       call check_(error, err == CAPNP_OK .and. ptrs == 1, 'scope-nested-ptr-root')
       ptrs = size_of(schema, ID_GROUP, .false.)
       call check_(error, err == CAPNP_OK .and. ptrs == 1, 'scope-nested-ptr-group')
+      call capnp_dyn_free(schema)
+      call load_cycle(schema, err)
+      call check_(error, err == CAPNP_OK .and. schema%loaded, 'cycle-load')
+      if (schema%loaded) then
+         call capnp_text_decode(schema, 1, '(g = ())', msg, err)
+         call check_(error, err == CAPNP_ERR_DEPTH, 'cycle-text')
+         call capnp_message_free(msg)
+      end if
       call capnp_dyn_free(schema)
    end subroutine run_schema
 
@@ -433,6 +442,27 @@ contains
       if (err /= CAPNP_OK) return
       call finish(msg, schema, err)
    end subroutine load_two
+
+   !> Two groups, each scoped to the other. C++ 1.6.1 loads this cycle.
+   !> Text assignment must return a depth error instead of recursing.
+   subroutine load_cycle(schema, err)
+      type(capnp_dyn_schema_t), intent(out) :: schema
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: nodes, node
+      call new_cgr(msg, nodes, 2, err)
+      if (err /= CAPNP_OK) return
+      call fill_node(nodes, 0, ID_ROOT, 'A', 1, 0, err)
+      if (err == CAPNP_OK) call mark_group(nodes, 0, ID_GROUP, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 0, err)
+      if (err == CAPNP_OK) call add_group_field(msg, node, ID_GROUP, err)
+      if (err == CAPNP_OK) call fill_node(nodes, 1, ID_GROUP, 'B', 1, 0, err)
+      if (err == CAPNP_OK) call mark_group(nodes, 1, ID_ROOT, err)
+      if (err == CAPNP_OK) node = capnp_list_get_struct(nodes, 1, err)
+      if (err == CAPNP_OK) call add_group_field(msg, node, ID_ROOT, err)
+      if (err /= CAPNP_OK) return
+      call finish(msg, schema, err)
+   end subroutine load_cycle
 
    subroutine load_self(schema, err)
       type(capnp_dyn_schema_t), intent(out) :: schema
