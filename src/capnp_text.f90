@@ -1379,9 +1379,9 @@ contains
       integer(int64) :: off
       logical :: closed, clamped
       err = CAPNP_OK
-      ! 1.4.0 parses the whole item before it stores a field. A token that
-      ! does not end at ',' ')' or ']' is a parse error, so the field stays
-      ! unset and a group arm is not selected.
+      ! 1.4.0 parses the whole item before it stores a field. A value that
+      ! is not 1 expression ending at ',' ')' ']' or the end stays unset,
+      ! and a group arm is not selected.
       call value_closed(sc, closed)
       if (sc%hard .or. .not. closed) then
          ! 1 failed item must not keep its struct.
