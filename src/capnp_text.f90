@@ -75,7 +75,9 @@ module capnp_text
       integer :: list_next = 1
       !> An unresolved name throws in capnp before a message is printed.
       logical :: hard = .false.
-      !> The item under the scanner is not a named assignment.
+      !> A bare soft token failed, or the field value is not 1 expression.
+      !> parse_struct sets this when its 1 item had no counted name and
+      !> stored nothing, and clears it otherwise.
       logical :: syntax = .false.
       !> The current item stored a value.
       logical :: wrote = .false.
@@ -1332,7 +1334,7 @@ contains
          end if
       end do
       if (parens > 0) call close_parens(sc, parens, err)
-      ! 1 item that is not a named assignment is not a struct value.
+      ! 1 item with no counted name and no stored shorthand is not a struct value.
       if (err == CAPNP_OK .and. n_items == 1 .and. n_named == 0 .and. &
           .not. positional_ok) then
          sc%syntax = .true.
