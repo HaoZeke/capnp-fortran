@@ -335,6 +335,16 @@ contains
                  'broken group field keeps the group', .true.)
       call match(error, '(arm = (empty = 1))', 'text:binary', &
                  'group arm is selected at init', .true.)
+      call match(error, '(arm = (empty = 08))', 'text:binary', &
+                 'unparsed group value leaves the arm', .true.)
+      call match(error, '(arm = (empty = .5))', 'text:binary', &
+                 'dot number leaves the group arm', .true.)
+      call match(error, '(b = false junk, i32 = 4)', 'text:binary', &
+                 'second token leaves the bool and keeps i32', .true.)
+      call match(error, '(box = (n = 1) junk, i32 = 4)', 'text:binary', &
+                 'second token leaves the struct and keeps i32', .true.)
+      call match(error, '(txt = "a" junk, i32 = 4)', 'text:binary', &
+                 'second token leaves the text and keeps i32', .true.)
       call match(error, '(i32 = 1) junk', 'text:binary', &
                  'trailing name writes nothing', .true.)
       call match(error, '(i32 = 1) (i32 = 2) junk', 'text:binary', &

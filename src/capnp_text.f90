@@ -1346,7 +1346,18 @@ contains
       type(capnp_brand_env_t) :: cenv
       integer :: tw, idx, dw, pw, fd, value_err
       integer(int64) :: off
+      logical :: closed
       err = CAPNP_OK
+      ! 1.4.0 parses the whole item before it stores a field. A token that
+      ! does not end at ',' ')' or ']' is a parse error, so the field stays
+      ! unset and a group arm is not selected.
+      call value_closed(sc, closed)
+      if (sc%hard .or. .not. closed) then
+         ! 1 failed item must not keep its struct.
+         sc%syntax = .true.
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (field_which(f) == FIELD_GROUP) then
          idx = capnp_codec_find_id(schema, field_group_type_id(f))
          if (idx == 0) then
@@ -1620,7 +1631,14 @@ contains
       type(capnp_ptr_t) :: inner, el, dummy
       type(capnp_brand_env_t) :: cenv
       integer :: tw, idx
+      logical :: closed
       err = CAPNP_OK
+      call value_closed(sc, closed)
+      if (sc%hard .or. .not. closed) then
+         sc%syntax = .true.
+         err = CAPNP_ERR_ARG
+         return
+      end if
       tw = type_which(et)
       select case (tw)
       case (TYPE_LIST)
@@ -2887,6 +2905,53 @@ contains
          end if
       end do
    end subroutine take_expr
+
+   !> True when one expression ends at a comma, a closer, or the end.
+   !> A hard error raised while looking stays set.
+   subroutine value_closed(sc, ok)
+      type(scan_t), intent(inout) :: sc
+      logical, intent(out) :: ok
+      integer :: saved, err
+      logical :: expr_ok
+      character(len=1) :: c
+      integer :: j
+      ok = .false.
+      saved = sc%i
+      call skip_ws(sc)
+      ! 0x"..." is one data literal. take_expr stops on the quote.
+      if (sc%i + 2 <= sc%n) then
+         if (sc%s(sc%i:sc%i + 2) == '0x"') then
+            j = sc%i
+            call skip_hex_literal(sc%s, j, err)
+            if (err == CAPNP_OK) then
+               do while (j <= sc%n)
+                  if (.not. is_lex_ws(sc%s(j:j))) exit
+                  j = j + 1
+               end do
+               if (j > sc%n) then
+                  ok = .true.
+               else
+                  c = sc%s(j:j)
+                  ok = c == ',' .or. c == ')' .or. c == ']'
+               end if
+            end if
+            sc%i = saved
+            return
+         end if
+      end if
+      sc%i = saved
+      call take_expr(sc, expr_ok, err)
+      if (sc%hard) then
+         sc%i = saved
+         return
+      end if
+      if (err == CAPNP_OK .and. expr_ok) then
+         call skip_ws(sc)
+         c = peek(sc)
+         ok = c == achar(0) .or. c == ',' .or. c == ')' .or. c == ']'
+      end if
+      sc%i = saved
+   end subroutine value_closed
 
    subroutine take_dot(sc, ok, err)
       type(scan_t), intent(inout) :: sc
