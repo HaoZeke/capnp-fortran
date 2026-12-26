@@ -598,7 +598,7 @@ The protocol modules =rpc_capnp=, =rpc_twoparty_capnp=, and =rpc_threeparty_capn
 | =rpc_stream_finish= | =(conn, stream, err)= | drain the window; first failure wins, later sends fail fast |
 
 Capability implementations extend =rpc_server_t= and implement
-=dispatch(ctx, err)=; =ctx= carries =interface_id=, =method_id=, the
+=dispatch(self, ctx, err)=; =ctx= carries =interface_id=, =method_id=, the
 resolved =params= content, and the results payload. Pass
 ~owned=.true.~ to =rpc_ctx_export_cap= for a server this vat allocated.
 The export table then frees that server when its refcount reaches zero,
