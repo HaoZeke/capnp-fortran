@@ -196,11 +196,18 @@ contains
       if (err /= CAPNP_OK) return
       if (present(brand_env)) env = brand_env
       call parse_struct(schema, idx, root, env, sc, 0, err, .false.)
+      ! Bytes after a finished root are extra tokens. capnp 1.4.0 throws
+      ! before it prints. An unfinished value is not that case.
+      if (.not. sc%hard .and. sc%struct_ok) then
+         call skip_ws(sc)
+         if (sc%i <= sc%n) then
+            sc%hard = .true.
+            if (err == CAPNP_OK) err = CAPNP_ERR_ARG
+         end if
+      end if
       last_hard = sc%hard
       if (present(hard_failed)) hard_failed = sc%hard
       if (err /= CAPNP_OK) return
-      call skip_ws(sc)
-      if (sc%i <= sc%n) err = CAPNP_ERR_ARG
    end subroutine capnp_text_decode
 
    !> Render a schema Value (a const, or a field default) in text form.
@@ -341,6 +348,7 @@ contains
       c = text(sc%i:sc%i)
       if (c == '(' .or. c == '[') then
          call match_close(text, sc%i, to, err)
+         if (err == CAPNP_OK) call absorb_text_tail(text, to)
       else if (c == '"') then
          call read_string(sc, junk, err)
          to = sc%i - 1
@@ -349,6 +357,40 @@ contains
          to = sc%i - 1
       end if
    end subroutine capnp_text_span
+
+   !> Keep bytes that follow a finished value and precede the next `(`.
+   !> capnp 1.4.0 decodes that tail with the value. A non-value tail throws
+   !> before the value is printed. A later `(` is the next message.
+   subroutine absorb_text_tail(text, to)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: to
+      integer :: j, n
+      character(len=1) :: c
+      logical :: junk
+      n = len(text)
+      j = to + 1
+      junk = .false.
+      do while (j <= n)
+         c = text(j:j)
+         if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. &
+             c == achar(11) .or. c == achar(12) .or. c == achar(13)) then
+            if (junk) to = j
+            j = j + 1
+         else if (c == '#') then
+            do
+               j = j + 1
+               if (j > n) exit
+               if (text(j:j) == achar(10)) exit
+            end do
+         else if (c == '(') then
+            return
+         else
+            junk = .true.
+            to = j
+            j = j + 1
+         end if
+      end do
+   end subroutine absorb_text_tail
 
    recursive subroutine enc_struct(flags, schema, idx, p, env, indent, mode, depth, gdepth, out, err)
       type(enc_flags_t), intent(inout) :: flags
@@ -2518,7 +2560,11 @@ contains
       esc = .false.
       q = achar(0)
       do
-         if (sc%i > sc%n) return
+         if (sc%i > sc%n) then
+            ! An open quote is not a token. capnp 1.4.0 prints nothing.
+            if (q /= achar(0)) sc%hard = .true.
+            return
+         end if
          c = sc%s(sc%i:sc%i)
          if (q /= achar(0)) then
             if (esc) then
@@ -2532,6 +2578,11 @@ contains
             cycle
          end if
          if (depth == 0 .and. (c == ',' .or. c == ')' .or. c == ']')) return
+         ! `{`, `}`, `;`, and `\` are not expression tokens.
+         if (c == '{' .or. c == '}' .or. c == ';' .or. c == achar(92)) then
+            sc%hard = .true.
+            return
+         end if
          if (depth == 0 .and. c == '(') then
             call take_paren_group(sc)
             if (sc%hard) return
