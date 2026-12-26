@@ -218,6 +218,7 @@ contains
             if (err == CAPNP_OK) err = CAPNP_ERR_ARG
          end if
       end if
+      if (sc%hard .and. err == CAPNP_OK) err = CAPNP_ERR_ARG
       last_hard = sc%hard
       if (present(hard_failed)) hard_failed = sc%hard
       if (err /= CAPNP_OK) return
@@ -1013,6 +1014,11 @@ contains
                ! The root message and any later value still need a field name.
                err = CAPNP_ERR_ARG
                sc%struct_ok = .false.
+               if (peek(sc) == ')') then
+                  sc%i = sc%i + 1
+                  call skip_ws(sc)
+                  if (sc%i <= sc%n) sc%hard = .true.
+               end if
                return
             else
                sc%i = mark
@@ -1235,7 +1241,18 @@ contains
       ! `([1])` is a list. `(1)`, `foo`, and `0x` are not.
       if (peek(sc) /= '[') then
          if (.not. opens_list(sc)) then
-            ! `1 (x)` is an external application. `foo` and `0x` are too.
+            ! `-(1)` is a soft miss. `1 (x)`, `foo`, and `0x` are not.
+            if (peek(sc) == '-') then
+               at = sc%i
+               sc%i = sc%i + 1
+               call skip_ws(sc)
+               if (peek(sc) == '(') then
+                  call take_paren_group(sc)
+                  err = CAPNP_ERR_ARG
+                  return
+               end if
+               sc%i = at
+            end if
             if (hard_value(sc) .or. applied_value(sc)) sc%hard = .true.
             if (.not. sc%hard) call skip_field_value(sc, held)
             err = CAPNP_ERR_ARG
@@ -1386,6 +1403,34 @@ contains
          call skip_ws(sc)
       end do
       tw = type_which(t)
+      ! A broken string is not a token on any field. A finished string on
+      ! the wrong field is a soft miss, and the next field stays.
+      if (tw /= TYPE_TEXT .and. tw /= TYPE_DATA) then
+         if (peek(sc) == '"' .or. peek(sc) == '`') then
+            call read_string(sc, s, err)
+            if (sc%hard) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+            if (parens > 0) call release_parens(sc, parens)
+            sc%shaped = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+      end if
+      if (tw /= TYPE_DATA .and. sc%i + 2 <= sc%n) then
+         if (sc%s(sc%i:sc%i + 2) == '0x"') then
+            call read_data(sc, raw, err)
+            if (sc%hard) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+            if (parens > 0) call release_parens(sc, parens)
+            sc%shaped = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+      end if
       select case (tw)
       case (TYPE_VOID)
          call read_ident(sc, tok, err)
@@ -2198,6 +2243,12 @@ contains
       end if
       if (sc%i < sc%n) then
          if (sc%s(sc%i:sc%i) == '0' .and. sc%s(sc%i + 1:sc%i + 1) == 'x') then
+            if (sc%i + 2 <= sc%n) then
+               if (sc%s(sc%i + 2:sc%i + 2) == '"') then
+                  err = CAPNP_ERR_ARG
+                  return
+               end if
+            end if
             sc%i = sc%i + 2
             if (capnp_hex_digit(peek(sc)) < 0) then
                ! `0x` with no digit fails before capnp 1.4.0 prints.
@@ -2239,6 +2290,12 @@ contains
          do while (capnp_dec_digit(peek(sc)) >= 0)
             sc%i = sc%i + 1
          end do
+      end if
+      ! `1.2.3` is not a token. The lexer stops before it prints.
+      if (peek(sc) == '.') then
+         sc%hard = .true.
+         err = CAPNP_ERR_ARG
+         return
       end if
       if (nd == 0) err = CAPNP_ERR_ARG
    end subroutine scan_number
@@ -3349,6 +3406,10 @@ contains
       if (sc%s(j:j + 1) /= '0x' .and. sc%s(j:j + 1) /= '0X') return
       j = j + 2
       if (j > sc%n .or. capnp_hex_digit(sc%s(j:j)) < 0) then
+         if (j <= sc%n .and. sc%s(j:j) == '"') then
+            if (sc%s(j - 2:j - 1) == '0X' .or. empty_blob(sc, j)) y = .true.
+            return
+         end if
          y = .true.
          return
       end if
@@ -3360,6 +3421,78 @@ contains
       c = sc%s(j:j)
       y = c == '.' .or. c == '_' .or. is_ident_start(c)
    end function lex_hard
+
+   !> `0b`, `0o`, and `0X` are not numbers. `0x10` and `0x"..."` are.
+   function broken_prefix(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      j = sc%i
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. c /= achar(13)) exit
+         j = j + 1
+      end do
+      if (j >= sc%n) return
+      if (sc%s(j:j) /= '0') return
+      c = sc%s(j + 1:j + 1)
+      if (c == 'x') then
+         if (j + 2 > sc%n) then
+            y = .true.
+            return
+         end if
+         if (sc%s(j + 2:j + 2) == '"') then
+            y = empty_blob(sc, j + 2)
+            return
+         end if
+         y = capnp_hex_digit(sc%s(j + 2:j + 2)) < 0
+         return
+      end if
+      y = is_ident_start(c)
+   end function broken_prefix
+
+   !> True when `0x"` at quote index q is empty or not hex.
+   function empty_blob(sc, q) result(y)
+      type(scan_t), intent(in) :: sc
+      integer, intent(in) :: q
+      logical :: y
+      integer :: j, nhex
+      character(len=1) :: c
+      y = .true.
+      j = q + 1
+      nhex = 0
+      do
+         if (j > sc%n) return
+         c = sc%s(j:j)
+         if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. &
+             c == achar(13)) then
+            j = j + 1
+         else if (c == '"') then
+            y = nhex == 0
+            return
+         else
+            if (j >= sc%n) return
+            if (capnp_hex_digit(c) < 0 .or. capnp_hex_digit(sc%s(j + 1:j + 1)) < 0) return
+            nhex = nhex + 1
+            j = j + 2
+         end if
+      end do
+   end function empty_blob
+
+   !> `0X"..."` and an empty `0x""` are not tokens.
+   function rejected_blob(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      y = .false.
+      if (sc%i + 2 > sc%n) return
+      if (sc%s(sc%i:sc%i + 2) == '0X"') then
+         y = .true.
+         return
+      end if
+      if (sc%s(sc%i:sc%i + 2) == '0x"') y = empty_blob(sc, sc%i + 2)
+   end function rejected_blob
 
    !> A finished other name is hard. A literal, or junk after a name, is soft.
    subroutine miss_name(sc, tok, parens)
@@ -3381,11 +3514,22 @@ contains
       integer, intent(in) :: parens
       character(len=:), allocatable :: tok
       character(len=1) :: c
-      integer :: err
+      integer :: err, mark
       if (sc%hard) return
-      if (lex_hard(sc)) then
+      if (lex_hard(sc) .or. broken_prefix(sc)) then
          sc%hard = .true.
          return
+      end if
+      if (peek(sc) == '-') then
+         mark = sc%i
+         sc%i = sc%i + 1
+         call skip_ws(sc)
+         if (peek(sc) == '(') then
+            call take_paren_group(sc)
+            if (parens > 0 .and. .not. sc%hard) call release_parens(sc, parens)
+            return
+         end if
+         sc%i = mark
       end if
       c = peek(sc)
       if (parens > 0 .and. (c == '"' .or. c == '`' .or. c == ')')) then
@@ -3487,6 +3631,11 @@ contains
       clean = .true.
       mark = sc%i
       call skip_ws(sc)
+      if (rejected_blob(sc)) then
+         sc%hard = .true.
+         clean = .false.
+         return
+      end if
       c = peek(sc)
       if (c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)) then
          clean = .false.
