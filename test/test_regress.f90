@@ -3531,6 +3531,9 @@ contains
          'cmp_in text:canonical Num "(u8 = 1.foo, i8 = 3)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = (1, 2), i8 = 3)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = (1), i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 1 , i8 = 4)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 1 #c'//achar(10)// &
+         ', i8 = 4)"'//achar(10)// &
          'cmp_in text:canonical Flag "(b = foo, tag = 1)"'//achar(10)// &
          'cmp_in text:canonical Flag "(b = true junk, tag = 1)"'//achar(10)// &
          'cmp_in text:canonical Flag "(b = (true, false), tag = 1)"'//achar(10)// &
