@@ -2084,6 +2084,10 @@ contains
             at = sc%i
             sc%i = sc%i + 1
             call skip_ws(sc)
+            do while (peek(sc) == '(')
+               sc%i = sc%i + 1
+               call skip_ws(sc)
+            end do
             ch = peek(sc)
             sc%i = at
             dotf = ch == '.'
@@ -2187,9 +2191,14 @@ contains
          if (peek(sc) == '(') fate = paren_fate(sc)
          if (peek(sc) == '(' .and. fate == 0 .and. paren_odd(sc)) then
             ! `[1]` is a list. `(.5, tag = 3)` still reads the later field.
+            ! `(( [1] ))` is the same list, with one extra pair of parentheses.
             at = sc%i
             sc%i = sc%i + 1
             call skip_ws(sc)
+            do while (peek(sc) == '(')
+               sc%i = sc%i + 1
+               call skip_ws(sc)
+            end do
             ch = peek(sc)
             sc%i = at
             ! `.5` is a positional miss. A finished call is not.
@@ -4805,6 +4814,10 @@ contains
       if (peek(sc) /= '(') return
       sc%i = sc%i + 1
       call skip_ws(sc)
+      do while (peek(sc) == '(')
+         sc%i = sc%i + 1
+         call skip_ws(sc)
+      end do
       c = peek(sc)
       if (c == '[') y = .not. paren_slot_comma(sc, mark)
       if (c == '.' .and. sc%i < sc%n) then
