@@ -81,7 +81,7 @@ header or the sum of segment words is above
 type failed and sets =conn%dead=.
 
 The fd pump keeps an 8192-word read buffer. When the bytes already read
-already imply a frame above 4096 words, the rest of that frame is
+imply a frame above 4096 words, the rest of that frame is
 read into its own buffer, still under the traversal cap. A frame
 that fills the 8192-word buffer without completing, and is not yet
 known to exceed 4096 words, fails with
