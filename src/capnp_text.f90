@@ -1175,8 +1175,9 @@ contains
       if (associated(stk)) deallocate (stk)
    end subroutine clear_inline_group_in
 
-   !> A non-literal name, a member, or an application has no constant here.
+   !> A non-literal name sets hard when that name ends the item.
    !> A later token is a parse error, so that name is not resolved.
+   !> A finished member, application, import, embed, or absolute name sets hard.
    !> true, false, void, nan, and inf stay a type mismatch.
    subroutine shorthand_name(sc)
       type(scan_t), intent(inout) :: sc
