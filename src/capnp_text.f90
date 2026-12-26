@@ -3815,13 +3815,14 @@ contains
    end subroutine reject_glued_number
 
    !> 1.4.0 fails the message when a code character cannot start a token.
-   !> A string, a raw string, and a comment may hold that character.
+   !> A raw string and a comment may hold that character.
+   !> A double-quoted string the 1.4.0 lexer cannot read fails the message.
    subroutine lex_token_chars(sc, err)
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err
       integer :: i
       character(len=1) :: c
-      logical :: in_cmt, in_str, in_raw
+      logical :: in_cmt, in_str, in_raw, bad
       err = CAPNP_OK
       in_cmt = .false.
       in_str = .false.
@@ -3852,9 +3853,25 @@ contains
          if (c == '#') then
             in_cmt = .true.
             i = i + 1
-         else if (c == '"' .or. c == '`') then
+         else if (c == '"') then
+            ! 0x"..." is 1 data literal. A newline inside it is whitespace.
+            if (i >= 3) then
+               if (sc%s(i - 2:i) == '0x"') then
+                  in_str = .true.
+                  in_raw = .false.
+                  i = i + 1
+                  cycle
+               end if
+            end if
+            call lex_check_string(sc%s, i, bad)
+            if (bad) then
+               sc%hard = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
+         else if (c == '`') then
             in_str = .true.
-            in_raw = c == '`'
+            in_raw = .true.
             i = i + 1
          else if (is_lex_ws(c) .or. is_ident_start(c) .or. is_op_char(c) .or. &
                   (c >= '0' .and. c <= '9') .or. c == '(' .or. c == ')' .or. &
@@ -3875,6 +3892,53 @@ contains
          end if
       end do
    end subroutine lex_token_chars
+
+   !> Walk 1 double-quoted string. i starts on the opening quote and ends
+   !> after the closer when the string is valid. A raw newline, an unknown
+   !> escape, or a short \x escape leaves bad true.
+   subroutine lex_check_string(s, i, bad)
+      character(len=*), intent(in) :: s
+      integer, intent(inout) :: i
+      logical, intent(out) :: bad
+      character(len=1) :: e
+      integer :: k, n
+      bad = .true.
+      n = len(s)
+      i = i + 1
+      do while (i <= n)
+         if (s(i:i) == achar(10)) return
+         if (s(i:i) == '"') then
+            i = i + 1
+            bad = .false.
+            return
+         end if
+         if (s(i:i) /= '\') then
+            i = i + 1
+            cycle
+         end if
+         if (i + 1 > n) return
+         e = s(i + 1:i + 1)
+         select case (e)
+         case ('a', 'b', 'f', 'n', 'r', 't', 'v', "'", '"', '\', '?')
+            i = i + 2
+         case ('x')
+            if (i + 3 > n) return
+            if (capnp_hex_digit(s(i + 2:i + 2)) < 0) return
+            if (capnp_hex_digit(s(i + 3:i + 3)) < 0) return
+            i = i + 4
+         case ('0':'7')
+            i = i + 2
+            k = 0
+            do while (k < 2 .and. i <= n)
+               if (s(i:i) < '0' .or. s(i:i) > '7') exit
+               i = i + 1
+               k = k + 1
+            end do
+         case default
+            return
+         end select
+      end do
+   end subroutine lex_check_string
 
    !> A glued number anywhere in the text is a lex error, including after
    !> an unknown field. Strings and comments do not contain tokens.

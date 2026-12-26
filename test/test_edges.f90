@@ -657,6 +657,33 @@ contains
                  'dot digit writes nothing', .true.)
       call match(error, '(not valid).foo', 'text:binary', &
                  'member suffix on a bad tuple writes defaults', .true.)
+      call match(error, '(txt = "\u0041")', 'text:binary', &
+                 'bad unicode escape writes nothing', .true.)
+      call match(error, '(txt = "\x4")', 'text:binary', &
+                 'short hex escape writes nothing', .true.)
+      call match(error, '(txt = "\x4g")', 'text:binary', &
+                 'bad hex escape writes nothing', .true.)
+      call match(error, '(txt = "\8")', 'text:binary', &
+                 'bad octal digit writes nothing', .true.)
+      call match(error, '(txt = "\q")', 'text:binary', &
+                 'unknown escape writes nothing', .true.)
+      call match(error, '(i32 = 4, txt = "\q")', 'text:binary', &
+                 'bad escape drops the message', .true.)
+      call match(error, '(txt = "a'//achar(10)//'b")', 'text:binary', &
+                 'raw newline in a string writes nothing', .true.)
+      call match(error, '(txt = "\n")', 'text:binary', 'newline escape')
+      call match(error, '(txt = "\n\t")', 'text:binary', 'simple escapes')
+      call match(error, '(txt = "\x41")', 'text:binary', 'hex escape')
+      call match(error, '(txt = "\x4A")', 'text:binary', 'upper hex escape')
+      call match(error, '(txt = "\?")', 'text:binary', 'question escape')
+      call match(error, '(txt = "\"")', 'text:binary', 'escaped quote')
+      call match(error, '(txt = "it''s")', 'text:binary', 'apostrophe in a string')
+      call match(error, '(i32 = 1) # "\q"', 'text:binary', &
+                 'bad escape inside a comment')
+      call match(error, '(i32 = 1) (txt = "\q")', 'text:binary', &
+                 'bad escape keeps the earlier message', .true.)
+      call match(error, '(txt = "\q") (i32 = 1)', 'text:binary', &
+                 'bad escape drops the later message', .true.)
       call match(error, '(i32 = 08).foo', 'text:binary', &
                  'member suffix skips the value', .true.)
       call match(error, '(count = 1). # c'//achar(10)//'foo', 'text:binary', &
