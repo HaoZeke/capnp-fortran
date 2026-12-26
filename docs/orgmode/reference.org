@@ -752,7 +752,7 @@ A null =dial_allow= denies every recorded introduction.
 
 =use capnp_rpc_transport=.
 =rpc_byte_stream_t= is a concrete type. =rpc_stream_bind= stores =send_all=, =recv_all=, =poll_in=, and =do_close= as =c_funptr= components. =rpc_fd_stream_t= has the same components and is not an extension of that type.
-=rpc_fd_stream_t= extends it and holds =fd= and =owns_fd=.
+The 2 types hold =fd= and =owns_fd=.
 =rpc_fd_stream_init(stream, fd [, owns_fd])= fills that type.
 =rpc_socketpair_streams(a, b, err)= returns two owned =rpc_fd_stream_t= values.
 =rpc_send_message= and =rpc_recv_message= are generic.
