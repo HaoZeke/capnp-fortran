@@ -52,7 +52,8 @@ module capnp_text
       !> A scalar store happened inside the current shorthand value.
       logical :: hit = .false.
       !> True after a value is stored. A union slot moves only then.
-      !> A group arm is selected before that value is stored.
+      !> A group arm is selected before a real value is stored.
+      !> A shorthand that is not 1 value does not select the arm.
       logical :: wrote = .false.
       !> True when this finished struct is not 1 failed item.
       logical :: struct_ok = .false.
@@ -199,6 +200,15 @@ contains
       sc%s => text
       sc%n = len(text)
       sc%i = 1
+      ! A ) inside a string, then a group at the outer depth, is not a
+      ! token list. capnp 1.4.0 prints nothing.
+      if (text_paren_rejected(text)) then
+         sc%hard = .true.
+         last_hard = .true.
+         err = CAPNP_ERR_ARG
+         if (present(hard_failed)) hard_failed = .true.
+         return
+      end if
       call index_lists(sc, err)
       if (err /= CAPNP_OK) then
          ! An unbalanced bracket is not a message. capnp 1.4.0 prints nothing.
@@ -884,19 +894,22 @@ contains
       fd = field_discriminant(f)
       group_arm = fd /= NO_DISCRIMINANT .and. field_which(f) == FIELD_GROUP
       ! setInUnion writes the discriminant and leaves the previous arm.
-      ! Junk after the group does not select that arm.
+      ! Junk after the group does not select that arm. A shorthand that is
+      ! not 1 value does not select it either.
       if (group_arm) then
          if (paren_not_stored(sc, err)) then
             sc%wrote = saved
             sc%hit = .false.
             return
          end if
-         call capnp_set_which(p, &
-            int(node_struct_discriminant_offset(schema%nodes(idx))), fd, err)
-         if (err /= CAPNP_OK) then
-            sc%wrote = saved
-            sc%hit = .false.
-            return
+         if (peek(sc) == '(' .or. .not. shorthand_rejected(sc)) then
+            call capnp_set_which(p, &
+               int(node_struct_discriminant_offset(schema%nodes(idx))), fd, err)
+            if (err /= CAPNP_OK) then
+               sc%wrote = saved
+               sc%hit = .false.
+               return
+            end if
          end if
       end if
       call parse_field_value(schema, f, p, env, sc, depth, err)
@@ -1018,37 +1031,82 @@ contains
                slot_ok = .false.
                held = .true.
                err = CAPNP_OK
-            else if (.not. allow_short .or. saw_named) then
-               ! A single positional value, with an optional trailing comma.
-               ! The root message and any later value still need a field name.
+            else if (lex_hard(sc)) then
+               ! `0x`, a quote, or `{` is not a field name. Nothing is printed.
+               sc%hard = .true.
                err = CAPNP_ERR_ARG
                sc%struct_ok = .false.
-               if (peek(sc) == ')') then
-                  sc%i = sc%i + 1
-                  call skip_ws(sc)
-                  if (sc%i <= sc%n) sc%hard = .true.
-               end if
                return
-            else
+            else if ((.not. allow_short .or. saw_named) .and. peek(sc) == ')') then
+               ! A closer with a tail writes 0 bytes.
+               err = CAPNP_ERR_ARG
+               sc%struct_ok = .false.
+               sc%i = sc%i + 1
+               call skip_ws(sc)
+               if (sc%i <= sc%n) sc%hard = .true.
+               return
+            else if (allow_short .and. .not. saw_named .and. value_slot(sc)) then
+               ! One positional value. Junk or a later name does not keep it.
                sc%i = mark
                err = CAPNP_OK
+               sc%hit = .false.
                call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
-               if (err /= CAPNP_OK) then
+               if (sc%hard) then
                   sc%struct_ok = .false.
                   return
+               end if
+               if (err /= CAPNP_OK) then
+                  call skip_to_delim(sc)
+                  if (sc%hard) then
+                     sc%struct_ok = .false.
+                     return
+                  end if
                end if
                call skip_ws(sc)
                if (peek(sc) == ',') then
                   sc%i = sc%i + 1
                   call skip_ws(sc)
+                  if (peek(sc) == ')') then
+                     if (err /= CAPNP_OK) then
+                        sc%struct_ok = .false.
+                        sc%i = sc%i + 1
+                        return
+                     end if
+                     sc%i = sc%i + 1
+                     exit
+                  end if
+                  ! A named field follows. The positional value is not kept.
+                  if (sc%hit) then
+                     call clear_inline_group(schema, idx, p, env, err, &
+                        all_arms=.true.)
+                     if (err /= CAPNP_OK) return
+                  end if
+                  held = .true.
+                  dirty = .true.
+                  err = CAPNP_OK
+                  cycle
                end if
-               if (peek(sc) /= ')') then
+               if (peek(sc) /= ')' .or. err /= CAPNP_OK) then
                   err = CAPNP_ERR_ARG
                   sc%struct_ok = .false.
+                  if (peek(sc) == ')') sc%i = sc%i + 1
                   return
                end if
                sc%i = sc%i + 1
                exit
+            else
+               ! `$4`, `@4`, or a bare number is not a name. The next field stays.
+               call skip_bad_slot(sc)
+               if (sc%hard) then
+                  err = CAPNP_ERR_ARG
+                  sc%struct_ok = .false.
+                  return
+               end if
+               slots = slots + 1
+               slot_ok = .false.
+               dirty = .true.
+               held = .true.
+               err = CAPNP_OK
             end if
          else
          saw_named = .true.
@@ -1161,9 +1219,14 @@ contains
             return
          end if
          ! init() replaces the previous group, restoring defaults.
+         ! `b = 1` is not a value, so the previous group stays.
+         call skip_ws(sc)
+         if (peek(sc) /= '(' .and. shorthand_rejected(sc)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
          call clear_inline_group(schema, idx, p, env, err)
          if (err /= CAPNP_OK) return
-         call skip_ws(sc)
          if (peek(sc) == '(') then
             call parse_struct(schema, idx, p, env, sc, depth, err, .true.)
          else
@@ -1224,15 +1287,25 @@ contains
             end if
          end if
          ! A recovered integer still attaches the struct. A shorthand value
-         ! of the wrong type does not. Trailing junk leaves the pointer unset.
+         ! of the wrong type does not. Trailing junk does not adopt, so the
+         ! previous pointer stays. A member suffix writes 0 bytes.
          if (err /= CAPNP_OK) then
             if (sc%hard .or. err /= CAPNP_ERR_ARG .or. .not. closed) return
             if (.not. grouped .and. .not. sc%hit) return
             soft = .true.
          end if
+         call skip_ws(sc)
+         if (peek(sc) == '.' .and. member_closed(sc)) then
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (.not. value_closed(sc)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
          call capnp_setp(p, int(off), q, err)
          if (err == CAPNP_OK) sc%wrote = .true.
-         if (err == CAPNP_OK .and. .not. sc%hard) call drop_trailing(sc, p, int(off), err)
          if (soft .and. err == CAPNP_OK) err = CAPNP_ERR_ARG
       case default
          dv = field_slot_default(f, err)
@@ -3522,6 +3595,157 @@ contains
       if (sc%s(sc%i:sc%i + 2) == '0x"') y = empty_blob(sc, sc%i + 2)
    end function rejected_blob
 
+   !> True when a group shorthand is not 1 value. The previous group stays.
+   function shorthand_rejected(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark
+      logical :: was
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      was = sc%hard
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == '(' .or. c == achar(0)) then
+         sc%i = mark
+         return
+      end if
+      if (c == '"') then
+         call take_dquote(sc)
+      else if (c == '`') then
+         call take_tick(sc)
+      else if (c == '-' .or. c == '+') then
+         sc%i = sc%i + 1
+         do while (capnp_dec_digit(peek(sc)) >= 0 .or. peek(sc) == '.')
+            sc%i = sc%i + 1
+         end do
+      else if (is_ident_start(c) .or. capnp_dec_digit(c) >= 0) then
+         sc%i = sc%i + 1
+         do while (is_ident_cont(peek(sc)) .or. peek(sc) == '.')
+            sc%i = sc%i + 1
+         end do
+      else
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c /= ',' .and. c /= ')' .and. c /= ']' .and. c /= achar(0)) y = .true.
+      sc%hard = was
+      sc%i = mark
+   end function shorthand_rejected
+
+   !> A ) inside a string or a backtick line, then a group at depth 1.
+   !> capnp 1.4.0 reads no tokens and prints nothing.
+   function text_paren_rejected(text) result(y)
+      character(len=*), intent(in) :: text
+      logical :: y
+      integer :: i, n, depth
+      character(len=1) :: c
+      logical :: in_str, in_tick, in_cmt, saw, esc
+      y = .false.
+      n = len(text)
+      depth = 0
+      in_str = .false.
+      in_tick = .false.
+      in_cmt = .false.
+      saw = .false.
+      esc = .false.
+      i = 1
+      do while (i <= n)
+         c = text(i:i)
+         if (in_cmt) then
+            if (c == achar(10)) in_cmt = .false.
+         else if (in_str) then
+            if (esc) then
+               esc = .false.
+            else if (c == achar(92)) then
+               esc = .true.
+            else if (c == '"') then
+               in_str = .false.
+            else if (c == ')') then
+               saw = .true.
+            end if
+         else if (in_tick) then
+            if (c == achar(10) .or. c == achar(13)) then
+               in_tick = .false.
+            else if (c == ')') then
+               saw = .true.
+            end if
+         else if (c == '#') then
+            in_cmt = .true.
+         else if (c == '"') then
+            in_str = .true.
+            esc = .false.
+         else if (c == '`') then
+            in_tick = .true.
+         else if (c == '(') then
+            if (saw .and. depth == 1) then
+               y = .true.
+               return
+            end if
+            depth = depth + 1
+         else if (c == ')' .and. depth > 0) then
+            depth = depth - 1
+         end if
+         i = i + 1
+      end do
+   end function text_paren_rejected
+
+   !> True when this token can be one positional value, not `$4` or `4 = 9`.
+   function value_slot(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == '$' .or. c == '@') then
+         sc%i = mark
+         return
+      end if
+      if (capnp_dec_digit(c) >= 0) then
+         do while (capnp_dec_digit(peek(sc)) >= 0)
+            sc%i = sc%i + 1
+         end do
+         call skip_ws(sc)
+         y = peek(sc) /= '='
+         sc%i = mark
+         return
+      end if
+      y = is_ident_start(c) .or. c == '-' .or. c == '+' .or. c == '"' .or. &
+          c == '(' .or. c == '`'
+      sc%i = mark
+   end function value_slot
+
+   !> Skip a field whose name is not an identifier, and the value after `=`.
+   subroutine skip_bad_slot(sc)
+      type(scan_t), intent(inout) :: sc
+      character(len=1) :: c
+      logical :: clean
+      call skip_ws(sc)
+      do
+         c = peek(sc)
+         if (c == '=' .or. c == ',' .or. c == ')' .or. c == ']' .or. &
+             c == achar(0) .or. c == ' ' .or. c == achar(9) .or. &
+             c == achar(10) .or. c == achar(13)) exit
+         if (c == '{' .or. c == '}' .or. c == ';' .or. c == "'" .or. &
+             c == achar(92)) then
+            sc%hard = .true.
+            return
+         end if
+         sc%i = sc%i + 1
+      end do
+      call skip_ws(sc)
+      if (peek(sc) /= '=') return
+      sc%i = sc%i + 1
+      call skip_field_value(sc, clean)
+   end subroutine skip_bad_slot
+
    !> A finished other name is hard. A literal, or junk after a name, is soft.
    subroutine miss_name(sc, tok, parens)
       type(scan_t), intent(inout) :: sc
@@ -3547,6 +3771,17 @@ contains
       if (lex_hard(sc) .or. broken_prefix(sc)) then
          sc%hard = .true.
          return
+      end if
+      ! `1.2.3`, `1.foo`, and `1x` are not tokens on a non-number either.
+      if (capnp_dec_digit(peek(sc)) >= 0) then
+         mark = sc%i
+         call scan_number(sc, err)
+         if (sc%hard) return
+         if (is_ident_start(peek(sc))) then
+            sc%hard = .true.
+            return
+         end if
+         sc%i = mark
       end if
       if (peek(sc) == '-') then
          mark = sc%i
