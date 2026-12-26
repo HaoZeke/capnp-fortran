@@ -3352,7 +3352,9 @@ contains
             'struct Cell { v @0 :Int32; tag @1 :Int32; u8 @2 :UInt8;' &
             //' f @3 :Float64; }'//achar(10)// &
             'struct Wrap { inner @0 :Cell; tag @1 :Int32;' &
-            //' scores @2 :List(Int32); }'//achar(10)
+            //' scores @2 :List(Int32); }'//achar(10)// &
+            'struct IU { u16 @0 :UInt16 = 411; n @1 :Int32 = 3; }'//achar(10)// &
+            'struct OU { inner @0 :IU; tag @1 :Int32 = 9; }'//achar(10)
       call spit(tmp//'/parity.capnp', src, err)
       if (err /= CAPNP_OK) then
          call test_failed(error, 'parity schema')
@@ -3692,6 +3694,13 @@ contains
          'cmp_in text:canonical UGp "(g = 1 .foo, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = ((foo), 8), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = (-1), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = ((-1)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = (-1,), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = ((,1)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "((foo))"'//achar(10)// &
+         'cmp_in text:canonical Sig "((0X10), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical LInn "(items = [((foo).bar)], tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical OU "(inner = (-1,), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = ((\"a\").foo), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [(foo() junk), 5])"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [((foo).bar), 5])"'//achar(10)// &

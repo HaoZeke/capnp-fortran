@@ -536,7 +536,12 @@ contains
             end if
          end if
          if (i < n) then
-            if (text(i:i + 1) == '0x' .or. text(i:i + 1) == '0X') then
+            ! Uppercase `0X10` is not a token. The message is not printed.
+            if (text(i:i + 1) == '0X') then
+               ok = .false.
+               return
+            end if
+            if (text(i:i + 1) == '0x') then
                j = i + 2
                if (j <= n .and. capnp_hex_digit(text(j:j)) >= 0) then
                   do while (j <= n)
@@ -1543,7 +1548,7 @@ contains
       logical, intent(in) :: allow_short
       type(capnp_ptr_t) :: f
       character(len=:), allocatable :: name
-      integer :: parens, mark, slots, parsed, vmark
+      integer :: parens, mark, slots, parsed, vmark, kept
       logical :: saw_named, held, dirty, slot_ok, shaped_saved, was_hard
       err = CAPNP_OK
       held = .false.
@@ -1672,13 +1677,17 @@ contains
                sc%struct_ok = .false.
                return
             else if ((.not. allow_short .or. saw_named) .and. peek(sc) == ')') then
-               ! A closer with a tail writes 0 bytes at the root.
-               ! A nested group still belongs to the parent message.
+               ! `((foo))` is not a struct. 1.4.0 prints the empty message.
+               ! The wrapper closers are not trailing tokens.
                err = CAPNP_ERR_ARG
                sc%struct_ok = .false.
                sc%i = sc%i + 1
+               if (parens > 0) then
+                  call close_parens(sc, parens, err)
+                  err = CAPNP_ERR_ARG
+               end if
                call skip_ws(sc)
-               if (depth == 0 .and. sc%i <= sc%n) sc%hard = .true.
+               if (depth == 0 .and. sc%i <= sc%n .and. parens == 0) sc%hard = .true.
                return
             else if (allow_short .and. .not. saw_named) then
                sc%i = mark
@@ -1724,12 +1733,21 @@ contains
                   sc%i = sc%i + 1
                   call skip_ws(sc)
                   if (peek(sc) == ')') then
+                     sc%i = sc%i + 1
+                     ! `(-1,)` stores 0 and still attaches. A bare miss does not.
                      if (err /= CAPNP_OK) then
+                        if (sc%hit) then
+                           sc%struct_ok = .true.
+                           exit
+                        end if
+                        if (parens > 0) then
+                           kept = err
+                           call close_parens(sc, parens, err)
+                           err = kept
+                        end if
                         sc%struct_ok = .false.
-                        sc%i = sc%i + 1
                         return
                      end if
-                     sc%i = sc%i + 1
                      exit
                   end if
                   ! `(1, 2)` is not two fields. The struct stays empty.
@@ -1906,7 +1924,12 @@ contains
             return
          end if
       end do
-      if (parens > 0) call close_parens(sc, parens, err)
+      if (parens > 0) then
+         ! `((-1))` stored 0. Closing the outer group keeps that error.
+         kept = err
+         call close_parens(sc, parens, err)
+         if (kept /= CAPNP_OK) err = kept
+      end if
       ! 1 unshaped miss stays unattached. A finished literal of the wrong
       ! type still leaves the struct in place. A name that starts with a
       ! minus sign does not. A shorthand miss does not.
