@@ -1,7 +1,7 @@
 !> Allocation-failure rows for the new status returns.
 !> One row covers the default builder's arena allocation.
 !> That builder keeps its 2 segment slots inline, so the table is not a heap allocation.
-!> One row covers growth of that table.
+!> One row covers growth of the heap segment table on a 1 word fixed builder.
 !> One row covers an empty byte decode.
 !> One row covers an empty view decode.
 !> One row covers the empty string in a text read.
