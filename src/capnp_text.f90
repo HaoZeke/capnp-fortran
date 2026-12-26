@@ -1355,7 +1355,7 @@ contains
       type(capnp_brand_env_t) :: cenv
       integer :: tw, idx, dw, pw, fd, value_err
       integer(int64) :: off
-      logical :: closed
+      logical :: closed, clamped
       err = CAPNP_OK
       ! 1.4.0 parses the whole item before it stores a field. A token that
       ! does not end at ',' ')' or ']' is a parse error, so the field stays
@@ -1433,10 +1433,13 @@ contains
          else
             call parse_first_field(schema, idx, q, cenv, sc, depth + 1, err)
          end if
-         if (err /= CAPNP_OK) return
+         ! A clamped number is stored. The error stays, so the exit is 1.
+         clamped = err == CAPNP_ERR_ARG .and. sc%wrote .and. .not. sc%hard
+         if (err /= CAPNP_OK .and. .not. clamped) return
          ! 1 failed item leaves the struct unset.
          if (sc%syntax) then
             sc%syntax = .false.
+            if (clamped) err = CAPNP_ERR_ARG
             return
          end if
          ! A shorthand that does not match leaves the field at its default.
@@ -1448,6 +1451,7 @@ contains
          end if
          call capnp_setp(p, int(off), q, err)
          if (err == CAPNP_OK) sc%wrote = .true.
+         if (clamped) err = CAPNP_ERR_ARG
       case default
          dv = field_slot_default(f, err)
          if (err /= CAPNP_OK) return
@@ -1825,13 +1829,14 @@ contains
             end if
             iv = 9223372036854775807_int64
             call capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)
-            if (err == CAPNP_OK) then
+            if (err == CAPNP_OK .or. err == CAPNP_ERR_ARG) then
                sc%wrote = .true.
                err = CAPNP_ERR_ARG
             end if
             return
          end if
          call capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)
+         if (err == CAPNP_ERR_ARG) sc%wrote = .true.
       case (TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
          call read_one_number(sc, tok, err)
          if (err /= CAPNP_OK) then
@@ -1890,6 +1895,7 @@ contains
             return
          end if
          call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
+         if (err == CAPNP_ERR_ARG) sc%wrote = .true.
       case (TYPE_FLOAT32)
          call read_one_number(sc, tok, err)
          if (err /= CAPNP_OK) then

@@ -553,6 +553,10 @@ contains
                  'import on an unknown field keeps the struct', .true.)
       call match(error, '(i32 = import "a" "b")', 'text:binary', &
                  'import with a second string stays soft', .true.)
+      call match(error, '(box = 2147483648)', 'text:binary', &
+                 'shorthand past int32 keeps the struct', .true.)
+      call match(error, '(arm = 9223372036854775808)', 'text:binary', &
+                 'shorthand at 2^63 keeps the arm', .true.)
       call match(error, '(count = 1).foo', 'text:binary', &
                  'member suffix writes defaults', .true.)
       call match(error, '(count = 1).foo.bar', 'text:binary', &
