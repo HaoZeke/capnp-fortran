@@ -254,6 +254,9 @@ A frozen handle returns =CAPNP_ERR_ARG=.
 =capnp_list_set_text_dec= stores =lead=, then at least =width= decimal digits of =num=, then =trail=.
 The digits are written into the text bytes.
 =width= is the minimum digit count, and a shorter number is padded with zeros.
+A negative =num= returns =CAPNP_ERR_ARG=.
+A =width= outside 1 to 20 returns =CAPNP_ERR_ARG=.
+A text longer than 256 bytes returns =CAPNP_ERR_ARG=.
 
 * Unions (=capnp_union=)
 
