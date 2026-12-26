@@ -5176,7 +5176,9 @@ contains
             cycle
          end if
          if (c == '#') then
-            do while (i <= n .and. s(i:i) /= achar(10))
+            do
+               if (i > n) exit
+               if (s(i:i) == achar(10)) exit
                i = i + 1
             end do
             if (i <= n) i = i + 1
@@ -5256,7 +5258,9 @@ contains
             cycle
          end if
          if (c == '#') then
-            do while (k <= n .and. s(k:k) /= achar(10))
+            do
+               if (k > n) exit
+               if (s(k:k) == achar(10)) exit
                k = k + 1
             end do
             if (k <= n) k = k + 1
@@ -5289,7 +5293,9 @@ contains
          c = s(k:k)
          if (c == ',' .or. c == ')') exit
          if (c == '#') then
-            do while (k <= i .and. s(k:k) /= achar(10))
+            do
+               if (k > i) exit
+               if (s(k:k) == achar(10)) exit
                k = k + 1
             end do
             if (k <= i) k = k + 1
@@ -5334,7 +5340,9 @@ contains
             cycle
          end if
          if (c == '#') then
-            do while (j <= sc%n .and. sc%s(j:j) /= achar(10))
+            do
+               if (j > sc%n) exit
+               if (sc%s(j:j) == achar(10)) exit
                j = j + 1
             end do
             cycle
@@ -5521,7 +5529,9 @@ contains
       do while (i < j)
          c = s(i:i)
          if (c == '#') then
-            do while (i < j .and. s(i:i) /= achar(10))
+            do
+               if (i >= j) exit
+               if (s(i:i) == achar(10)) exit
                i = i + 1
             end do
             cycle
@@ -5602,7 +5612,9 @@ contains
       integer, intent(inout) :: a, b
       do while (a <= b)
          if (s(a:a) == '#') then
-            do while (a <= b .and. s(a:a) /= achar(10))
+            do
+               if (a > b) exit
+               if (s(a:a) == achar(10)) exit
                a = a + 1
             end do
          else if (.not. span_ws(s(a:a))) then
@@ -6926,7 +6938,9 @@ contains
       do while (i <= b)
          c = body(i:i)
          if (c == '#') then
-            do while (i <= b .and. body(i:i) /= achar(10))
+            do
+               if (i > b) exit
+               if (body(i:i) == achar(10)) exit
                i = i + 1
             end do
          else if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
