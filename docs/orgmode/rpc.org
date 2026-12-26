@@ -102,10 +102,12 @@ message when the stream is readable within =timeout_ms= milliseconds.
 A timeout of 0 returns at once. =handled= is false when nothing was
 read.
 
-To use your own transport, extend =rpc_byte_stream_t= and implement
-=send_all=, =recv_all=, =poll_in=, and =close=, then call
-=rpc_conn_init_stream=. A TLS stack belongs in that stream. This
-library does not link one.
+To use your own transport, call =rpc_stream_bind= on an
+=rpc_byte_stream_t=. The 1st and 2nd procedures are
+=rpc_stream_io_raw=. The 3rd is =rpc_stream_poll_raw=. The 4th is
+=rpc_stream_close_raw=. The last argument is the =c_ptr= those
+procedures receive. Pass that value to =rpc_conn_init_stream=.
+A TLS stack belongs in that stream. This library does not link one.
 
 * Call a capability
 
