@@ -184,13 +184,17 @@ contains
                 c /= achar(13)) exit
             i = i + 1
          end do
-         if (i <= n .and. text(i:i) == '#') then
-            i = i + 1
-            do while (i <= n .and. text(i:i) /= achar(10))
+         if (i <= n) then
+            if (text(i:i) == '#') then
                i = i + 1
-            end do
-            if (i <= n) i = i + 1
-            cycle
+               do
+                  if (i > n) exit
+                  if (text(i:i) == achar(10)) exit
+                  i = i + 1
+               end do
+               if (i <= n) i = i + 1
+               cycle
+            end if
          end if
          if (i > n) then
             if (depth == 0) k = 1
@@ -244,17 +248,23 @@ contains
                if (c2 < '0' .or. c2 > '9') exit
                i = i + 1
             end do
-            if (i <= n .and. text(i:i) == '.') then
-               i = i + 1
-               if (i > n .or. text(i:i) < '0' .or. text(i:i) > '9') then
-                  k = -1
-                  return
-               end if
-               do while (i <= n)
-                  c2 = text(i:i)
-                  if (c2 < '0' .or. c2 > '9') exit
+            if (i <= n) then
+               if (text(i:i) == '.') then
                   i = i + 1
-               end do
+                  if (i > n) then
+                     k = -1
+                     return
+                  end if
+                  if (text(i:i) < '0' .or. text(i:i) > '9') then
+                     k = -1
+                     return
+                  end if
+                  do while (i <= n)
+                     c2 = text(i:i)
+                     if (c2 < '0' .or. c2 > '9') exit
+                     i = i + 1
+                  end do
+               end if
             end if
             if (i <= n) then
                c2 = text(i:i)
@@ -412,13 +422,17 @@ contains
                   cycle
                end if
             end if
-            if (i <= n .and. text(i:i) == '#') then
-               i = i + 1
-               do while (i <= n .and. text(i:i) /= achar(10))
+            if (i <= n) then
+               if (text(i:i) == '#') then
                   i = i + 1
-               end do
-               if (i <= n) i = i + 1
-               cycle
+                  do
+                     if (i > n) exit
+                     if (text(i:i) == achar(10)) exit
+                     i = i + 1
+                  end do
+                  if (i <= n) i = i + 1
+                  cycle
+               end if
             end if
             exit
          end do
@@ -520,11 +534,13 @@ contains
                          c2 /= achar(13)) exit
                      j = j + 1
                   end do
-                  if (j <= n .and. text(j:j) == '"') then
-                     if (nhex == 0) exit bad_hex
-                     i = j + 1
-                     nhex = -1
-                     exit bad_hex
+                  if (j <= n) then
+                     if (text(j:j) == '"') then
+                        if (nhex == 0) exit bad_hex
+                        i = j + 1
+                        nhex = -1
+                        exit bad_hex
+                     end if
                   end if
                   if (j + 1 > n) exit bad_hex
                   if (capnp_hex_digit(text(j:j)) < 0 .or. &
@@ -544,14 +560,16 @@ contains
             end if
             if (text(i:i + 1) == '0x') then
                j = i + 2
-               if (j <= n .and. capnp_hex_digit(text(j:j)) >= 0) then
-                  do while (j <= n)
-                     if (capnp_hex_digit(text(j:j)) < 0) exit
-                     j = j + 1
-                  end do
-                  if (.not. lex_looking(text, j)) then
-                     i = j
-                     cycle
+               if (j <= n) then
+                  if (capnp_hex_digit(text(j:j)) >= 0) then
+                     do while (j <= n)
+                        if (capnp_hex_digit(text(j:j)) < 0) exit
+                        j = j + 1
+                     end do
+                     if (.not. lex_looking(text, j)) then
+                        i = j
+                        cycle
+                     end if
                   end if
                end if
             end if
@@ -584,12 +602,14 @@ contains
                if (capnp_dec_digit(text(j:j)) < 0) exit
                j = j + 1
             end do
-            if (j <= n .and. text(j:j) == '.') then
-               j = j + 1
-               do while (j <= n)
-                  if (capnp_dec_digit(text(j:j)) < 0) exit
+            if (j <= n) then
+               if (text(j:j) == '.') then
                   j = j + 1
-               end do
+                  do while (j <= n)
+                     if (capnp_dec_digit(text(j:j)) < 0) exit
+                     j = j + 1
+                  end do
+               end if
             end if
             if (j <= n) then
                c2 = text(j:j)
@@ -958,11 +978,16 @@ contains
             end do
          else if (c == '(') then
             return
-         else if (j + 2 <= n .and. &
-                  text(j:j + 2) == char(239)//char(187)//char(191)) then
-            ! A BOM is whitespace. The next "(" stays the next message.
-            if (junk) to = j + 2
-            j = j + 3
+         else if (j + 2 <= n) then
+            if (text(j:j + 2) == char(239)//char(187)//char(191)) then
+               ! A BOM is whitespace. The next "(" stays the next message.
+               if (junk) to = j + 2
+               j = j + 3
+            else
+               junk = .true.
+               to = j
+               j = j + 1
+            end if
          else
             junk = .true.
             to = j
@@ -7045,11 +7070,15 @@ contains
                 c /= achar(13)) exit
             j = j + 1
          end do
-         if (j <= n .and. body(j:j) == '#') then
-            do while (j <= n .and. body(j:j) /= achar(10))
-               j = j + 1
-            end do
-            cycle
+         if (j <= n) then
+            if (body(j:j) == '#') then
+               do
+                  if (j > n) exit
+                  if (body(j:j) == achar(10)) exit
+                  j = j + 1
+               end do
+               cycle
+            end if
          end if
          if (j > n) return
          c = body(j:j)
@@ -7061,12 +7090,18 @@ contains
                    c /= achar(13)) exit
                j = j + 1
             end do
-            if (j > n .or. .not. is_ident_start(body(j:j))) then
+            if (j > n) then
+               y = .false.
+               return
+            end if
+            if (.not. is_ident_start(body(j:j))) then
                y = .false.
                return
             end if
             j = j + 1
-            do while (j <= n .and. is_ident_cont(body(j:j)))
+            do
+               if (j > n) exit
+               if (.not. is_ident_cont(body(j:j))) exit
                j = j + 1
             end do
             y = .true.
