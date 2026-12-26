@@ -2293,8 +2293,9 @@ contains
       if (real(iv, real64) /= x) cx%value_bad = .true.
    end subroutine signed_from_f64
 
-   !> capnp 1.4.0 `checkRoundTripFromFloat` for UInt64. `double(UInt64 max)`
-   !> is 2^64, and converting that double yields zero.
+   !> capnp 1.4.0 `checkRoundTripFromFloat` for UInt64. g++ 13.3
+   !> `-march=native` converts 2^64 to 18446744073709551615, and the
+   !> double of that integer is 2^64, so the round trip succeeds.
    subroutine unsigned_from_f64(cx, x, iv, err)
       type(json_dec_t), intent(inout) :: cx
       real(real64), intent(in) :: x
@@ -2314,7 +2315,7 @@ contains
          return
       end if
       if (x == two64) then
-         cx%value_bad = .true.
+         iv = max_u64
          return
       end if
       call capnp_f64_to_u64(aint(x), iv, err)

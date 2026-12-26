@@ -684,14 +684,18 @@ contains
       call reject_json(error, schema, idx, '{"where":{"zip":65536}}', 'exact: reject uint16')
       call reject_json(error, schema, idx, '{"big":9223372036854775807}', &
                        'exact: reject unquoted int64 max')
-      call reject_json(error, schema, idx, '{"ubig":18446744073709551615}', &
-                       'exact: reject unquoted uint64 max')
+      call read_int(error, schema, idx, '{"ubig":18446744073709551615}', 'ubig', &
+                    -1_int64, 'exact: unquoted uint64 max')
+      call match_capnp_json(error, schema, idx, '{"ubig":18446744073709551615}', &
+                            'exact: unquoted uint64 max bytes')
+      call match_capnp_json(error, schema, idx, '{"ubig":18446744073709551616}', &
+                            'exact: unquoted 2^64 bytes')
       call reject_json(error, schema, idx, '{"big":9223372036854775808}', &
                        'exact: reject int64 overflow')
       call reject_json(error, schema, idx, '{"big":"-9223372036854775809"}', &
                        'exact: reject int64 min minus one')
-      call reject_json(error, schema, idx, '{"ubig":18446744073709551616}', &
-                       'exact: reject uint64 max plus one')
+      call reject_json(error, schema, idx, '{"ubig":18446744073709555712}', &
+                       'exact: reject above 2^64')
       call reject_json(error, schema, idx, '{"ubig":"-1"}', &
                        'exact: reject uint64 minus one')
       call match_capnp_json(error, schema, idx, '{"big":"9007199254740993"}', &
