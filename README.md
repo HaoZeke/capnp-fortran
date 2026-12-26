@@ -58,6 +58,11 @@ That test stops in `src/capnp_rpc_transport.f90` on 1 polymorphic type,
 so it does not finish on this compiler.
 `fpm build --compiler flang-new` does finish.
 That build leaves the RPC sources out of the library.
+It also writes module files under `build/flang-new_*`.
+A later `fpm test` runs 3 cases that search `build` and open the newest module file.
+gfortran rejects the flang module, and those cases exit 1.
+Remove `build/flang-new_*` before that test.
+The 3 cases are `canonical-release`, `unloaded-guard`, and `json-unloaded-guard`.
 
 LFortran. The 3 flags are required. Redirect standard input from `/dev/null`.
 
