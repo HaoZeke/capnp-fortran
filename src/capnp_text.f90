@@ -2956,12 +2956,13 @@ contains
       type(scan_t), intent(inout) :: sc
       character(len=:), allocatable, intent(out) :: tok
       integer, intent(out) :: err
-      integer :: a
+      integer :: a, sign_at
       logical :: neg
       character(len=1) :: c
       err = CAPNP_OK
       tok = ''
       neg = .false.
+      sign_at = 0
       call skip_ws(sc)
       c = peek(sc)
       if (c >= '1' .and. c <= '9') then
@@ -2989,26 +2990,15 @@ contains
          return
       end if
       if (peek(sc) == '-') then
+         sign_at = sc%i
          neg = .true.
          sc%i = sc%i + 1
          call skip_ws(sc)
       end if
       a = sc%i
-      ! `-(1)` is not an integer token. The group is skipped and the message stays.
-      ! `-(1).junk` is the same parse error, not a member access.
+      ! `-(1)` is not an integer token. Leave the sign so a following call stays soft.
       if (neg .and. peek(sc) == '(') then
-         call take_paren_group(sc)
-         call skip_ws(sc)
-         if (peek(sc) == '.') then
-            sc%i = sc%i + 1
-            call skip_ws(sc)
-            if (is_ident_start(peek(sc))) then
-               sc%i = sc%i + 1
-               do while (is_ident_cont(peek(sc)))
-                  sc%i = sc%i + 1
-               end do
-            end if
-         end if
+         sc%i = sign_at
          err = CAPNP_ERR_ARG
          return
       end if
@@ -3754,7 +3744,8 @@ contains
          return
       end if
       if (c == '(') then
-         if (wrapped_call(sc) .or. wrapped_member(sc)) y = group_finished(sc)
+         ! One name, member, or call. Junk and a second element stay soft.
+         y = paren_value_external(sc)
          sc%hard = was
          sc%i = mark
          return
@@ -3767,6 +3758,435 @@ contains
       sc%i = mark
    end function external_primary
 
+   !> True when this value reduces to one external constant and a separator follows.
+   function paren_value_external(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark, kind
+      logical :: was
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      was = sc%hard
+      if (parse_expr(sc, kind, 0)) then
+         call skip_ws(sc)
+         c = peek(sc)
+         ! A bare name can be an enumerant. A member, a call, or an import cannot.
+         y = kind == 4 .and. (c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0))
+      end if
+      sc%hard = was
+      sc%i = mark
+   end function paren_value_external
+
+   recursive function parse_expr(sc, kind, depth) result(ok)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: kind
+      integer, intent(in) :: depth
+      logical :: ok
+      integer :: k
+      kind = 1
+      ok = .false.
+      if (depth > 128) return
+      if (.not. parse_base(sc, kind, depth)) return
+      ok = .true.
+      do
+         call skip_ws(sc)
+         if (peek(sc) == '.') then
+            sc%i = sc%i + 1
+            call skip_ws(sc)
+            if (.not. is_ident_start(peek(sc))) then
+               ok = .false.
+               return
+            end if
+            call eat_ident(sc)
+            kind = 4
+         else if (peek(sc) == '(') then
+            if (.not. read_group(sc, k, depth + 1)) then
+               ok = .false.
+               return
+            end if
+            kind = 4
+         else
+            exit
+         end if
+      end do
+   end function parse_expr
+
+   recursive function parse_base(sc, kind, depth) result(ok)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: kind
+      integer, intent(in) :: depth
+      logical :: ok
+      integer :: a, b
+      character(len=1) :: c
+      kind = 1
+      ok = .false.
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == '(') then
+         ok = read_group(sc, kind, depth + 1)
+         return
+      end if
+      if (c == '[') then
+         ok = read_bracket(sc, depth + 1)
+         return
+      end if
+      if (c == '"' .or. c == '`') then
+         ok = take_text(sc)
+         return
+      end if
+      if (blob_at(sc)) then
+         ok = take_blob(sc)
+         return
+      end if
+      if (c == '.') then
+         if (sc%i < sc%n .and. capnp_dec_digit(sc%s(sc%i + 1:sc%i + 1)) >= 0) then
+            sc%i = sc%i + 1
+            ok = consume_frac(sc)
+            return
+         end if
+         sc%i = sc%i + 1
+         call skip_ws(sc)
+         if (.not. is_ident_start(peek(sc))) return
+         call eat_ident(sc)
+         kind = 4
+         ok = .true.
+         return
+      end if
+      if (c == '-') then
+         sc%i = sc%i + 1
+         call skip_ws(sc)
+         if (is_ident_start(peek(sc))) then
+            a = sc%i
+            call eat_ident(sc)
+            b = sc%i - 1
+            ok = span_is(sc, a, b, 'inf')
+            return
+         end if
+         if (peek(sc) == '.' .and. sc%i < sc%n .and. &
+             capnp_dec_digit(sc%s(sc%i + 1:sc%i + 1)) >= 0) then
+            sc%i = sc%i + 1
+            ok = consume_frac(sc)
+            return
+         end if
+         ok = consume_number(sc)
+         return
+      end if
+      if (is_ident_start(c)) then
+         a = sc%i
+         call eat_ident(sc)
+         b = sc%i - 1
+         if (span_is(sc, a, b, 'import') .or. span_is(sc, a, b, 'embed')) then
+            call skip_ws(sc)
+            if (peek(sc) == '"' .or. peek(sc) == '`') then
+               ok = take_text(sc)
+               kind = 4
+               return
+            end if
+         end if
+         if (span_is(sc, a, b, 'true') .or. span_is(sc, a, b, 'false') .or. &
+             span_is(sc, a, b, 'void') .or. span_is(sc, a, b, 'nan') .or. &
+             span_is(sc, a, b, 'inf')) then
+            kind = 1
+         else
+            kind = 2
+         end if
+         ok = .true.
+         return
+      end if
+      if (capnp_dec_digit(c) >= 0) ok = consume_number(sc)
+   end function parse_base
+
+   recursive function read_group(sc, kind, depth) result(ok)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: kind
+      integer, intent(in) :: depth
+      logical :: ok
+      integer :: n, one, k, at
+      logical :: named, failed, item_ok
+      kind = 1
+      ok = .false.
+      if (depth > 128 .or. peek(sc) /= '(') return
+      sc%i = sc%i + 1
+      call skip_ws(sc)
+      if (peek(sc) == ')') then
+         sc%i = sc%i + 1
+         ok = .true.
+         return
+      end if
+      n = 0
+      one = 1
+      named = .false.
+      failed = .false.
+      do
+         at = sc%i
+         item_ok = .true.
+         if (named_ahead(sc)) then
+            call eat_name_eq(sc)
+            named = .true.
+         end if
+         if (.not. parse_expr(sc, k, depth + 1)) then
+            item_ok = .false.
+            if (.not. skip_item(sc)) return
+         else
+            call skip_ws(sc)
+            if (peek(sc) /= ',' .and. peek(sc) /= ')') then
+               item_ok = .false.
+               if (.not. skip_item(sc)) return
+            end if
+         end if
+         if (sc%i == at) return
+         n = n + 1
+         if (n == 1 .and. item_ok) one = k
+         if (.not. item_ok) failed = .true.
+         call skip_ws(sc)
+         if (peek(sc) == ',') then
+            sc%i = sc%i + 1
+            call skip_ws(sc)
+            if (peek(sc) == ')') exit
+            cycle
+         end if
+         exit
+      end do
+      if (peek(sc) /= ')') return
+      sc%i = sc%i + 1
+      ok = .true.
+      if (n == 1 .and. .not. named .and. .not. failed) then
+         kind = one
+      else if (n == 1 .and. .not. named) then
+         kind = 3
+      end if
+   end function read_group
+
+   recursive function read_bracket(sc, depth) result(ok)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: depth
+      logical :: ok
+      integer :: k, at
+      ok = .false.
+      if (depth > 128 .or. peek(sc) /= '[') return
+      sc%i = sc%i + 1
+      call skip_ws(sc)
+      if (peek(sc) == ']') then
+         sc%i = sc%i + 1
+         ok = .true.
+         return
+      end if
+      do
+         at = sc%i
+         if (.not. parse_expr(sc, k, depth + 1)) then
+            if (.not. skip_item(sc)) return
+         else
+            call skip_ws(sc)
+            if (peek(sc) /= ',' .and. peek(sc) /= ']') then
+               if (.not. skip_item(sc)) return
+            end if
+         end if
+         if (sc%i == at) return
+         call skip_ws(sc)
+         if (peek(sc) == ',') then
+            sc%i = sc%i + 1
+            call skip_ws(sc)
+            if (peek(sc) == ']') exit
+            cycle
+         end if
+         exit
+      end do
+      if (peek(sc) /= ']') return
+      sc%i = sc%i + 1
+      ok = .true.
+   end function read_bracket
+
+   function named_ahead(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark
+      y = .false.
+      mark = sc%i
+      call skip_ws(sc)
+      if (.not. is_ident_start(peek(sc))) then
+         sc%i = mark
+         return
+      end if
+      call eat_ident(sc)
+      call skip_ws(sc)
+      y = peek(sc) == '='
+      sc%i = mark
+   end function named_ahead
+
+   subroutine eat_name_eq(sc)
+      type(scan_t), intent(inout) :: sc
+      call skip_ws(sc)
+      call eat_ident(sc)
+      call skip_ws(sc)
+      if (peek(sc) == '=') sc%i = sc%i + 1
+   end subroutine eat_name_eq
+
+   subroutine eat_ident(sc)
+      type(scan_t), intent(inout) :: sc
+      sc%i = sc%i + 1
+      do while (is_ident_cont(peek(sc)))
+         sc%i = sc%i + 1
+      end do
+   end subroutine eat_ident
+
+   function span_is(sc, a, b, word) result(y)
+      type(scan_t), intent(in) :: sc
+      integer, intent(in) :: a, b
+      character(len=*), intent(in) :: word
+      logical :: y
+      y = b >= a .and. b - a + 1 == len(word)
+      if (y) y = sc%s(a:b) == word
+   end function span_is
+
+   function consume_number(sc) result(ok)
+      type(scan_t), intent(inout) :: sc
+      logical :: ok
+      ok = .false.
+      if (sc%i < sc%n) then
+         if (sc%s(sc%i:sc%i) == '0' .and. (sc%s(sc%i + 1:sc%i + 1) == 'x' .or. &
+             sc%s(sc%i + 1:sc%i + 1) == 'X')) then
+            if (sc%i + 2 <= sc%n .and. sc%s(sc%i + 2:sc%i + 2) == '"') return
+            sc%i = sc%i + 2
+            if (capnp_hex_digit(peek(sc)) < 0) return
+            do while (capnp_hex_digit(peek(sc)) >= 0)
+               sc%i = sc%i + 1
+            end do
+            ok = .true.
+            return
+         end if
+      end if
+      if (capnp_dec_digit(peek(sc)) < 0) return
+      do while (capnp_dec_digit(peek(sc)) >= 0)
+         sc%i = sc%i + 1
+      end do
+      if (peek(sc) == '.' .and. sc%i < sc%n) then
+         if (capnp_dec_digit(sc%s(sc%i + 1:sc%i + 1)) >= 0) then
+            sc%i = sc%i + 1
+            do while (capnp_dec_digit(peek(sc)) >= 0)
+               sc%i = sc%i + 1
+            end do
+         end if
+      end if
+      if (peek(sc) == 'e' .or. peek(sc) == 'E') call consume_exp(sc)
+      ok = .true.
+   end function consume_number
+
+   function consume_frac(sc) result(ok)
+      type(scan_t), intent(inout) :: sc
+      logical :: ok
+      ok = .false.
+      if (capnp_dec_digit(peek(sc)) < 0) return
+      do while (capnp_dec_digit(peek(sc)) >= 0)
+         sc%i = sc%i + 1
+      end do
+      if (peek(sc) == 'e' .or. peek(sc) == 'E') call consume_exp(sc)
+      ok = .true.
+   end function consume_frac
+
+   subroutine consume_exp(sc)
+      type(scan_t), intent(inout) :: sc
+      sc%i = sc%i + 1
+      if (peek(sc) == '+' .or. peek(sc) == '-') sc%i = sc%i + 1
+      do while (capnp_dec_digit(peek(sc)) >= 0)
+         sc%i = sc%i + 1
+      end do
+   end subroutine consume_exp
+
+   function take_text(sc) result(ok)
+      type(scan_t), intent(inout) :: sc
+      logical :: ok
+      character(len=1) :: q, c
+      ok = .false.
+      q = peek(sc)
+      if (q /= '"' .and. q /= '`') return
+      sc%i = sc%i + 1
+      if (q == '`') then
+         do
+            if (sc%i > sc%n) then
+               ok = .true.
+               return
+            end if
+            c = peek(sc)
+            if (c == achar(10) .or. c == achar(13)) then
+               ok = .true.
+               return
+            end if
+            sc%i = sc%i + 1
+         end do
+      end if
+      do
+         if (sc%i > sc%n) return
+         c = peek(sc)
+         sc%i = sc%i + 1
+         if (c == '"') then
+            ok = .true.
+            return
+         end if
+         if (c == achar(10)) return
+         if (c == achar(92)) then
+            if (sc%i > sc%n) return
+            sc%i = sc%i + 1
+         end if
+      end do
+   end function take_text
+
+   function take_blob(sc) result(ok)
+      type(scan_t), intent(inout) :: sc
+      logical :: ok
+      ok = .false.
+      if (.not. blob_at(sc)) return
+      sc%i = sc%i + 3
+      do
+         if (sc%i > sc%n) return
+         if (peek(sc) == '"') then
+            sc%i = sc%i + 1
+            ok = .true.
+            return
+         end if
+         sc%i = sc%i + 1
+      end do
+   end function take_blob
+
+   function skip_item(sc) result(ok)
+      type(scan_t), intent(inout) :: sc
+      logical :: ok
+      integer :: nest
+      character(len=1) :: c
+      ok = .false.
+      nest = 0
+      do
+         if (sc%i > sc%n) return
+         c = peek(sc)
+         if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. c == achar(13) .or. &
+             c == '#' .or. c == achar(11) .or. c == achar(12)) then
+            call skip_ws(sc)
+            cycle
+         end if
+         if (nest == 0 .and. (c == ',' .or. c == ')' .or. c == ']')) then
+            ok = .true.
+            return
+         end if
+         if (c == '"') then
+            if (.not. take_text(sc)) return
+         else if (c == '`') then
+            if (.not. take_text(sc)) return
+         else if (c == '(' .or. c == '[') then
+            nest = nest + 1
+            sc%i = sc%i + 1
+         else if (c == ')' .or. c == ']') then
+            if (nest == 0) then
+               ok = .true.
+               return
+            end if
+            nest = nest - 1
+            sc%i = sc%i + 1
+         else
+            sc%i = sc%i + 1
+         end if
+      end do
+   end function skip_item
+
    function blob_at(sc) result(y)
       type(scan_t), intent(in) :: sc
       logical :: y
@@ -3774,89 +4194,6 @@ contains
       if (sc%i + 2 > sc%n) return
       y = sc%s(sc%i:sc%i + 2) == '0x"' .or. sc%s(sc%i:sc%i + 2) == '0X"'
    end function blob_at
-
-   !> True when `(...)` contains `name(` or `1(` before its close.
-   function wrapped_call(sc) result(y)
-      type(scan_t), intent(in) :: sc
-      logical :: y
-      integer :: j, depth
-      character(len=1) :: c, prev
-      y = .false.
-      j = sc%i
-      do while (j <= sc%n)
-         c = sc%s(j:j)
-         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. c /= achar(13)) exit
-         j = j + 1
-      end do
-      if (j > sc%n .or. sc%s(j:j) /= '(') return
-      depth = 0
-      prev = ' '
-      do
-         if (j > sc%n) return
-         c = sc%s(j:j)
-         if (c == '(') then
-            if (depth == 1 .and. (is_ident_cont(prev) .or. prev == ')')) then
-               y = .true.
-               return
-            end if
-            depth = depth + 1
-            prev = ' '
-         else if (c == ')') then
-            depth = depth - 1
-            prev = ')'
-            if (depth == 0) return
-         else if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. c /= achar(13)) then
-            prev = c
-         end if
-         j = j + 1
-      end do
-   end function wrapped_call
-
-   !> True when `(...)` is followed by `.name`.
-   function wrapped_member(sc) result(y)
-      type(scan_t), intent(in) :: sc
-      logical :: y
-      integer :: j, depth
-      character(len=1) :: c
-      y = .false.
-      j = sc%i
-      do while (j <= sc%n)
-         c = sc%s(j:j)
-         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. c /= achar(13)) exit
-         j = j + 1
-      end do
-      if (j > sc%n .or. sc%s(j:j) /= '(') return
-      depth = 0
-      do
-         if (j > sc%n) return
-         c = sc%s(j:j)
-         if (c == '(') then
-            depth = depth + 1
-         else if (c == ')') then
-            depth = depth - 1
-            if (depth == 0) then
-               j = j + 1
-               exit
-            end if
-         else if (c == '"') then
-            j = j + 1
-            do while (j <= sc%n .and. sc%s(j:j) /= '"')
-               if (sc%s(j:j) == achar(92)) j = j + 1
-               j = j + 1
-            end do
-         end if
-         j = j + 1
-      end do
-      do while (j <= sc%n)
-         c = sc%s(j:j)
-         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. c /= achar(13)) exit
-         j = j + 1
-      end do
-      if (j > sc%n .or. sc%s(j:j) /= '.') return
-      j = j + 1
-      if (j > sc%n) return
-      y = is_ident_start(sc%s(j:j))
-   end function wrapped_member
 
    !> A primary followed by `(` or `.` is an external application.
    !> `+(1)` and `-(1)` are parse errors, not applications.
@@ -4989,27 +5326,6 @@ contains
          if (external_group(sc, parens)) call mark_external(sc)
       end if
    end subroutine reject_dot_group
-
-   !> True when a call or a member group ends at a separator.
-   function group_finished(sc) result(y)
-      type(scan_t), intent(inout) :: sc
-      logical :: y, was, broken
-      integer :: mark
-      character(len=1) :: c
-      y = .false.
-      broken = .false.
-      mark = sc%i
-      was = sc%hard
-      call take_paren_group(sc)
-      if (.not. (sc%hard .and. .not. was)) call pull_suffixes(sc, broken)
-      if (.not. sc%hard .and. .not. broken) then
-         call skip_ws(sc)
-         c = peek(sc)
-         y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
-      end if
-      sc%hard = was
-      sc%i = mark
-   end function group_finished
 
    !> A finished other name is hard, unless that name starts with `-`.
    !> A literal, or junk after a name, is soft.

@@ -3626,6 +3626,15 @@ contains
          'cmp_in text:canonical Sig "(u16 = (foo) junk, tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (.foo), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (foo.bar), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (foo() junk), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (foo(), 1), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = ((foo).bar), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = ((.foo).bar), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (-(1)(x)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = ([1].foo), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = ((\"a\").foo), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [(foo() junk), 5])"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [((foo).bar), 5])"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [(.foo), 5])"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [(foo, 1), 5])"'//achar(10)// &
          'cmp_in text:canonical Flag "(b = (.foo), tag = 7)"'//achar(10)// &
