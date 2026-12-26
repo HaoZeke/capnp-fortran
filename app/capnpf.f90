@@ -1344,7 +1344,8 @@ contains
          end if
          ! 1 or more parenthesized groups write the default struct when the
          ! lexer accepts the span and no token is inside 64 parentheses or
-         ! brackets. Anything else in that span writes 0 bytes.
+         ! brackets. A '.' name chain after a group does too. Anything else
+         ! in that span writes 0 bytes.
          if (frame > resume .and. resume <= len(text)) then
             if (frame - 1 >= from) then
                if (.not. nul_lexes(text(from:frame - 1))) then

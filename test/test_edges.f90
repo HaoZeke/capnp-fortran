@@ -802,6 +802,29 @@ contains
                         '(i32 = 1) '//wrap_n(64, 'i32 = 1')//'.foo (i32 = 2)', &
                         '(i32 = 1)', &
                         'deep member suffix keeps the earlier message')
+      call match(error, '(txt = "a(b") (i32 = 3).foo', 'text:binary', &
+                 'member suffix after a blind group matches', .true.)
+      call match(error, '(txt = "a(b") (i32 = 3).foo.bar', 'text:binary', &
+                 'member chain after a blind group matches', .true.)
+      call match(error, '(txt = "a(b") (i32 = 3) . foo', 'text:binary', &
+                 'spaced member after a blind group matches', .true.)
+      call match(error, '(txt = "a(b") (i32 = 3).foo (i32 = 4)', 'text:binary', &
+                 'group after a blind member suffix matches', .true.)
+      call match(error, '(i32 = 1) (txt = "a(b") (i32 = 3).foo', 'text:binary', &
+                 'blind member suffix keeps the earlier message', .true.)
+      call match(error, '(txt = "a#b") (i32 = 3).foo', 'text:binary', &
+                 'member suffix after a blind comment matches', .true.)
+      call match(error, '(txt = "a(b") ().foo', 'text:binary', &
+                 'member suffix after an empty blind group matches', .true.)
+      call match(error, '(txt = "a(b") '//wrap_n(63, 'i32 = 1')//'.foo', &
+                 'text:binary', 'blind member suffix inside 63 parentheses matches', &
+                 .true.)
+      call member_zero(error, '(txt = "a(b") '//wrap_n(64, 'i32 = 1')//'.foo', &
+                       'blind member suffix inside 64 parentheses writes 0 bytes')
+      call member_keeps(error, &
+                        '(i32 = 1) (txt = "a(b") '//wrap_n(64, 'i32 = 1')// &
+                        '.foo (i32 = 2)', '(i32 = 1)', &
+                        'deep blind member suffix keeps the earlier message')
       call match(error, '(count = 1).foo.bar', 'text:binary', &
                  'member chain writes defaults', .true.)
       call match(error, '(count = 1) . foo . bar', 'text:binary', &

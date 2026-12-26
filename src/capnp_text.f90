@@ -419,48 +419,108 @@ contains
       end do
    end subroutine capnp_text_blind_end
 
-   !> True when [from, to] is 1 or more parenthesized groups. A string
-   !> hides a parenthesis. Whitespace, a BOM, and a comment are skipped.
+   !> True when [from, to] is 1 or more parenthesized groups.
+   !> A '.' name chain may follow a group, and another group may follow
+   !> that chain. A missing name after '.' leaves ok false.
+   !> A string hides a parenthesis. Whitespace, a BOM, and a comment are
+   !> skipped. Any other token leaves ok false.
    subroutine capnp_text_paren_groups(text, from, to, ok)
       character(len=*), intent(in) :: text
       integer, intent(in) :: from, to
       logical, intent(out) :: ok
       integer :: i, n, close_at, err
-      logical :: any
+      logical :: any, named
       character(len=1) :: c
       ok = .false.
       any = .false.
       n = len(text)
       i = max(from, 1)
       do while (i <= to .and. i <= n)
+         call skip_group_gap(text, i, to)
+         if (i > to .or. i > n) exit
          c = text(i:i)
-         if (is_lex_ws(c)) then
-            i = i + 1
-            cycle
+         if (c == '(') then
+            call match_close(text, i, close_at, err)
+            if (err /= CAPNP_OK .or. close_at > to) return
+            any = .true.
+            i = close_at + 1
+         else if (c == '.' .and. any) then
+            call take_group_name(text, i, to, named)
+            if (.not. named) return
+         else
+            return
          end if
-         if (c == '#') then
+      end do
+      ok = any
+   end subroutine capnp_text_paren_groups
+
+   !> Advance past whitespace, a '#' comment, and a UTF-8 BOM.
+   !> i stays at the next token or at to + 1.
+   subroutine skip_group_gap(text, i, to)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      integer, intent(in) :: to
+      integer :: n
+      n = len(text)
+      do
+         if (i > to .or. i > n) return
+         if (is_lex_ws(text(i:i))) then
+            i = i + 1
+         else if (text(i:i) == '#') then
             i = i + 1
             do while (i <= to .and. i <= n)
                if (text(i:i) == achar(10)) exit
                i = i + 1
             end do
             if (i <= to .and. i <= n) i = i + 1
-            cycle
-         end if
-         if (i + 2 <= to .and. i + 2 <= n) then
+         else if (i + 2 <= to .and. i + 2 <= n) then
             if (text(i:i + 2) == char(239)//char(187)//char(191)) then
                i = i + 3
-               cycle
+            else
+               return
             end if
+         else
+            return
          end if
-         if (c /= '(') return
-         call match_close(text, i, close_at, err)
-         if (err /= CAPNP_OK .or. close_at > to) return
-         any = .true.
-         i = close_at + 1
       end do
-      ok = any
-   end subroutine capnp_text_paren_groups
+   end subroutine skip_group_gap
+
+   !> Consume 1 or more '.' name pieces. A missing name leaves ok false.
+   !> i moves past the chain when ok is true.
+   subroutine take_group_name(text, i, to, ok)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      integer, intent(in) :: to
+      logical, intent(out) :: ok
+      integer :: n
+      character(len=1) :: c
+      ok = .false.
+      n = len(text)
+      if (i > to .or. i > n) return
+      if (text(i:i) /= '.') return
+      do
+         if (i > to .or. i > n) exit
+         if (text(i:i) /= '.') exit
+         i = i + 1
+         call skip_group_gap(text, i, to)
+         if (i > to .or. i > n) then
+            ok = .false.
+            return
+         end if
+         c = text(i:i)
+         if (.not. is_ident_start(c)) then
+            ok = .false.
+            return
+         end if
+         ok = .true.
+         i = i + 1
+         do while (i <= to .and. i <= n)
+            if (.not. is_ident_cont(text(i:i))) exit
+            i = i + 1
+         end do
+         call skip_group_gap(text, i, to)
+      end do
+   end subroutine take_group_name
 
    !> True when the 1.4.0 lexer accepts every token in text.
    subroutine capnp_text_lex_ok(text, ok)
