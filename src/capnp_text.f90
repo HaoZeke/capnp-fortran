@@ -1133,6 +1133,7 @@ contains
          et = type_list_element(t, err)
          if (err /= CAPNP_OK) return
          call parse_list(schema, et, p, int(off), env, sc, depth, err)
+         if (err == CAPNP_OK .and. .not. sc%hard) call drop_trailing(sc, p, int(off), err)
       case (TYPE_STRUCT)
          idx = capnp_codec_find_id(schema, type_type_id(t))
          if (idx == 0) then
@@ -1198,6 +1199,16 @@ contains
       end if
       parens = 0
       call skip_ws(sc)
+      ! `([1])` is a list. `(1)`, `foo`, and `0x` are not.
+      if (peek(sc) /= '[') then
+         if (.not. opens_list(sc)) then
+            ! `1 (x)` is an external application. `foo` and `0x` are too.
+            if (hard_value(sc) .or. applied_value(sc)) sc%hard = .true.
+            if (.not. sc%hard) call skip_field_value(sc, held)
+            err = CAPNP_ERR_ARG
+            return
+         end if
+      end if
       do while (peek(sc) == '(')
          sc%i = sc%i + 1
          parens = parens + 1
