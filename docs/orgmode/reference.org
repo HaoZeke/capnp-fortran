@@ -250,7 +250,9 @@ A composite list can be read as a primitive via field =@0=.
 =capnp_list_set_items_<T>= writes one whole list from =arr=.
 =size(arr)= equals the list length for those two calls.
 Copy a whole primitive list with =capnp_list_get_items_<T>= or =capnp_list_set_items_<T>=.
-The element sizes, the 0-based =arr(0:)= dummy, and a worked =i32= program are in :doc:`performance`.
+#+begin_export rst
+The element sizes, the 0-based ``arr(0:)`` dummy, and a worked ``i32`` program are in :doc:`performance`.
+#+end_export
 A whole-list call checks kind and the length.
 A passing check calls the slice.
 That slice call checks kind and =arr= again.

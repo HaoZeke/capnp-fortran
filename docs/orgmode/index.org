@@ -89,7 +89,9 @@ Details, codegen, and interop builds: :doc:`install`.
 
 The parity table in the project README compares this library with capnp-c and capnp-C++.
 =capnp_dynamic= covers unions, brands, capability indexes, and annotation reads.
+#+begin_export rst
 It has no method calls and no orphan adopt or disown. The full check is :doc:`parity`.
+#+end_export
 
 * Documentation map
 

@@ -148,7 +148,7 @@ base extending =rpc_server_t= whose generated =dispatch=
 decodes the interface and method ordinals and routes to a
 #+begin_export rst
 deferred, per-method procedure the application implements (see
-:doc:`tutorial`, part 2).
+:doc:`tutorial`, "Call an Adder").
 #+end_export
 
 * RPC vat: message-driven dispatch
