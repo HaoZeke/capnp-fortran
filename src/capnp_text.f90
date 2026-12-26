@@ -1413,7 +1413,6 @@ contains
                if (sc%i <= sc%n) sc%hard = .true.
                return
             else if (allow_short .and. .not. saw_named) then
-               ! The ident may already have been consumed. Decide at the token.
                sc%i = mark
                if (.not. value_slot(sc)) then
                   call skip_bad_slot(sc)
