@@ -855,11 +855,13 @@ contains
       logical, intent(in) :: allow_short
       type(capnp_ptr_t) :: f
       character(len=:), allocatable :: name
-      integer :: fd, parens, mark
-      logical :: saw_named, held, dirty
+      integer :: fd, parens, mark, slots, parsed
+      logical :: saw_named, held, dirty, slot_ok
       err = CAPNP_OK
       held = .false.
       dirty = .false.
+      slots = 0
+      parsed = 0
       sc%struct_ok = .false.
       if (depth > depth_cap(p)) then
          err = CAPNP_ERR_DEPTH
@@ -925,51 +927,73 @@ contains
             exit
          end if
          saw_named = .true.
-         ! `=-1` is one operator, not an equals sign and a unary minus.
+         slots = slots + 1
+         slot_ok = .true.
+         ! `=-1` is one operator. The field stays unset and the next field is read.
          if (is_op_char(peek(sc))) then
-            err = CAPNP_ERR_ARG
-            sc%struct_ok = .false.
-            return
-         end if
-         call capnp_codec_find_field(schema, idx, name, f, err)
-         if (err /= CAPNP_OK) then
-            sc%struct_ok = .false.
-            return
-         end if
-         fd = field_discriminant(f)
-         if (fd /= NO_DISCRIMINANT) then
-            call capnp_dyn_select(schema, idx, p, name, err)
+            slot_ok = .false.
+            dirty = .true.
+            held = .true.
+            call skip_to_delim(sc)
+            if (sc%hard) then
+               sc%struct_ok = .false.
+               return
+            end if
+         else
+            call capnp_codec_find_field(schema, idx, name, f, err)
             if (err /= CAPNP_OK) then
-               sc%struct_ok = .false.
-               return
-            end if
-         end if
-         call parse_field_value(schema, f, p, env, sc, depth + 1, err)
-         if (err /= CAPNP_OK) then
-            ! A recovered integer still leaves the comma or the close paren.
-            ! Trailing junk is a parse error. The field stays unset and the
-            ! next field is still read. Junk does not attach a nested struct.
-            if (sc%hard .or. err /= CAPNP_ERR_ARG) then
-               sc%struct_ok = .false.
-               return
-            end if
-            call skip_ws(sc)
-            if (peek(sc) /= ',' .and. peek(sc) /= ')') then
-               call skip_to_delim(sc)
+               ! An unknown name is not evaluated, so `foo` here is not fatal.
+               call skip_field_value(sc, slot_ok)
+               if (.not. slot_ok) dirty = .true.
+               held = .true.
+               err = CAPNP_OK
                if (sc%hard) then
                   sc%struct_ok = .false.
                   return
                end if
-               dirty = .true.
-               call skip_ws(sc)
-               if (peek(sc) /= ',' .and. peek(sc) /= ')') then
-                  sc%struct_ok = .false.
-                  return
+            else
+               fd = field_discriminant(f)
+               if (fd /= NO_DISCRIMINANT) then
+                  call capnp_dyn_select(schema, idx, p, name, err)
+                  if (err /= CAPNP_OK) then
+                     sc%struct_ok = .false.
+                     return
+                  end if
+               end if
+               call parse_field_value(schema, f, p, env, sc, depth + 1, err)
+               if (err /= CAPNP_OK) then
+                  ! A recovered value still leaves the comma or the close paren.
+                  ! Trailing junk leaves that field unset. A member suffix throws.
+                  if (sc%hard .or. err /= CAPNP_ERR_ARG) then
+                     sc%struct_ok = .false.
+                     return
+                  end if
+                  call skip_ws(sc)
+                  if (peek(sc) == '.' .and. member_closed(sc)) then
+                     sc%hard = .true.
+                     sc%struct_ok = .false.
+                     return
+                  end if
+                  if (peek(sc) /= ',' .and. peek(sc) /= ')') then
+                     call skip_to_delim(sc)
+                     if (sc%hard) then
+                        sc%struct_ok = .false.
+                        return
+                     end if
+                     slot_ok = .false.
+                     dirty = .true.
+                     call skip_ws(sc)
+                     if (peek(sc) /= ',' .and. peek(sc) /= ')') then
+                        sc%struct_ok = .false.
+                        return
+                     end if
+                  end if
+                  held = .true.
+                  err = CAPNP_OK
                end if
             end if
-            held = .true.
-            err = CAPNP_OK
          end if
+         if (slot_ok) parsed = parsed + 1
          call skip_ws(sc)
          if (peek(sc) == ',') then
             sc%i = sc%i + 1
@@ -984,7 +1008,8 @@ contains
          end if
       end do
       if (parens > 0) call close_parens(sc, parens, err)
-      if (err == CAPNP_OK .and. .not. dirty) sc%struct_ok = .true.
+      ! One failed item unwraps to unknown. Any other finished list stays a struct.
+      if (err == CAPNP_OK) sc%struct_ok = .not. (slots == 1 .and. parsed == 0)
       if (err == CAPNP_OK .and. (held .or. dirty)) err = CAPNP_ERR_ARG
    end subroutine parse_struct
 
@@ -1115,6 +1140,10 @@ contains
          if (err /= CAPNP_OK) then
             if (sc%hard .or. err /= CAPNP_ERR_ARG) return
             call skip_ws(sc)
+            if (peek(sc) == '.' .and. member_closed(sc)) then
+               sc%hard = .true.
+               return
+            end if
             if (peek(sc) /= ',' .and. peek(sc) /= ']') then
                call skip_to_delim(sc)
                if (sc%hard) return
@@ -2403,6 +2432,199 @@ contains
          sc%i = sc%i + 1
       end do
    end subroutine skip_to_delim
+
+   !> Integer alternative from the 1.4.0 lexer. A following dot or name is a float.
+   function take_integer_token(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: a
+      character(len=1) :: c
+      y = .false.
+      a = sc%i
+      c = peek(sc)
+      if (c == '0') then
+         sc%i = sc%i + 1
+         do while (capnp_oct_digit(peek(sc)) >= 0)
+            sc%i = sc%i + 1
+         end do
+      else if (c >= '1' .and. c <= '9') then
+         do while (capnp_dec_digit(peek(sc)) >= 0)
+            sc%i = sc%i + 1
+         end do
+      else
+         return
+      end if
+      c = peek(sc)
+      if (c == '.' .or. c == '_' .or. is_ident_start(c)) then
+         sc%i = a
+         return
+      end if
+      y = .true.
+   end function take_integer_token
+
+   !> `.name` with only a separator after it is an external constant.
+   function member_closed(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark
+      character(len=1) :: c
+      mark = sc%i
+      y = .false.
+      if (peek(sc) /= '.') return
+      sc%i = sc%i + 1
+      if (.not. is_ident_start(peek(sc))) then
+         sc%i = mark
+         return
+      end if
+      sc%i = sc%i + 1
+      do while (is_ident_cont(peek(sc)))
+         sc%i = sc%i + 1
+      end do
+      call skip_ws(sc)
+      c = peek(sc)
+      y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      sc%i = mark
+   end function member_closed
+
+   !> True when a scalar can be stored. A comma inside parentheses is a tuple.
+   function scalar_ready(sc, parens) result(y)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: parens
+      logical :: y
+      integer :: depth
+      character(len=1) :: c
+      y = .false.
+      call skip_ws(sc)
+      if (parens > 0 .and. peek(sc) == ',') then
+         depth = parens
+         do while (depth > 0 .and. sc%i <= sc%n)
+            c = peek(sc)
+            sc%i = sc%i + 1
+            if (c == '(') depth = depth + 1
+            if (c == ')') depth = depth - 1
+         end do
+         return
+      end if
+      y = value_closed(sc)
+   end function scalar_ready
+
+   !> Skip the value of an unknown field. `clean` is false when junk follows it.
+   subroutine skip_field_value(sc, clean)
+      type(scan_t), intent(inout) :: sc
+      logical, intent(out) :: clean
+      integer :: depth
+      character(len=1) :: c, q
+      logical :: esc
+      clean = .true.
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)) then
+         clean = .false.
+         return
+      end if
+      call consume_primary(sc)
+      do
+         call skip_ws(sc)
+         c = peek(sc)
+         if (c == '.') then
+            sc%i = sc%i + 1
+            if (is_ident_start(peek(sc))) then
+               sc%i = sc%i + 1
+               do while (is_ident_cont(peek(sc)))
+                  sc%i = sc%i + 1
+               end do
+            end if
+            cycle
+         else if (c == '(') then
+            depth = 0
+            q = achar(0)
+            esc = .false.
+            do
+               if (sc%i > sc%n) exit
+               c = peek(sc)
+               sc%i = sc%i + 1
+               if (q /= achar(0)) then
+                  if (esc) then
+                     esc = .false.
+                  else if (c == achar(92)) then
+                     esc = .true.
+                  else if (c == q) then
+                     q = achar(0)
+                  end if
+                  cycle
+               end if
+               if (c == '"' .or. c == "'") then
+                  q = c
+               else if (c == '(') then
+                  depth = depth + 1
+               else if (c == ')') then
+                  depth = depth - 1
+                  if (depth == 0) exit
+               end if
+            end do
+            cycle
+         end if
+         exit
+      end do
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)) return
+      clean = .false.
+      call skip_to_delim(sc)
+   end subroutine skip_field_value
+
+   subroutine consume_primary(sc)
+      type(scan_t), intent(inout) :: sc
+      integer :: depth
+      character(len=1) :: c, q
+      logical :: esc
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == '(' .or. c == '[') then
+         depth = 0
+         q = achar(0)
+         esc = .false.
+         do
+            if (sc%i > sc%n) return
+            c = peek(sc)
+            sc%i = sc%i + 1
+            if (q /= achar(0)) then
+               if (esc) then
+                  esc = .false.
+               else if (c == achar(92)) then
+                  esc = .true.
+               else if (c == q) then
+                  q = achar(0)
+               end if
+               cycle
+            end if
+            if (c == '"' .or. c == "'") then
+               q = c
+            else if (c == '(' .or. c == '[') then
+               depth = depth + 1
+            else if (c == ')' .or. c == ']') then
+               depth = depth - 1
+               if (depth == 0) return
+            end if
+         end do
+      else if (c == '"' .or. c == "'" .or. c == '`') then
+         q = c
+         sc%i = sc%i + 1
+         do while (sc%i <= sc%n .and. peek(sc) /= q)
+            if (q == '"' .and. peek(sc) == achar(92)) sc%i = sc%i + 1
+            sc%i = sc%i + 1
+         end do
+         if (sc%i <= sc%n) sc%i = sc%i + 1
+      else
+         sc%i = sc%i + 1
+         do
+            c = peek(sc)
+            if (c == ',' .or. c == ')' .or. c == ']' .or. c == '(' .or. c == '.' .or. &
+                c == ' ' .or. c == achar(9) .or. c == achar(10) .or. c == achar(0)) return
+            sc%i = sc%i + 1
+         end do
+      end if
+   end subroutine consume_primary
 
    !> True when the next character closes a value: comma, parenthesis, bracket.
    function value_closed(sc) result(y)
