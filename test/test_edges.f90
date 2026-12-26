@@ -778,13 +778,13 @@ contains
       call match(error, '(dat = 0x"4'//achar(10)//'1")', 'text:binary', &
                  'hex nibble line fails')
       call match(error, '(kid = foo)', 'text:binary', &
-                 'struct shorthand name writes nothing', .true.)
+                 'Kid shorthand name writes nothing', .true.)
       call match(error, '(kid = (red))', 'text:binary', &
                  'parenthesized shorthand name writes nothing', .true.)
       call match(error, '(lead = foo)', 'text:binary', &
-                 'group shorthand name writes nothing', .true.)
+                 'Lead shorthand name writes nothing', .true.)
       call match(error, '(kid = true, i32 = 4)', 'text:binary', &
-                 'struct shorthand literal keeps the later field', .true.)
+                 'Kid shorthand literal keeps the later field', .true.)
       call match(error, '(fe = false)', 'text:binary', &
                  'false shorthand on an enum stays soft', .true.)
       call match(error, '(box = (n = 1)(), i32 = 4)', 'text:binary', &
@@ -824,7 +824,7 @@ contains
       call match(error, '(job = (label = "z").x)', 'text:binary', &
                  'union label member writes nothing', .true.)
       call match(error, '(hold = (b = false).x)', 'text:binary', &
-                 'bool member writes nothing', .true.)
+                 'Hold bool member writes nothing', .true.)
       call match(error, '(v = true.x)', 'text:binary', &
                  'void member writes nothing', .true.)
       call match(error, '(job = (label = "a"), job = (num = 3))', 'text:binary', &
