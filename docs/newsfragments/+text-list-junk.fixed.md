@@ -1,2 +1,2 @@
-Junk after a struct list element keeps the message.
-A blob where a list or a group was expected does the same.
+A bracket after a missed number is not a list value.
+The next list keeps its own elements.
