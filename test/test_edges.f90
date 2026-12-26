@@ -171,11 +171,19 @@ contains
          '    none @22 :Void; label @23 :Text; num @24 :Int32 = 42; inner @25 :Box;'//achar(10)// &
          '  }'//achar(10)// &
          '  u @26 :U; hold @27 :Hold; arm @28 :Arm;'//achar(10)// &
+         '  fe @29 :FE; ff @30 :FF; fs @31 :FS; fd @32 :FD; fl @33 :FL;'//achar(10)// &
+         '  fg @34 :FG; fes @35 :List(FE); fss @36 :List(FS);'//achar(10)// &
          '}'//achar(10)// &
          'struct Hold { b @0 :Bool = true; }'//achar(10)// &
          'struct Arm { union { a @0 :Int32 = 3; empty :group { z @1 :Void; } } }'//achar(10)// &
          'struct U { union { ua @0 :Int32; uc @1 :Box; } }'//achar(10)// &
-         'enum Color { red @0; blue @1; }'//achar(10)
+         'enum Color { red @0; blue @1; }'//achar(10)// &
+         'struct FE { col @0 :Color; n @1 :Int32 = 9; }'//achar(10)// &
+         'struct FF { y @0 :Float64 = 2.5; n @1 :Int32 = 9; }'//achar(10)// &
+         'struct FS { box @0 :Box; n @1 :Int32 = 9; }'//achar(10)// &
+         'struct FD { dat @0 :Data; n @1 :Int32 = 9; }'//achar(10)// &
+         'struct FL { li @0 :List(Int32); n @1 :Int32 = 9; }'//achar(10)// &
+         'struct FG { g :group { gx @0 :Int32 = 4; } n @1 :Int32 = 9; }'//achar(10)
       integer :: err
       if (.not. have_capnp()) then
          call schema_skip(error)
@@ -559,6 +567,78 @@ contains
                  'shorthand past int32 keeps the struct', .true.)
       call match(error, '(arm = 9223372036854775808)', 'text:binary', &
                  'shorthand at 2^63 keeps the arm', .true.)
+      call match(error, '(fe = true)', 'text:binary', &
+                 'literal shorthand on an enum stays soft', .true.)
+      call match(error, '(fe = (true), i32 = 4)', 'text:binary', &
+                 'parenthesized literal shorthand stays soft', .true.)
+      call match(error, '(fe = (n = 2), fe = true)', 'text:binary', &
+                 'soft literal shorthand keeps the struct', .true.)
+      call match(error, '(fe = red)', 'text:binary', &
+                 'enum shorthand name writes nothing', .true.)
+      call match(error, '(fe = .foo)', 'text:binary', &
+                 'enum shorthand dot name writes nothing', .true.)
+      call match(error, '(fe = (5).x)', 'text:binary', &
+                 'enum shorthand member writes nothing', .true.)
+      call match(error, '(fs = foo)', 'text:binary', &
+                 'struct shorthand name writes nothing', .true.)
+      call match(error, '(fs = .foo)', 'text:binary', &
+                 'struct shorthand dot name writes nothing', .true.)
+      call match(error, '(fs = (foo))', 'text:binary', &
+                 'parenthesized struct shorthand writes nothing', .true.)
+      call match(error, '(fs = (5).x)', 'text:binary', &
+                 'struct shorthand member writes nothing', .true.)
+      call match(error, '(fs = (n = 3), fs = foo)', 'text:binary', &
+                 'shorthand name drops the earlier struct', .true.)
+      call match(error, '(fs = true, i32 = 4)', 'text:binary', &
+                 'struct shorthand literal keeps the later field', .true.)
+      call match(error, '(fd = foo)', 'text:binary', &
+                 'data shorthand name writes nothing', .true.)
+      call match(error, '(fl = foo)', 'text:binary', &
+                 'list shorthand name writes nothing', .true.)
+      call match(error, '(fg = foo)', 'text:binary', &
+                 'group shorthand name writes nothing', .true.)
+      call match(error, '(fl = [1].x)', 'text:binary', &
+                 'list shorthand member writes nothing', .true.)
+      call match(error, '(fd = 0x"61".x)', 'text:binary', &
+                 'data shorthand member writes nothing', .true.)
+      call match(error, '(ff = 1e)', 'text:binary', &
+                 'bare exponent shorthand keeps the struct', .true.)
+      call match(error, '(ff = -1e)', 'text:binary', &
+                 'signed bare exponent shorthand keeps the struct', .true.)
+      call match(error, '(ff = (n = 2), ff = 1e)', 'text:binary', &
+                 'bare exponent shorthand replaces the struct', .true.)
+      call match(error, '(fes = [true])', 'text:binary', &
+                 'list literal shorthand stays soft', .true.)
+      call match(error, '(fss = [foo])', 'text:binary', &
+                 'list struct name writes nothing', .true.)
+      call match(error, '(fss = [(n = 1), foo])', 'text:binary', &
+                 'later list name writes nothing', .true.)
+      call match(error, '(fs = (n = 3))', 'text:binary', &
+                 'named struct value still stores')
+      call match(error, '(fe = (col = blue))', 'text:binary', &
+                 'named enum field still stores')
+      call match(error, '(txt = ("a".x "b"), i32 = 4)', 'text:binary', &
+                 'member then text keeps the later field', .true.)
+      call match(error, '(box = ((n = 1).x junk), i32 = 4)', 'text:binary', &
+                 'member junk inside parens keeps the later field', .true.)
+      call match(error, '(b = (true.x false), i32 = 4)', 'text:binary', &
+                 'member then name keeps the later field', .true.)
+      call match(error, '(i32 = (foo(1) 2), u8 = 3)', 'text:binary', &
+                 'application then token keeps the later field', .true.)
+      call match(error, '(b = (.foo(1)))', 'text:binary', &
+                 'absolute application writes nothing', .true.)
+      call match(error, '(b = .foo(1), i32 = 4)', 'text:binary', &
+                 'bare absolute application writes nothing', .true.)
+      call match(error, '(li32 = [(.foo(1)), 3])', 'text:binary', &
+                 'list absolute application writes nothing', .true.)
+      call match(error, '(dat = 0x"61"(1))', 'text:binary', &
+                 'data application writes nothing', .true.)
+      call match(error, '(box = ((n = 1).x))', 'text:binary', &
+                 'wrapped struct member writes nothing', .true.)
+      call match(error, '((count = 1).foo)', 'text:binary', &
+                 'member inside the root parens stays default', .true.)
+      call match(error, '(((count = 1).foo))', 'text:binary', &
+                 'wrapped root member stays default', .true.)
       call match(error, '(count = 1).foo', 'text:binary', &
                  'member suffix writes defaults', .true.)
       call match(error, '(count = 1).foo.bar', 'text:binary', &

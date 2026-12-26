@@ -1064,6 +1064,19 @@ contains
       if (associated(stk)) deallocate (stk)
    end subroutine clear_inline_group_in
 
+   !> A non-literal name, a member, or an application has no constant here.
+   !> true, false, void, nan, and inf stay a type mismatch.
+   subroutine shorthand_name(sc)
+      type(scan_t), intent(inout) :: sc
+      if (sc%hard) return
+      if (unresolved_value(sc)) then
+         sc%hard = .true.
+         return
+      end if
+      if (.not. ident_start(sc)) return
+      if (.not. literal_here(sc)) sc%hard = .true.
+   end subroutine shorthand_name
+
    !> Assign the struct or group's first field from one un-named value.
    recursive subroutine parse_first_field(schema, idx, p, env, sc, depth, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
@@ -1083,10 +1096,12 @@ contains
       end if
       f = capnp_list_get_struct(fl, 0, err)
       if (err /= CAPNP_OK) return
-      ! One level only. The value must match the first field, and only a
-      ! scalar or text field accepts a bare value. A struct, list, data,
-      ! or enum needs its own literal. A bare name is an external constant.
+      ! 1 level only. A scalar or text field accepts a bare value.
+      ! A struct, a list, data, or an enum needs its own literal.
+      ! A non-literal name is an external constant. A literal name on an
+      ! enum stays unset and the message is still printed.
       if (field_which(f) == FIELD_GROUP) then
+         call shorthand_name(sc)
          err = CAPNP_ERR_ARG
          return
       end if
@@ -1097,9 +1112,8 @@ contains
       case (TYPE_VOID, TYPE_BOOL, TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64, &
             TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64, TYPE_FLOAT32, &
             TYPE_FLOAT64, TYPE_TEXT)
-      case (TYPE_ENUM)
-         ! A bare name is an external constant. Nothing is printed.
-         if (ident_start(sc)) sc%hard = .true.
+      case (TYPE_ENUM, TYPE_STRUCT, TYPE_LIST, TYPE_DATA)
+         call shorthand_name(sc)
          err = CAPNP_ERR_ARG
          return
       case default
@@ -1223,6 +1237,13 @@ contains
       parens = 0
       saw_named = .false.
       call skip_ws(sc)
+      ! (value).name is 1 member, and so is that member plus a later token.
+      ! The root prints the default struct. A finished field value throws.
+      if (member_present(sc)) then
+         if (depth > 0 .and. wrapped_member(sc)) sc%hard = .true.
+         err = CAPNP_ERR_ARG
+         return
+      end if
       ! Unwrap a parenthesis only when it holds 1 item.
       ! (,) is 1 empty item and is not a wrapper.
       do
@@ -1353,7 +1374,7 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: raw_t, t, q, et, dv
       type(capnp_brand_env_t) :: cenv
-      integer :: tw, idx, dw, pw, fd, value_err
+      integer :: tw, idx, dw, pw, fd, value_err, at
       integer(int64) :: off
       logical :: closed, clamped
       err = CAPNP_OK
@@ -1390,8 +1411,25 @@ contains
             if (err /= CAPNP_OK) return
          end if
          call skip_ws(sc)
+         at = sc%i
          if (peek(sc) == '(') then
             call parse_struct(schema, idx, p, env, sc, depth, err, .true.)
+            ! A later token did not parse. The init stands, and the partial
+            ! store does not. A union returns to its default arm.
+            if (.not. sc%hard .and. err /= CAPNP_OK) then
+               call clear_inline_group(schema, idx, p, env, err)
+               if (err /= CAPNP_OK) return
+               if (fd /= NO_DISCRIMINANT) then
+                  call capnp_set_which(p, int(node_struct_discriminant_offset( &
+                     schema%nodes(owner))), 0, err)
+                  if (err /= CAPNP_OK) return
+               end if
+               sc%i = at
+               sc%wrote = .true.
+               sc%syntax = .false.
+               err = CAPNP_ERR_ARG
+               return
+            end if
          else
             call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
          end if
@@ -1429,13 +1467,22 @@ contains
          if (err /= CAPNP_OK) return
          call skip_ws(sc)
          if (peek(sc) == '(') then
+            at = sc%i
             call parse_struct(schema, idx, q, cenv, sc, depth, err, .true.)
+            ! A later token inside the parentheses is a parse error.
+            ! An inner field that was stored does not adopt this struct.
+            if (sc%hard) return
+            if (err /= CAPNP_OK) then
+               sc%i = at
+               return
+            end if
+            clamped = .false.
          else
             call parse_first_field(schema, idx, q, cenv, sc, depth + 1, err)
+            ! A clamped number or a bare exponent is stored. The exit stays 1.
+            clamped = err == CAPNP_ERR_ARG .and. sc%wrote .and. .not. sc%hard
+            if (err /= CAPNP_OK .and. .not. clamped) return
          end if
-         ! A clamped number is stored. The error stays, so the exit is 1.
-         clamped = err == CAPNP_ERR_ARG .and. sc%wrote .and. .not. sc%hard
-         if (err /= CAPNP_OK .and. .not. clamped) return
          ! 1 failed item leaves the struct unset.
          if (sc%syntax) then
             sc%syntax = .false.
@@ -2124,27 +2171,217 @@ contains
       end do
    end function suffix_after_items
 
-   !> .name or (params) after a value is an external constant.
+   !> .name or (params) is an external constant only when it finishes the item.
+   !> A later token is a parse error, so the field stays unset.
    function external_suffix(sc) result(y)
       type(scan_t), intent(in) :: sc
+      logical :: y
+      y = suffix_ends(sc%s, sc%n, sc%i)
+   end function external_suffix
+
+   !> True when a suffix chain at start ends at a comma, a closer, or the end.
+   function suffix_ends(s, n, start) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: n, start
+      logical :: y
+      integer :: j
+      logical :: any
+      character(len=1) :: c
+      y = .false.
+      j = start
+      any = .false.
+      do
+         call adv_gap(s, j)
+         if (j > n) return
+         c = s(j:j)
+         if (c == '.') then
+            j = j + 1
+            call adv_gap(s, j)
+            if (j > n) return
+            if (.not. is_ident_start(s(j:j))) return
+            j = j + 1
+            do while (j <= n)
+               if (.not. is_ident_cont(s(j:j))) exit
+               j = j + 1
+            end do
+            any = .true.
+         else if (c == '(') then
+            if (.not. skip_balanced(s, n, j)) return
+            any = .true.
+         else
+            exit
+         end if
+      end do
+      if (.not. any) return
+      call adv_gap(s, j)
+      if (j > n) then
+         y = .true.
+         return
+      end if
+      c = s(j:j)
+      y = c == ',' .or. c == ')' .or. c == ']'
+   end function suffix_ends
+
+   !> Advance j past 1 balanced () or [] group. j starts on the opener.
+   function skip_balanced(s, n, j) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: n
+      integer, intent(inout) :: j
+      logical :: y
+      integer :: depth
+      logical :: in_str, in_raw, in_cmt
+      character(len=1) :: c
+      y = .false.
+      if (j > n) return
+      c = s(j:j)
+      if (c /= '(' .and. c /= '[') return
+      depth = 1
+      in_str = .false.
+      in_raw = .false.
+      in_cmt = .false.
+      j = j + 1
+      do while (j <= n .and. depth > 0)
+         c = s(j:j)
+         if (in_cmt) then
+            j = j + 1
+            if (c == achar(10)) in_cmt = .false.
+            cycle
+         end if
+         if (in_str) then
+            if (in_raw) then
+               j = j + 1
+               if (c == achar(10) .or. c == achar(13)) in_str = .false.
+               cycle
+            end if
+            if (c == '\') then
+               j = j + 2
+               cycle
+            end if
+            j = j + 1
+            if (c == '"') in_str = .false.
+            cycle
+         end if
+         if (c == '#') then
+            in_cmt = .true.
+            j = j + 1
+            cycle
+         else if (c == '"' .or. c == '`') then
+            in_str = .true.
+            in_raw = c == '`'
+            j = j + 1
+            cycle
+         end if
+         if (c == '(' .or. c == '[') then
+            depth = depth + 1
+         else if ((c == ')' .or. c == ']') .and. depth > 0) then
+            depth = depth - 1
+         end if
+         j = j + 1
+      end do
+      y = depth == 0
+   end function skip_balanced
+
+   !> True when the body is 1 parenthesized value and then a finished suffix.
+   function wrapped_member(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      y = member_body(sc%s, sc%n, sc%i)
+   end function wrapped_member
+
+   !> True when a parenthesized value is followed by .name or (params).
+   !> A later token does not erase the suffix.
+   function member_present(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      y = member_mark(sc%s, sc%n, sc%i)
+   end function member_present
+
+   recursive function member_mark(s, n, start) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: n, start
+      logical :: y
+      integer :: j, inner
+      character(len=1) :: c
+      y = .false.
+      j = start
+      call adv_gap(s, j)
+      if (j > n) return
+      if (s(j:j) /= '(') return
+      inner = j + 1
+      if (.not. skip_balanced(s, n, j)) return
+      if (suffix_starts(s, n, j)) then
+         y = .true.
+         return
+      end if
+      call adv_gap(s, j)
+      if (j > n) then
+         y = member_mark(s, n, inner)
+         return
+      end if
+      c = s(j:j)
+      if (c == ')' .or. c == ']' .or. c == ',') then
+         y = member_mark(s, n, inner)
+      end if
+   end function member_mark
+
+   !> True when j is at .name or at an opening parenthesis.
+   function suffix_starts(s, n, start) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: n, start
       logical :: y
       integer :: j
       character(len=1) :: c
       y = .false.
-      j = sc%i
-      call adv_gap(sc%s, j)
-      if (j > sc%n) return
-      c = sc%s(j:j)
+      j = start
+      call adv_gap(s, j)
+      if (j > n) return
+      c = s(j:j)
       if (c == '(') then
          y = .true.
          return
       end if
       if (c /= '.') return
       j = j + 1
-      call adv_gap(sc%s, j)
-      if (j > sc%n) return
-      y = is_ident_start(sc%s(j:j))
-   end function external_suffix
+      call adv_gap(s, j)
+      if (j > n) return
+      y = is_ident_start(s(j:j))
+   end function suffix_starts
+
+   recursive function member_body(s, n, start) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: n, start
+      logical :: y
+      integer :: j, inner
+      character(len=1) :: c
+      y = .false.
+      j = start
+      call adv_gap(s, j)
+      if (j > n) return
+      if (s(j:j) /= '(') return
+      inner = j + 1
+      if (.not. skip_balanced(s, n, j)) return
+      if (suffix_ends(s, n, j)) then
+         y = .true.
+         return
+      end if
+      call adv_gap(s, j)
+      if (j > n) then
+         y = member_body(s, n, inner)
+         return
+      end if
+      c = s(j:j)
+      if (c == ')' .or. c == ']') then
+         y = member_body(s, n, inner)
+         return
+      end if
+      if (c == ',') then
+         j = j + 1
+         call adv_gap(s, j)
+         if (j > n .or. s(j:j) == ')' .or. s(j:j) == ']') then
+            y = member_body(s, n, inner)
+         end if
+      end if
+   end function member_body
 
    !> Close 1 parenthesis. A suffix between layers is an external constant.
    subroutine close_one_scalar(sc, err)
@@ -2718,35 +2955,13 @@ contains
       y = n_item >= 2
    end function outer_tuple
 
-   !> .name is an absolute name. 1.4.0 writes no message.
-   !> .5 and .e+ stay soft errors.
+   !> .name is an absolute name. .name(params) is that same constant.
+   !> .5 and .e+ stay soft. A later token is not this name.
    subroutine mark_dot_name(sc)
       type(scan_t), intent(inout) :: sc
-      integer :: j
-      character(len=1) :: c
-      j = sc%i
-      if (j > sc%n) return
-      if (sc%s(j:j) /= '.') return
-      do
-         j = j + 1
-         call adv_gap(sc%s, j)
-         if (j > sc%n) return
-         if (.not. is_ident_start(sc%s(j:j))) return
-         j = j + 1
-         do while (j <= sc%n)
-            if (.not. is_ident_cont(sc%s(j:j))) exit
-            j = j + 1
-         end do
-         call adv_gap(sc%s, j)
-         if (j > sc%n) then
-            sc%hard = .true.
-            return
-         end if
-         c = sc%s(j:j)
-         if (c == '.') cycle
-         if (c == ',' .or. c == ')' .or. c == ']') sc%hard = .true.
-         return
-      end do
+      if (sc%i > sc%n) return
+      if (sc%s(sc%i:sc%i) /= '.') return
+      if (suffix_ends(sc%s, sc%n, sc%i)) sc%hard = .true.
    end subroutine mark_dot_name
 
    subroutine adv_gap(s, j)
