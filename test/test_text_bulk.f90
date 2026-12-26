@@ -271,9 +271,15 @@ contains
       call capnp_serialize_bytes(msg, before, e)
       call capnp_list_set_texts(lst, two, es)
       call capnp_serialize_bytes(msg, after, e)
-      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) call boom('short array status')
-      if (size(before) /= size(after) .or. any(before /= after)) &
+      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) then
+         call boom('short array status')
+      else if (.not. allocated(before) .or. .not. allocated(after)) then
          call boom('short array bytes')
+      else if (size(before) /= size(after)) then
+         call boom('short array bytes')
+      else if (any(before /= after)) then
+         call boom('short array bytes')
+      end if
       call capnp_list_set_texts(lst, three, e)
       call capnp_list_get_text(lst, 0, got, e)
       if (e /= CAPNP_OK .or. got /= 'ab1') call boom('refill after short')
@@ -281,9 +287,15 @@ contains
       call capnp_serialize_bytes(msg, before, e)
       call capnp_list_set_texts(lst, three, es)
       call capnp_serialize_bytes(msg, after, e)
-      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) call boom('frozen status')
-      if (size(before) /= size(after) .or. any(before /= after)) &
+      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) then
+         call boom('frozen status')
+      else if (.not. allocated(before) .or. .not. allocated(after)) then
          call boom('frozen bytes')
+      else if (size(before) /= size(after)) then
+         call boom('frozen bytes')
+      else if (any(before /= after)) then
+         call boom('frozen bytes')
+      end if
       call capnp_list_get_text(lst, 2, got, e)
       if (e /= CAPNP_OK .or. got /= 'ef3') call boom('frozen read')
       call capnp_message_free(msg)
@@ -437,9 +449,15 @@ contains
       call capnp_serialize_bytes(msg, before, e)
       call capnp_list_set_text_dec(lst, 5, 'z', 3_int64, 2, '', es)
       call capnp_serialize_bytes(msg, after, e)
-      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) call boom('dec frozen')
-      if (size(before) /= size(after) .or. any(before /= after)) &
+      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) then
+         call boom('dec frozen')
+      else if (.not. allocated(before) .or. .not. allocated(after)) then
          call boom('dec frozen bytes')
+      else if (size(before) /= size(after)) then
+         call boom('dec frozen bytes')
+      else if (any(before /= after)) then
+         call boom('dec frozen bytes')
+      end if
       call capnp_message_free(msg)
    end subroutine check_dec_limits
 
@@ -522,9 +540,15 @@ contains
       call capnp_serialize_bytes(msg, before, e)
       call capnp_list_set_text_decs(lst, 'n', nums, 4, '', es)
       call capnp_serialize_bytes(msg, after, e)
-      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) call boom('decs reader')
-      if (size(before) /= size(after) .or. any(before /= after)) &
+      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) then
+         call boom('decs reader')
+      else if (.not. allocated(before) .or. .not. allocated(after)) then
          call boom('decs reader bytes')
+      else if (size(before) /= size(after)) then
+         call boom('decs reader bytes')
+      else if (any(before /= after)) then
+         call boom('decs reader bytes')
+      end if
       call capnp_message_free(msg)
    end subroutine check_decs_reader
 
@@ -541,9 +565,15 @@ contains
       call capnp_serialize_bytes(msg, before, e)
       call capnp_list_set_texts(lst, texts, es)
       call capnp_serialize_bytes(msg, after, e)
-      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) call boom('texts reader')
-      if (size(before) /= size(after) .or. any(before /= after)) &
+      if (es /= CAPNP_ERR_ARG .or. e /= CAPNP_OK) then
+         call boom('texts reader')
+      else if (.not. allocated(before) .or. .not. allocated(after)) then
          call boom('texts reader bytes')
+      else if (size(before) /= size(after)) then
+         call boom('texts reader bytes')
+      else if (any(before /= after)) then
+         call boom('texts reader bytes')
+      end if
       call capnp_message_free(msg)
    end subroutine check_texts_reader
 

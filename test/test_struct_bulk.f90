@@ -129,7 +129,15 @@ contains
       call capnp_list_set_struct_i32(lst, 0_int64, vals, err)
       call note(err == CAPNP_ERR_ARG, 'errors: frozen')
       call capnp_canonicalize(msg, after, err)
-      call note(err == CAPNP_OK .and. all(before == after), 'errors: bytes stay')
+      if (err /= CAPNP_OK) then
+         call note(.false., 'errors: bytes stay')
+      else if (.not. allocated(before) .or. .not. allocated(after)) then
+         call note(.false., 'errors: bytes stay')
+      else if (size(before) /= size(after)) then
+         call note(.false., 'errors: bytes stay')
+      else
+         call note(all(before == after), 'errors: bytes stay')
+      end if
       call capnp_message_free(msg)
 
       call capnp_message_init_builder(msg, err)
@@ -244,9 +252,13 @@ contains
       call capnp_list_set_struct_i32(lst, 0_int64, vals, es)
       call capnp_serialize_bytes(msg, after, err)
       call note(es == CAPNP_ERR_ARG .and. err == CAPNP_OK, 'reader: status')
-      call note(allocated(before) .and. allocated(after) .and. &
-                size(before) == size(after) .and. all(before == after), &
-                'reader: bytes')
+      if (.not. allocated(before) .or. .not. allocated(after)) then
+         call note(.false., 'reader: bytes')
+      else if (size(before) /= size(after)) then
+         call note(.false., 'reader: bytes')
+      else
+         call note(all(before == after), 'reader: bytes')
+      end if
       call capnp_message_free(msg)
    end subroutine check_reader
 
@@ -294,8 +306,19 @@ contains
       integer :: err
       call capnp_canonicalize(a, xa, err)
       call note(err == CAPNP_OK, label//' canon a')
+      if (err /= CAPNP_OK) return
       call capnp_canonicalize(b, xb, err)
-      call note(err == CAPNP_OK .and. size(xa) == size(xb) .and. all(xa == xb), label)
+      call note(err == CAPNP_OK, label//' canon b')
+      if (err /= CAPNP_OK) return
+      if (.not. allocated(xa) .or. .not. allocated(xb)) then
+         call note(.false., label)
+         return
+      end if
+      if (size(xa) /= size(xb)) then
+         call note(.false., label)
+         return
+      end if
+      call note(all(xa == xb), label)
    end subroutine same
 
    subroutine expect_file(msg, path, label)
@@ -305,9 +328,19 @@ contains
       integer :: err
       call capnp_read_file(path, exp, err)
       call note(err == CAPNP_OK, label//' fixture')
+      if (err /= CAPNP_OK) return
       call capnp_canonicalize(msg, got, err)
-      call note(err == CAPNP_OK .and. size(got) == size(exp) .and. all(got == exp), &
-                label//' canonical')
+      call note(err == CAPNP_OK, label//' canonical status')
+      if (err /= CAPNP_OK) return
+      if (.not. allocated(got) .or. .not. allocated(exp)) then
+         call note(.false., label//' canonical')
+         return
+      end if
+      if (size(got) /= size(exp)) then
+         call note(.false., label//' canonical')
+         return
+      end if
+      call note(all(got == exp), label//' canonical')
    end subroutine expect_file
 
    subroutine note(ok, label)
