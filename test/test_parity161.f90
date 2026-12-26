@@ -79,6 +79,24 @@ contains
       call expect_ok(error, schema, box, kid_text(64), 'kid-64')
       call expect_arg(error, schema, box, kid_text(65), 'kid-65')
       call expect_ok(error, schema, box, repeat('(', 64)//repeat(')', 64), 'empty-64')
+      call expect_arg(error, schema, box, repeat('(', 65)//repeat(')', 65), 'empty-65')
+      call expect_arg(error, schema, box, &
+                      repeat('(kid = (', 20000)//repeat(')', 40000), 'chain-20000')
+      call expect_ok(error, schema, sink, &
+                     repeat('( ', 63)//'count = 1'//repeat(' )', 63), 'spaced-63')
+      call expect_ok(error, schema, sink, &
+                     repeat('(', 62)//'scores = [1]'//repeat(')', 62), 'scores-62')
+      call expect_ok(error, schema, sink, &
+                     repeat('(', 63)//'scores = []'//repeat(')', 63), 'scores-empty-63')
+      call expect_arg(error, schema, sink, &
+                      repeat('(', 63)//'scores = [1]'//repeat(')', 63), 'scores-63')
+      call expect_ok(error, schema, sink, &
+                     '(label = "'//repeat('(', 80)//'")', 'quoted-parens')
+      call expect_ok(error, schema, sink, &
+                     '(label = `'//repeat('(', 80)//achar(10)//')', 'backtick-parens')
+      call expect_ok(error, schema, sink, &
+                     repeat('(', 63)//'count = 1 #'//repeat('(', 80)//achar(10)// &
+                     repeat(')', 63), 'comment-parens')
       call expect_ok(error, schema, box, &
                      repeat('(', 64)//'# c'//achar(10)//repeat(')', 64), 'comment-in-64')
       call expect_bad(error, schema, box, repeat('(', 64)//','//repeat(')', 64), &
@@ -102,6 +120,14 @@ contains
       text = repeat('{"a":', 65)//'1'//repeat('}', 65)
       call capnp_json_decode(schema, sink, text, msg, err)
       call check_(error, err == CAPNP_ERR_DEPTH, 'json-65')
+      call capnp_message_free(msg)
+      text = repeat('[', 64)//'1'//repeat(']', 64)
+      call capnp_json_decode(schema, sink, text, msg, err)
+      call check_(error, err /= CAPNP_ERR_DEPTH, 'json-array-64')
+      call capnp_message_free(msg)
+      text = repeat('[', 65)//'1'//repeat(']', 65)
+      call capnp_json_decode(schema, sink, text, msg, err)
+      call check_(error, err == CAPNP_ERR_DEPTH, 'json-array-65')
       call capnp_message_free(msg)
       call capnp_dyn_free(schema)
    end subroutine run_text_nest
