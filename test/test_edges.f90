@@ -793,7 +793,7 @@ contains
       call member_zero(error, wrap_n(64, 'i32 = 1')//'.foo', &
                        'token inside 64 parentheses writes 0 bytes')
       call member_zero(error, wrap_n(63, 'li32 = [1]')//'.foo', &
-                       'list token inside 64 brackets writes 0 bytes')
+                       'list token inside 63 parentheses and 1 bracket writes 0 bytes')
       call member_zero(error, wrap_n(64, 'txt = "a"')//'.foo', &
                        'string inside 64 parentheses writes 0 bytes')
       call member_zero(error, wrap_n(64, 'txt = "a(b"')//' (i32 = 3)', &
