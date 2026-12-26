@@ -5012,6 +5012,7 @@ contains
 
    !> True when one unnamed element is itself a parenthesized value.
    !> `((v = 1,,))` unwraps to `(v = 1,,)`. `(A,,)` does not.
+   !> A bracket, a quote, or a backtick deeper than 1 stays in that element.
    function sole_inner(s, open_at, n, inner) result(y)
       character(len=*), intent(in) :: s
       integer, intent(in) :: open_at, n
@@ -5061,13 +5062,13 @@ contains
                i = i + 1
             end do
             blank = .false.
-            item_paren = .false.
+            if (depth == 1) item_paren = .false.
             cycle
          end if
          if (c == '"') then
             q = '"'
             blank = .false.
-            item_paren = .false.
+            if (depth == 1) item_paren = .false.
             i = i + 1
             cycle
          end if
@@ -5093,11 +5094,9 @@ contains
             if (depth == 0) exit
          else if (c == '[') then
             ! `[2]` inside `(v = 1,, [2])` is still that one parenthesized item.
-            if (depth == 1 .and. brackets == 0) then
-               blank = .false.
-               item_paren = .false.
-            end if
             brackets = brackets + 1
+            blank = .false.
+            if (depth == 1) item_paren = .false.
          else if (c == ']' .and. brackets > 0) then
             brackets = brackets - 1
          else if (depth == 1 .and. brackets == 0 .and. .not. span_ws(c)) then
@@ -5114,9 +5113,41 @@ contains
       if (seen /= 1 .or. .not. first_paren .or. first_at < 1) return
       nest = 0
       k = first_at
+      q = achar(0)
+      esc = .false.
       do while (k <= n)
          c = s(k:k)
-         if (c == '"' .or. c == '`') return
+         if (q /= achar(0)) then
+            if (esc) then
+               esc = .false.
+            else if (c == achar(92) .and. q == '"') then
+               esc = .true.
+            else if (c == q) then
+               q = achar(0)
+            end if
+            k = k + 1
+            cycle
+         end if
+         if (c == '#') then
+            do while (k <= n .and. s(k:k) /= achar(10))
+               k = k + 1
+            end do
+            if (k <= n) k = k + 1
+            cycle
+         end if
+         if (c == '"') then
+            q = '"'
+            k = k + 1
+            cycle
+         end if
+         if (c == '`') then
+            k = k + 1
+            do while (k <= n .and. s(k:k) /= achar(10) .and. &
+                      s(k:k) /= achar(13))
+               k = k + 1
+            end do
+            cycle
+         end if
          if (c == '(') then
             nest = nest + 1
          else if (c == ')') then

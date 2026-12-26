@@ -3948,6 +3948,9 @@ contains
          'cmp_in text:canonical Arm "(u = (g = ((,), n = 8)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Box "(inner = ((v = 1,, [2])), scores = [4], tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = ((v = 1,, [2])), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = ((n = 7,, [1])), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Pg "(g = ((c = \"z\",, [1])), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = ((v = 1,, \"ab\")), tag = 9)"'//achar(10)// &
          'cmp_in text:canonical Deep "(mid = (inner = (,)), tag = 2)"'//achar(10)// &
          'cmp_in text:canonical Deep "(mid = (inner = (,) junk), tag = 2)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (-.5.e2), tag = 4)"'//achar(10)// &
