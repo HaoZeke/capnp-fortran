@@ -1348,8 +1348,8 @@ contains
       y = c == ')' .or. c == ',' .or. c == ']'
    end function paren_covers_item
 
-   !> True when 1 or more covering parentheses hide 2 items.
-   !> A suffix after a parenthesis is a member, not this tuple.
+   !> True when 1 or more covering parentheses contain 2 or more items.
+   !> A parenthesis with a later token does not cover, and the result stays false.
    function buried_tuple(sc) result(y)
       type(scan_t), intent(inout) :: sc
       logical :: y
