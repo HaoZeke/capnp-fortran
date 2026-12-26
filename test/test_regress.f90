@@ -3318,6 +3318,8 @@ contains
             //' tag @2 :Int32; }'//achar(10)// &
             'struct Sig { u16 @0 :UInt16 = 411; i8 @1 :Int8 = -7;' &
             //' tag @2 :Int32 = 9; }'//achar(10)// &
+            'struct UGp { g :group { z @0 :UInt16 = 411; n @1 :Int32 = 3; }' &
+            //' tag @2 :Int32 = 9; }'//achar(10)// &
             'struct Pg { a @0 :Int32; g :group { b @1 :Int32;' &
             //' c @2 :Text; } tag @3 :Int32; }'//achar(10)// &
             'struct SV { s @0 :Text; v @1 :Int32; }'//achar(10)// &
@@ -3646,6 +3648,13 @@ contains
          'cmp_in text:canonical Sig "(u16 = ((.foo).bar), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (-(1)(x)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = ([1].foo), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Sig "(u16 = (foo)).bar"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = ((foo), 8), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = (foo() junk), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = +1(x), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = 1 .foo, tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = ((foo), 8), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (-1), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = ((\"a\").foo), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [(foo() junk), 5])"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [((foo).bar), 5])"'//achar(10)// &

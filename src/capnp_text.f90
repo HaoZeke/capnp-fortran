@@ -683,6 +683,14 @@ contains
          return
       end if
       if (present(brand_env)) env = brand_env
+      ! `(u16 = (foo)).bar` is one member expression, not a tuple.
+      ! capnp 1.4.0 writes the empty struct and does not read the body.
+      if (root_expr_member(text)) then
+         err = CAPNP_ERR_ARG
+         last_hard = .false.
+         if (present(hard_failed)) hard_failed = .false.
+         return
+      end if
       call parse_struct(schema, idx, root, env, sc, 0, err, .false.)
       ! Bytes after a finished root are extra tokens. capnp 1.4.0 throws
       ! before it prints. An unfinished value is not that case.
@@ -925,6 +933,57 @@ contains
       if (saw .and. sc%i > sc%n) y = .true.
       if (.not. y) sc%i = mark
    end function root_member_tail
+
+   !> The whole input is `(...)` followed only by `.name` chains.
+   !> That expression is not a tuple. The body is not a field value.
+   function root_expr_member(text) result(y)
+      character(len=*), intent(in), target :: text
+      logical :: y, saw
+      type(scan_t) :: sc
+      integer :: depth
+      character(len=1) :: c
+      y = .false.
+      sc%s => text
+      sc%n = len(text)
+      sc%i = 1
+      sc%hard = .false.
+      call skip_ws(sc)
+      if (peek(sc) /= '(') return
+      depth = 0
+      do
+         if (sc%i > sc%n) return
+         c = peek(sc)
+         if (c == '#') then
+            call skip_ws(sc)
+            cycle
+         end if
+         if (c == '"') then
+            call take_dquote(sc)
+            if (sc%hard) return
+            cycle
+         end if
+         if (c == '`') then
+            call take_tick(sc)
+            cycle
+         end if
+         sc%i = sc%i + 1
+         if (c == '(') then
+            depth = depth + 1
+         else if (c == ')') then
+            depth = depth - 1
+            if (depth == 0) exit
+         end if
+      end do
+      saw = .false.
+      do
+         call skip_ws(sc)
+         if (peek(sc) /= '.') exit
+         if (.not. take_member(sc)) return
+         saw = .true.
+      end do
+      call skip_ws(sc)
+      y = saw .and. sc%i > sc%n
+   end function root_expr_member
 
    recursive subroutine enc_struct(flags, schema, idx, p, env, indent, mode, depth, gdepth, out, err)
       type(enc_flags_t), intent(inout) :: flags
@@ -1697,6 +1756,12 @@ contains
                   err = CAPNP_OK
                   cycle
                end if
+               ! A stored unsigned value still attaches, including `(-1)`.
+               if (err /= CAPNP_OK .and. peek(sc) == ')' .and. sc%hit) then
+                  sc%i = sc%i + 1
+                  sc%struct_ok = .true.
+                  exit
+               end if
                if (peek(sc) /= ')' .or. err /= CAPNP_OK) then
                   err = CAPNP_ERR_ARG
                   sc%struct_ok = .false.
@@ -1830,6 +1895,8 @@ contains
       ! 1 unshaped miss stays unattached. A finished literal of the wrong
       ! type still leaves the struct in place. A name that starts with a
       ! minus sign does not. A shorthand miss does not.
+      ! `(-1)` stores 0 in an unsigned field and still attaches the struct.
+      if (err == CAPNP_ERR_ARG .and. sc%hit) sc%struct_ok = .true.
       if (err == CAPNP_OK) sc%struct_ok = .not. (slots == 1 .and. parsed == 0 &
          .and. .not. sc%shaped)
       sc%shaped = shaped_saved
@@ -1845,7 +1912,7 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: raw_t, t, q, et, dv
       type(capnp_brand_env_t) :: cenv
-      integer :: tw, idx, dw, pw
+      integer :: tw, idx, dw, pw, fate
       integer(int64) :: off
       logical :: soft, closed, grouped
       character(len=1) :: ch
@@ -1859,6 +1926,45 @@ contains
          ! init() replaces the previous group, restoring defaults.
          ! `b = 1` is not a value, so the previous group stays.
          call skip_ws(sc)
+         ! `+1(x)` is a parse error. `-1(x)` is a call.
+         if (peek(sc) == '+') then
+            ! Unary plus does not parse, so the previous group stays.
+            call skip_to_delim(sc)
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         ! `1 .foo` is a member. capnp 1.4.0 throws before it prints.
+         if (number_member(sc)) then
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         fate = 0
+         if (peek(sc) == '(') fate = paren_fate(sc)
+         if (fate == 4) then
+            ! Junk after the group is a parse error. The previous group stays.
+            call take_paren_group(sc)
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (fate /= 0) then
+            ! A positional tuple stores nothing. A member or a bare name throws.
+            ! A parse error still leaves the cleared group in place.
+            call clear_inline_group(schema, idx, p, env, err)
+            if (err /= CAPNP_OK) return
+            if (fate == 1) sc%hard = .true.
+            call take_paren_group(sc)
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         ! A list or a leading-dot float is not the first field. The group clears.
+         if (peek(sc) == '(' .and. paren_odd(sc)) then
+            call clear_inline_group(schema, idx, p, env, err)
+            if (err /= CAPNP_OK) return
+            call take_paren_group(sc)
+            err = CAPNP_ERR_ARG
+            return
+         end if
          if (composite_hard(sc)) then
             sc%hard = .true.
             err = CAPNP_ERR_ARG
@@ -1940,6 +2046,46 @@ contains
          soft = .false.
          closed = .false.
          grouped = .false.
+         fate = 0
+         if (peek(sc) == '+') then
+            ! Unary plus is a parse error. The previous struct stays.
+            call skip_to_delim(sc)
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (peek(sc) == '(') fate = paren_fate(sc)
+         if (peek(sc) == '(' .and. fate == 0 .and. paren_odd(sc)) then
+            ! A list or a leading-dot float does not replace the struct.
+            call take_paren_group(sc)
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (fate == 4) then
+            ! Junk after the group keeps the previous struct.
+            call take_paren_group(sc)
+            err = CAPNP_ERR_ARG
+            return
+         else if (fate == 1) then
+            ! One member, call, import, or bare name. capnp 1.4.0 prints nothing.
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         else if (fate == 3) then
+            ! The element did not parse. The struct pointer stays unset.
+            call take_paren_group(sc)
+            err = CAPNP_ERR_ARG
+            return
+         else if (fate == 2) then
+            ! An unnamed tuple is still a struct value, so the pointer is set.
+            call take_paren_group(sc)
+            if (sc%hard) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+            grouped = .true.
+            closed = .true.
+            err = CAPNP_ERR_ARG
+         else
          if (composite_hard(sc)) then
             sc%hard = .true.
             err = CAPNP_ERR_ARG
@@ -1957,6 +2103,7 @@ contains
                ch = peek(sc)
                closed = ch == ',' .or. ch == ')' .or. ch == ']'
             end if
+         end if
          end if
          ! A recovered integer still attaches the struct. A shorthand value
          ! of the wrong type does not. 1 failed item leaves the pointer unset.
@@ -4165,15 +4312,21 @@ contains
       if (capnp_dec_digit(c) >= 0) ok = consume_number(sc)
    end function parse_base
 
-   recursive function read_group(sc, kind, depth) result(ok)
+   recursive function read_group(sc, kind, depth, n_out, failed_out, &
+         named_out) result(ok)
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: kind
       integer, intent(in) :: depth
+      integer, intent(out), optional :: n_out
+      logical, intent(out), optional :: failed_out, named_out
       logical :: ok
       integer :: n, one, k, at
       logical :: named, failed, item_ok
       kind = 1
       ok = .false.
+      if (present(n_out)) n_out = 0
+      if (present(failed_out)) failed_out = .false.
+      if (present(named_out)) named_out = .false.
       if (depth > 128 .or. peek(sc) /= '(') return
       sc%i = sc%i + 1
       call skip_ws(sc)
@@ -4224,7 +4377,119 @@ contains
       else if (n == 1 .and. .not. named) then
          kind = 3
       end if
+      if (present(n_out)) n_out = n
+      if (present(failed_out)) failed_out = failed
+      if (present(named_out)) named_out = named
    end function read_group
+
+   !> 0 reads the value. 1 is one external constant. 2 is an unnamed tuple.
+   !> 3 is a parse error. The cursor stays put.
+   function paren_fate(sc) result(fate)
+      type(scan_t), intent(inout) :: sc
+      integer :: fate
+      integer :: mark, n, kind
+      logical :: was, ok, failed, named, trailed
+      character(len=1) :: c
+      fate = 0
+      mark = sc%i
+      was = sc%hard
+      n = 0
+      kind = 1
+      failed = .false.
+      named = .false.
+      trailed = .false.
+      ok = read_group(sc, kind, 0, n, failed, named)
+      if (ok) then
+         call skip_ws(sc)
+         c = peek(sc)
+         trailed = c /= ',' .and. c /= ')' .and. c /= ']' .and. c /= achar(0)
+      end if
+      sc%hard = was
+      sc%i = mark
+      ! `(foo) junk` keeps the previous value. A named body still parses.
+      if (trailed) then
+         if (.not. named) fate = 4
+         return
+      end if
+      if (.not. ok) then
+         fate = 2
+         return
+      end if
+      if (named .or. n == 0) return
+      if (n > 1) then
+         fate = 2
+         return
+      end if
+      if (failed) then
+         fate = 3
+         return
+      end if
+      if (kind == 2 .or. kind == 4) fate = 1
+   end function paren_fate
+
+   !> True when `(...)` opens on a list or on `.` and a digit.
+   !> The cursor stays put.
+   function paren_odd(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      if (peek(sc) /= '(') return
+      sc%i = sc%i + 1
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c == '[') y = .true.
+      if (c == '.' .and. sc%i < sc%n) then
+         if (sc%s(sc%i + 1:sc%i + 1) >= '0' .and. sc%s(sc%i + 1:sc%i + 1) <= '9') &
+            y = .true.
+      end if
+      sc%i = mark
+   end function paren_odd
+
+   !> True when a decimal is followed by `.name` and a separator.
+   !> `1.5` is a float. The cursor stays put.
+   function number_member(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      call skip_ws(sc)
+      c = peek(sc)
+      if (c < '0' .or. c > '9') then
+         sc%i = mark
+         return
+      end if
+      do while (capnp_dec_digit(peek(sc)) >= 0)
+         sc%i = sc%i + 1
+      end do
+      call skip_ws(sc)
+      if (peek(sc) /= '.') then
+         sc%i = mark
+         return
+      end if
+      if (sc%i < sc%n) then
+         c = sc%s(sc%i + 1:sc%i + 1)
+         if (c >= '0' .and. c <= '9') then
+            sc%i = mark
+            return
+         end if
+      end if
+      sc%i = sc%i + 1
+      call skip_ws(sc)
+      if (.not. is_ident_start(peek(sc))) then
+         sc%i = mark
+         return
+      end if
+      call eat_ident(sc)
+      call skip_ws(sc)
+      c = peek(sc)
+      y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      sc%i = mark
+   end function number_member
 
    recursive function read_bracket(sc, depth) result(ok)
       type(scan_t), intent(inout) :: sc
