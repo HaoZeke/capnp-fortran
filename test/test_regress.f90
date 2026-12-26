@@ -3751,6 +3751,11 @@ contains
          'cmp_in text:canonical Arm "(u = (g = 1), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = 0x"ab"), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Arm "(u = (g = (,,1)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = (,,1, n = 8)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = (,,1, n = 8), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical UGp "(g = (1,, n = 8), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (,,1, tag = 3), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (1,, tag = 3), tag = 9)"'//achar(10)// &
          'cmp_in text:canonical Flag "(b = @4 (x), tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Flag "($4(x), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [(1,,2)], tag = 7)"'//achar(10)// &
