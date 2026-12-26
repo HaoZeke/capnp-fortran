@@ -113,8 +113,9 @@ module capnp_arena
    end type capnp_segment_t
 
    type :: capnp_message_t
-      ! The descriptor table lives in one of two allocatable slots, so
-      ! leaving scope releases it. Growth allocates the other slot once.
+      ! slot_a and slot_b are the heap tables, so leaving scope releases
+      ! them. Growth from slot 1 allocates slot_b once, and growth from
+      ! slot 2 or from fix_a allocates slot_a once.
       ! table_slot selects the live slot. A pointer component would be
       ! pointer-assigned when a parent value is assigned, so the table is
       ! not a pointer. capnp_message_table associates a local pointer with
