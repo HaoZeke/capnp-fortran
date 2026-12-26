@@ -1326,8 +1326,10 @@ contains
          ! 1.4.0 lexes through the next top-level '('. A token in that tail
          ! throws before this message is printed, and the stream stops.
          ! A '.' name chain that ends at '(' or the end prints the default
-         ! struct when the lexer accepts this message. A rejected token
-         ! writes 0 bytes for this message and every later message.
+         ! struct when the lexer accepts this message and no token is inside
+         ! 64 parentheses or brackets. A rejected token writes 0 bytes for
+         ! this message and every later message. A token inside 64
+         ! parentheses or brackets writes 0 bytes too.
          call text_tail(text, topos + 1, resume, junk, member)
          ! 1.4.0 counts '(' and starts a comment at '#' inside a string.
          ! 1 ')' decreases a positive depth by 1. After a group has
@@ -1340,8 +1342,9 @@ contains
             call fail('text decode failed', rc)
             return
          end if
-         ! 1 or more parenthesized groups the lexer accepts write the default struct.
-         ! Anything else in that span writes 0 bytes.
+         ! 1 or more parenthesized groups write the default struct when the
+         ! lexer accepts the span and no token is inside 64 parentheses or
+         ! brackets. Anything else in that span writes 0 bytes.
          if (frame > resume .and. resume <= len(text)) then
             if (frame - 1 >= from) then
                if (.not. nul_lexes(text(from:frame - 1))) then
@@ -1351,8 +1354,8 @@ contains
             end if
             call capnp_text_paren_groups(text, resume, frame - 1, groups)
             call capnp_text_lex_ok(text(from:frame - 1), lex_ok)
-            ! lex_ok does not count parentheses. A token inside 64 of
-            ! them is the 1.6.1 cap and writes 0 bytes.
+            ! lex_ok does not count '(' or '['. A token inside 64
+            ! parentheses or brackets writes 0 bytes.
             call capnp_text_depth_ok(text(from:frame - 1), depth_ok)
             if (.not. groups .or. .not. lex_ok .or. .not. depth_ok) then
                call fail('text decode failed', rc)
@@ -1451,9 +1454,11 @@ contains
 
    !> 1.4.0 keeps tokens after a value in that message. The next message
    !> starts at '('. A '.' name chain that ends at '(' or the end prints
-   !> the default struct when the lexer accepts this message. A rejected
-   !> token writes 0 bytes for this message and every later message. Any
-   !> other token is junk. Whitespace, a BOM, and a comment are not tokens.
+   !> the default struct when the lexer accepts this message and no token
+   !> is inside 64 parentheses or brackets. A rejected token writes 0
+   !> bytes for this message and every later message. A token inside 64
+   !> parentheses or brackets writes 0 bytes too. Any other token is junk.
+   !> Whitespace, a BOM, and a comment are not tokens.
    subroutine text_tail(text, from, resume, junk, member)
       character(len=*), intent(in) :: text
       integer, intent(in) :: from
