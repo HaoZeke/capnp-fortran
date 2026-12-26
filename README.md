@@ -59,9 +59,10 @@ so it does not finish on this compiler.
 `fpm build --compiler flang-new` does finish.
 That build leaves the RPC sources out of the library.
 It also writes module files under `build/flang-new_*`.
-A later `fpm test` runs 3 cases that search `build` and open the newest module file.
-gfortran rejects the flang module, and those cases exit 1.
-The 3 cases are `canonical-release`, `unloaded-guard`, and `json-unloaded-guard`.
+A later `fpm test` runs 3 cases that search `build`.
+`canonical-release` exits 1 on `capnp_arena.mod` under `build/flang-new_*`.
+`unloaded-guard` and `json-unloaded-guard` exit 1 on `capnp.mod` there.
+gfortran reports that the file is not a GNU Fortran module file.
 Remove `build/flang-new_*` before that test.
 
 LFortran. The 3 flags are required. Redirect standard input from `/dev/null`.
@@ -72,8 +73,9 @@ $ fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lh
 
 LFortran 0.71.0 stops in `src/capnp_rpc.f90` while deallocating 1
 polymorphic pointer, so that command does not finish on that compiler.
-That command writes `build/lfortran_*` before it stops, including `capnp_canonical.mod`.
-`canonical-release` opens that module and stops because the file is not a GNU Fortran module file.
+That command writes `build/lfortran_*` before it stops, including `capnp_canonical.mod` and `capnp_arena.mod`.
+`canonical-release` uses the directory of the newest `capnp_canonical.mod`.
+gfortran opens `capnp_arena.mod` there and stops because the file is not a GNU Fortran module file.
 The command does not write `capnp_text.mod` or `capnp_json.mod`.
 `unloaded-guard` and `json-unloaded-guard` still use the gfortran modules.
 Remove `build/flang-new_*` and `build/lfortran_*` before the gfortran suite.
