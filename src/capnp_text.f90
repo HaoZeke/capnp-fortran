@@ -1572,8 +1572,9 @@ contains
       end do
       do
          call skip_ws(sc)
-         if (allow_short .and. peek(sc) == '[') then
-            ! `[1]` is not a struct. The parent still reads the next field.
+         if (peek(sc) == '[') then
+            ! `[1]` is not a struct. The root reads the next field too.
+            ! `([1], b = 2)` keeps b. `([1])` alone stays a parse error.
             call skip_to_delim(sc)
             if (sc%hard) then
                err = CAPNP_ERR_ARG
@@ -1586,6 +1587,13 @@ contains
                return
             end if
             if (peek(sc) == ',') then
+               ! The bracket is 1 missed slot. A later field is still stored,
+               ! and the message stays an error.
+               slots = slots + 1
+               slot_ok = .false.
+               dirty = .true.
+               held = .true.
+               err = CAPNP_OK
                sc%i = sc%i + 1
                cycle
             end if
@@ -4538,7 +4546,8 @@ contains
    end function paren_fate
 
    !> True when `(...)` opens on a list or on `.` and a digit.
-   !> The cursor stays put.
+   !> A comma outside that list means a later field, so `([1], n = 2)` is
+   !> a struct. The cursor stays put.
    function paren_odd(sc) result(y)
       type(scan_t), intent(inout) :: sc
       logical :: y
@@ -4550,13 +4559,74 @@ contains
       sc%i = sc%i + 1
       call skip_ws(sc)
       c = peek(sc)
-      if (c == '[') y = .true.
+      if (c == '[') y = .not. paren_slot_comma(sc, mark)
       if (c == '.' .and. sc%i < sc%n) then
          if (sc%s(sc%i + 1:sc%i + 1) >= '0' .and. sc%s(sc%i + 1:sc%i + 1) <= '9') &
             y = .true.
       end if
       sc%i = mark
    end function paren_odd
+
+   !> True when the group at mark has a comma outside brackets.
+   !> `([1, 2])` is 1 list. `([1], n = 2)` has a later field.
+   function paren_slot_comma(sc, mark) result(y)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: mark
+      logical :: y
+      integer :: depth, brackets, saved
+      logical :: esc
+      character(len=1) :: c, q
+      y = .false.
+      saved = sc%i
+      sc%i = mark
+      depth = 0
+      brackets = 0
+      q = achar(0)
+      esc = .false.
+      do
+         if (sc%i > sc%n) exit
+         c = sc%s(sc%i:sc%i)
+         if (q /= achar(0)) then
+            if (esc) then
+               esc = .false.
+            else if (c == achar(92)) then
+               esc = .true.
+            else if (c == q) then
+               q = achar(0)
+            end if
+            sc%i = sc%i + 1
+            cycle
+         end if
+         if (c == '#') then
+            call skip_ws(sc)
+            cycle
+         end if
+         if (c == '`') then
+            call take_tick(sc)
+            cycle
+         end if
+         if (c == '"') then
+            q = c
+            sc%i = sc%i + 1
+            cycle
+         end if
+         if (c == '(') then
+            depth = depth + 1
+         else if (c == ')') then
+            depth = depth - 1
+            if (depth == 0) exit
+         else if (c == '[') then
+            brackets = brackets + 1
+         else if (c == ']' .and. brackets > 0) then
+            brackets = brackets - 1
+         else if (c == ',' .and. depth == 1 .and. brackets == 0) then
+            y = .true.
+            exit
+         end if
+         sc%i = sc%i + 1
+      end do
+      sc%i = saved
+   end function paren_slot_comma
 
    !> True when a decimal is followed by `.name` and a separator.
    !> `1.5` is a float. The cursor stays put.
