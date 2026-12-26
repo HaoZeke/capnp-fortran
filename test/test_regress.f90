@@ -3400,6 +3400,11 @@ contains
          'cmp_in text:text Num "(u8 = 256 junk, i8 = 3)"'//achar(10)// &
          'cmp_in text:text Num "(u8 = 256 (x) junk, i8 = 3)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 256 (x))"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 256 (x), i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 0x, i8 = 4)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [1 (x), 2])"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = [0x, 1])"'//achar(10)// &
+         'cmp_in text:canonical Num "(u8 = 256 [(x)], i8 = 3)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 0x)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 0xG)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 0x1., i8 = 3)"'//achar(10)// &
