@@ -3306,7 +3306,11 @@ contains
             'struct UDat { u :union { s @0 :Text; d @1 :Data; }' &
             //' tag @2 :Int32; }'//achar(10)// &
             'struct Sig { u16 @0 :UInt16 = 411; i8 @1 :Int8 = -7;' &
-            //' tag @2 :Int32 = 9; }'//achar(10)
+            //' tag @2 :Int32 = 9; }'//achar(10)// &
+            'struct Pg { a @0 :Int32; g :group { b @1 :Int32;' &
+            //' c @2 :Text; } tag @3 :Int32; }'//achar(10)// &
+            'struct SV { s @0 :Text; v @1 :Int32; }'//achar(10)// &
+            'struct LSV { items @0 :List(SV); tag @1 :Int32; }'//achar(10)
       call spit(tmp//'/parity.capnp', src, err)
       if (err /= CAPNP_OK) then
          call test_failed(error, 'parity schema')
@@ -3597,6 +3601,22 @@ contains
          'cmp_in text:canonical Nest "(inner = (v = -(1)), tag = 9)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 1 '', i8 = 3)"'//achar(10)// &
          'cmp_in text:canonical LInn "(items = [(v = 1) junk, (v = 2)], tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (a = 4, g = b = 1), tag = 2)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (a = 4, g = 1 = 2), tag = 2)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = 1 junk), tag = 2)"'//achar(10)// &
+         'cmp_in text:canonical Pg "(g = (b = 5, c = \"a\"), g = b = 1, tag = 2)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = 1), inner = (v = 2) junk, tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical USt "(u = (s = \"a\", inner = (v = 1) junk), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (1 junk), tag = 2)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (1, tag = 2), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (1 junk, tag = 2), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Txt "(t = \")\", tag = (1))"'//achar(10)// &
+         'cmp_in text:canonical Txt "(t = \")\", tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical LSV "(items = [(s = \")\"), (v = 2)], tag = 3)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(4 = 9, scores = [3], tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (5, tag = 4), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = 1.2.3, tag = 7)"'//achar(10)// &
+         'cmp_in json:canonical Hold2 "{\"u\":{\"c\":\"a\"},\"u\":{\"b\":4},\"tag\":7}"'//achar(10)// &
          'cmp_in json:text Num "{\"scores\":null}"'//achar(10)// &
          'cmp_in json:text Num "{\"people\":{}}"'//achar(10)// &
          'cmp_in json:text Num "{\"big\":{}}"'//achar(10)// &
