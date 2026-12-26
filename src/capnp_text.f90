@@ -2526,7 +2526,11 @@ contains
          call expect_ch(sc, ']', err)
          if (err /= CAPNP_OK) return
          if (parens > 0) call close_parens(sc, parens, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call release_failed_list(sc, parens)
+            err = CAPNP_ERR_ARG
+            return
+         end if
          ! An element store must not count as this list being published.
          sc%wrote = .false.
          call publish_list(sc, parent, slot, lst, err)
@@ -2584,34 +2588,7 @@ contains
       end if
       if (parens > 0) call close_parens(sc, parens, err)
       if (err /= CAPNP_OK) then
-         ! `([1] junk)` keeps the later field. The ) closes this value.
-         ! `([1] (x))` and `([1].foo)` write 0 bytes.
-         call skip_ws(sc)
-         if ((peek(sc) == '(' .and. closed_suffix(sc)) .or. &
-             (peek(sc) == '.' .and. member_closed(sc))) then
-            sc%hard = .true.
-            err = CAPNP_ERR_ARG
-            return
-         end if
-         ! `([2],,)` is not a list. tag after that value stays.
-         if (.not. sc%hard .and. peek(sc) == ',' .and. hole_closes(sc)) then
-            do while (peek(sc) == ',')
-               sc%i = sc%i + 1
-               call skip_ws(sc)
-            end do
-            do i = 1, parens
-               call skip_ws(sc)
-               if (peek(sc) == ')') sc%i = sc%i + 1
-            end do
-         else if (.not. sc%hard) then
-            call skip_to_delim(sc)
-            if (.not. sc%hard) then
-               do i = 1, parens
-                  call skip_ws(sc)
-                  if (peek(sc) == ')') sc%i = sc%i + 1
-               end do
-            end if
-         end if
+         call release_failed_list(sc, parens)
          err = CAPNP_ERR_ARG
          return
       end if
@@ -2630,6 +2607,41 @@ contains
       call publish_list(sc, parent, slot, lst, err)
       if (err == CAPNP_OK .and. held) err = CAPNP_ERR_ARG
    end subroutine parse_list
+
+   !> The list inside parentheses did not close.
+   !> `([1] junk)` keeps the later field. `([1] (x))` and `([1].foo)` write
+   !> 0 bytes. `([],,)` and `([2],, [3])` stay unpublished, and tag stays.
+   subroutine release_failed_list(sc, parens)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(in) :: parens
+      integer :: k
+      call skip_ws(sc)
+      if ((peek(sc) == '(' .and. closed_suffix(sc)) .or. &
+          (peek(sc) == '.' .and. member_closed(sc))) then
+         sc%hard = .true.
+         return
+      end if
+      if (.not. sc%hard .and. peek(sc) == ',' .and. hole_closes(sc)) then
+         do while (peek(sc) == ',')
+            sc%i = sc%i + 1
+            call skip_ws(sc)
+         end do
+         do k = 1, parens
+            call skip_ws(sc)
+            if (peek(sc) == ')') sc%i = sc%i + 1
+         end do
+      else if (.not. sc%hard .and. parens > 0 .and. peek(sc) == ',') then
+         call finish_open_parens(sc, parens)
+      else if (.not. sc%hard) then
+         call skip_to_delim(sc)
+         if (.not. sc%hard) then
+            do k = 1, parens
+               call skip_ws(sc)
+               if (peek(sc) == ')') sc%i = sc%i + 1
+            end do
+         end if
+      end if
+   end subroutine release_failed_list
 
    !> True when a struct element may be a member, not `name =`.
    !> The cursor stays put. A named element is not scanned.

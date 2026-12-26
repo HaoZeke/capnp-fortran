@@ -3841,6 +3841,13 @@ contains
          'cmp_in text:canonical Box "(inner = (([2],,)), scores = [4], tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Tail "(scores = ([2],,), tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Tail "(scores = (([2],,)), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = ([],,), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = (([],,)), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = ([2],, [3]), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Tail "(scores = (([2],, [3])), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = ([],,), tag = 5)"'//achar(10)// &
+         'cmp_in text:canonical Unk "(foo = ([],,), scores = [4], tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Box "(scores = ([],,), tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Grid "(grid = ([1],,), tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Grid "(grid = (([1],,)), tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Wrap "(inner = ((f = 1.5,, [2])), tag = 9)"'//achar(10)// &
