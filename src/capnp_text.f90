@@ -1310,7 +1310,7 @@ contains
                call parse_field_value(schema, idx, f, p, env, sc, depth + 1, err)
                call keep_soft(sc, err)
                if (err /= CAPNP_OK) return
-               ! A second token means this item did not parse.
+               ! A set syntax flag means this item did not parse.
                if (.not. sc%syntax) n_named = n_named + 1
                ! setInUnion writes the discriminant and leaves the previous bits.
                ! A struct arm is selected in parse_field_value, when it is stored.
