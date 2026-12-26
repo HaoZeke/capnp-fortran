@@ -1822,9 +1822,10 @@ contains
             return
          end if
          if (tok /= 'void') then
-            ! 1 name inside () is an external constant.
-            ! A second value is a soft type mismatch.
-            ! true, false, void, nan, and inf stay soft on a type miss.
+            ! A suffix on the name sets hard.
+            ! A bare true, false, nan, or inf stays soft.
+            ! Any other closed name is an external constant.
+            ! A second value with no suffix is a soft type mismatch.
             call name_suffix_or_tuple(sc, parens, mark, tok, .true., err)
          else
             call accept_scalar(sc, parens, mark, err)
