@@ -889,6 +889,9 @@ contains
       call release_message(msg)
    end subroutine capnp_message_free
 
+   ! gfortran 15 at -O3 inlines this body into capnp_message_free when the directive is absent.
+   ! The assign_id test then moves the builder fast path 16 bytes off a 64 byte boundary.
+   ! That build runs large build_scalars 4% slower.
    subroutine release_message(msg)
       !GCC$ ATTRIBUTES NOINLINE :: release_message
       type(capnp_segment_t), pointer :: capnp__s1(:)
