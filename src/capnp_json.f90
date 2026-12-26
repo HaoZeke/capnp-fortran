@@ -2131,6 +2131,7 @@ contains
       case (TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64)
          call j_signed(cx, jv, iv, err)
          if (err /= CAPNP_OK) return
+         call adjust_signed_json(cx, tw, jv, iv)
          call capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)
          if (err == CAPNP_ERR_ARG) then
             cx%value_bad = .true.
@@ -2139,6 +2140,7 @@ contains
       case (TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
          call j_unsigned(cx, jv, iv, err)
          if (err /= CAPNP_OK) return
+         call adjust_unsigned_json(cx, tw, jv, iv)
          call capnp_put_unsigned(p, off, tw, iv, in_list, ix, dv, err)
          if (err == CAPNP_ERR_ARG) then
             cx%value_bad = .true.
@@ -2265,6 +2267,63 @@ contains
          err = CAPNP_ERR_ARG
       end if
    end subroutine j_unsigned
+
+   !> Quoted integers keep the low bits of the field. capnp 1.4.0
+   !> `checkRoundTrip` truncates, then keeps that result.
+   subroutine adjust_unsigned_json(cx, tw, jv, iv)
+      type(json_dec_t), intent(inout) :: cx
+      integer, intent(in) :: tw
+      type(jval), intent(in) :: jv
+      integer(int64), intent(inout) :: iv
+      integer(int64) :: mask
+      if (jv%k /= JK_STR .or. tw == TYPE_UINT64) return
+      select case (tw)
+      case (TYPE_UINT8)
+         mask = 255_int64
+      case (TYPE_UINT16)
+         mask = 65535_int64
+      case (TYPE_UINT32)
+         mask = 4294967295_int64
+      case default
+         return
+      end select
+      if (iv >= 0_int64 .and. iv <= mask) return
+      iv = iand(iv, mask)
+      cx%value_bad = .true.
+   end subroutine adjust_unsigned_json
+
+   !> An unquoted double of 2^63 saturates a field narrower than Int64
+   !> to that field's maximum. A quoted integer keeps the low bits.
+   subroutine adjust_signed_json(cx, tw, jv, iv)
+      type(json_dec_t), intent(inout) :: cx
+      integer, intent(in) :: tw
+      type(jval), intent(in) :: jv
+      integer(int64), intent(inout) :: iv
+      integer(int64) :: mask, bits, span, sign
+      real(real64), parameter :: two63 = 9223372036854775808.0_real64
+      integer(int64), parameter :: max_i64 = 9223372036854775807_int64
+      if (jv%k == JK_NUM) then
+         if (tw /= TYPE_INT64 .and. jv%num == two63) iv = max_i64
+         return
+      end if
+      if (jv%k /= JK_STR .or. tw == TYPE_INT64) return
+      select case (tw)
+      case (TYPE_INT8)
+         mask = 255_int64
+      case (TYPE_INT16)
+         mask = 65535_int64
+      case (TYPE_INT32)
+         mask = 4294967295_int64
+      case default
+         return
+      end select
+      bits = iand(iv, mask)
+      span = mask + 1_int64
+      sign = shiftr(span, 1)
+      if (bits >= sign) bits = bits - span
+      if (bits /= iv) cx%value_bad = .true.
+      iv = bits
+   end subroutine adjust_signed_json
 
    !> capnp 1.4.0 `checkRoundTripFromFloat` for Int64. `double(Int64 max)`
    !> is 2^63, so that one value passes the range test and becomes Int64 min.

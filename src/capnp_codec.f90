@@ -1340,10 +1340,11 @@ contains
       err = CAPNP_OK
       stored = uv
       clamped = .false.
+      ! uv is a uint64 bit pattern. The sign bit means at least 2^63.
       select case (tw)
       case (TYPE_UINT8)
          if (uv < 0_int64) then
-            stored = 0_int64
+            stored = 255_int64
             clamped = .true.
          else if (uv > 255_int64) then
             stored = 255_int64
@@ -1356,7 +1357,7 @@ contains
          end if
       case (TYPE_UINT16)
          if (uv < 0_int64) then
-            stored = 0_int64
+            stored = 65535_int64
             clamped = .true.
          else if (uv > 65535_int64) then
             stored = 65535_int64
@@ -1369,7 +1370,7 @@ contains
          end if
       case (TYPE_UINT32)
          if (uv < 0_int64) then
-            stored = 0_int64
+            stored = 4294967295_int64
             clamped = .true.
          else if (uv > 4294967295_int64) then
             stored = 4294967295_int64

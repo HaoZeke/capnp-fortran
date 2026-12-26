@@ -682,6 +682,13 @@ contains
       call reject_json(error, schema, idx, '{"ubig":"-0"}', 'exact: reject quoted -0')
       call reject_json(error, schema, idx, '{"big":1.5}', 'exact: reject 1.5')
       call reject_json(error, schema, idx, '{"where":{"zip":65536}}', 'exact: reject uint16')
+      call soft_canon(error, schema, idx, '{"where":{"zip":9223372036854775808}}', &
+                      'exact: uint16 at 2^63')
+      call soft_canon(error, schema, idx, '{"where":{"zip":1e20}}', 'exact: uint16 1e20')
+      call soft_canon(error, schema, idx, '{"where":{"zip":"65536"}}', &
+                      'exact: quoted uint16 65536')
+      call soft_canon(error, schema, idx, '{"where":{"zip":"18446744073709551615"}}', &
+                      'exact: quoted uint16 low bits')
       call reject_json(error, schema, idx, '{"big":9223372036854775807}', &
                        'exact: reject unquoted int64 max')
       call read_int(error, schema, idx, '{"ubig":18446744073709551615}', 'ubig', &
@@ -1085,6 +1092,37 @@ contains
       end if
       call capnp_message_free(decoded)
    end subroutine soft_u64
+
+   !> Recoverable JSON whose canonical bytes match capnp 1.4.0.
+   subroutine soft_canon(error, schema, idx, js, label)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      character(len=*), intent(in) :: js, label
+      type(capnp_message_t), target :: decoded
+      integer(int8), allocatable :: ours(:), ref(:)
+      integer :: err
+      logical :: soft
+      if (allocated(error)) return
+      call capnp_json_decode(schema, idx, js, decoded, err, number_failed=soft)
+      call check_(error, err == CAPNP_ERR_ARG .and. soft, label//': recoverable')
+      call capnp_canonicalize(decoded, ours, err)
+      call spit(tmp//'/over.json', js, err)
+      if (.not. sh('INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
+         //' && capnp convert -I"$INC" json:canonical schema/codec.capnp Sample < ' &
+         //tmp//'/over.json > '//tmp//'/over.can ; test -s '//tmp//'/over.can')) then
+         call test_failed(error, label//': capnp')
+         call capnp_message_free(decoded)
+         return
+      end if
+      call capnp_read_file(tmp//'/over.can', ref, err)
+      if (err == CAPNP_OK .and. allocated(ours) .and. allocated(ref)) then
+         call check_(error, same_i8(ours, ref), label//': canonical')
+      else
+         call check_(error, .false., label//': canonical')
+      end if
+      call capnp_message_free(decoded)
+   end subroutine soft_canon
 
    subroutine reject_json(error, schema, idx, js, label)
       type(error_type), allocatable, intent(inout) :: error
@@ -3326,7 +3364,17 @@ contains
          ! undefined behaviour, so compiler and target choices disagree.
          'echo "skip: json UInt64 2^64 has undefined C++ conversion" > '//tmp//'/parity.skip'//achar(10)// &
          'cmp_in json:text Num "{\"i8\":128}"'//achar(10)// &
+         'cmp_in json:text Num "{\"i8\":9223372036854775808}"'//achar(10)// &
+         'cmp_in json:text Num "{\"i8\":\"128\"}"'//achar(10)// &
+         'cmp_in json:text Num "{\"i8\":\"-129\"}"'//achar(10)// &
+         'cmp_in json:text Num "{\"u8\":1e20}"'//achar(10)// &
+         'cmp_in json:text Num "{\"u8\":\"256\"}"'//achar(10)// &
          'cmp_in json:text Num "{\"u16\":65536}"'//achar(10)// &
+         'cmp_in json:text Num "{\"u16\":9223372036854775808}"'//achar(10)// &
+         'cmp_in json:text Num "{\"u16\":\"65536\"}"'//achar(10)// &
+         'cmp_in json:text Num "{\"u16\":\"18446744073709551615\"}"'//achar(10)// &
+         'cmp_in text:text Num "(u16 = 18446744073709551615)"'//achar(10)// &
+         'cmp_in text:text Num "(u8 = 9223372036854775808)"'//achar(10)// &
          'cmp_in json:text Num "{\"scores\":null}"'//achar(10)// &
          'cmp_in json:text Num "{\"people\":{}}"'//achar(10)// &
          'cmp_in json:text Num "{\"big\":{}}"'//achar(10)// &
