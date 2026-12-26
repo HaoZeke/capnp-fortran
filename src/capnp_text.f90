@@ -4856,6 +4856,36 @@ contains
       sc%i = saved
    end function name_after_hole
 
+   !> True when only commas remain before this group's ')'.
+   !> The cursor stays put. `(n = 7,,)` is true. `(n = 7,, 1)` is not.
+   function hole_closes(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j
+      character(len=1) :: c
+      y = .false.
+      j = sc%i
+      do
+         if (j > sc%n) return
+         c = sc%s(j:j)
+         if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. &
+               c == achar(13) .or. c == achar(11) .or. c == achar(12)) then
+            j = j + 1
+         else if (c == '#') then
+            do
+               j = j + 1
+               if (j > sc%n) return
+               if (sc%s(j:j) == achar(10)) exit
+            end do
+         else if (c == ',') then
+            j = j + 1
+         else
+            y = c == ')'
+            return
+         end if
+      end do
+   end function hole_closes
+
    recursive function read_group(sc, kind, depth, n_out, failed_out, &
          named_out) result(ok)
       type(scan_t), intent(inout) :: sc
@@ -4902,8 +4932,10 @@ contains
          end if
          if (sc%i == at) then
             ! `(,, n = 7)` has an empty slot. A later name is still read.
+            ! `(n = 7,,)` already named this group, so `((n = 7,,))` does too.
             ! `(,)` and `(,,1)` stay one missed group.
-            if (peek(sc) /= ',' .or. .not. name_after_hole(sc)) return
+            if (peek(sc) /= ',' .or. .not. (name_after_hole(sc) .or. &
+                  (named .and. hole_closes(sc)))) return
          end if
          n = n + 1
          if (n == 1 .and. item_ok) one = k
