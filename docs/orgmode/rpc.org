@@ -430,9 +430,10 @@ A membrane is a local wrapper. Nothing about it is written on the
 wire. Every wrapper that points at one =rpc_membrane_policy_t= object
 shares that object's revoked flag.
 
-You implement =inbound_call= and =outbound_call=. Each receives the
-interface id and the method id and returns an error code to reject
-the call. =inbound_redirect= and =outbound_redirect= are optional.
+You implement =inbound_call= and =outbound_call=. Each is a subroutine
+with arguments =self=, =interface_id=, =method_id=, and =err=. A
+non-zero =err= rejects the call. =CAPNP_OK= lets the call through.
+=inbound_redirect= and =outbound_redirect= are optional.
 The default leaves the call on its original target. To redirect,
 assign the =server= argument or the =cap= argument. The server
 pointer is borrowed: that server must outlive the call. When both
@@ -549,6 +550,8 @@ pointer, and a null pointer is a legal bootstrap server.
 | =rpc_membrane_cap= | =cap, policy [, reverse]= | wrap a client capability |
 | =rpc_membrane_server_init= | =wrapper, inner, policy [, reverse] [, inner_owned]= | wrap a local server |
 | =rpc_membrane_revoke= | =policy [, reason]= | default reason is =membrane revoked= |
+| =inbound_call= | =self, interface_id, method_id, err= | non-zero =err= rejects the call |
+| =outbound_call= | =self, interface_id, method_id, err= | non-zero =err= rejects the call |
 | =inbound_redirect= | =self, interface_id, method_id, server, cap= | borrowed =server=; it must outlive the call |
 | =outbound_redirect= | =self, interface_id, method_id, server, cap= | borrowed =server=; it must outlive the call |
 
