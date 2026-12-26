@@ -66,7 +66,7 @@ $ cd capnp-fortran
 $ fpm build && fpm test < /dev/null
 #+end_src
 
-The =< /dev/null= closes standard input. =test_gate2= runs
+The =< /dev/null= closes standard input. =plugin-release= runs
 =capnpc-fortran= with 1 argument that is not an existing file, and the
 plugin reads =/dev/stdin=. An open terminal keeps that read waiting.
 

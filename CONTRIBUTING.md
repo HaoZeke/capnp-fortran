@@ -30,7 +30,7 @@ fpm test < /dev/null
 ```
 
 Redirect standard input on that test.
-`test_gate2` runs `capnpc-fortran` with 1 argument that is not an existing file, and the plugin reads `/dev/stdin`.
+`plugin-release` runs `capnpc-fortran` with 1 argument that is not an existing file, and the plugin reads `/dev/stdin`.
 An open terminal keeps that read waiting.
 
 Docs: `pixi run -e docs docs`. Hooks: `prek install` then `prek run -a`

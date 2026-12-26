@@ -32,7 +32,7 @@ $ pixi run test < /dev/null
 ```
 
 Redirect standard input from `/dev/null` on that test.
-`test_gate2` runs `capnpc-fortran` with 1 argument that is not an existing file.
+`plugin-release` runs `capnpc-fortran` with 1 argument that is not an existing file.
 The plugin then reads `/dev/stdin`.
 An open terminal keeps that read waiting.
 
