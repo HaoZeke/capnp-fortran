@@ -61,7 +61,8 @@ module capnp_text
       logical :: wrote = .false.
       !> True when this finished struct is not 1 failed item.
       logical :: struct_ok = .false.
-      !> A named value of the wrong type still attaches the struct.
+      !> A finished literal of the wrong type still attaches the struct.
+      !> A name that starts with a minus sign does not.
       !> A shorthand miss does not.
       logical :: shaped = .false.
    end type scan_t
@@ -1731,8 +1732,9 @@ contains
          end if
       end do
       if (parens > 0) call close_parens(sc, parens, err)
-      ! 1 unshaped miss stays unattached. A finished value of the wrong
-      ! type still leaves the struct in place. A shorthand miss does not.
+      ! 1 unshaped miss stays unattached. A finished literal of the wrong
+      ! type still leaves the struct in place. A name that starts with a
+      ! minus sign does not. A shorthand miss does not.
       if (err == CAPNP_OK) sc%struct_ok = .not. (slots == 1 .and. parsed == 0 &
          .and. .not. sc%shaped)
       sc%shaped = shaped_saved
@@ -2332,8 +2334,7 @@ contains
          neg_min = .false.
          if (err /= CAPNP_OK) then
             if (.not. neg_magnitude_ok(tok, uv)) then
-               ! A finished float, name, or out-of-range token still
-               ! leaves a 1-field struct attached.
+               ! A finished float still attaches the struct.
                if (.not. sc%hard) sc%shaped = .true.
                if (parens > 0 .and. .not. sc%hard) call close_parens(sc, parens, perr)
                return
@@ -5428,7 +5429,13 @@ contains
             end if
          end if
       end if
-      if (.not. sc%hard .and. name_finished(sc)) sc%shaped = .true.
+      if (.not. sc%hard .and. name_finished(sc)) then
+         if (literal_name(tok) .or. len(tok) < 1) then
+            sc%shaped = .true.
+         else if (tok(1:1) /= '-') then
+            sc%shaped = .true.
+         end if
+      end if
       if (parens > 0 .and. .not. sc%hard) call release_parens(sc, parens)
    end subroutine miss_name
 
