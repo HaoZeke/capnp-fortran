@@ -363,13 +363,17 @@ would pass every self-built test.
 
 Cap'n Proto C++ 1.4.0 `handleMessage` has no `Provide`, `Accept`, or
 `Join` case. The default arm answers each of those 3 messages with
-`Message.unimplemented`. Cap'n Proto C++ 1.6.1 does the same.
-The master branch tip on 2026-12-26 is
-`a375659ea6f8edb55e077b85b3aa0e94dfa573b8`,
-the 1.6.1 release merge from 2026-12-09, and its `handleMessage`
-does the same. `TwoPartyVatNetwork` uses
-`rpc-twoparty.capnp`, whose ids cannot name a third party, so a level 3
-handoff against that release does not complete.
+`Message.unimplemented`. Cap'n Proto C++ 1.5.0 and 1.6.1 do the same.
+On 2026-12-26, `refs/heads/master` is
+`a375659ea6f8edb55e077b85b3aa0e94dfa573b8`.
+That `rpc.c++` matches 1.6.1, so Provide, Accept, and Join use the default arm.
+The repository default branch is `v2`, at
+`1215c49738b3cb6249bec5a96a8cc870ae2693d9`.
+That file calls `handleProvide` at line 3704 and `handleAccept` at line 3708.
+A received Join still uses the default arm at line 3716.
+`TwoPartyVatNetwork` uses `rpc-twoparty.capnp`, whose ids cannot name
+a third party, so a level 3 handoff against the 1.4.0 release does not
+complete.
 This project's `rpc-threeparty.capnp` is a separate network
 parameterization.
 
