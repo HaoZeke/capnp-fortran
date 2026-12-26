@@ -94,7 +94,7 @@ contains
          '  i8 @0 :Int8; u8 @1 :UInt8; i32 @2 :Int32; i64 @3 :Int64; u64 @4 :UInt64;'//achar(10)// &
          '  f64 @5 :Float64; txt @6 :Text; dat @7 :Data;'//achar(10)// &
          '  hx @8 :Data $Json.hex; b64 @9 :Data $Json.base64; col @10 :Color;'//achar(10)// &
-         '  li32 @11 :List(Int32);'//achar(10)// &
+         '  li32 @11 :List(Int32); b @12 :Bool; v @13 :Void;'//achar(10)// &
          '}'//achar(10)// &
          'enum Color { red @0; blue @1; }'//achar(10)
       integer :: err
@@ -129,7 +129,37 @@ contains
       call match(error, '(i8 = 18446744073709551617)', 'text:text', 'i8 wraps 2^64+1')
       call match(error, '(i8 = 128)', 'text:text', 'i8 128 fails')
       call match(error, '(i32 = 010)', 'text:text', 'octal literal')
-      call match(error, '(i32 = 0X10)', 'text:text', 'uppercase hex fails')
+      call match(error, '(i32 = 0X10)', 'text:binary', 'uppercase hex fails', .true.)
+      call match(error, '(i32 = 1a)', 'text:binary', 'number glued letter', .true.)
+      call match(error, '(i32 = 1_)', 'text:binary', 'number glued underscore', .true.)
+      call match(error, '(f64 = 5..1)', 'text:binary', 'number glued dot', .true.)
+      call match(error, '(i32 = 1.a)', 'text:binary', 'fraction glued letter', .true.)
+      call match(error, '(i32 = -1a)', 'text:binary', 'signed glued letter', .true.)
+      call match(error, '(nope = 1a)', 'text:binary', 'unknown field glued number', .true.)
+      call match(error, '(txt = "1a")', 'text:binary', 'glued digits inside text')
+      call match(error, '(i32 = 1) # 1a', 'text:binary', 'glued digits inside comment')
+      call match(error, '(i32 = 0x1g)', 'text:binary', 'hex glued letter', .true.)
+      call match(error, '(i32 = 0x)', 'text:binary', 'hex with no digits', .true.)
+      call match(error, '(f64 = 1ea)', 'text:binary', 'exponent glued letter', .true.)
+      call match(error, '(f64 = infg)', 'text:binary', 'unknown float word', .true.)
+      call match(error, '(f64 = foo)', 'text:binary', 'unknown float name', .true.)
+      call match(error, '(i32 = foo)', 'text:binary', 'unknown int name', .true.)
+      call match(error, '(col = foo)', 'text:binary', 'unknown enum name', .true.)
+      call match(error, '(txt = foo)', 'text:binary', 'unknown text name', .true.)
+      call match(error, '(dat = foo)', 'text:binary', 'unknown data name', .true.)
+      call match(error, '(b = foo)', 'text:binary', 'unknown bool name', .true.)
+      call match(error, '(b = 1a)', 'text:binary', 'bool glued number', .true.)
+      call match(error, '(v = foo)', 'text:binary', 'unknown void name', .true.)
+      call match(error, '(li32 = [1a])', 'text:binary', 'list glued number', .true.)
+      call match(error, '(li32 = [foo])', 'text:binary', 'list unknown name', .true.)
+      call match(error, '(i32 = 08)', 'text:binary', 'bad octal still prints', .true.)
+      call match(error, '(i32 = +1)', 'text:binary', 'plus still prints', .true.)
+      call match(error, '(f64 = .5)', 'text:binary', 'leading dot still prints', .true.)
+      call match(error, '(f64 = 1e)', 'text:binary', 'bare exponent still prints', .true.)
+      call match(error, '(f64 = -foo)', 'text:binary', 'signed name still prints', .true.)
+      call match(error, '(i32 = 0x"41")', 'text:binary', 'blob in int still prints', .true.)
+      call match(error, '(b = true)', 'text:binary', 'bool true')
+      call match(error, '(v = void)', 'text:binary', 'void value')
       call match(error, '(f64 = 5.)', 'text:text', 'text trailing dot')
       call match(error, '(f64 = 5.e1)', 'text:text', 'text dot exponent')
       call match(error, '(f64 = .5)', 'text:text', 'text leading dot fails')
@@ -173,25 +203,34 @@ contains
          '--segment-size=2 json:binary', 'fixed segment size')
    end subroutine run_cpp_match
 
-   subroutine match(error, payload, conv, label)
+   subroutine match(error, payload, conv, label, same_bytes)
       type(error_type), allocatable, intent(inout) :: error
       character(len=*), intent(in) :: payload, conv, label
+      !> Compare stdout when conversion fails. A 1.6.1 lex error writes none.
+      logical, intent(in), optional :: same_bytes
       integer :: err
-      character(len=:), allocatable :: cmd
+      character(len=:), allocatable :: cmd, tail
+      logical :: full
       if (allocated(error)) return
+      full = .false.
+      if (present(same_bytes)) full = same_bytes
       call spit(tmp//'/in.txt', payload, err)
       if (err /= 0) then
          call test_failed(error, 'edges: write '//label)
          return
+      end if
+      if (full) then
+         tail = ' && cmp -s '//tmp//'/ref.out '//tmp//'/ours.out'
+      else
+         tail = ' && if grep -qx 0 '//tmp//'/ref.rc; then cmp -s '//tmp &
+                //'/ref.out '//tmp//'/ours.out; else true; fi'
       end if
       cmd = capnpf_setup()//' && INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
          //' && capnp convert -I"$INC" '//conv//' '//tmp//'/all.capnp All < ' &
          //tmp//'/in.txt > '//tmp//'/ref.out 2>'//tmp//'/ref.err; echo $? > '//tmp//'/ref.rc' &
          //' && "$CAP" convert -I"$INC" '//conv//' '//tmp//'/all.capnp All < ' &
          //tmp//'/in.txt > '//tmp//'/ours.out 2>'//tmp//'/ours.err; echo $? > '//tmp//'/ours.rc' &
-         //' && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc' &
-         //' && if grep -qx 0 '//tmp//'/ref.rc; then cmp -s '//tmp &
-         //'/ref.out '//tmp//'/ours.out; else true; fi'
+         //' && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc'//tail
       call check_(error, sh(cmd), 'edges: '//label)
    end subroutine match
 

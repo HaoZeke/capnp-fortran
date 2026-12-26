@@ -190,6 +190,13 @@ contains
       sc%s => text
       sc%n = len(text)
       sc%i = 1
+      ! The 1.6.1 lexer rejects a glued number before it resolves a field.
+      call lex_glued_numbers(sc, err)
+      if (err /= CAPNP_OK) then
+         last_hard = sc%hard
+         if (present(hard_failed)) hard_failed = sc%hard
+         return
+      end if
       call index_lists(sc, err)
       if (err /= CAPNP_OK) return
       if (present(brand_env)) env = brand_env
@@ -1209,10 +1216,18 @@ contains
       tw = type_which(t)
       select case (tw)
       case (TYPE_VOID)
+         call reject_glued_number(sc, err)
+         if (err /= CAPNP_OK) return
          call read_ident(sc, tok, err)
          if (err /= CAPNP_OK) return
-         if (tok /= 'void') err = CAPNP_ERR_ARG
+         if (tok /= 'void') then
+            ! An unrecognized name is an external constant.
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+         end if
       case (TYPE_BOOL)
+         call reject_glued_number(sc, err)
+         if (err /= CAPNP_OK) return
          call read_ident(sc, tok, err)
          if (err /= CAPNP_OK) return
          if (tok == 'true') then
@@ -1220,6 +1235,7 @@ contains
          else if (tok == 'false') then
             bv = .false.
          else
+            sc%hard = .true.
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1235,7 +1251,10 @@ contains
          if (err /= CAPNP_OK) then
             ! A magnitude past Int64 saturates. Anything else stays zero.
             call capnp_parse_u64(tok, iv, err, allow_octal=.true.)
-            if (err /= CAPNP_OK) return
+            if (err /= CAPNP_OK) then
+               call mark_unrecognized(sc, tok)
+               return
+            end if
             if (tok(1:1) == '-') then
                err = CAPNP_ERR_ARG
                return
@@ -1250,13 +1269,19 @@ contains
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
          call capnp_parse_u64(tok, uv, err, allow_octal=.true.)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call mark_unrecognized(sc, tok)
+            return
+         end if
          call capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)
       case (TYPE_FLOAT32)
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
          call parse_text_f32(tok, f32v, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call mark_unrecognized(sc, tok)
+            return
+         end if
          if (in_list) then
             call capnp_list_set_f32(p, ix, f32v, err)
          else
@@ -1266,7 +1291,10 @@ contains
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) return
          call parse_text_f64(tok, fv, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call mark_unrecognized(sc, tok)
+            return
+         end if
          if (in_list) then
             call capnp_list_set_f64(p, ix, fv, err)
          else
@@ -1385,6 +1413,8 @@ contains
       err = CAPNP_OK
       ord = 0
       call skip_ws(sc)
+      call reject_glued_number(sc, err)
+      if (err /= CAPNP_OK) return
       if (is_num_start(peek(sc))) then
          err = CAPNP_ERR_ARG
          return
@@ -1392,6 +1422,7 @@ contains
       call read_ident(sc, tok, err)
       if (err /= CAPNP_OK) return
       ord = enum_by_name(schema, type_type_id(t), tok, err)
+      if (err /= CAPNP_OK) sc%hard = .true.
    end subroutine parse_enum
 
    subroutine enum_text(schema, tid, ord, out, err)
@@ -1773,12 +1804,16 @@ contains
          if (sc%s(sc%i:sc%i) == '0' .and. sc%s(sc%i + 1:sc%i + 1) == 'x') then
             sc%i = sc%i + 2
             if (capnp_hex_digit(peek(sc)) < 0) then
+               ! 0x" starts a data literal. Any other follower is a lex error.
+               c = peek(sc)
+               if (c /= '"') sc%hard = .true.
                err = CAPNP_ERR_ARG
                return
             end if
             do while (capnp_hex_digit(peek(sc)) >= 0)
                sc%i = sc%i + 1
             end do
+            call mark_number_end(sc, err)
             return
          end if
       end if
@@ -1797,8 +1832,12 @@ contains
       if (c == 'e' .or. c == 'E') then
          sc%i = sc%i + 1
          c = peek(sc)
-         if (c == '+' .or. c == '-') sc%i = sc%i + 1
-         if (capnp_dec_digit(peek(sc)) < 0) then
+         if (c == '+' .or. c == '-') then
+            sc%i = sc%i + 1
+            c = peek(sc)
+         end if
+         if (capnp_dec_digit(c) < 0) then
+            if (is_ident_start(c) .or. c == '.') sc%hard = .true.
             err = CAPNP_ERR_ARG
             return
          end if
@@ -1806,8 +1845,125 @@ contains
             sc%i = sc%i + 1
          end do
       end if
-      if (nd == 0) err = CAPNP_ERR_ARG
+      if (nd == 0) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call mark_number_end(sc, err)
    end subroutine scan_number
+
+   !> 1.6.1 integer and number tokens end before a letter, '_', or '.'.
+   subroutine mark_number_end(sc, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: err
+      character(len=1) :: c
+      err = CAPNP_OK
+      c = peek(sc)
+      if (is_ident_start(c) .or. c == '.') then
+         sc%hard = .true.
+         err = CAPNP_ERR_ARG
+      end if
+   end subroutine mark_number_end
+
+   !> A glued number is a lex error in a bool, void, enum, or text slot.
+   subroutine reject_glued_number(sc, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: err
+      integer :: at
+      character(len=1) :: c
+      err = CAPNP_OK
+      c = peek(sc)
+      if (c < '0' .or. c > '9') return
+      at = sc%i
+      call scan_number(sc, err)
+      if (sc%hard) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      sc%i = at
+      err = CAPNP_OK
+   end subroutine reject_glued_number
+
+   !> A glued number anywhere in the text is a lex error, including after
+   !> an unknown field. Strings and comments do not contain tokens.
+   subroutine lex_glued_numbers(sc, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: err
+      integer :: i, start
+      character(len=1) :: c
+      logical :: in_cmt, in_str, in_raw
+      err = CAPNP_OK
+      in_cmt = .false.
+      in_str = .false.
+      in_raw = .false.
+      i = 1
+      do while (i <= sc%n)
+         c = sc%s(i:i)
+         if (in_cmt) then
+            if (c == achar(10)) in_cmt = .false.
+            i = i + 1
+            cycle
+         end if
+         if (in_str) then
+            if (in_raw) then
+               if (c == achar(10) .or. c == achar(13)) in_str = .false.
+               i = i + 1
+               cycle
+            end if
+            if (c == '\') then
+               i = i + 2
+               cycle
+            else if (c == '"') then
+               in_str = .false.
+            end if
+            i = i + 1
+            cycle
+         end if
+         if (c == '#') then
+            in_cmt = .true.
+            i = i + 1
+            cycle
+         else if (c == '"' .or. c == '`') then
+            in_str = .true.
+            in_raw = c == '`'
+            i = i + 1
+            cycle
+         else if (is_ident_start(c)) then
+            i = i + 1
+            do while (i <= sc%n)
+               if (.not. is_ident_cont(sc%s(i:i))) exit
+               i = i + 1
+            end do
+            cycle
+         else if (c >= '0' .and. c <= '9') then
+            start = i
+            sc%i = i
+            call scan_number(sc, err)
+            if (sc%hard) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+            if (sc%i > start) then
+               i = sc%i
+            else
+               i = start + 1
+            end if
+            err = CAPNP_OK
+            cycle
+         end if
+         i = i + 1
+      end do
+      sc%i = 1
+      err = CAPNP_OK
+   end subroutine lex_glued_numbers
+
+   !> A bare name is an external constant. A leading '-' stays a soft error.
+   subroutine mark_unrecognized(sc, tok)
+      type(scan_t), intent(inout) :: sc
+      character(len=*), intent(in) :: tok
+      if (len(tok) == 0) return
+      if (is_ident_start(tok(1:1))) sc%hard = .true.
+   end subroutine mark_unrecognized
 
    subroutine read_string(sc, out, err)
       type(scan_t), intent(inout) :: sc
@@ -1820,6 +1976,13 @@ contains
       err = CAPNP_OK
       out = ''
       call skip_ws(sc)
+      if (is_ident_start(peek(sc))) then
+         sc%hard = .true.
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call reject_glued_number(sc, err)
+      if (err /= CAPNP_OK) return
       quote = peek(sc)
       if (quote /= '"' .and. quote /= '`') then
          err = CAPNP_ERR_ARG
