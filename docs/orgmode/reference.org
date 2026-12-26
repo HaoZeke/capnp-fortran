@@ -228,12 +228,15 @@ whose offset dummy is =bit_off=.
 - =capnp_set_i8=, =capnp_set_i16=, =capnp_set_i32=, =capnp_set_i64= are =(p, off, v, err [, default])=
 - unsigned views widen the result kind: =capnp_get_u8= and =capnp_set_u8= use =integer(int16)=, =capnp_get_u16= and =capnp_set_u16= use =integer(int32)=, =capnp_get_u32= and =capnp_set_u32= use =integer(int64)=
 - =capnp_get_u64= and =capnp_set_u64= alias the i64 wire ops and are =(p, off [, default])= and =(p, off, v, err [, default])=
-- =capnp_get_f32=, =capnp_set_f32=, =capnp_get_f64=, =capnp_set_f64= use the same =off= dummy (bit-pattern XOR defaults)
+- =capnp_get_f32= and =capnp_get_f64= are =(p, off [, default])=
+- =capnp_set_f32= and =capnp_set_f64= are =(p, off, x, err [, default])=. Defaults are a bit-pattern XOR.
 - =capnp_get_bool (p, bit_off [, default])=, =capnp_set_bool (p, bit_off, v, err [, default])=
 
-List element accessors take the list as =p= and the index as =i=:
-=capnp_list_get_i8=, =capnp_list_set_i8=, and the same pair for =i16=, =i32=, =i64=, =f32=, =f64=, and =bool=.
+List element accessors take the list as =p= and the index as =i=.
+=capnp_list_get_i8=, =capnp_list_set_i8=, and the same pair for =i16=, =i32=, =i64=, and =bool=.
 Reads are =(p, i, err)=. Writes are =(p, i, v, err)=.
+=capnp_list_get_f32= and =capnp_list_get_f64= are =(p, i, err)=.
+=capnp_list_set_f32= and =capnp_list_set_f64= are =(p, i, x, err)=.
 There is no =capnp_list_get_u8=, =capnp_list_get_u16=, =capnp_list_get_u32=, or =capnp_list_get_u64=.
 Whole-list transfers match =capn_getv= and =capn_setv=.
 =capnp_list_get_all_<U>= allocates and fills =arr=.
