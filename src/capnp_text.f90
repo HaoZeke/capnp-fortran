@@ -2767,7 +2767,7 @@ contains
    end subroutine stop_second_token
 
    !> True when the item at the scanner is the only item left in this struct.
-   !> A trailing comma still counts as one item.
+   !> A trailing comma does not add an item.
    function sole_item(sc) result(y)
       type(scan_t), intent(in) :: sc
       logical :: y
