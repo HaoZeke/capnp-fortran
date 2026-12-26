@@ -1570,6 +1570,9 @@ contains
          return
       end if
       if (peek(sc) /= '[') then
+         ! A single name that is not true, false, void, nan, or inf is an
+         ! external constant. 1.4.0 writes 0 bytes.
+         if (lone_external_name(sc, parens)) sc%hard = .true.
          if (parens > 0) sc%i = open_at
          err = CAPNP_ERR_ARG
          return
@@ -2973,6 +2976,56 @@ contains
       tok = sc%s(a:j - 1)
       y = literal_name(tok)
    end function literal_here
+
+   !> True when parens wrap one non-literal name and nothing else.
+   function lone_external_name(sc, parens) result(y)
+      type(scan_t), intent(in) :: sc
+      integer, intent(in) :: parens
+      logical :: y
+      integer :: j, a, k, n
+      character(len=:), allocatable :: tok
+      character(len=1) :: c
+      y = .false.
+      j = sc%i
+      n = sc%n
+      if (j > n) return
+      if (.not. is_ident_start(sc%s(j:j))) return
+      a = j
+      j = j + 1
+      do while (j <= n)
+         if (.not. is_ident_cont(sc%s(j:j))) exit
+         j = j + 1
+      end do
+      tok = sc%s(a:j - 1)
+      if (literal_name(tok)) return
+      do k = 1, parens
+         do while (j <= n)
+            c = sc%s(j:j)
+            if (is_lex_ws(c)) then
+               j = j + 1
+            else
+               exit
+            end if
+         end do
+         if (j > n) return
+         if (sc%s(j:j) /= ')') return
+         j = j + 1
+      end do
+      do while (j <= n)
+         c = sc%s(j:j)
+         if (is_lex_ws(c)) then
+            j = j + 1
+         else
+            exit
+         end if
+      end do
+      if (j > n) then
+         y = .true.
+         return
+      end if
+      c = sc%s(j:j)
+      y = c == ',' .or. c == ')' .or. c == ']'
+   end function lone_external_name
 
    subroutine take_dot(sc, ok, err)
       type(scan_t), intent(inout) :: sc

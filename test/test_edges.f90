@@ -351,6 +351,10 @@ contains
                  'text literal still prints', .true.)
       call match(error, '(dat = true)', 'text:binary', &
                  'data literal still prints', .true.)
+      call match(error, '(li32 = foo)', 'text:binary', &
+                 'list name writes nothing', .true.)
+      call match(error, '(lt = red)', 'text:binary', &
+                 'text list name writes nothing', .true.)
       call match(error, '(i32 = 1) junk', 'text:binary', &
                  'trailing name writes nothing', .true.)
       call match(error, '(i32 = 1) (i32 = 2) junk', 'text:binary', &
