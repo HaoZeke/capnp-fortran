@@ -249,11 +249,11 @@ Build the result struct in =ctx%rmsg= and store it with
 =payload_content_set= from =rpc_capnp= on =ctx%results=.
 
 Return a capability by staging the server and writing a capability
-pointer:
+pointer. =err= is the =intent(out)= argument of that dispatch.
 
 #+begin_src fortran
 type(rpc_server_t), pointer :: spawned
-integer :: idx, err
+integer :: idx
 type(capnp_ptr_t) :: s
 
 allocate (spawned)
