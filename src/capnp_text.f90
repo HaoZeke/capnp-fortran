@@ -1141,6 +1141,12 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
+         ! An empty slot is a soft error. The next field still decodes.
+         if (peek(sc) == ',') then
+            if (sc%fault == CAPNP_OK) sc%fault = CAPNP_ERR_ARG
+            sc%i = sc%i + 1
+            cycle
+         end if
          mark = sc%i
          call read_ident(sc, name, err)
          if (err == CAPNP_OK) then
@@ -1182,15 +1188,20 @@ contains
             return
          end if
          call capnp_codec_find_field(schema, idx, name, f, err)
-         if (err /= CAPNP_OK) return
-         fd = field_discriminant(f)
-         if (fd /= NO_DISCRIMINANT) then
-            call capnp_dyn_select(schema, idx, p, name, err)
+         if (err /= CAPNP_OK) then
+            ! An unknown name leaves this field unset. Later fields still decode.
+            call keep_soft(sc, err)
+            if (err /= CAPNP_OK) return
+         else
+            fd = field_discriminant(f)
+            if (fd /= NO_DISCRIMINANT) then
+               call capnp_dyn_select(schema, idx, p, name, err)
+               if (err /= CAPNP_OK) return
+            end if
+            call parse_field_value(schema, f, p, env, sc, depth + 1, err)
+            call keep_soft(sc, err)
             if (err /= CAPNP_OK) return
          end if
-         call parse_field_value(schema, f, p, env, sc, depth + 1, err)
-         call keep_soft(sc, err)
-         if (err /= CAPNP_OK) return
          call skip_ws(sc)
          if (peek(sc) == ',') then
             sc%i = sc%i + 1

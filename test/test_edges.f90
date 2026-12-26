@@ -171,6 +171,13 @@ contains
       call match(error, '(li32 = [(1), (2,)])', 'text:text', 'parenthesized list items')
       call match(error, '(i32 = -(5))', 'text:text', 'negated paren fails')
       call match(error, '(i32 = (5, 6))', 'text:text', 'two-item scalar tuple fails')
+      call match(error, '(nope = 1, i32 = 2)', 'text:binary', 'unknown keeps later field', &
+                 .true.)
+      call match(error, '(i32 = 1, nope = 2, u8 = 3)', 'text:binary', &
+                 'unknown mid keeps tail', .true.)
+      call match(error, '(i32 = 1,, u8 = 2)', 'text:binary', 'empty struct slot keeps tail', &
+                 .true.)
+      call match(error, '(, i32 = 2)', 'text:binary', 'leading struct comma', .true.)
       call match(error, '((i8 = 1), u8 = 2)', 'text:text', 'mixed tuple fails')
       call match(error, '(i32 = - 1)', 'text:text', 'space after minus')
       call match(error, '(i32=-1)', 'text:text', 'glued minus fails')
