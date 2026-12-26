@@ -3536,6 +3536,7 @@ contains
          ', i8 = 4)"'//achar(10)// &
          'cmp_in text:canonical Flag "(b = foo, tag = 1)"'//achar(10)// &
          'cmp_in text:canonical Flag "(b = true junk, tag = 1)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = maybe junk, tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Flag "(b = (true, false), tag = 1)"'//achar(10)// &
          'cmp_in text:canonical Vd "(v = foo, tag = 1)"'//achar(10)// &
          'cmp_in text:canonical Vd "(v = true, tag = 1)"'//achar(10)// &
