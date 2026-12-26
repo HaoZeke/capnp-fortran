@@ -115,7 +115,7 @@ contains
       type(capnp_reader_options_t), intent(in), optional :: options
       integer(int64) :: pos, n, nwords
       integer :: i, nsegs, stat
-      integer(c_int) :: nempty
+      integer(c_int) :: n_empty
       call capnp_message_free(msg)
       if (size(bytes, kind=int64) == 0_int64) then
          if (present(options)) then
@@ -127,8 +127,8 @@ contains
          if (present(depth_limit)) msg%depth_limit = depth_limit
          msg%is_builder = .false.
          msg%nsegs = 0
-         nempty = capnp_empty_count()
-         allocate (msg%slot_a(nempty), stat=stat)
+         n_empty = capnp_empty_count()
+         allocate (msg%slot_a(n_empty), stat=stat)
          ! A failed zero-length allocate can leave the table
          ! unallocated and still report stat 0.
          if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
@@ -211,7 +211,7 @@ contains
       type(capnp_reader_options_t), intent(in), optional :: options
       integer(int64) :: pos, n, nwords
       integer :: i, nsegs, stat
-      integer(c_int) :: nempty
+      integer(c_int) :: n_empty
       call capnp_message_free(msg)
       if (size(bytes, kind=int64) == 0_int64) then
          if (present(options)) then
@@ -223,8 +223,8 @@ contains
          if (present(depth_limit)) msg%depth_limit = depth_limit
          msg%is_builder = .false.
          msg%nsegs = 0
-         nempty = capnp_empty_count()
-         allocate (msg%slot_a(nempty), stat=stat)
+         n_empty = capnp_empty_count()
+         allocate (msg%slot_a(n_empty), stat=stat)
          ! A failed zero-length allocate can leave the table
          ! unallocated and still report stat 0.
          if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
