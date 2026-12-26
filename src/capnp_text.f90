@@ -952,7 +952,7 @@ contains
       integer, intent(out) :: err
       type(cwalk_t), pointer :: stk(:)
       type(capnp_ptr_t) :: f, t
-      integer :: sp, cap, stat, tw, gidx, k
+      integer :: sp, cap, stat, tw, gidx, k, fd
       integer(int64) :: off
       logical :: down
       err = CAPNP_OK
@@ -993,6 +993,12 @@ contains
             f = capnp_list_get_struct(stk(sp)%fl, stk(sp)%i, err)
             stk(sp)%i = stk(sp)%i + 1
             if (err /= CAPNP_OK) exit
+            ! 1.4.0 init() clears discriminant 0 and the fields that are
+            ! not in the union. Another arm keeps its bits and its pointer.
+            fd = field_discriminant(f)
+            if (node_struct_discriminant_count(schema%nodes(stk(sp)%idx)) > 0) then
+               if (fd /= 0 .and. fd /= NO_DISCRIMINANT) cycle
+            end if
             if (field_which(f) == FIELD_GROUP) then
                gidx = capnp_codec_find_id(schema, field_group_type_id(f))
                if (gidx == 0) then
@@ -1408,8 +1414,8 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         ! The value is 1 expression, so init replaces the previous group.
-         ! A union arm is selected at that init.
+         ! The value is 1 expression, so init clears discriminant 0 and
+         ! the fields that are not in the union. Another arm keeps its bits.
          call clear_inline_group(schema, idx, p, env, err)
          if (err /= CAPNP_OK) return
          fd = field_discriminant(f)

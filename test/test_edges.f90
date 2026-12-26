@@ -803,6 +803,14 @@ contains
                  'bool member writes nothing', .true.)
       call match(error, '(v = true.x)', 'text:binary', &
                  'void member writes nothing', .true.)
+      call match(error, '(job = (label = "a"), job = (num = 3))', 'text:binary', &
+                 'later union value keeps the text arm', .true.)
+      call match(error, '(job = (num = 99), job = (none = void))', 'text:binary', &
+                 'default arm keeps the number bits', .true.)
+      call match(error, '(job = (inner = (n = 1)), job = (none = void))', 'text:binary', &
+                 'default arm keeps the struct pointer', .true.)
+      call match(error, '(job = (num = 99), job = (label = "z"))', 'text:binary', &
+                 'text arm keeps the number bits', .true.)
       call match(error, '(i32 = "a".x, u8 = 3)', 'text:binary', &
                  'string member drops the message', .true.)
       call match(error, '(li32 = (.foo, 1), i32 = 4)', 'text:binary', &
