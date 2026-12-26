@@ -2,11 +2,11 @@
 
 [![codecov](https://codecov.io/gh/HaoZeke/capnp-fortran/graph/badge.svg)](https://codecov.io/gh/HaoZeke/capnp-fortran)
 
-A native modern-Fortran (F2018) implementation of [Cap'n Proto](https://capnproto.org)
-serialization: the wire format runtime, stream framing, the packed codec,
+A native Fortran 2018 implementation of [Cap'n Proto](https://capnproto.org)
+serialization. It provides the wire format runtime, stream framing, the packed codec,
 canonicalization, and a `capnpc-fortran` schema compiler backend. No C
-library underneath; only `iso_fortran_env` kinds and, for the optional C API,
-`iso_c_binding`.
+library implements the wire format. The kinds come from `iso_fortran_env`.
+The optional C API uses `iso_c_binding`.
 
 Documentation: **https://capnp-fortran.rgoswami.me** (Sphinx site; sources under `docs/`).
 Local docs: `pixi run -e docs docs`. Install detail: [docs/orgmode/install.org](docs/orgmode/install.org). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md). Linkcheck: `pixi run -e docs linkcheck` (needs `lychee` on PATH). Hooks: `prek install` then `prek run -a` (config in `prek.toml`; version bumps via `python3 scripts/cog_bump.py`).
@@ -199,9 +199,9 @@ end program readme_roundtrip
   Text/Data views, orphans (disown/adopt), file helpers.
 - Canonical form (`capnp convert binary:canonical` byte-parity, verified in
   the test suite).
-- `capnpc-fortran`: a `capnp compile -o` plugin, self-hosted on this runtime
-  (it reads `CodeGeneratorRequest` with hand-rolled accessors, the same
-  bootstrap capnpc-c uses). Generates one module per schema file: handle
+- `capnpc-fortran`: a `capnp compile -o` plugin, self-hosted on this runtime.
+  It reads `CodeGeneratorRequest` with accessors written in this runtime, as capnpc-c does.
+  It writes 1 module per schema file: handle
   types, accessors with scalar defaults, Text/Data/struct/list pointer
   defaults embedded as blobs, enums, constants, unions and groups,
   cross-file imports, schema annotations, `List(Text)`/`List(Data)` element
@@ -428,7 +428,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 $ pixi run -e coverage coverage
 ```
 
-That runs `fpm test` with gfortran `--coverage` and writes `coverage-report/`. CI (`.github/workflows/coverage.yml`) uploads that report as a GitHub Actions artifact and posts a job summary and a PR comment. A [Codecov](https://codecov.io) upload runs when the secret `CODECOV_TOKEN` is set. You create that token at [app.codecov.io](https://app.codecov.io). Without the secret the upload step fails soft.
+That runs `fpm test` with gfortran `--coverage` and writes `coverage-report/`. CI (`.github/workflows/coverage.yml`) uploads that report as a GitHub Actions artifact and posts a job summary and a PR comment. A [Codecov](https://codecov.io) upload runs when the secret `CODECOV_TOKEN` is set. You create that token at [app.codecov.io](https://app.codecov.io). Without the secret the upload step does not fail the job.
 
 ## Layout
 

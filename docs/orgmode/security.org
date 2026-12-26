@@ -32,9 +32,9 @@ walks. For a buffer you do not trust, pass a finite
 depth to =huge(0)=.
 
 =capnp_unpack= stops with =CAPNP_ERR_TRAVERSAL= when the unpacked
-bytes would pass =CAPNP_DEFAULT_UNPACK_BYTES= (the same 8388608
-words, 64 MiB), unless you pass =max_words=. A zero-run cannot grow
-the output past that limit.
+bytes would pass =CAPNP_DEFAULT_UNPACK_BYTES= (8388608 words, 64 MiB).
+That count is the traversal cap. Pass =max_words= to set another cap.
+A zero-run cannot grow the output past that limit.
 
 =capnp_total_size= walks the object reachable from a pointer. With
 the =budget= argument false and a depth of =huge(0)=, a cycle that

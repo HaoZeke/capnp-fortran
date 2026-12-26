@@ -19,7 +19,7 @@ Word offsets and lengths use =integer(int64)=.
 =capnp_kinds= re-exports =int8=, =int16=, =int32=, =int64=, =real32=,
 and =real64= from =iso_fortran_env=.
 
-* Modules at a glance
+* Module list
 
 #+begin_export rst
 .. list-table::
@@ -972,9 +972,9 @@ Those two modules are the ones you call for a struct.
 | =capnp_dec_digit= | =(c) result(integer)= | 0 through 9, or -1 |
 | =capnp_oct_digit= | =(c) result(integer)= | 0 through 7, or -1 |
 | =capnp_hex_digit= | =(c) result(integer)= | 0 through 15, or -1 |
-| =capnp_as_i8= | =(u) result(int8)= | =u= is a default integer. Low 8 bits, signed |
-| =capnp_as_i16= | =(u) result(int16)= | =u= is a default integer. Low 16 bits, signed |
-| =capnp_as_i32u= | =(u) result(int32)= | =u= is =integer(int64)=. Low 32 bits, signed |
+| =capnp_as_i8= | =(u) result(int8)= | =u= is a default integer. 8 low bits, signed |
+| =capnp_as_i16= | =(u) result(int16)= | =u= is a default integer. 16 low bits, signed |
+| =capnp_as_i32u= | =(u) result(int32)= | =u= is =integer(int64)=. 32 low bits, signed |
 | =capnp_u_of_i8= | =(s) result(integer)= | 0 through 255 |
 | =capnp_u_of_i16= | =(s) result(integer)= | 0 through 65535 |
 | =capnp_u_of_i32= | =(s) result(int64)= | 0 through 4294967295 |

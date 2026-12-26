@@ -33,10 +33,9 @@ byte, so it is endianness-independent by construction, and converts
 between reals and their bit patterns for XORed float defaults.
 =capnp_pointer= is pure bit manipulation on 64-bit pointer words,
 with no segment or arena knowledge. =capnp_arena= owns segment
-storage. =capnp_message= combines the three into the reader/builder
-object model. Everything downstream of =capnp_message= -- packing,
-streaming, canonicalization, unions -- builds on that object model,
-not on the wire bytes directly.
+storage. =capnp_message= combines the 3 layers into the reader and
+builder object model. Packing, streaming, canonicalization, and unions
+use that object model. They do not read the wire bytes directly.
 
 * Wire format mapping
 
@@ -71,7 +70,7 @@ a flat =integer(int8)= buffer, a used-length prefix, and an
 =owned= flag. Deserializing into a fresh message copies segment
 bytes; =capnp_deserialize_view= instead aliases the caller's
 buffer, so =owned= stays =.false.= and =capnp_message_free=
-does not deallocate it -- the buffer must outlive the message.
+does not deallocate it. The buffer must outlive the message.
 
 Builder allocation (=capnp_arena_alloc=) is a bump allocator over
 the last segment: if the requested words fit in the remaining
@@ -80,9 +79,9 @@ not, it grows a fresh segment sized at least double the previous
 segment's capacity (or the requested size, if larger), matching the
 amortized-doubling policy a bump allocator needs to keep allocation
 O(1) amortized. =capnp_arena_alloc_in= allocates inside a specific
-existing segment instead of always the last one -- used only for
-far-pointer landing pads, which the spec requires to live in the
-segment of the object they describe.
+existing segment instead of always the last one. Callers use it only
+for far-pointer landing pads. The spec requires those pads to live in
+the segment of the object they describe.
 
 Handles carry a pointer to their owning message (the =target=
 attribute contract documented on every public entry point), because
@@ -93,10 +92,10 @@ indexes into.
 ** Schema evolution
 
 Reads past the end of a struct's data or pointer section return the
-declared default (zero, empty, or the field's default value) rather
-than an out-of-bounds error -- a struct written by an older schema
-version and read by a newer one silently reports defaults for the
-fields it never had. A primitive list read where a struct list is
+declared default (zero, empty, or the field's default value). They do
+not return an out-of-bounds error. A struct written by an older schema
+and read by a newer one reports defaults for the fields it does not
+contain. A primitive list read where a struct list is
 expected upgrades to a struct view (the primitive occupies field
 =@0= of a one-word data section); a composite list read where a
 primitive list is expected downgrades the same way. This matches
@@ -108,11 +107,10 @@ round-trip through the other.
 * Code generator: two-pass emission
 
 =capnpc-fortran= (=app/capnpc_emit.f90=, driven by
-=app/capnpc_schema.f90=) is a =capnp compile -o= plugin: it reads
-a serialized =CodeGeneratorRequest= from stdin with hand-rolled
-accessors over this project's own runtime (the same bootstrap
-approach =capnpc-c= uses -- no chicken-and-egg dependency on
-generated code to read the generator's own input schema).
+=app/capnpc_schema.f90=) is a =capnp compile -o= plugin. It reads
+a serialized =CodeGeneratorRequest= from stdin with accessors written
+in this runtime. =capnpc-c= reads its request the same way. The plugin
+does not need generated code for the schema of its own input.
 
 Emission for each requested file walks the node graph twice:
 
@@ -222,7 +220,7 @@ against its own in-flight answer. =rpc_result_cap= later settles a
 pipeline reference into a plain import once the dependency returns.
 
 #+begin_export rst
-Level 2 persistence is an opt-in hook, not a separate code path: a
+Level 2 persistence is a branch inside ``dispatch``. A
 capability's ``dispatch`` recognizes
 ``ctx%interface_id == RPC_PERSISTENT_IFACE`` (capnp's
 ``Persistent`` interface, id ``0xc8cb212fcd9f5691``) and answers
@@ -232,11 +230,10 @@ is answered with ``Message.unimplemented``, as in Cap'n Proto 1.4.0.
 ``rpc_join_send`` still emits a Join set. Cap'n Proto C++ 1.4.0 has
 no Provide or Accept handling.
 
-``capnp_rpc_transport`` is the byte layer underneath all of this: it
-frames each RPC message with the same segment-table framing as
-plain serialization (:doc:`reference`, "Serialization") over a file
-descriptor from ``capnp_posix``, which wraps just enough POSIX
-socket surface (socketpair, TCP listen/accept/connect, poll) as
-``iso_c_binding`` interfaces to carry those frames -- no C sources,
-interfaces into libc only.
+``capnp_rpc_transport`` frames each RPC message with the same
+segment-table framing as plain serialization (:doc:`reference`,
+"Serialization"). The descriptor comes from ``capnp_posix``.
+That module exposes socketpair, TCP listen, accept, connect, and
+poll through ``iso_c_binding``. The library has no C sources.
+The calls go to libc.
 #+end_export

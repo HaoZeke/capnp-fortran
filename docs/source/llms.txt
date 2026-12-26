@@ -1,6 +1,10 @@
 # capnp-fortran
 
-> Native modern-Fortran Cap'n Proto: wire runtime, packed and canonical codecs, `capnpc-fortran`, optional C ABI, two-party RPC. No C library underneath.
+> Native Fortran Cap'n Proto library: wire runtime, packed and canonical codecs, and `capnpc-fortran`.
+> The C ABI is optional.
+> Level 3 Provide and Accept are implemented.
+> A received Join is answered with Unimplemented.
+> No C library implements the wire format.
 
 Docs: https://capnp-fortran.rgoswami.me/
 Repo: https://github.com/HaoZeke/capnp-fortran

@@ -11,12 +11,12 @@
          <p class="cf-hero-name">capnp-fortran</p>
        </div>
      </div>
-     <p class="cf-hero-tagline">Native modern-Fortran Cap&rsquo;n Proto: wire runtime, packed and canonical codecs, <code>capnpc-fortran</code> schema plugin, optional C ABI, and two-party RPC. No C library underneath.</p>
+     <p class="cf-hero-tagline">Native Fortran Cap&rsquo;n Proto library: wire runtime, packed and canonical codecs, <code>capnpc-fortran</code>, and an optional C ABI. Level 3 Provide and Accept are implemented. A received Join is answered with Unimplemented. No C library implements the wire format.</p>
      <div class="cf-hero-pills">
        <span>F2018</span>
        <span>wire format</span>
        <span>capnpc plugin</span>
-       <span>RPC L1</span>
+       <span>levels 1 to 3</span>
        <span>fpm</span>
      </div>
      <p class="cf-hero-links">

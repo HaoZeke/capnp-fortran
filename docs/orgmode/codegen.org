@@ -28,9 +28,8 @@ contains =module schema__addressbook_capnp= plus a second module
 =addressbook_capnp= that re-exports it. =test/generated/addressbook_capnp.f90=
 is that second form. You still =use addressbook_capnp=.
 
-The plugin is self-hosted: it reads =CodeGeneratorRequest= with
-hand-rolled accessors on this runtime, the same bootstrap pattern as
-capnpc-c.
+The plugin is self-hosted. It reads =CodeGeneratorRequest= with
+accessors written in this runtime, as capnpc-c does.
 
 The tutorial compiles this schema and links the program.
 #+begin_export rst
