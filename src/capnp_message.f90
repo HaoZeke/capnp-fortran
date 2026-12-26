@@ -4032,8 +4032,6 @@ contains
          return
       end if
       n = len(str, kind=int64)
-      ! The blob stays in the pointer segment when the tail has room.
-      ! A short tail opens another segment.
       if (text_near(p, i, str, n)) then
          err = CAPNP_OK
          return
