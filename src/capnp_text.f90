@@ -2657,7 +2657,7 @@ contains
       call stop_second_token(sc, err)
    end subroutine accept_scalar
 
-   !> A suffix on a name is an external constant. A bare literal name is not.
+   !> A finished suffix on a name is an external constant. A bare literal name is not.
    !> An enum passes soften false, so true, false, void, nan, and inf stay hard.
    subroutine name_suffix_or_tuple(sc, parens, mark, tok, soften, err)
       type(scan_t), intent(inout) :: sc
