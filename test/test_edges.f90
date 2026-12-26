@@ -173,6 +173,7 @@ contains
          '  u @26 :U; hold @27 :Hold; arm @28 :Arm;'//achar(10)// &
          '  fe @29 :FE; ff @30 :FF; fs @31 :FS; fd @32 :FD; fl @33 :FL;'//achar(10)// &
          '  fg @34 :FG; fes @35 :List(FE); fss @36 :List(FS);'//achar(10)// &
+         '  kid @37 :Kid; lead @38 :Lead;'//achar(10)// &
          '}'//achar(10)// &
          'struct Hold { b @0 :Bool = true; }'//achar(10)// &
          'struct Arm { union { a @0 :Int32 = 3; empty :group { z @1 :Void; } } }'//achar(10)// &
@@ -183,7 +184,9 @@ contains
          'struct FS { box @0 :Box; n @1 :Int32 = 9; }'//achar(10)// &
          'struct FD { dat @0 :Data; n @1 :Int32 = 9; }'//achar(10)// &
          'struct FL { li @0 :List(Int32); n @1 :Int32 = 9; }'//achar(10)// &
-         'struct FG { g :group { gx @0 :Int32 = 4; } n @1 :Int32 = 9; }'//achar(10)
+         'struct FG { g :group { gx @0 :Int32 = 4; } n @1 :Int32 = 9; }'//achar(10)// &
+         'struct Kid { kid @0 :Kid; }'//achar(10)// &
+         'struct Lead { g :group { v @0 :Int32; } }'//achar(10)
       integer :: err
       if (.not. have_capnp()) then
          call schema_skip(error)
@@ -720,6 +723,88 @@ contains
                  '44'//achar(12)//'45")', 'text:binary', 'hex blob lexer whitespace')
       call match(error, '(dat = 0x"4'//achar(10)//'1")', 'text:binary', &
                  'hex nibble line fails')
+      call match(error, '(kid = foo)', 'text:binary', &
+                 'struct shorthand name writes nothing', .true.)
+      call match(error, '(kid = (red))', 'text:binary', &
+                 'parenthesized shorthand name writes nothing', .true.)
+      call match(error, '(lead = foo)', 'text:binary', &
+                 'group shorthand name writes nothing', .true.)
+      call match(error, '(kid = true, i32 = 4)', 'text:binary', &
+                 'struct shorthand literal keeps the later field', .true.)
+      call match(error, '(fe = false)', 'text:binary', &
+                 'false shorthand on an enum stays soft', .true.)
+      call match(error, '(box = (n = 1)(), i32 = 4)', 'text:binary', &
+                 'struct application drops the message', .true.)
+      call match(error, '(box = ((n = 1)).x, i32 = 4)', 'text:binary', &
+                 'wrapped struct member drops the message', .true.)
+      call match(error, '(box = (n = 1).x junk, i32 = 4)', 'text:binary', &
+                 'member plus junk drops the message', .true.)
+      call match(error, '(box = ((n = 1) junk), i32 = 4)', 'text:binary', &
+                 'junk inside parentheses keeps the later field', .true.)
+      call match(error, '(i32 = ((5).x junk), u8 = 3)', 'text:binary', &
+                 'member junk keeps the later field', .true.)
+      call match(error, '(g = (gx = 1).x, i32 = 4)', 'text:binary', &
+                 'group member drops the message', .true.)
+      call match(error, '(li32 = [1, 2](), i32 = 4)', 'text:binary', &
+                 'list application drops the message', .true.)
+      call match(error, '(ll = [[1]].x, i32 = 4)', 'text:binary', &
+                 'nested list member drops the message', .true.)
+      call match(error, '(dat = 0x"61"(), i32 = 4)', 'text:binary', &
+                 'data application drops the message', .true.)
+      call match(error, '(txt = true.x, i32 = 4)', 'text:binary', &
+                 'text literal member drops the message', .true.)
+      call match(error, '(arm = (empty = void).x, i32 = 4)', 'text:binary', &
+                 'union member drops the message', .true.)
+      call match(error, '(li32 = [1](0), i32 = 4)', 'text:binary', &
+                 'list call drops the message', .true.)
+      call match(error, '(li32 = foo(1))', 'text:binary', &
+                 'list name application writes nothing', .true.)
+      call match(error, '(li32 = ([1]).x)', 'text:binary', &
+                 'parenthesized list member writes nothing', .true.)
+      call match(error, '(li32 = [1].x) (i32 = 4)', 'text:binary', &
+                 'list member drops that message', .true.)
+      call match(error, '(lt = ["a", "b"].x)', 'text:binary', &
+                 'text list member writes nothing', .true.)
+      call match(error, '(box = (n = 1)(2))', 'text:binary', &
+                 'struct application writes nothing', .true.)
+      call match(error, '(job = (label = "z").x)', 'text:binary', &
+                 'union label member writes nothing', .true.)
+      call match(error, '(hold = (b = false).x)', 'text:binary', &
+                 'bool member writes nothing', .true.)
+      call match(error, '(v = true.x)', 'text:binary', &
+                 'void member writes nothing', .true.)
+      call match(error, '(i32 = "a".x, u8 = 3)', 'text:binary', &
+                 'string member drops the message', .true.)
+      call match(error, '(li32 = (.foo, 1), i32 = 4)', 'text:binary', &
+                 'list tuple keeps the later field', .true.)
+      call match(error, '(li32 = ((.foo), 1), i32 = 4)', 'text:binary', &
+                 'wrapped name tuple keeps the later field', .true.)
+      call match(error, '(li32 = ((.foo, 1)), i32 = 4)', 'text:binary', &
+                 'parenthesized list tuple keeps the later field', .true.)
+      call match(error, '(li32 = ((.foo)))', 'text:binary', &
+                 'wrapped absolute name writes nothing', .true.)
+      call match(error, '(li32 = (.foo, 1)) (i32 = 4)', 'text:binary', &
+                 'list tuple keeps the next message', .true.)
+      call match(error, '(lt = (.foo, "a"), i32 = 4)', 'text:binary', &
+                 'text list tuple keeps the later field', .true.)
+      call match(error, '(le = (.foo, red), i32 = 4)', 'text:binary', &
+                 'enum list tuple keeps the later field', .true.)
+      call match(error, '(li32 = (.foo))', 'text:binary', &
+                 'parenthesized list absolute name', .true.)
+      call match(error, '(i32 = import "x")', 'text:binary', &
+                 'import expression writes nothing', .true.)
+      call match(error, '(txt = embed "x")', 'text:binary', &
+                 'embed expression writes nothing', .true.)
+      call match(error, '(i32 = import "x", u8 = 3)', 'text:binary', &
+                 'import stops the message', .true.)
+      call match(error, '(i32 = (import "x", 1), u8 = 3)', 'text:binary', &
+                 'import inside a tuple stays soft', .true.)
+      call match(error, '(g = (gx = 1)())', 'text:binary', &
+                 'group application writes nothing', .true.)
+      call match(error, '(li32 = [1]())', 'text:binary', &
+                 'list application writes nothing', .true.)
+      call match(error, '(i32 = ((n = 1)(), 2), u8 = 3)', 'text:binary', &
+                 'application tuple stays soft', .true.)
       call match(error, '(i32 = 1)'//achar(10)//'(i32 = 2)', 'text:flat', 'two flat messages')
       call match(error, '{"f64":5.}', 'json:text', 'json trailing dot')
       call match(error, '{"f64":5.e1}', 'json:text', 'json dot exponent')
