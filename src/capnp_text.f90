@@ -2296,6 +2296,13 @@ contains
       ! `([1])` is a list. `(1)`, `foo`, and `0x` are not.
       if (peek(sc) /= '[') then
          if (peek(sc) == '(' .and. .not. opens_list(sc)) then
+            ! `(0X"ab")` is not a blob. A nested list writes 0 bytes.
+            ! `(0x"ab")` stays a type mismatch and keeps the message.
+            if (upper_blob_paren(sc)) then
+               sc%hard = .true.
+               err = CAPNP_ERR_ARG
+               return
+            end if
             ! `(red (x))` and `(import "...")` write 0 bytes.
             ! `(foo() junk)` and `(0x"ab")` keep the message.
             n = paren_fate(sc)
@@ -6892,6 +6899,26 @@ contains
          call skip_to_delim(sc)
       end if
    end subroutine skip_bad_slot
+
+   !> True when `(0X"...")` opens here. Lowercase `0x"` is a real blob.
+   function upper_blob_paren(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: i
+      character(len=1) :: c
+      y = .false.
+      i = sc%i
+      if (i > sc%n .or. sc%s(i:i) /= '(') return
+      i = i + 1
+      do while (i <= sc%n)
+         c = sc%s(i:i)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         i = i + 1
+      end do
+      if (i + 2 > sc%n) return
+      y = sc%s(i:i + 2) == '0X"'
+   end function upper_blob_paren
 
    !> An external name throws only when the enclosing list is finished.
    subroutine mark_external(sc)
