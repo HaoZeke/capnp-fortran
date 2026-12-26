@@ -1398,7 +1398,8 @@ contains
                held = .true.
                err = CAPNP_OK
             else if (lex_hard(sc)) then
-               ! `0x`, a quote, or `{` is not a field name. Nothing is printed.
+               ! An apostrophe, an open quote, `{`, `}`, `;`, `\`, or a broken
+               ! `0x` writes 0 bytes. A finished `"..."` still reads the next field.
                sc%hard = .true.
                err = CAPNP_ERR_ARG
                sc%struct_ok = .false.
@@ -4155,7 +4156,7 @@ contains
       if (tok(1:1) == '-') z = -z
    end function bare_zero64
 
-   !> A quote, a brace, or a broken hex prefix. A name is not this case.
+   !> An apostrophe, a brace, or a broken hex prefix. A name is not this case.
    function lex_hard(sc) result(y)
       type(scan_t), intent(in) :: sc
       logical :: y
