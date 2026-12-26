@@ -52,7 +52,7 @@ Docs: `pixi run -e docs docs`. Hooks: `prek install` then `prek run -a`
 | Command | What it covers |
 | ------- | -------------- |
 | `fpm test < /dev/null` | All unit suites via test-drive (`tester`) plus any other fpm test targets |
-| `fpm test tester < /dev/null` | test-drive suites. `plugin-release` runs `capnpc-fortran` on 1 missing path |
+| `fpm test tester < /dev/null` | test-drive suites. 1 missing path in `plugin-release` makes `capnpc-fortran` read `/dev/stdin` |
 | `fpm test tester -- wire endian < /dev/null` | selects the `wire endian` case |
 | Interop tier (see `interop/README.md`) | Golden wire vs c-capnproto; optional C++ RPC peer |
 | `scripts/std-check.sh` | `-std=f2018` compile gate |
