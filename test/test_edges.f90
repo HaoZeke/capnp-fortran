@@ -119,9 +119,9 @@ contains
       call match(error, '(col = ((red),))', 'text:text', 'parenthesized enum')
       call match(error, '(li32 = [(1), (2,)])', 'text:text', 'parenthesized list items')
       call match(error, '(i32 = [1], li32 = [2])', 'text:binary', &
-                 'list on a scalar keeps a later list')
+                 'list on a scalar keeps a later list', bytes=.true.)
       call match(error, '(col = [1,2], lt = ["a"], ll = [[3]])', 'text:binary', &
-                 'list on an enum keeps later lists')
+                 'list on an enum keeps later lists', bytes=.true.)
       call match(error, '(i32 = -(5))', 'text:text', 'negated paren fails')
       call match(error, '(i32 = (5, 6))', 'text:text', 'two-item scalar tuple fails')
       call match(error, '((i8 = 1), u8 = 2)', 'text:text', 'mixed tuple fails')
@@ -174,12 +174,16 @@ contains
          '--segment-size=2 json:binary', 'fixed segment size')
    end subroutine run_cpp_match
 
-   subroutine match(error, payload, conv, label)
+   subroutine match(error, payload, conv, label, bytes)
       type(error_type), allocatable, intent(inout) :: error
       character(len=*), intent(in) :: payload, conv, label
+      logical, intent(in), optional :: bytes
       integer :: err
       character(len=:), allocatable :: cmd
+      logical :: want_bytes
       if (allocated(error)) return
+      want_bytes = .false.
+      if (present(bytes)) want_bytes = bytes
       call spit(tmp//'/in.txt', payload, err)
       if (err /= 0) then
          call test_failed(error, 'edges: write '//label)
@@ -190,9 +194,13 @@ contains
          //tmp//'/in.txt > '//tmp//'/ref.out 2>'//tmp//'/ref.err; echo $? > '//tmp//'/ref.rc' &
          //' && "$CAP" convert -I"$INC" '//conv//' '//tmp//'/all.capnp All < ' &
          //tmp//'/in.txt > '//tmp//'/ours.out 2>'//tmp//'/ours.err; echo $? > '//tmp//'/ours.rc' &
-         //' && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc' &
-         //' && if grep -qx 0 '//tmp//'/ref.rc; then cmp -s '//tmp &
-         //'/ref.out '//tmp//'/ours.out; else true; fi'
+         //' && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc'
+      if (want_bytes) then
+         cmd = cmd//' && cmp -s '//tmp//'/ref.out '//tmp//'/ours.out'
+      else
+         cmd = cmd//' && if grep -qx 0 '//tmp//'/ref.rc; then cmp -s '//tmp &
+            //'/ref.out '//tmp//'/ours.out; else true; fi'
+      end if
       call check_(error, sh(cmd), 'edges: '//label)
    end subroutine match
 
