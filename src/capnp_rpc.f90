@@ -3550,12 +3550,11 @@ contains
 
    !> Clear a question slot.
    !>
-   !> An empty structure constructor says this more briefly, but a
-   !> component of derived type is where compilers disagree about whether
-   !> default initialisation carries through: flang rejects
-   !> `rpc_question_slot_t()` for lacking a value for `retmsg` where
-   !> gfortran accepts it. Assigning the fields is unambiguous, and
-   !> callers free `retmsg` first, which already restores it.
+   !> retmsg is a pointer with a default initializer. flang-new 18.1.3,
+   !> gfortran 13.3.0, and gfortran 15.2.0 accept rpc_question_slot_t().
+   !> rpc_answer_slot_t stores retmsg by value. flang-new 18.1.3 rejects
+   !> that empty constructor, and the 2 gfortran compilers accept it.
+   !> Assigning the fields is unambiguous, and callers free retmsg first.
    subroutine question_slot_clear(slot)
       type(rpc_question_slot_t), intent(inout) :: slot
       slot%used = .false.
