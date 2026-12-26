@@ -191,6 +191,11 @@ contains
       call match(error, '(i32 = 1,, u8 = 2)', 'text:binary', 'empty struct slot keeps tail', &
                  .true.)
       call match(error, '(, i32 = 2)', 'text:binary', 'leading struct comma', .true.)
+      call match(error, '(li32 = [1,,2])', 'text:binary', 'empty list item keeps tail', &
+                 .true.)
+      call match(error, '(li32 = [,1])', 'text:binary', 'empty list lead', .true.)
+      call match(error, '(li32 = [1,,2], i32 = 4)', 'text:binary', &
+                 'empty list keeps later field', .true.)
       call match(error, '((i8 = 1), u8 = 2)', 'text:text', 'mixed tuple fails')
       call match(error, '(i32 = - 1)', 'text:text', 'space after minus')
       call match(error, '(i32=-1)', 'text:text', 'glued minus fails')

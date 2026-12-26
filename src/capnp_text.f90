@@ -2754,10 +2754,7 @@ contains
             if (depth > 0) item(depth) = .true.
          else if (c == ',' .and. depth > 0) then
             if (stk(depth) == '[') then
-               if (.not. item(depth)) then
-                  err = CAPNP_ERR_ARG
-                  return
-               end if
+               ! An empty slot is one zero element. The tail stays.
                counts(depth) = counts(depth) + 1
                item(depth) = .false.
             end if
