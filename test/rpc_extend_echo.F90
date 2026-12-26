@@ -1,6 +1,8 @@
-#if defined(__GFORTRAN__) || defined(__LFORTRAN__)
-!> Socketpair echo through an extended server, the call own-slots61
-!> answered with RPC_ERR_EXCEPTION.
+#if defined(__GFORTRAN__) || defined(__LFORTRAN__) || (defined(__flang_major__) && __flang_major__ >= 20)
+#define CAPNP_CLASS_SERVER 1
+#endif
+!> Socketpair echo. An extended server is the call own-slots61 answered
+!> with RPC_ERR_EXCEPTION. flang 18.1.3 cannot lower that server.
 module rpc_extend_echo_mod
    use, intrinsic :: iso_c_binding, only: c_ptr, c_f_pointer
    use capnp
@@ -9,17 +11,20 @@ module rpc_extend_echo_mod
    implicit none
    integer(int64), parameter :: echo_iface = int(z'E110', int64)
 
+#ifdef CAPNP_CLASS_SERVER
    type, extends(rpc_server_t) :: ext_echo_t
       integer :: calls = 0
    contains
       procedure :: dispatch => ext_dispatch
    end type ext_echo_t
+#endif
 
    type :: bind_echo_t
       type(rpc_server_t) :: rpc
       integer :: calls = 0
    end type bind_echo_t
 contains
+#ifdef CAPNP_CLASS_SERVER
    subroutine ext_dispatch(self, ctx, err)
       class(ext_echo_t), intent(inout) :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
@@ -37,6 +42,7 @@ contains
       if (err == CAPNP_OK) call capnp_set_i32(r, 0_int64, n + 1_int32, err)
       if (err == CAPNP_OK) call payload_content_set(ctx%results, r, err)
    end subroutine ext_dispatch
+#endif
 
    subroutine bind_dispatch(raw, ctx, err)
       type(c_ptr), intent(in) :: raw
@@ -65,18 +71,19 @@ contains
       if (associated(self)) deallocate (self)
    end subroutine bind_free
 end module rpc_extend_echo_mod
-#endif
 
 program rpc_extend_echo
-#if defined(__GFORTRAN__) || defined(__LFORTRAN__)
    use capnp
    use capnp_posix
    use capnp_rpc
    use rpc_extend_echo_mod
    implicit none
+#ifdef CAPNP_CLASS_SERVER
    call check_extend()
+#endif
    call check_bind()
 contains
+#ifdef CAPNP_CLASS_SERVER
    subroutine check_extend()
       type(ext_echo_t), target :: echo
       class(rpc_server_t), pointer :: boot
@@ -95,6 +102,7 @@ contains
       call rpc_conn_close(cli)
       call rpc_conn_close(srv)
    end subroutine check_extend
+#endif
 
    subroutine check_bind()
       type(bind_echo_t), target :: echo
@@ -156,5 +164,4 @@ contains
       call rpc_pump_once(srv, ierr)
       call capnp_message_free(m)
    end subroutine one_echo
-#endif
 end program rpc_extend_echo

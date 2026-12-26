@@ -7,7 +7,7 @@
 !> processes exactly one incoming message, so a process can run both
 !> sides of a socketpair deterministically (the tests do), and a plain
 !> server is `do while (ok); call rpc_pump_once(conn, err); end do`.
-#if defined(__GFORTRAN__) || defined(__LFORTRAN__)
+#if defined(__GFORTRAN__) || defined(__LFORTRAN__) || (defined(__flang_major__) && __flang_major__ >= 20)
 #define CAPNP_CLASS_SERVER 1
 #endif
 module capnp_rpc
@@ -152,7 +152,7 @@ module capnp_rpc
 
    !> A server, a membrane wrapper, or a pipe proxy. raw addresses the
    !> whole object. dispatch and free are c_funptr so flang 18.1.3 never
-   !> lowers a polymorphic argument. gfortran and LFortran also keep the
+   !> lowers a polymorphic argument. Compilers that lower class() keep the
    !> server and call type-bound dispatch when that pointer is null.
    integer, parameter :: RPC_KIND_NONE = 0
    integer, parameter :: RPC_KIND_SERVER = 1
@@ -160,8 +160,8 @@ module capnp_rpc
    integer, parameter :: RPC_KIND_PIPE = 3
 
    !> A capability implementation hosted by this vat.
-   !> dispatch_fp receives c_loc of the whole server. gfortran and
-   !> LFortran call an overriding type-bound dispatch when it is null.
+   !> dispatch_fp receives c_loc of the whole server. Compilers that lower
+   !> class() call an overriding type-bound dispatch when it is null.
    type :: rpc_server_t
       integer :: kind = RPC_KIND_SERVER
       type(c_funptr) :: dispatch_fp = c_null_funptr
