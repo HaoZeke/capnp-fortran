@@ -6042,12 +6042,13 @@ contains
          end if
       end do
       if (i > b) return
-      if (index(body(i:b), '=') > 0) return
       c = body(i:i)
+      ! `((v = 1).foo)` is one member. The `=` stays inside the group.
       if (c == '(') then
          y = wrapped_external_body(body(i:b))
          return
       end if
+      if (index(body(i:b), '=') > 0) return
       if (c == '+' ) return
       if (c == '-') then
          i = i + 1
@@ -6090,7 +6091,7 @@ contains
             y = .not. literal_name(body(a:i - 1))
             return
          end if
-         ! `foo() junk` is a parse error. `red (x)` is a finished call.
+         ! `foo() junk` is a parse error. `foo.bar.baz` and `foo().bar` are one value.
          y = application_tail(body(i:b))
          return
       end if
@@ -7436,45 +7437,49 @@ contains
       end if
    end subroutine consume_primary
 
-   !> True when a comma, a closing parenthesis, or a closing bracket follows.
-   !> Whitespace is skipped when the next character is not already one of those.
-   !> True when `.name` or `(...)` ends at a separator.
+   !> True when `.name` and `(...)` suffixes end at a separator.
+   !> `foo.bar.baz` and `foo() (x)` are one value. `foo() junk` is not.
    function closed_suffix(sc) result(y)
       type(scan_t), intent(inout) :: sc
-      logical :: y
+      logical :: y, got, was
       integer :: mark
-      logical :: was
       character(len=1) :: c
       y = .false.
+      got = .false.
       mark = sc%i
       was = sc%hard
-      c = peek(sc)
-      if (c == '.') then
-         sc%i = sc%i + 1
+      do
          call skip_ws(sc)
-         if (is_ident_start(peek(sc))) then
+         c = peek(sc)
+         if (c == '.') then
+            sc%i = sc%i + 1
+            call skip_ws(sc)
+            if (.not. is_ident_start(peek(sc))) then
+               sc%hard = was
+               sc%i = mark
+               return
+            end if
             sc%i = sc%i + 1
             do while (is_ident_cont(peek(sc)))
                sc%i = sc%i + 1
             end do
+            got = .true.
+         else if (c == '(') then
+            call take_paren_group(sc)
+            if (sc%hard .and. .not. was) then
+               sc%i = mark
+               return
+            end if
+            got = .true.
          else
-            sc%hard = was
-            sc%i = mark
-            return
+            exit
          end if
-      else if (c == '(') then
-         call take_paren_group(sc)
-         if (sc%hard .and. .not. was) then
-            sc%i = mark
-            return
-         end if
-      else
-         sc%i = mark
-         return
+      end do
+      if (got) then
+         call skip_ws(sc)
+         c = peek(sc)
+         y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
       end if
-      call skip_ws(sc)
-      c = peek(sc)
-      y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
       sc%hard = was
       sc%i = mark
    end function closed_suffix
@@ -7529,49 +7534,12 @@ contains
       y = .true.
    end function minus_name_at
 
-   !> Whitespace, then one finished call or member, then only whitespace.
+   !> A chain of `.name` and `(...)`, then only whitespace.
+   !> `foo() junk` stays false. `foo.bar.baz` and `foo().bar` are true.
    function application_tail(body) result(y)
       character(len=*), intent(in) :: body
       logical :: y
-      integer :: i, n, a
-      character(len=1) :: c
-      y = .false.
-      n = len(body)
-      i = 1
-      do while (i <= n)
-         c = body(i:i)
-         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
-             c /= achar(13)) exit
-         i = i + 1
-      end do
-      if (i > n) return
-      if (body(i:i) == '(') then
-         a = match_body_paren(body, i)
-         if (a == 0) return
-         i = a + 1
-      else if (body(i:i) == '.') then
-         i = i + 1
-         do while (i <= n)
-            c = body(i:i)
-            if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
-                c /= achar(13)) exit
-            i = i + 1
-         end do
-         if (i > n .or. .not. is_ident_start(body(i:i))) return
-         i = i + 1
-         do while (i <= n .and. is_ident_cont(body(i:i)))
-            i = i + 1
-         end do
-      else
-         return
-      end if
-      do while (i <= n)
-         c = body(i:i)
-         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
-             c /= achar(13)) return
-         i = i + 1
-      end do
-      y = .true.
+      y = member_chain_closed(body)
    end function application_tail
 
    !> True when the value at `at` is `+(` or `-(`.
