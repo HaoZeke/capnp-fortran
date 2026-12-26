@@ -106,7 +106,8 @@ To use your own transport, call =rpc_stream_bind= on an
 =rpc_byte_stream_t=. The 1st and 2nd procedures are
 =rpc_stream_io_raw=. The 3rd is =rpc_stream_poll_raw=. The 4th is
 =rpc_stream_close_raw=. The last argument is the =c_ptr= those
-procedures receive. Pass that value to =rpc_conn_init_stream=.
+procedures receive. Pass the =rpc_byte_stream_t= to
+=rpc_conn_init_stream=.
 A TLS stack belongs in that stream. This library does not link one.
 
 * Call a capability
