@@ -2924,8 +2924,14 @@ contains
          end if
          new_id(1:n) = chk%grp_id
          new_parent(1:n) = chk%grp_parent
-         call move_alloc(new_id, chk%grp_id)
-         call move_alloc(new_parent, chk%grp_parent)
+         deallocate (chk%grp_id, chk%grp_parent)
+         allocate (chk%grp_id(n*2), chk%grp_parent(n*2), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         chk%grp_id(1:n) = new_id(1:n)
+         chk%grp_parent(1:n) = new_parent(1:n)
       end if
       chk%ngrp = chk%ngrp + 1
       chk%grp_id(chk%ngrp) = group_id
