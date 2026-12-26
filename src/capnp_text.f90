@@ -75,7 +75,8 @@ module capnp_text
       integer :: list_next = 1
       !> An unresolved name throws in capnp before a message is printed.
       logical :: hard = .false.
-      !> A bare soft token failed, or the field value is not 1 expression.
+      !> A bare soft token failed, or the value is not 1 expression that
+      !> ends at a comma, a closer, or the end.
       !> parse_struct sets this when its 1 item had no counted name and
       !> stored nothing, and clears it otherwise.
       logical :: syntax = .false.
