@@ -1,4 +1,4 @@
 (.5(x)) selects a union group and stores the defaults.
-(,) leaves the struct pointer unset.
-A sigil on a group keeps the message, and a union arm stays unset.
+(,) and ((,)) leave the struct pointer unset. (,,) still adopts it.
+(v = 1,, 2) stores v. A sigil on a group keeps the message.
 ([1] junk) does not drop a later list.

@@ -2113,13 +2113,15 @@ contains
             ! A positional tuple stores nothing. A member or a bare name throws.
             ! A parse error still leaves the cleared group in place.
             ! `(g = (,,1))` is fate 2 on a union. Parse that arm below.
-            ! `(,, n = 7)` is fate 0, so the name is read below.
-            call clear_inline_group(schema, idx, p, env, err)
-            if (err /= CAPNP_OK) return
-            if (fate == 1) sc%hard = .true.
-            call take_paren_group(sc)
-            err = CAPNP_ERR_ARG
-            return
+            ! `(v = 1,, 2)` still has a named field. Parse that field.
+            if (.not. (fate == 2 .and. paren_names_field(sc))) then
+               call clear_inline_group(schema, idx, p, env, err)
+               if (err /= CAPNP_OK) return
+               if (fate == 1) sc%hard = .true.
+               call take_paren_group(sc)
+               err = CAPNP_ERR_ARG
+               return
+            end if
          end if
          ! `[1]` is a list. `(.5, v = 1)` still reads v.
          if (peek(sc) == '(' .and. paren_odd(sc)) then
@@ -2272,12 +2274,12 @@ contains
             call drop_lists_through(sc)
             err = CAPNP_ERR_ARG
             return
-         else if (fate == 2) then
+         else if (fate == 2 .and. .not. paren_names_field(sc)) then
             ! `([1,, 2])` is a list, not a tuple. The pointer stays unset.
             ! `(1, 2)` is an unnamed tuple, so the pointer is set.
-            ! `(,)` has no value, so that pointer stays unset.
-            ! `(,,1, tag = 3)` is fate 0, so that name is parsed below.
-            if (paren_odd(sc) .or. paren_only_holes(sc)) then
+            ! `(,)` is one empty slot, so that pointer stays unset.
+            ! `(,,)` still adopts the struct. `(v = 1,, 2)` is parsed below.
+            if (paren_odd(sc) .or. single_empty_slot(sc)) then
                call take_paren_group(sc)
                call drop_lists_through(sc)
                err = CAPNP_ERR_ARG
@@ -4897,6 +4899,79 @@ contains
       if (present(named_out)) named_out = named
    end function read_group
 
+   !> True when `name =` sits in this group, outside nested groups and lists.
+   !> The cursor stays put. `(,,1, n = 8)` is true. `(,,1)` is false.
+   function paren_names_field(sc) result(y)
+      type(scan_t), intent(in) :: sc
+      logical :: y
+      integer :: j, depth, brackets
+      character(len=1) :: c, q
+      logical :: esc
+      y = .false.
+      if (sc%i > sc%n .or. sc%s(sc%i:sc%i) /= '(') return
+      j = sc%i
+      depth = 0
+      brackets = 0
+      q = achar(0)
+      esc = .false.
+      do while (j <= sc%n)
+         c = sc%s(j:j)
+         j = j + 1
+         if (q /= achar(0)) then
+            if (esc) then
+               esc = .false.
+            else if (c == achar(92) .and. q == '"') then
+               esc = .true.
+            else if (c == q) then
+               q = achar(0)
+            end if
+            cycle
+         end if
+         if (c == '#') then
+            do while (j <= sc%n .and. sc%s(j:j) /= achar(10))
+               j = j + 1
+            end do
+            cycle
+         end if
+         if (c == '"' .or. c == '`') then
+            q = c
+            cycle
+         end if
+         if (c == '[') then
+            brackets = brackets + 1
+            cycle
+         end if
+         if (c == ']' .and. brackets > 0) then
+            brackets = brackets - 1
+            cycle
+         end if
+         if (brackets > 0) cycle
+         if (c == '(') then
+            depth = depth + 1
+            cycle
+         end if
+         if (c == ')') then
+            depth = depth - 1
+            if (depth == 0) return
+            cycle
+         end if
+         if (depth /= 1 .or. .not. is_ident_start(c)) cycle
+         do while (j <= sc%n .and. is_ident_cont(sc%s(j:j)))
+            j = j + 1
+         end do
+         do while (j <= sc%n)
+            c = sc%s(j:j)
+            if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+                c /= achar(13)) exit
+            j = j + 1
+         end do
+         if (j <= sc%n .and. sc%s(j:j) == '=') then
+            y = .true.
+            return
+         end if
+      end do
+   end function paren_names_field
+
    !> 0 reads the value. 1 is 1 external constant.
    !> 2 is an unnamed tuple, or a group that did not close.
    !> 3 is a parse error. 4 is junk after an unnamed group.
@@ -4975,32 +5050,156 @@ contains
       sc%i = mark
    end function paren_odd
 
-   !> `(,)` and `(,,)` hold no value. A nested group does not count.
-   function paren_only_holes(sc) result(y)
+   !> `(,)` and `((,))` are one empty slot. `(,,)` and `(, v = 1)` are not.
+   !> The cursor stays put.
+   function single_empty_slot(sc) result(y)
       type(scan_t), intent(in) :: sc
       logical :: y
-      integer :: j, depth
+      y = .false.
+      if (peek(sc) /= '(') return
+      y = lone_comma(sc%s, sc%i, sc%n)
+   end function single_empty_slot
+
+   recursive function lone_comma(s, open_at, n) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: open_at, n
+      logical :: y
+      integer :: j, depth, i, commas, count, fa, fb, item_a
+      logical :: cur_blank, last_blank
       character(len=1) :: c
       y = .false.
-      if (sc%i > sc%n .or. sc%s(sc%i:sc%i) /= '(') return
-      j = sc%i + 1
-      depth = 1
-      do while (j <= sc%n)
-         c = sc%s(j:j)
-         if (c == '(') return
-         if (c == ')') then
+      if (open_at < 1 .or. open_at > n) return
+      if (s(open_at:open_at) /= '(') return
+      depth = 0
+      j = open_at
+      do while (j <= n)
+         c = s(j:j)
+         if (c == '"' .or. c == '`') return
+         if (c == '(') then
+            depth = depth + 1
+         else if (c == ')') then
             depth = depth - 1
-            if (depth == 0) then
-               y = .true.
-               return
-            end if
-         else if (c /= ',' .and. c /= ' ' .and. c /= achar(9) .and. &
-                  c /= achar(10) .and. c /= achar(13)) then
-            return
+            if (depth == 0) exit
          end if
          j = j + 1
       end do
-   end function paren_only_holes
+      if (depth /= 0) return
+      commas = 0
+      count = 0
+      fa = open_at + 1
+      fb = j - 1
+      item_a = open_at + 1
+      cur_blank = .true.
+      last_blank = .true.
+      depth = 0
+      i = open_at + 1
+      do while (i < j)
+         c = s(i:i)
+         if (c == '#') then
+            do while (i < j .and. s(i:i) /= achar(10))
+               i = i + 1
+            end do
+            cycle
+         end if
+         if (c == '(') then
+            depth = depth + 1
+            if (depth == 1) cur_blank = .false.
+         else if (c == ')') then
+            if (depth > 0) depth = depth - 1
+         else if (depth == 0 .and. c == ',') then
+            commas = commas + 1
+            count = count + 1
+            if (count == 1) then
+               fa = item_a
+               fb = i - 1
+            end if
+            last_blank = cur_blank
+            cur_blank = .true.
+            item_a = i + 1
+         else if (depth == 0 .and. .not. span_ws(c)) then
+            cur_blank = .false.
+         end if
+         i = i + 1
+      end do
+      count = count + 1
+      if (count == 1) then
+         fa = item_a
+         fb = j - 1
+      end if
+      last_blank = cur_blank
+      if (count > 1 .and. last_blank .and. commas > 0) count = count - 1
+      if (count /= 1) return
+      if (span_blank(s, fa, fb)) then
+         y = commas > 0
+         return
+      end if
+      y = wrapped_lone(s, fa, fb, n)
+   end function lone_comma
+
+   recursive function wrapped_lone(s, a, b, n) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: a, b, n
+      logical :: y
+      integer :: i, j, depth, k
+      character(len=1) :: c
+      y = .false.
+      i = a
+      j = b
+      call trim_span(s, i, j)
+      if (i > j .or. s(i:i) /= '(') return
+      depth = 0
+      k = i
+      do while (k <= j)
+         c = s(k:k)
+         if (c == '"' .or. c == '`') return
+         if (c == '(') then
+            depth = depth + 1
+         else if (c == ')') then
+            depth = depth - 1
+            if (depth == 0) exit
+         end if
+         k = k + 1
+      end do
+      if (k /= j) return
+      y = lone_comma(s, i, n)
+   end function wrapped_lone
+
+   subroutine trim_span(s, a, b)
+      character(len=*), intent(in) :: s
+      integer, intent(inout) :: a, b
+      do while (a <= b)
+         if (s(a:a) == '#') then
+            do while (a <= b .and. s(a:a) /= achar(10))
+               a = a + 1
+            end do
+         else if (.not. span_ws(s(a:a))) then
+            exit
+         end if
+         if (a <= b) a = a + 1
+      end do
+      do while (b >= a)
+         if (.not. span_ws(s(b:b))) exit
+         b = b - 1
+      end do
+   end subroutine trim_span
+
+   function span_blank(s, a, b) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: a, b
+      logical :: y
+      integer :: i, j
+      i = a
+      j = b
+      call trim_span(s, i, j)
+      y = i > j
+   end function span_blank
+
+   function span_ws(c) result(y)
+      character(len=1), intent(in) :: c
+      logical :: y
+      y = c == ' ' .or. c == achar(9) .or. c == achar(10) .or. &
+         c == achar(13) .or. c == achar(11) .or. c == achar(12)
+   end function span_ws
 
    !> True when the group at mark has a comma outside brackets.
    !> `([1, 2])` is 1 list. `([1], n = 2)` has a later field.

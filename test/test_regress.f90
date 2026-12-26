@@ -3769,6 +3769,13 @@ contains
          'cmp_in text:canonical Arm "(u = (g = (.5(x))), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = (v = .5(x)), tag = 9)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = (,), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = ((,)), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (,,), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (v = 1,, 2), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical USt "(u = (inner = (,)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Arm "(u = (g = (, n = 2)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical GArm "(u = (g = (, b = 1)), tag = 4)"'//achar(10)// &
+         'cmp_in text:canonical Pg "(g = (, c = \"z\"), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical USt "(u = (inner = .5(x)), tag = 4)"'//achar(10)// &
          'cmp_in text:canonical Wrap "(inner = ([1] junk), tag = 9, scores = [1])"'//achar(10)// &
          'cmp_in text:canonical Wrap "((([1])), scores = [2], tag = 7)"'//achar(10)// &
