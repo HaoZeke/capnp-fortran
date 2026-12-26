@@ -3354,10 +3354,13 @@ contains
    !> A struct pointer from before that decode must not index the table.
    !> The load returns the caller default. The store returns a bounds error.
    !> The struct bit and a 1 element bit list from before that decode do the same.
+   !> A copy of that struct, a word list, a bit list, or a composite list
+   !> returns a bounds error.
    subroutine test_empty_deserialize_stale(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
-      type(capnp_ptr_t) :: root, bits
+      type(capnp_message_t) :: copy_dst
+      type(capnp_ptr_t) :: root, bits, copied, byte_list, comp_list
       integer(int8) :: none(0)
       integer :: err
       logical :: on
@@ -3411,6 +3414,69 @@ contains
       if (allocated(error)) return
       call capnp_list_set_bool(bits, 0_int64, .true., err)
       call check(error, err == CAPNP_ERR_BOUNDS, 'stale: bit list store is an error')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      call check(error, err == CAPNP_OK, 'stale: copy destination')
+      if (allocated(error)) return
+      copied = capnp_copy(copy_dst, root, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: data struct copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK, 'stale copy: builder')
+      if (allocated(error)) return
+      root = capnp_new_struct(msg, 1, 1, err)
+      call check(error, err == CAPNP_OK .and. root%seg == 1, 'stale copy: struct')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      byte_list = capnp_new_list(msg, CAPNP_SZ_EIGHT, 1_int64, err)
+      call check(error, err == CAPNP_OK .and. byte_list%seg == 1, 'stale copy: word list')
+      if (allocated(error)) return
+      call capnp_list_set_i64(byte_list, 0_int64, 42_int64, err)
+      bits = capnp_new_list(msg, CAPNP_SZ_BIT, 1_int64, err)
+      call check(error, err == CAPNP_OK .and. bits%seg == 1, 'stale copy: bit list')
+      if (allocated(error)) return
+      comp_list = capnp_new_composite_list(msg, 1_int64, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. comp_list%seg == 1, &
+                 'stale copy: composite')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, root, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(copied, 0_int64) == 42_int64, &
+                 'stale copy: live struct copy is 42')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, byte_list, err)
+      call check(error, err == CAPNP_OK, 'stale copy: live word list copy')
+      if (allocated(error)) return
+      call check(error, capnp_list_get_i64(copied, 0_int64, err) == 42_int64 .and. &
+                 err == CAPNP_OK, 'stale copy: live word list value is 42')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_deserialize_bytes(none, msg, err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == 0, 'stale copy: empty decode')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, root, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: struct copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, byte_list, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: word list copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, bits, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: bit list copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, comp_list, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: composite copy is an error')
+      call capnp_message_free(copy_dst)
       call capnp_message_free(msg)
    end subroutine test_empty_deserialize_stale
 
