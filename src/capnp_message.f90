@@ -7600,7 +7600,7 @@ contains
       end if
       if (src%kind == CAPNP_PK_STRUCT) then
          nbytes = min(int(src%dwords, int64)*8_int64, (data_bits(src) + 7_int64)/8_int64)
-         if (nbytes > 0_int64 .and. associated(src%msg)) then
+         if ((nbytes > 0_int64 .or. src%pwords > 0) .and. associated(src%msg)) then
             if (.not. seg_in_table(src%msg, src%seg)) then
                err = CAPNP_ERR_BOUNDS
                return
@@ -7628,6 +7628,12 @@ contains
             return
          end if
          if (src%esize == CAPNP_SZ_PTR) then
+            if (src%nelem > 0_int64 .and. associated(src%msg)) then
+               if (.not. seg_in_table(src%msg, src%seg)) then
+                  err = CAPNP_ERR_BOUNDS
+                  return
+               end if
+            end if
             q = capnp_new_list(msg, CAPNP_SZ_PTR, src%nelem, err, from_seg)
             if (err /= CAPNP_OK) return
             q%depth = src%depth
@@ -7637,7 +7643,8 @@ contains
             end do
          else if (src%esize == CAPNP_SZ_COMPOSITE) then
             nbytes = min(int(src%dwords, int64)*8_int64, (data_bits(src) + 7_int64)/8_int64)
-            if (nbytes > 0_int64 .and. src%nelem > 0_int64 .and. associated(src%msg)) then
+            if ((nbytes > 0_int64 .or. src%pwords > 0) .and. src%nelem > 0_int64 .and. &
+                associated(src%msg)) then
                if (.not. seg_in_table(src%msg, src%seg)) then
                   err = CAPNP_ERR_BOUNDS
                   return

@@ -3360,10 +3360,11 @@ contains
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
       type(capnp_message_t) :: copy_dst
-      type(capnp_ptr_t) :: root, bits, copied, byte_list, comp_list
+      type(capnp_ptr_t) :: root, bits, copied, byte_list, comp_list, plist, elem
       integer(int8) :: none(0)
       integer :: err
       logical :: on
+      character(len=:), allocatable :: text
       call capnp_message_init_builder(msg, err)
       call check(error, err == CAPNP_OK .and. msg%table_slot == 3 .and. &
                  msg%bump_cap == 8192_int64, 'stale: default builder')
@@ -3476,6 +3477,73 @@ contains
       call capnp_message_init_builder(copy_dst, err)
       copied = capnp_copy(copy_dst, comp_list, err)
       call check(error, err == CAPNP_ERR_BOUNDS, 'stale: composite copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK, 'stale ptr: builder')
+      if (allocated(error)) return
+      root = capnp_new_struct(msg, 0, 1, err)
+      call check(error, err == CAPNP_OK .and. root%seg == 1, 'stale ptr: struct')
+      if (allocated(error)) return
+      call capnp_set_text(root, 0, 'hi', err)
+      call check(error, err == CAPNP_OK, 'stale ptr: text store')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, root, err)
+      call capnp_get_text(copied, 0, text, err)
+      call check(error, err == CAPNP_OK .and. text == 'hi', 'stale ptr: live copy is hi')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_deserialize_bytes(none, msg, err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == 0, 'stale ptr: empty decode')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, root, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: pointer struct copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      plist = capnp_new_list(msg, CAPNP_SZ_PTR, 1_int64, err)
+      call check(error, err == CAPNP_OK .and. plist%seg == 1, 'stale ptr: pointer list')
+      if (allocated(error)) return
+      call capnp_set_text(plist, 0, 'zz', err)
+      call check(error, err == CAPNP_OK, 'stale ptr: pointer list text')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, plist, err)
+      call capnp_get_text(copied, 0, text, err)
+      call check(error, err == CAPNP_OK .and. text == 'zz', 'stale ptr: live pointer list is zz')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_deserialize_bytes(none, msg, err)
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, plist, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: pointer list copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      comp_list = capnp_new_composite_list(msg, 1_int64, 0, 1, err)
+      call check(error, err == CAPNP_OK .and. comp_list%seg == 1, &
+                 'stale ptr: pointer composite')
+      if (allocated(error)) return
+      elem = capnp_list_get_struct(comp_list, 0, err)
+      call capnp_set_text(elem, 0, 'yo', err)
+      call check(error, err == CAPNP_OK, 'stale ptr: composite text')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, comp_list, err)
+      elem = capnp_list_get_struct(copied, 0, err)
+      call capnp_get_text(elem, 0, text, err)
+      call check(error, err == CAPNP_OK .and. text == 'yo', 'stale ptr: live composite is yo')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_deserialize_bytes(none, msg, err)
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, comp_list, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: pointer composite copy is an error')
       call capnp_message_free(copy_dst)
       call capnp_message_free(msg)
    end subroutine test_empty_deserialize_stale
