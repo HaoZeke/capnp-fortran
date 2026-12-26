@@ -5,7 +5,7 @@ module capnp_text
    use capnp
    use capnp_schema
    use capnp_codec
-   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_dyn_select
+   use capnp_dynamic, only: capnp_dyn_schema_t
    implicit none
    private
 
@@ -758,8 +758,8 @@ contains
       end select
    end subroutine enc_element
 
-   !> Zero one inline group so a later assignment replaces it. Wire zeros
-   !> read back as schema defaults.
+   !> Zero one inline group so a later assignment replaces it. A union
+   !> clears discriminant 0 and the non-union fields. Other arms stay.
    recursive subroutine clear_inline_group(schema, idx, p, env, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
@@ -767,8 +767,9 @@ contains
       type(capnp_brand_env_t), intent(in) :: env
       integer, intent(out) :: err
       type(capnp_ptr_t) :: fl, f, t
-      integer :: i, nf, tw, gidx
+      integer :: i, nf, tw, gidx, fd
       integer(int64) :: off
+      logical :: union_group
       err = CAPNP_OK
       if (idx < 1 .or. idx > size(schema%nodes)) then
          err = CAPNP_ERR_ARG
@@ -777,14 +778,17 @@ contains
       fl = node_struct_fields(schema%nodes(idx), err)
       if (err /= CAPNP_OK) return
       nf = int(capnp_list_len(fl))
-      if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
-         call capnp_set_which(p, &
-            int(node_struct_discriminant_offset(schema%nodes(idx))), 0, err)
-         if (err /= CAPNP_OK) return
-      end if
+      union_group = node_struct_discriminant_count(schema%nodes(idx)) > 0
       do i = 0, nf - 1
          f = capnp_list_get_struct(fl, i, err)
          if (err /= CAPNP_OK) return
+         fd = field_discriminant(f)
+         if (union_group .and. fd /= NO_DISCRIMINANT .and. fd /= 0) cycle
+         if (union_group .and. fd == 0) then
+            call capnp_set_which(p, &
+               int(node_struct_discriminant_offset(schema%nodes(idx))), 0, err)
+            if (err /= CAPNP_OK) return
+         end if
          if (field_which(f) == FIELD_GROUP) then
             gidx = capnp_codec_find_id(schema, field_group_type_id(f))
             if (gidx == 0) then
@@ -837,8 +841,8 @@ contains
    end subroutine clear_inline_group
 
    !> Parse a field. A stored scalar union value sets the discriminant
-   !> and leaves the previous arm's bits. A group arm is initialized
-   !> first, which clears the previous arm. An unstored scalar leaves it.
+   !> and leaves the previous arm's bits. A group arm does the same.
+   !> An unstored scalar leaves the discriminant where it was.
    subroutine parse_assigned(schema, idx, f, p, env, sc, depth, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx, depth
@@ -846,7 +850,6 @@ contains
       type(capnp_brand_env_t), intent(in) :: env
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err
-      character(len=:), allocatable :: name
       integer :: fd, perr
       logical :: saved, mine, group_arm
       err = CAPNP_OK
@@ -854,13 +857,10 @@ contains
       sc%wrote = .false.
       fd = field_discriminant(f)
       group_arm = fd /= NO_DISCRIMINANT .and. field_which(f) == FIELD_GROUP
+      ! setInUnion writes the discriminant and leaves the previous arm.
       if (group_arm) then
-         call field_name(f, name, err)
-         if (err /= CAPNP_OK) then
-            sc%wrote = saved
-            return
-         end if
-         call capnp_dyn_select(schema, idx, p, name, err)
+         call capnp_set_which(p, &
+            int(node_struct_discriminant_offset(schema%nodes(idx))), fd, err)
          if (err /= CAPNP_OK) then
             sc%wrote = saved
             return
