@@ -2225,7 +2225,13 @@ contains
             err = CAPNP_ERR_ARG
             return
          else if (fate == 2) then
-            ! An unnamed tuple is still a struct value, so the pointer is set.
+            ! `([1,, 2])` is a list, not a tuple. The pointer stays unset.
+            ! `(1, 2)` is an unnamed tuple, so the pointer is set.
+            if (paren_odd(sc)) then
+               call take_paren_group(sc)
+               err = CAPNP_ERR_ARG
+               return
+            end if
             call take_paren_group(sc)
             if (sc%hard) then
                err = CAPNP_ERR_ARG
