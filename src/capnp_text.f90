@@ -4758,7 +4758,7 @@ contains
    function number_member(sc) result(y)
       type(scan_t), intent(inout) :: sc
       logical :: y
-      integer :: mark
+      integer :: mark, a
       character(len=1) :: c
       y = .false.
       mark = sc%i
@@ -4768,9 +4768,18 @@ contains
          sc%i = mark
          return
       end if
+      a = sc%i
       do while (capnp_dec_digit(peek(sc)) >= 0)
          sc%i = sc%i + 1
       end do
+      ! `08` is the token 0. `.foo` is not a member of that token.
+      if (sc%i > a + 1) then
+         if (sc%s(a:a) == '0' .and. (sc%s(a + 1:a + 1) == '8' .or. &
+             sc%s(a + 1:a + 1) == '9')) then
+            sc%i = mark
+            return
+         end if
+      end if
       call skip_ws(sc)
       if (peek(sc) /= '.') then
          sc%i = mark
