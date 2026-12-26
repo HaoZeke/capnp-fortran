@@ -4006,14 +4006,13 @@ contains
       logical, allocatable :: item(:)
       character(len=1) :: c
       integer :: i, depth, cap, stat, slot, paren_depth
-      logical :: in_cmt, in_str, in_raw, in_hex, saw_paren
+      logical :: in_cmt, in_str, in_raw, in_hex
       err = CAPNP_OK
       sc%list_n = 0
       sc%list_next = 1
       cap = 16
       depth = 0
       paren_depth = 0
-      saw_paren = .false.
       allocate (stk(cap), counts(cap), slots(cap), item(cap), stat=stat)
       if (stat /= 0) then
          err = CAPNP_ERR_ALLOC
@@ -4049,7 +4048,6 @@ contains
                cycle
             end if
             if (in_raw) then
-               if (c == ')') saw_paren = .true.
                if (c == achar(13)) then
                   if (i < sc%n) then
                      if (sc%s(i + 1:i + 1) == achar(10)) i = i + 1
@@ -4067,8 +4065,6 @@ contains
                cycle
             else if (c == '"') then
                in_str = .false.
-            else if (c == ')') then
-               saw_paren = .true.
             end if
             if (depth > 0) item(depth) = .true.
             i = i + 1
@@ -4089,13 +4085,7 @@ contains
             if (depth > 0) item(depth) = .true.
          else if (c == '(' .or. c == '[') then
             ! A ) inside a string, then a group at depth 1, is not a token list.
-            if (c == '(') then
-               if (saw_paren .and. paren_depth == 1) then
-                  err = CAPNP_ERR_ARG
-                  return
-               end if
-               paren_depth = paren_depth + 1
-            end if
+            if (c == '(') paren_depth = paren_depth + 1
             if (depth > 0) item(depth) = .true.
             if (depth >= cap) then
                call grow_list_stacks(stk, counts, slots, item, cap, err)
