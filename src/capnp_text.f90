@@ -1865,7 +1865,10 @@ contains
             if (.not. sc%hard) then
                call skip_ws(sc)
                if (peek(sc) /= ',' .and. peek(sc) /= ']') then
-                  call clear_inline_group(schema, idx, el, cenv, err)
+                  ! The element was not kept. Every union arm goes, not only
+                  ! discriminant 0. A group init still passes all_arms false.
+                  call clear_inline_group(schema, idx, el, cenv, err, &
+                     all_arms=.true.)
                   if (.not. sc%hard) err = CAPNP_ERR_ARG
                end if
             end if

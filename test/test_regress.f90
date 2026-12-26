@@ -3310,7 +3310,8 @@ contains
             'struct Pg { a @0 :Int32; g :group { b @1 :Int32;' &
             //' c @2 :Text; } tag @3 :Int32; }'//achar(10)// &
             'struct SV { s @0 :Text; v @1 :Int32; }'//achar(10)// &
-            'struct LSV { items @0 :List(SV); tag @1 :Int32; }'//achar(10)
+            'struct LSV { items @0 :List(SV); tag @1 :Int32; }'//achar(10)// &
+            'struct LH { items @0 :List(Hold2); tag @1 :Int32; }'//achar(10)
       call spit(tmp//'/parity.capnp', src, err)
       if (err /= CAPNP_OK) then
          call test_failed(error, 'parity schema')
@@ -3613,6 +3614,7 @@ contains
          'cmp_in text:canonical Txt "(t = \")\", tag = (1))"'//achar(10)// &
          'cmp_in text:canonical Txt "(t = \")\", tag = 1)"'//achar(10)// &
          'cmp_in text:canonical LSV "(items = [(s = \")\"), (v = 2)], tag = 3)"'//achar(10)// &
+         'cmp_in text:canonical LH "(items = [(u = (c = \"hi\"), tag = 4) junk, (tag = 1)], tag = 9)"'//achar(10)// &
          'cmp_in text:canonical Tail "(4 = 9, scores = [3], tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Nest "(inner = (5, tag = 4), tag = 9)"'//achar(10)// &
          'cmp_in text:canonical Flag "(b = 1.2.3, tag = 7)"'//achar(10)// &
