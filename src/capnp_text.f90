@@ -1800,7 +1800,7 @@ contains
       had_paren = parens > 0
       call mark_dot_name(sc)
       if (sc%hard) then
-         ! 2 items inside () are a soft type mismatch. The name is not resolved.
+         ! 2 or more items inside () are a soft type mismatch. The name is not resolved.
          if (outer_tuple(sc, mark)) then
             sc%hard = .false.
             sc%i = mark
