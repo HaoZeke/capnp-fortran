@@ -665,7 +665,8 @@ current frame stay in the socket, including when the segment table
 arrives a few bytes at a time.
 =test/test_rpc.f90= procedure =type_size_row= checks the handle layout with =storage_size= and =c_loc=.
 =capnp_ptr_t= holds its fields in at least 80 bytes, and =frozen= stays at offset 68.
-=capnp_message_t= ends with =npad=, and that field fits in the message.
+=capnp_message_t= stores =npad= inside the value, and that field fits
+in the message. =assign_id= follows =npad=.
 Those byte sizes are a compiler choice.
 
 ** Further =capnp_rpc= procedures
