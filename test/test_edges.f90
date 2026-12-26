@@ -638,6 +638,20 @@ contains
                  'unnamed member junk keeps the named field', .true.)
       call match(error, '(box = (((n = 1).x), m = 2))', 'text:binary', &
                  'wrapped unnamed member keeps the named field', .true.)
+      call match(error, '(box = ((((n = 1).x), m = 2)))', 'text:binary', &
+                 'parenthesis around a tuple keeps the named field', .true.)
+      call match(error, '(box = (((n = 1).x, m = 2)))', 'text:binary', &
+                 'outer parenthesis keeps the named field', .true.)
+      call match(error, '(g = ((((gx = 1).x), gx = 2)))', 'text:binary', &
+                 'parenthesis around a tuple keeps the group field', .true.)
+      call match(error, '(u = ((((ua = 1).x), ua = 2)))', 'text:binary', &
+                 'parenthesis around a tuple keeps the union arm', .true.)
+      call match(error, '(fss = [((((n = 1).x), n = 2))])', 'text:binary', &
+                 'list parenthesis around a tuple keeps the named field', .true.)
+      call match(error, '(box = (((n = 1).x)))', 'text:binary', &
+                 'finished wrapped member still writes nothing', .true.)
+      call match(error, '(box = (((n = 1).x, m = 2)).y)', 'text:binary', &
+                 'suffix on a wrapped tuple still writes nothing', .true.)
       call match(error, '(u = ((ua = 1).x, ua = 2))', 'text:binary', &
                  'unnamed member keeps the union arm', .true.)
       call match(error, '(g = ((gx = 1).x, gx = 2))', 'text:binary', &

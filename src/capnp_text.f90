@@ -1372,7 +1372,18 @@ contains
       saw_named = .false.
       open_at = sc%i - 1
       call skip_ws(sc)
-      call paren_item_count(sc, n_item, sole_empty)
+      ! Unwrap a parenthesis only when it is the whole item.
+      ! A later token stays outside, so the inner value is not stored.
+      ! (,) is 1 empty item and is not a wrapper.
+      ! 1 parenthesis around a tuple is opened before the member test.
+      do
+         call paren_item_count(sc, n_item, sole_empty)
+         if (sole_empty) exit
+         if (.not. (n_item == 1 .and. paren_covers_item(sc))) exit
+         sc%i = sc%i + 1
+         parens = parens + 1
+         call skip_ws(sc)
+      end do
       ! (value).name and (value)(params) are 1 member, and so is either
       ! plus a later token. The root prints the default struct.
       ! A finished member inside a field sets hard. A later token stays soft.
@@ -1385,17 +1396,6 @@ contains
             return
          end if
       end if
-      ! Unwrap a parenthesis only when it is the whole item.
-      ! A later token stays outside, so the inner value is not stored.
-      ! (,) is 1 empty item and is not a wrapper.
-      do
-         call paren_item_count(sc, n_item, sole_empty)
-         if (sole_empty) exit
-         if (.not. (n_item == 1 .and. paren_covers_item(sc))) exit
-         sc%i = sc%i + 1
-         parens = parens + 1
-         call skip_ws(sc)
-      end do
       do
          call skip_ws(sc)
          if (peek(sc) == ')') then
