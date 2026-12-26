@@ -1518,7 +1518,8 @@ contains
          else
             call json_field_name(f, nm, err)
             if (err /= CAPNP_OK) return
-            call fill_each_key(cx, schema, f, p, env, jv, pfx//nm, depth + 1, err)
+            call fill_each_key(cx, schema, f, p, env, jv, pfx//nm, depth + 1, &
+               clear_prev, err)
             if (err /= CAPNP_OK) return
          end if
       end do
@@ -2013,11 +2014,6 @@ contains
          call clear_field(schema, f, p, env, err)
          if (err /= CAPNP_OK) return
          call fill_struct(cx, schema, idx, p, env, gdisc, jv, depth, .true., err)
-         if (err /= CAPNP_OK) return
-         ! One group value is adopted as a whole. A union set inside it
-         ! keeps only the active arm's pointer. A later key of the parent
-         ! union still keeps a text pointer from the previous value.
-         call sweep_group_unions(schema, idx, idx, p, env, jv, err)
          return
       end if
       raw_t = field_slot_type(f, err)
@@ -3606,9 +3602,13 @@ contains
       y = (a == b)
    end function exact_eq
 
-   !> Decode every occurrence of key in document order. A wrong-typed
-   !> earlier value is an error even when a later value would fit.
-   recursive subroutine fill_each_key(cx, schema, f, p, env, jv, key, depth, err)
+   !> Read every value of key. Inside a group value, a union group keeps
+   !> only the last value: the group is adopted with that arm. A struct
+   !> keeps every value, so a later arm leaves the earlier text pointer.
+   !> An earlier value is still decoded, and a wrong type is an error
+   !> even when a later value would fit.
+   recursive subroutine fill_each_key(cx, schema, f, p, env, jv, key, depth, &
+      in_group, err)
       type(json_dec_t), intent(inout) :: cx
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_ptr_t), intent(in) :: f, p
@@ -3616,168 +3616,61 @@ contains
       type(jval), intent(in) :: jv
       character(len=*), intent(in) :: key
       integer, intent(in) :: depth
+      logical, intent(in) :: in_group
       integer, intent(out) :: err
-      integer :: i
+      type(capnp_message_t) :: scratch
+      type(capnp_ptr_t) :: obj
+      type(disc_opts_t) :: no_disc
+      integer :: i, last, gidx, dw, pw
+      logical :: union_group
       err = CAPNP_OK
       if (.not. allocated(jv%kids)) return
+      union_group = .false.
+      gidx = 0
+      if (field_which(f) == FIELD_GROUP) then
+         gidx = capnp_codec_find_id(schema, field_group_type_id(f))
+         if (gidx /= 0) then
+            union_group = node_struct_discriminant_count(schema%nodes(gidx)) > 0
+         end if
+      end if
+      if (.not. (union_group .and. in_group)) then
+         do i = 1, size(jv%kids)
+            if (.not. allocated(jv%kids(i)%key)) cycle
+            if (.not. exact_eq(jv%kids(i)%key, key)) cycle
+            call fill_field(cx, schema, f, p, env, jv%kids(i), depth, err)
+            if (err /= CAPNP_OK) return
+         end do
+         return
+      end if
+      last = 0
       do i = 1, size(jv%kids)
          if (.not. allocated(jv%kids(i)%key)) cycle
          if (.not. exact_eq(jv%kids(i)%key, key)) cycle
-         call fill_field(cx, schema, f, p, env, jv%kids(i), depth, err)
-         if (err /= CAPNP_OK) return
-      end do
-   end subroutine fill_each_key
-
-   !> Drop pointer arms that this object replaced with a non-pointer arm.
-   recursive subroutine sweep_group_unions(schema, host, idx, p, env, jv, err)
-      type(capnp_dyn_schema_t), intent(in) :: schema
-      integer, intent(in) :: host, idx
-      type(capnp_ptr_t), intent(in) :: p
-      type(capnp_brand_env_t), intent(in) :: env
-      type(jval), intent(in) :: jv
-      integer, intent(out) :: err
-      type(capnp_ptr_t) :: fl, f
-      character(len=:), allocatable :: nm
-      integer :: i, nf, gidx, k
-      logical :: named
-      err = CAPNP_OK
-      if (.not. allocated(jv%kids)) return
-      fl = node_struct_fields(schema%nodes(idx), err)
-      if (err /= CAPNP_OK) return
-      nf = int(capnp_list_len(fl))
-      do i = 0, nf - 1
-         f = capnp_list_get_struct(fl, i, err)
-         if (err /= CAPNP_OK) return
-         if (field_which(f) /= FIELD_GROUP) cycle
-         call json_field_name(f, nm, err)
-         if (err /= CAPNP_OK) return
-         gidx = capnp_codec_find_id(schema, field_group_type_id(f))
-         if (gidx == 0) then
-            err = CAPNP_ERR_ARG
-            return
-         end if
-         named = node_struct_discriminant_count(schema%nodes(gidx)) > 0
-         do k = 1, size(jv%kids)
-            if (.not. allocated(jv%kids(k)%key)) cycle
-            if (.not. exact_eq(jv%kids(k)%key, nm)) cycle
-            if (named) then
-               call drop_inactive_arm(schema, host, gidx, p, env, err)
-            else if (jv%kids(k)%k == JK_OBJ) then
-               call sweep_group_unions(schema, host, gidx, p, env, jv%kids(k), err)
-            end if
+         if (last /= 0) then
+            call capnp_message_init_builder(scratch, err)
             if (err /= CAPNP_OK) return
-         end do
-      end do
-   end subroutine sweep_group_unions
-
-   !> Null a pointer arm that is not the active member and does not share
-   !> the active arm's slot.
-   subroutine drop_inactive_arm(schema, host, idx, p, env, err)
-      type(capnp_dyn_schema_t), intent(in) :: schema
-      integer, intent(in) :: host, idx
-      type(capnp_ptr_t), intent(in) :: p
-      type(capnp_brand_env_t), intent(in) :: env
-      integer, intent(out) :: err
-      type(capnp_ptr_t) :: fl, f, t
-      integer :: i, nf, active, tw, off, active_off
-      logical :: active_ptr
-      err = CAPNP_OK
-      active = capnp_which(p, int(node_struct_discriminant_offset(schema%nodes(idx))))
-      fl = node_struct_fields(schema%nodes(idx), err)
-      if (err /= CAPNP_OK) return
-      nf = int(capnp_list_len(fl))
-      active_ptr = .false.
-      active_off = -1
-      do i = 0, nf - 1
-         f = capnp_list_get_struct(fl, i, err)
-         if (err /= CAPNP_OK) return
-         if (field_discriminant(f) /= active) cycle
-         if (field_which(f) /= FIELD_SLOT) cycle
-         t = field_slot_type(f, err)
-         if (err /= CAPNP_OK) return
-         t = capnp_brand_resolve(env, t)
-         tw = type_which(t)
-         if (tw == TYPE_TEXT .or. tw == TYPE_DATA .or. tw == TYPE_LIST .or. &
-             tw == TYPE_STRUCT .or. tw == TYPE_ANY_POINTER .or. &
-             tw == TYPE_INTERFACE) then
-            active_ptr = .true.
-            active_off = int(field_slot_offset(f))
-         end if
-         exit
-      end do
-      do i = 0, nf - 1
-         f = capnp_list_get_struct(fl, i, err)
-         if (err /= CAPNP_OK) return
-         if (field_discriminant(f) == NO_DISCRIMINANT) cycle
-         if (field_discriminant(f) == active) cycle
-         if (field_which(f) /= FIELD_SLOT) cycle
-         t = field_slot_type(f, err)
-         if (err /= CAPNP_OK) return
-         t = capnp_brand_resolve(env, t)
-         tw = type_which(t)
-         if (tw /= TYPE_TEXT .and. tw /= TYPE_DATA .and. tw /= TYPE_LIST .and. &
-             tw /= TYPE_STRUCT .and. tw /= TYPE_ANY_POINTER .and. &
-             tw /= TYPE_INTERFACE) cycle
-         off = int(field_slot_offset(f))
-         if (active_ptr .and. off == active_off) cycle
-         ! A later arm of the group being filled may use this same slot.
-         if (arm_slot_live(schema, host, p, env, off)) cycle
-         call capnp_setp(p, off, capnp_ptr_t(), err)
-         if (err /= CAPNP_OK) return
-      end do
-   end subroutine drop_inactive_arm
-
-   !> True when the active arm at this inline struct uses pointer slot `off`.
-   recursive function arm_slot_live(schema, idx, p, env, off) result(y)
-      type(capnp_dyn_schema_t), intent(in) :: schema
-      integer, intent(in) :: idx, off
-      type(capnp_ptr_t), intent(in) :: p
-      type(capnp_brand_env_t), intent(in) :: env
-      logical :: y
-      type(capnp_ptr_t) :: fl, f, t
-      integer :: i, nf, active, tw, gidx
-      y = .false.
-      if (idx < 1 .or. idx > size(schema%nodes)) return
-      active = -1
-      if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
-         active = capnp_which(p, &
-            int(node_struct_discriminant_offset(schema%nodes(idx))))
-      end if
-      fl = node_struct_fields(schema%nodes(idx), i)
-      if (i /= CAPNP_OK) return
-      nf = int(capnp_list_len(fl))
-      do i = 0, nf - 1
-         f = capnp_list_get_struct(fl, i, tw)
-         if (tw /= CAPNP_OK) return
-         if (field_discriminant(f) /= NO_DISCRIMINANT .and. &
-             field_discriminant(f) /= active) cycle
-         if (field_which(f) == FIELD_GROUP) then
-            gidx = capnp_codec_find_id(schema, field_group_type_id(f))
-            if (gidx == 0) cycle
-            if (arm_slot_live(schema, gidx, p, env, off)) then
-               y = .true.
+            dw = node_struct_data_words(schema%nodes(gidx))
+            pw = node_struct_pointer_count(schema%nodes(gidx))
+            obj = capnp_new_struct(scratch, dw, pw, err)
+            if (err /= CAPNP_OK) then
+               call capnp_message_free(scratch)
                return
             end if
-            cycle
+            call capnp_set_root(scratch, obj, err)
+            if (err /= CAPNP_OK) then
+               call capnp_message_free(scratch)
+               return
+            end if
+            call fill_struct(cx, schema, gidx, obj, env, no_disc, jv%kids(last), &
+               depth, .true., err)
+            call capnp_message_free(scratch)
+            if (err /= CAPNP_OK) return
          end if
-         if (field_which(f) /= FIELD_SLOT) cycle
-         t = field_slot_type(f, tw)
-         if (tw /= CAPNP_OK) return
-         t = capnp_brand_resolve(env, t)
-         if (.not. pointer_type(type_which(t))) cycle
-         if (int(field_slot_offset(f)) == off) then
-            y = .true.
-            return
-         end if
+         last = i
       end do
-   end function arm_slot_live
-
-   pure function pointer_type(tw) result(y)
-      integer, intent(in) :: tw
-      logical :: y
-      y = tw == TYPE_TEXT .or. tw == TYPE_DATA .or. tw == TYPE_LIST .or. &
-         tw == TYPE_STRUCT .or. tw == TYPE_ANY_POINTER .or. tw == TYPE_INTERFACE
-   end function pointer_type
+      if (last == 0) return
+      call fill_field(cx, schema, f, p, env, jv%kids(last), depth, err)
+   end subroutine fill_each_key
 
    !> A struct field whose pointer is a list or a far/other word is a
    !> schema mismatch. Encoding continues from a null struct so the

@@ -2518,6 +2518,12 @@ contains
             '  rfu :union $Json.flatten() {'//achar(10)// &
             '    rnone @13 :Void; rnum @14 :Int32; rsub @15 :Sub;'//achar(10)// &
             '  }'//achar(10)// &
+            '  nest :group {'//achar(10)// &
+            '    uu :union {'//achar(10)// &
+            '      nn @16 :Int32; nwide @17 :Int64; ns @18 :Text;'//achar(10)// &
+            '      nbox :group { nextra @19 :Int64; nsub @20 :Sub; }'//achar(10)// &
+            '    }'//achar(10)// &
+            '  }'//achar(10)// &
             '}'//achar(10)
       call spit(tmp//'/uc.capnp', src, err)
       if (.not. sh('INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
@@ -2534,6 +2540,9 @@ contains
       call check_case('Root', '{"u":{"grp":{"x":1,"iu":{"isub":{"a":2}}},"none":null}}')
       call check_case('Root', '{"u":{"grp":{"x":1,"iu":{"isub":{"a":2}}},"grp":{"x":2}}}')
       call check_case('Root', '{"u":{"grp":{"x":1,"iu":{"isub":{"a":2}},"iu":{"inone":null}}}}')
+      call check_case('Root', '{"nest":{"uu":{"nbox":{"nsub":{"a":2},"nextra":7}},"uu":{"nn":4}}}')
+      call check_case('Root', '{"nest":{"uu":{"nwide":99},"uu":{"nn":4}}}')
+      call check_case('Root', '{"nest":{"uu":{"ns":"a"}},"nest":{"uu":{"nn":4}}}')
       call check_case('Root', '{"d":{"dsub":{"a":3},"kind":"dnone"}}')
       call check_case('Root', '{"d":{"dnum":42,"kind":"dnone"}}')
       call check_case('Root', '{"g":{"fsub":{"a":3},"fnone":null}}')
