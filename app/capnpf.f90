@@ -1310,8 +1310,8 @@ contains
       integer, intent(out) :: rc
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
-      integer :: beg, topos, from, count, err, resume, last
-      logical :: hard, soft, junk, member
+      integer :: beg, topos, from, count, err, resume, last, frame
+      logical :: hard, soft, junk, member, groups, lex_ok
       rc = 0
       from = 1
       count = 0
@@ -1327,6 +1327,44 @@ contains
          ! throws before this message is printed, and the stream stops.
          ! A '.' name chain that ends at '(' or the end prints the default struct.
          call text_tail(text, topos + 1, resume, junk, member)
+         ! 1.4.0 counts '(' and starts a comment at '#' inside a string.
+         ! The glued groups are 1 expression, so the default struct is written.
+         ! A token after those groups writes 0 bytes.
+         call capnp_text_blind_end(text, from, frame)
+         if (frame > resume .and. resume <= len(text)) then
+            if (frame - 1 >= from) then
+               if (.not. nul_lexes(text(from:frame - 1))) then
+                  call fail('text decode failed', rc)
+                  return
+               end if
+            end if
+            call capnp_text_paren_groups(text, resume, frame - 1, groups)
+            call capnp_text_lex_ok(text(from:frame - 1), lex_ok)
+            if (.not. groups .or. .not. lex_ok) then
+               call fail('text decode failed', rc)
+               return
+            end if
+            call capnp_text_decode(sch, idx, '()', msg, err, brand_env=benv, &
+                                   hard_failed=hard)
+            if (err /= CAPNP_OK) then
+               call capnp_message_free(msg)
+               call fail('text decode failed', rc)
+               return
+            end if
+            root = capnp_root(msg, err)
+            if (err /= CAPNP_OK .or. .not. root_is_struct(root)) then
+               call capnp_message_free(msg)
+               call fail('bad root', rc)
+               return
+            end if
+            call emit_one(sch, idx, benv, msg, root, to, pretty, seg_words, rc)
+            call capnp_message_free(msg)
+            if (rc /= 0) return
+            soft = .true.
+            count = count + 1
+            from = frame
+            cycle
+         end if
          last = resume - 1
          if (last >= from) then
             if (.not. nul_lexes(text(from:last))) then

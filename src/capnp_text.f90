@@ -12,6 +12,7 @@ module capnp_text
    public :: capnp_text_encode, capnp_text_decode
    public :: capnp_text_encode_value, capnp_text_encode_list, capnp_text_encode_enum
    public :: capnp_text_span, capnp_text_hard_failed, capnp_text_saw_capability
+   public :: capnp_text_blind_end, capnp_text_paren_groups, capnp_text_lex_ok
 
    integer, parameter :: MODE_BARE = 1
    integer, parameter :: MODE_PREF = 2
@@ -373,6 +374,109 @@ contains
    end subroutine capnp_text_encode_value
 
    !> Locate one top-level text value. beg = 0 and err = 0 means no more input.
+   !> 1.4.0 message scan. '(' and ')' count, and '#' starts a comment,
+   !> including inside a string. endpos is the next top-level '(' or len+1.
+   subroutine capnp_text_blind_end(text, from, endpos)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: from
+      integer, intent(out) :: endpos
+      integer :: i, n, depth
+      logical :: saw, in_cmt
+      character(len=1) :: c
+      n = len(text)
+      endpos = n + 1
+      i = max(from, 1)
+      depth = 0
+      saw = .false.
+      in_cmt = .false.
+      do while (i <= n)
+         c = text(i:i)
+         if (in_cmt) then
+            if (c == achar(10)) in_cmt = .false.
+            i = i + 1
+            cycle
+         end if
+         if (c == '#') then
+            in_cmt = .true.
+            i = i + 1
+         else if (c == '(') then
+            if (depth == 0 .and. saw) then
+               endpos = i
+               return
+            end if
+            depth = depth + 1
+            i = i + 1
+         else if (c == ')') then
+            if (depth > 0) then
+               depth = depth - 1
+               if (depth == 0) saw = .true.
+            end if
+            i = i + 1
+         else
+            i = i + 1
+         end if
+      end do
+   end subroutine capnp_text_blind_end
+
+   !> True when [from, to] is 1 or more parenthesized groups. A string
+   !> hides a parenthesis. Whitespace, a BOM, and a comment are skipped.
+   subroutine capnp_text_paren_groups(text, from, to, ok)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: from, to
+      logical, intent(out) :: ok
+      integer :: i, n, close_at, err
+      logical :: any
+      character(len=1) :: c
+      ok = .false.
+      any = .false.
+      n = len(text)
+      i = max(from, 1)
+      do while (i <= to .and. i <= n)
+         c = text(i:i)
+         if (is_lex_ws(c)) then
+            i = i + 1
+            cycle
+         end if
+         if (c == '#') then
+            i = i + 1
+            do while (i <= to .and. i <= n)
+               if (text(i:i) == achar(10)) exit
+               i = i + 1
+            end do
+            if (i <= to .and. i <= n) i = i + 1
+            cycle
+         end if
+         if (i + 2 <= to .and. i + 2 <= n) then
+            if (text(i:i + 2) == char(239)//char(187)//char(191)) then
+               i = i + 3
+               cycle
+            end if
+         end if
+         if (c /= '(') return
+         call match_close(text, i, close_at, err)
+         if (err /= CAPNP_OK .or. close_at > to) return
+         any = .true.
+         i = close_at + 1
+      end do
+      ok = any
+   end subroutine capnp_text_paren_groups
+
+   !> True when the 1.4.0 lexer accepts every token in text.
+   subroutine capnp_text_lex_ok(text, ok)
+      character(len=*), intent(in), target :: text
+      logical, intent(out) :: ok
+      type(scan_t) :: sc
+      integer :: err
+      ok = .false.
+      sc%s => text
+      sc%n = len(text)
+      sc%i = 1
+      call lex_token_chars(sc, err)
+      if (err /= CAPNP_OK) return
+      call lex_glued_numbers(sc, err)
+      ok = err == CAPNP_OK
+   end subroutine capnp_text_lex_ok
+
    subroutine capnp_text_span(text, from, beg, to, err)
       character(len=*), intent(in), target :: text
       integer, intent(in) :: from

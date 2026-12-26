@@ -717,6 +717,30 @@ contains
                  'bad escape keeps the earlier message', .true.)
       call match(error, '(txt = "\q") (i32 = 1)', 'text:binary', &
                  'bad escape drops the later message', .true.)
+      call match(error, '(txt = "a(b") (i32 = 3)', 'text:binary', &
+                 'open paren in a string writes the default', .true.)
+      call match(error, '(txt = "a#b") (i32 = 3)', 'text:binary', &
+                 'hash in a string writes the default', .true.)
+      call match(error, '(txt = "a#b")'//achar(10)//'(i32 = 3)', 'text:binary', &
+                 'hash in a string glues the next line', .true.)
+      call match(error, '(i32 = 1) (txt = "a(b") (i32 = 4)', 'text:binary', &
+                 'open paren keeps the earlier message', .true.)
+      call match(error, '(txt = "a)b") (i32 = 3)', 'text:binary', &
+                 'close paren in a string keeps both messages', .true.)
+      call match(error, '(txt = "a(b)c") (i32 = 3)', 'text:binary', &
+                 'balanced parens in a string keep both messages', .true.)
+      call match(error, '(txt = "(hi)") (i32 = 3)', 'text:binary', &
+                 'a parenthesized word in a string keeps both messages')
+      call match(error, '(txt = "a(b") (i32 = 3) junk', 'text:binary', &
+                 'glued groups plus a token write nothing', .true.)
+      call match(error, '(txt = "a(b") (i32 = "a)b") (i32 = 4)', 'text:binary', &
+                 'a quote hides the close paren of a glued group', .true.)
+      call match(error, '(dat = "a(b") (i32 = 3)', 'text:binary', &
+                 'open paren in a data string writes the default', .true.)
+      call match(error, '(lt = ["a(b"]) (i32 = 3)', 'text:binary', &
+                 'open paren in a list string writes the default', .true.)
+      call match(error, '(txt = `a(b'//achar(10)//') (i32 = 3)', 'text:binary', &
+                 'open paren in a raw line writes the default', .true.)
       call match(error, '(i32 = 08).foo', 'text:binary', &
                  'member suffix skips the value', .true.)
       call match(error, '(count = 1). # c'//achar(10)//'foo', 'text:binary', &
