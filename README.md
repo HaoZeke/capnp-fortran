@@ -161,11 +161,16 @@ $ mod=$(dirname "$(find build/gfortran_* -name capnp.mod -print -quit)")
 $ lib=$(find build/gfortran_* -name libcapnp.a -print -quit)
 $ out=$(mktemp -d)
 $ capnp compile --src-prefix=schema -o"$plugin:$out" schema/addressbook.capnp
-$ gfortran -std=f2018 -ffree-line-length-none -I"$mod" -J"$out" \
+$ gfortran -std=f2018 -ffree-line-length-none -I"$out" -I"$mod" -J"$out" \
     "$out/addressbook_capnp.f90" docs/examples/readme_roundtrip.f90 \
     "$lib" -o "$out/readme"
 $ "$out/readme"
 ```
+
+`-I"$out"` is listed before `-I"$mod"`, and `-J"$out"` writes `addressbook_capnp.mod` under the temporary directory.
+After `fpm test`, the directory that holds `capnp.mod` also holds `addressbook_capnp`.
+That module's procedures are in `schema__addressbook_capnp`.
+With only `-I"$mod"`, the link fails on those symbols.
 
 The program prints `Alice`.
 
