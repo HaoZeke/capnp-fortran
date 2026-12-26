@@ -1548,16 +1548,21 @@ contains
    !> Zero the storage of one field. A known union tag does this after
    !> selecting the arm, which drops a member written earlier in the
    !> object. A void arm has no storage. A group clears its first union
-   !> member and then its other fields.
-   recursive subroutine clear_field(schema, f, p, env, err)
+   !> member and then its other fields. all_arms is the arm being left:
+   !> a nested union clears every arm, not only discriminant 0.
+   recursive subroutine clear_field(schema, f, p, env, err, all_arms)
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_ptr_t), intent(in) :: f, p
       type(capnp_brand_env_t), intent(in) :: env
       integer, intent(out) :: err
+      logical, intent(in), optional :: all_arms
       type(capnp_ptr_t) :: t, fl, child
       integer(int64) :: off
-      integer :: tw, gidx, i, nf
+      integer :: tw, gidx, i, nf, fd
+      logical :: every
       err = CAPNP_OK
+      every = .false.
+      if (present(all_arms)) every = all_arms
       if (field_which(f) == FIELD_GROUP) then
          gidx = capnp_codec_find_id(schema, field_group_type_id(f))
          if (gidx == 0) then
@@ -1568,25 +1573,35 @@ contains
          if (err /= CAPNP_OK) return
          nf = int(capnp_list_len(fl))
          ! Discriminant 0 and the non-union fields clear. Another arm stays,
-         ! so a later arm keeps the text pointer from the arm it replaced.
+         ! so a later value of this same group keeps its text pointer.
+         ! The arm being left clears every nested arm.
          if (node_struct_discriminant_count(schema%nodes(gidx)) > 0) then
-            do i = 0, nf - 1
-               child = capnp_list_get_struct(fl, i, err)
-               if (err /= CAPNP_OK) return
-               if (field_discriminant(child) /= 0) cycle
+            if (every) then
                call capnp_set_which(p, &
                   int(node_struct_discriminant_offset(schema%nodes(gidx))), 0, err)
                if (err /= CAPNP_OK) return
-               call clear_field(schema, child, p, env, err)
+            end if
+            do i = 0, nf - 1
+               child = capnp_list_get_struct(fl, i, err)
                if (err /= CAPNP_OK) return
-               exit
+               fd = field_discriminant(child)
+               if (fd == NO_DISCRIMINANT) cycle
+               if (.not. every .and. fd /= 0) cycle
+               if (.not. every) then
+                  call capnp_set_which(p, &
+                     int(node_struct_discriminant_offset(schema%nodes(gidx))), 0, err)
+                  if (err /= CAPNP_OK) return
+               end if
+               call clear_field(schema, child, p, env, err, all_arms=every)
+               if (err /= CAPNP_OK) return
+               if (.not. every) exit
             end do
          end if
          do i = 0, nf - 1
             child = capnp_list_get_struct(fl, i, err)
             if (err /= CAPNP_OK) return
             if (field_discriminant(child) /= NO_DISCRIMINANT) cycle
-            call clear_field(schema, child, p, env, err)
+            call clear_field(schema, child, p, env, err, all_arms=every)
             if (err /= CAPNP_OK) return
          end do
          return
@@ -1721,7 +1736,7 @@ contains
             if (clear_prev) then
                if (active_union_field(schema, idx, p, old_f)) then
                   if (field_discriminant(old_f) /= field_discriminant(f)) then
-                     call clear_field(schema, old_f, p, env, err)
+                     call clear_field(schema, old_f, p, env, err, all_arms=.true.)
                      if (err /= CAPNP_OK) return
                   end if
                end if
@@ -1762,7 +1777,7 @@ contains
                      if (clear_prev) then
                         if (active_union_field(schema, idx, p, old_f)) then
                            if (field_discriminant(old_f) /= field_discriminant(f)) then
-                              call clear_field(schema, old_f, p, env, err)
+                              call clear_field(schema, old_f, p, env, err, all_arms=.true.)
                               if (err /= CAPNP_OK) return
                            end if
                         end if

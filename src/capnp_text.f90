@@ -1047,7 +1047,22 @@ contains
                call skip_ws(sc)
                if (sc%i <= sc%n) sc%hard = .true.
                return
-            else if (allow_short .and. .not. saw_named .and. value_slot(sc)) then
+            else if (allow_short .and. .not. saw_named) then
+               ! The ident may already have been consumed. Decide at the token.
+               sc%i = mark
+               if (.not. value_slot(sc)) then
+                  call skip_bad_slot(sc)
+                  if (sc%hard) then
+                     err = CAPNP_ERR_ARG
+                     sc%struct_ok = .false.
+                     return
+                  end if
+                  slots = slots + 1
+                  slot_ok = .false.
+                  dirty = .true.
+                  held = .true.
+                  err = CAPNP_OK
+               else
                ! One positional value. Junk or a later name does not keep it.
                sc%i = mark
                err = CAPNP_OK
@@ -1096,6 +1111,7 @@ contains
                end if
                sc%i = sc%i + 1
                exit
+               end if
             else
                ! `$4`, `@4`, or a bare number is not a name. The next field stays.
                call skip_bad_slot(sc)
