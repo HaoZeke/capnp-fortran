@@ -682,7 +682,7 @@ arrives a few bytes at a time.
 | =rpc_ctx_defer= | =(ctx)= | the Return waits for =rpc_deferred_return= |
 | =rpc_deferred_ctx= | =(conn, qid) result(pointer)= | the deferred =rpc_call_ctx_t=, or null |
 | =rpc_deferred_return= | =(conn, qid, err [, failed, reason, exc_type])= | send the deferred Return |
-| =rpc_persistent_save_begin= | =(conn, target, m, owner, qid, err)= | =owner= is an optional =capnp_ptr_t= (=SaveParams.sealFor=) |
+| =rpc_persistent_save_begin= | =(conn, target, m [, owner], qid, err)= | optional =capnp_ptr_t= (=SaveParams.sealFor=) |
 | =rpc_persistent_save_wait= | =(conn, qid, sturdy_ref, err)= | =sturdy_ref= is a =capnp_ptr_t= |
 | =rpc_provide_send= | =(conn, imported_cap, host, port, nonce, qid, err)= | level 3 Provide |
 | =rpc_accept_send= | =(conn, nonce, embargo, qid, err)= | level 3 Accept |
