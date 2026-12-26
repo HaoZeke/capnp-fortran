@@ -1822,7 +1822,9 @@ contains
          call parse_list(schema, et, p, int(off), env, sc, depth, err)
          if (.not. sc%hard .and. (err == CAPNP_OK .or. err == CAPNP_ERR_ARG)) then
             soft = err /= CAPNP_OK
-            call drop_trailing(sc, p, int(off), err)
+            ! A member after the value is still fatal when the list was not kept.
+            ! Only a published list is cleared.
+            call drop_trailing(sc, p, int(off), err, clear=sc%wrote)
             if (err == CAPNP_OK .and. soft) err = CAPNP_ERR_ARG
          end if
       case (TYPE_STRUCT)
@@ -1965,13 +1967,17 @@ contains
       et = capnp_brand_resolve(env, raw_et)
       lst = capnp_codec_alloc_list(parent, et, n, schema, err, env=env)
       if (err /= CAPNP_OK) return
-      call capnp_setp(parent, slot, lst, err)
-      if (err /= CAPNP_OK) return
-      sc%wrote = .true.
+      ! The pointer stays put until the list is kept. Junk after `]`
+      ! leaves a list stored earlier in this slot.
       sc%i = sc%i + 1
       if (n == 0) then
          call expect_ch(sc, ']', err)
-         if (err == CAPNP_OK .and. parens > 0) call close_parens(sc, parens, err)
+         if (err /= CAPNP_OK) return
+         if (parens > 0) call close_parens(sc, parens, err)
+         if (err /= CAPNP_OK) return
+         ! An element store must not count as this list being published.
+         sc%wrote = .false.
+         call publish_list(sc, parent, slot, lst, err)
          return
       end if
       do i = 0, n - 1
@@ -1993,7 +1999,14 @@ contains
                call skip_to_delim(sc)
                if (sc%hard) return
                call skip_ws(sc)
-               if (peek(sc) /= ',' .and. peek(sc) /= ']') return
+               if (peek(sc) /= ',' .and. peek(sc) /= ']') then
+                  ! The list did not finish, so the deferred name is fatal.
+                  if (name_hard) then
+                     sc%hard = .true.
+                     sc%defer = .true.
+                  end if
+                  return
+               end if
             end if
             held = .true.
             err = CAPNP_OK
@@ -2027,7 +2040,10 @@ contains
             return
          end if
       end if
-      if (held) err = CAPNP_ERR_ARG
+      ! An element store must not count as this list being published.
+      sc%wrote = .false.
+      call publish_list(sc, parent, slot, lst, err)
+      if (err == CAPNP_OK .and. held) err = CAPNP_ERR_ARG
    end subroutine parse_list
 
    recursive subroutine parse_element(schema, et, lst, i, env, sc, depth, err)
@@ -4324,10 +4340,10 @@ contains
       sc%i = mark
    end function group_kept
 
-   !> Junk after a finished pointer value unsets that pointer.
-   subroutine drop_trailing(sc, p, slot, err)
+   !> Store a finished list. Junk after `]` leaves the previous pointer.
+   subroutine publish_list(sc, parent, slot, lst, err)
       type(scan_t), intent(inout) :: sc
-      type(capnp_ptr_t), intent(in) :: p
+      type(capnp_ptr_t), intent(in) :: parent, lst
       integer, intent(in) :: slot
       integer, intent(out) :: err
       err = CAPNP_OK
@@ -4337,9 +4353,38 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (.not. value_closed(sc)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_setp(parent, slot, lst, err)
+      if (err == CAPNP_OK) sc%wrote = .true.
+   end subroutine publish_list
+
+   !> Junk after a finished pointer value unsets that pointer.
+   !> clear is false when this list was not published, so the previous
+   !> pointer stays. A member is still fatal.
+   subroutine drop_trailing(sc, p, slot, err, clear)
+      type(scan_t), intent(inout) :: sc
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(in) :: slot
+      integer, intent(out) :: err
+      logical, intent(in), optional :: clear
+      logical :: do_clear
+      err = CAPNP_OK
+      do_clear = .true.
+      if (present(clear)) do_clear = clear
+      call skip_ws(sc)
+      if (peek(sc) == '.' .and. member_closed(sc)) then
+         sc%hard = .true.
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (value_closed(sc)) return
-      call capnp_setp(p, slot, capnp_ptr_t(), err)
-      sc%wrote = .false.
+      if (do_clear) then
+         call capnp_setp(p, slot, capnp_ptr_t(), err)
+         sc%wrote = .false.
+      end if
       if (err == CAPNP_OK) err = CAPNP_ERR_ARG
    end subroutine drop_trailing
 
