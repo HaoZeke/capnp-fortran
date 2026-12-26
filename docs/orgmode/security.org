@@ -130,11 +130,12 @@ returns =CAPNP_ERR_ARG= and frees the schema.
 
 In scope: decoding of untrusted Cap'n Proto messages, the =bind(c)=
 surface in =capnp_cabi=, the packed and canonical codecs, and the
-RPC transport when you build it.
+RPC transport when it is built.
 
 Out of scope, unless the fix is small: a bug that exists only on an
-unreleased branch, a misconfiguration of the application that calls
-this library, and a schema plugin other than =capnpc-fortran=.
+unreleased experimental branch, misconfiguration of a peer
+application, and a third-party schema plugin unrelated to
+=capnpc-fortran=.
 
 #+begin_export rst
 Report privately. Email rgoswami@ieee.org, or use GitHub Security

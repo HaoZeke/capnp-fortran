@@ -6,7 +6,7 @@ Security fixes are released through normal semantic-version tags.
 
 | Version | Supported |
 | ------- | --------- |
-| 0.1.x   | yes       |
+| 0.4.x   | yes       |
 | Latest `main` | yes (fixes land here first) |
 
 ## Reporting a vulnerability
@@ -26,10 +26,10 @@ is tagged.
 ## Scope
 
 **In scope:** wire-format decoding of untrusted Cap'n Proto messages, the
-`bind(c)` ABI surface, the packed/canonical codecs, and the two-party RPC
+`bind(c)` ABI surface, the packed/canonical codecs, and the RPC
 transport when built.
 
-**Out of scope (unless trivially fixed):** issues only in unreleased
+**Out of scope (unless the fix is small):** issues only in unreleased
 experimental branches; misconfiguration of peer applications; third-party
 schema plugins unrelated to `capnpc-fortran`.
 
