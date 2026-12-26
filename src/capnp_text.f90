@@ -1513,6 +1513,27 @@ contains
       end do
       do
          call skip_ws(sc)
+         if (allow_short .and. peek(sc) == '[') then
+            ! `[1]` is not a struct. The parent still reads the next field.
+            call skip_to_delim(sc)
+            if (sc%hard) then
+               err = CAPNP_ERR_ARG
+               sc%struct_ok = .false.
+               return
+            end if
+            if (peek(sc) == ')') then
+               sc%i = sc%i + 1
+               err = CAPNP_ERR_ARG
+               return
+            end if
+            if (peek(sc) == ',') then
+               sc%i = sc%i + 1
+               cycle
+            end if
+            err = CAPNP_ERR_ARG
+            sc%struct_ok = .false.
+            return
+         end if
          if (peek(sc) == '(') then
             was_hard = sc%hard
             call take_paren_group(sc)
@@ -1528,6 +1549,15 @@ contains
             sc%shaped = .true.
             err = CAPNP_OK
             call skip_ws(sc)
+            if (peek(sc) /= ',' .and. peek(sc) /= ')') then
+               ! `( (1) junk, b = 2 )` keeps b.
+               call skip_to_delim(sc)
+               if (sc%hard) then
+                  err = CAPNP_ERR_ARG
+                  sc%struct_ok = .false.
+                  return
+               end if
+            end if
             if (peek(sc) == ',') then
                sc%i = sc%i + 1
                cycle
@@ -1682,18 +1712,33 @@ contains
                exit
                end if
             else
-               ! `$4`, `@4`, or a bare number is not a name. The next field stays.
-               call skip_bad_slot(sc)
-               if (sc%hard) then
-                  err = CAPNP_ERR_ARG
-                  sc%struct_ok = .false.
-                  return
+               ! `$4` and `@4` are not names. `(1 junk, b = 2)` keeps b.
+               ! The comma stays, so `(1,, b = 2)` still reads b.
+               if (value_slot(sc)) then
+                  call skip_to_delim(sc)
+                  if (sc%hard) then
+                     err = CAPNP_ERR_ARG
+                     sc%struct_ok = .false.
+                     return
+                  end if
+                  slots = slots + 1
+                  slot_ok = .false.
+                  dirty = .true.
+                  held = .true.
+                  err = CAPNP_OK
+               else
+                  call skip_bad_slot(sc)
+                  if (sc%hard) then
+                     err = CAPNP_ERR_ARG
+                     sc%struct_ok = .false.
+                     return
+                  end if
+                  slots = slots + 1
+                  slot_ok = .false.
+                  dirty = .true.
+                  held = .true.
+                  err = CAPNP_OK
                end if
-               slots = slots + 1
-               slot_ok = .false.
-               dirty = .true.
-               held = .true.
-               err = CAPNP_OK
             end if
          else
          saw_named = .true.
