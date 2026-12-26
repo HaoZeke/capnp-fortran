@@ -5,7 +5,7 @@ module capnp_text
    use capnp
    use capnp_schema
    use capnp_codec
-   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_dyn_select
+   use capnp_dynamic, only: capnp_dyn_schema_t
    implicit none
    private
 
@@ -834,6 +834,24 @@ contains
       end do
    end subroutine clear_inline_group
 
+   !> Set a union discriminant and leave the other arm's bytes.
+   !> capnp 1.4.0 text keeps a pointer from the arm that is not selected.
+   subroutine select_text_arm(schema, idx, p, f, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      type(capnp_ptr_t), intent(in) :: p, f
+      integer, intent(out) :: err
+      integer :: disc
+      err = CAPNP_OK
+      disc = field_discriminant(f)
+      if (disc == NO_DISCRIMINANT) return
+      if (node_struct_discriminant_count(schema%nodes(idx)) <= 0) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      call capnp_set_which(p, int(node_struct_discriminant_offset(schema%nodes(idx))), disc, err)
+   end subroutine select_text_arm
+
    !> Assign the struct or group's first field from one un-named value.
    recursive subroutine parse_first_field(schema, idx, p, env, sc, depth, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
@@ -843,7 +861,6 @@ contains
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err
       type(capnp_ptr_t) :: fl, f, slot
-      character(len=:), allocatable :: name
       integer :: fd, tw
       err = CAPNP_OK
       fl = node_struct_fields(schema%nodes(idx), err)
@@ -879,9 +896,7 @@ contains
       end select
       fd = field_discriminant(f)
       if (fd /= NO_DISCRIMINANT) then
-         call field_name(f, name, err)
-         if (err /= CAPNP_OK) return
-         call capnp_dyn_select(schema, idx, p, name, err)
+         call select_text_arm(schema, idx, p, f, err)
          if (err /= CAPNP_OK) return
       end if
       call parse_field_value(schema, f, p, env, sc, depth, err)
@@ -941,33 +956,41 @@ contains
             end if
          end if
          if (err /= CAPNP_OK) then
-            ! A single positional value, with an optional trailing comma.
-            ! The root message and any later value still need a field name.
-            if (.not. allow_short .or. saw_named) then
-               err = CAPNP_ERR_ARG
-               sc%struct_ok = .false.
-               return
-            end if
-            sc%i = mark
-            err = CAPNP_OK
-            call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
-            if (err /= CAPNP_OK) then
-               sc%struct_ok = .false.
-               return
-            end if
             call skip_ws(sc)
-            if (peek(sc) == ',') then
-               sc%i = sc%i + 1
-               call skip_ws(sc)
-            end if
-            if (peek(sc) /= ')') then
+            ! An empty slot has no name. capnp 1.4.0 reads the next field.
+            if (name == '' .and. (peek(sc) == ',' .or. peek(sc) == ')')) then
+               slots = slots + 1
+               slot_ok = .false.
+               held = .true.
+               err = CAPNP_OK
+            else if (.not. allow_short .or. saw_named) then
+               ! A single positional value, with an optional trailing comma.
+               ! The root message and any later value still need a field name.
                err = CAPNP_ERR_ARG
                sc%struct_ok = .false.
                return
+            else
+               sc%i = mark
+               err = CAPNP_OK
+               call parse_first_field(schema, idx, p, env, sc, depth + 1, err)
+               if (err /= CAPNP_OK) then
+                  sc%struct_ok = .false.
+                  return
+               end if
+               call skip_ws(sc)
+               if (peek(sc) == ',') then
+                  sc%i = sc%i + 1
+                  call skip_ws(sc)
+               end if
+               if (peek(sc) /= ')') then
+                  err = CAPNP_ERR_ARG
+                  sc%struct_ok = .false.
+                  return
+               end if
+               sc%i = sc%i + 1
+               exit
             end if
-            sc%i = sc%i + 1
-            exit
-         end if
+         else
          saw_named = .true.
          slots = slots + 1
          slot_ok = .true.
@@ -996,7 +1019,7 @@ contains
             else
                fd = field_discriminant(f)
                if (fd /= NO_DISCRIMINANT) then
-                  call capnp_dyn_select(schema, idx, p, name, err)
+                  call select_text_arm(schema, idx, p, f, err)
                   if (err /= CAPNP_OK) then
                      sc%struct_ok = .false.
                      return
@@ -1034,6 +1057,7 @@ contains
                   err = CAPNP_OK
                end if
             end if
+         end if
          end if
          if (slot_ok) parsed = parsed + 1
          call skip_ws(sc)
@@ -1911,6 +1935,12 @@ contains
          call skip_ws(sc)
       end if
       a = sc%i
+      ! `-(1)` is not an integer token. The group is skipped and the message stays.
+      if (neg .and. peek(sc) == '(') then
+         call take_paren_group(sc)
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (is_ident_start(peek(sc))) then
          sc%i = sc%i + 1
          do while (is_ident_cont(peek(sc)))

@@ -3405,6 +3405,13 @@ contains
          'cmp_in text:canonical Num "(u8 = 0x1., i8 = 3)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 1 {x}, i8 = 3)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 1) junk"'//achar(10)// &
+         'cmp_in text:canonical Def "(u16 = -(1))"'//achar(10)// &
+         'cmp_in text:canonical Def "(u16 = -(0))"'//achar(10)// &
+         'cmp_in text:canonical Def "(u16 = -(-1))"'//achar(10)// &
+         'cmp_in text:canonical Def "(u16 = -(9223372036854775808))"'//achar(10)// &
+         'cmp_in text:canonical Def "(u16 = - (1))"'//achar(10)// &
+         'cmp_in text:text Num "(u8 = 1,, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Hold "(u = (b = \"a\", a = 1))"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 256 (\"))\"), i8 = 3)"'//achar(10)// &
          'cmp_in text:text Num "(u8 = 256 (\"))\") junk, i8 = 3)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 256 (\"a)b\"), i8 = 3)"'//achar(10)// &
