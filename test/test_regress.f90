@@ -3623,6 +3623,7 @@ contains
          'cmp_in text:canonical Pg "(a = 4, g = (b = 1, c = \"a\"), g = (b = 2) junk, tag = 3)"'//achar(10)// &
          'cmp_in text:canonical Hold2 "(u = (c = \"a\"), u = (b = 4) junk, tag = 7)"'//achar(10)// &
          'cmp_in text:canonical Tail "(scores = [8], scores = [1] junk, tag = 3)"'//achar(10)// &
+         'cmp_in text:canonical LInn "(items = [(v = 1) (x), (v = 2)], tag = 3)"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = [foo] junk)"'//achar(10)// &
          'cmp_in text:canonical Grid "(grid = [[foo] junk, [2]], tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Sig "(u16 = (foo, 1), tag = 4)"'//achar(10)// &

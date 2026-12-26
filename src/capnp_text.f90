@@ -2069,8 +2069,10 @@ contains
          if (.not. sc%hard .and. (err == CAPNP_OK .or. err == CAPNP_ERR_ARG)) then
             call skip_ws(sc)
             if (peek(sc) /= ',' .and. peek(sc) /= ']') then
+               ! `( [1] (x) )` is a closed call. capnp 1.4.0 prints nothing.
+               if (peek(sc) == '(' .and. closed_suffix(sc)) sc%hard = .true.
                call capnp_setp(lst, int(i), capnp_ptr_t(), err)
-               err = CAPNP_ERR_ARG
+               if (.not. sc%hard) err = CAPNP_ERR_ARG
             end if
          end if
       case (TYPE_STRUCT)
@@ -2089,8 +2091,10 @@ contains
             if (.not. sc%hard) then
                call skip_ws(sc)
                if (peek(sc) /= ',' .and. peek(sc) /= ']') then
+                  ! `(v = 1) (x)` is a closed call. capnp 1.4.0 prints nothing.
                   ! The element was not kept. Every union arm goes, not only
                   ! discriminant 0. A group init still passes all_arms false.
+                  if (peek(sc) == '(' .and. closed_suffix(sc)) sc%hard = .true.
                   call clear_inline_group(schema, idx, el, cenv, err, &
                      all_arms=.true.)
                   if (.not. sc%hard) err = CAPNP_ERR_ARG
