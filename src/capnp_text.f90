@@ -1757,7 +1757,17 @@ contains
                sc%struct_ok = .false.
                return
             else if ((.not. allow_short .or. saw_named) .and. peek(sc) == ')') then
+               ! `(v = 1,, true)` keeps v. The bare word is not a field.
                ! `((foo))` is not a struct. 1.4.0 prints the empty message.
+               if (saw_named .and. name /= '') then
+                  slots = slots + 1
+                  slot_ok = .false.
+                  held = .true.
+                  dirty = .true.
+                  err = CAPNP_OK
+                  sc%i = sc%i + 1
+                  exit
+               end if
                ! The wrapper closers are not trailing tokens.
                err = CAPNP_ERR_ARG
                sc%struct_ok = .false.
@@ -4938,7 +4948,7 @@ contains
       integer, intent(out), optional :: n_out
       logical, intent(out), optional :: failed_out, named_out
       logical :: ok
-      integer :: n, one, k, at
+      integer :: n, one, k, at, open_at
       logical :: named, failed, item_ok, opened
       kind = 1
       ok = .false.
@@ -4946,6 +4956,7 @@ contains
       if (present(failed_out)) failed_out = .false.
       if (present(named_out)) named_out = .false.
       if (depth > 128 .or. peek(sc) /= '(') return
+      open_at = sc%i
       sc%i = sc%i + 1
       call skip_ws(sc)
       if (peek(sc) == ')') then
@@ -4970,20 +4981,54 @@ contains
          if (.not. parse_expr(sc, k, depth + 1)) then
             item_ok = .false.
             if (opened) sc%i = at
-            if (.not. skip_item(sc)) return
+            if (.not. skip_item(sc)) then
+               sc%i = open_at
+               return
+            end if
          else
             call skip_ws(sc)
             if (peek(sc) /= ',' .and. peek(sc) /= ')') then
                item_ok = .false.
-               if (.not. skip_item(sc)) return
+               if (.not. skip_item(sc)) then
+                  sc%i = open_at
+                  return
+               end if
             end if
          end if
          if (sc%i == at) then
             ! `(,, n = 7)` has an empty slot. A later name is still read.
             ! `(n = 7,,)` already named this group, so `((n = 7,,))` does too.
+            ! `(v = 1,, [2])` keeps v. The list is not a later name.
             ! `(,)` and `(,,1)` stay one missed group.
-            if (peek(sc) /= ',' .or. .not. (name_after_hole(sc) .or. &
-                  (named .and. hole_closes(sc)))) return
+            if (peek(sc) /= ',') then
+               sc%i = open_at
+               return
+            end if
+            if (.not. (name_after_hole(sc) .or. &
+                  (named .and. hole_closes(sc)))) then
+               ! `([2],,)` already has a slot, and only commas remain.
+               if (.not. named) then
+                  if (n == 0) then
+                     sc%i = open_at
+                     return
+                  end if
+               else
+                  do
+                     if (peek(sc) == ',') then
+                        sc%i = sc%i + 1
+                        call skip_ws(sc)
+                     else if (peek(sc) == ')') then
+                        exit
+                     else
+                        k = sc%i
+                        if (.not. skip_item(sc) .or. sc%i == k) then
+                           sc%i = open_at
+                           return
+                        end if
+                     end if
+                  end do
+               end if
+            end if
          end if
          n = n + 1
          if (n == 1 .and. item_ok) one = k
@@ -4997,7 +5042,10 @@ contains
          end if
          exit
       end do
-      if (peek(sc) /= ')') return
+      if (peek(sc) /= ')') then
+         sc%i = open_at
+         return
+      end if
       sc%i = sc%i + 1
       ok = .true.
       if (n == 1 .and. .not. named .and. .not. failed) then
@@ -5317,19 +5365,22 @@ contains
    function paren_odd(sc) result(y)
       type(scan_t), intent(inout) :: sc
       logical :: y
-      integer :: mark
+      integer :: mark, opened
       character(len=1) :: c
       y = .false.
       mark = sc%i
       if (peek(sc) /= '(') return
+      opened = sc%i
       sc%i = sc%i + 1
       call skip_ws(sc)
       do while (peek(sc) == '(')
+         opened = sc%i
          sc%i = sc%i + 1
          call skip_ws(sc)
       end do
       c = peek(sc)
-      if (c == '[') y = .not. paren_slot_comma(sc, mark)
+      ! `(([2], v = 1))` is a struct. The comma belongs to the inner group.
+      if (c == '[') y = .not. paren_slot_comma(sc, opened)
       if (c == '.' .and. sc%i < sc%n) then
          if (sc%s(sc%i + 1:sc%i + 1) >= '0' .and. sc%s(sc%i + 1:sc%i + 1) <= '9') &
             y = .true.
