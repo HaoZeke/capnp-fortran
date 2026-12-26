@@ -655,6 +655,14 @@ contains
                  'finished wrapped member still writes nothing', .true.)
       call match(error, '(box = (((n = 1).x, m = 2)).y)', 'text:binary', &
                  'suffix on a wrapped tuple still writes nothing', .true.)
+      call match(error, '(box = ((((n = 1).x, m = 2))))', 'text:binary', &
+                 '2 covering parentheses store the later field', .true.)
+      call match(error, '(box = (((n = 1).x junk, m = 2)))', 'text:binary', &
+                 'wrapped member junk keeps the later field', .true.)
+      call match(error, '(box = ((n = 1).x, m = 2).foo)', 'text:binary', &
+                 'suffix after a member tuple writes nothing', .true.)
+      call match(error, '(fss = [(((n = 1).x, n = 2))])', 'text:binary', &
+                 'list element wrapped member tuple stores n', .true.)
       call match(error, '(u = ((ua = 1).x, ua = 2))', 'text:binary', &
                  'unnamed member keeps the union arm', .true.)
       call match(error, '(g = ((gx = 1).x, gx = 2))', 'text:binary', &

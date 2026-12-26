@@ -1348,6 +1348,30 @@ contains
       y = c == ')' .or. c == ',' .or. c == ']'
    end function paren_covers_item
 
+   !> True when 1 or more covering parentheses hide 2 items.
+   !> A suffix after a parenthesis is a member, not this tuple.
+   function buried_tuple(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: saved, n_item
+      logical :: sole_empty
+      y = .false.
+      saved = sc%i
+      do
+         call skip_ws(sc)
+         if (peek(sc) /= '(') exit
+         if (.not. paren_covers_item(sc)) exit
+         sc%i = sc%i + 1
+         call skip_ws(sc)
+         call paren_item_count(sc, n_item, sole_empty)
+         if (.not. sole_empty .and. n_item >= 2) then
+            y = .true.
+            exit
+         end if
+      end do
+      sc%i = saved
+   end function buried_tuple
+
    recursive subroutine parse_struct(schema, idx, p, env, sc, depth, err, allow_short)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx, depth
@@ -1392,7 +1416,8 @@ contains
       ! 2 items are a tuple. An unnamed member in that tuple is not resolved.
       if (member_present(sc)) then
          if (.not. (n_item >= 2 .and. .not. sole_empty .and. &
-                    .not. suffix_after_open(sc, open_at))) then
+                    .not. suffix_after_open(sc, open_at)) .and. &
+             .not. buried_tuple(sc)) then
             if (depth > 0 .and. wrapped_member(sc)) sc%hard = .true.
             err = CAPNP_ERR_ARG
             return
