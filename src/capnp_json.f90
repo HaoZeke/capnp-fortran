@@ -2013,7 +2013,18 @@ contains
          if (err /= CAPNP_OK) return
          call clear_field(schema, f, p, env, err)
          if (err /= CAPNP_OK) return
-         call fill_struct(cx, schema, idx, p, env, gdisc, jv, depth, .true., err)
+         ! The object is decoded into a scratch struct of this group's
+         ! size, then adopted. adopt copies the active union arm and the
+         ! non-union fields. An inactive pointer written inside the object
+         ! stays in the scratch struct. A pointer already in the parent
+         ! stays when clear_field left it.
+         dw = node_struct_data_words(schema%nodes(idx))
+         pw = node_struct_pointer_count(schema%nodes(idx))
+         q = capnp_codec_new_struct(p, dw, pw, err)
+         if (err /= CAPNP_OK) return
+         call fill_struct(cx, schema, idx, q, env, gdisc, jv, depth, .true., err)
+         if (err /= CAPNP_OK) return
+         call adopt_group(schema, idx, q, p, env, err)
          return
       end if
       raw_t = field_slot_type(f, err)
@@ -2067,6 +2078,115 @@ contains
          call fill_scalar(cx, schema, t, p, off, dv, jv, .false., 0_int64, err)
       end select
    end subroutine fill_field
+
+   !> Move a decoded group onto dst. Same rule as C++ adopt of a group:
+   !> one active union arm, then each present non-union field.
+   recursive subroutine adopt_group(schema, idx, src, dst, env, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      type(capnp_ptr_t), intent(in) :: src, dst
+      type(capnp_brand_env_t), intent(in) :: env
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: fl, f
+      integer :: i, nf, w, fd
+      logical :: live
+      err = CAPNP_OK
+      if (idx < 1 .or. idx > size(schema%nodes)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      fl = node_struct_fields(schema%nodes(idx), err)
+      if (err /= CAPNP_OK) return
+      nf = int(capnp_list_len(fl))
+      if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
+         w = capnp_which(src, int(node_struct_discriminant_offset(schema%nodes(idx))))
+         do i = 0, nf - 1
+            f = capnp_list_get_struct(fl, i, err)
+            if (err /= CAPNP_OK) return
+            fd = field_discriminant(f)
+            if (fd == NO_DISCRIMINANT .or. fd /= w) cycle
+            call capnp_set_which(dst, &
+               int(node_struct_discriminant_offset(schema%nodes(idx))), w, err)
+            if (err /= CAPNP_OK) return
+            call copy_adopted(schema, f, src, dst, env, err)
+            if (err /= CAPNP_OK) return
+            exit
+         end do
+      end if
+      do i = 0, nf - 1
+         f = capnp_list_get_struct(fl, i, err)
+         if (err /= CAPNP_OK) return
+         if (field_discriminant(f) /= NO_DISCRIMINANT) cycle
+         live = capnp_codec_field_present(f, src, err)
+         if (err /= CAPNP_OK) return
+         if (.not. live) cycle
+         call copy_adopted(schema, f, src, dst, env, err)
+         if (err /= CAPNP_OK) return
+      end do
+   end subroutine adopt_group
+
+   !> Copy one field from src to dst. A nested group is adopted again,
+   !> so its inactive union pointer is not copied.
+   recursive subroutine copy_adopted(schema, f, src, dst, env, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_ptr_t), intent(in) :: f, src, dst
+      type(capnp_brand_env_t), intent(in) :: env
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: t, q
+      integer :: tw, gidx
+      integer(int64) :: off
+      err = CAPNP_OK
+      if (field_which(f) == FIELD_GROUP) then
+         gidx = capnp_codec_find_id(schema, field_group_type_id(f))
+         if (gidx == 0) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         call clear_field(schema, f, dst, env, err)
+         if (err /= CAPNP_OK) return
+         call adopt_group(schema, gidx, src, dst, env, err)
+         return
+      end if
+      if (field_which(f) /= FIELD_SLOT) return
+      t = field_slot_type(f, err)
+      if (err /= CAPNP_OK) return
+      t = capnp_brand_resolve(env, t)
+      tw = type_which(t)
+      off = field_slot_offset(f)
+      select case (tw)
+      case (TYPE_VOID)
+      case (TYPE_BOOL)
+         call capnp_set_bool(dst, off, capnp_get_bool(src, off), err)
+      case (TYPE_INT8)
+         call capnp_set_i8(dst, off, capnp_get_i8(src, off), err)
+      case (TYPE_INT16)
+         call capnp_set_i16(dst, off*2_int64, capnp_get_i16(src, off*2_int64), err)
+      case (TYPE_INT32)
+         call capnp_set_i32(dst, off*4_int64, capnp_get_i32(src, off*4_int64), err)
+      case (TYPE_INT64)
+         call capnp_set_i64(dst, off*8_int64, capnp_get_i64(src, off*8_int64), err)
+      case (TYPE_UINT8)
+         call capnp_set_u8(dst, off, capnp_get_u8(src, off), err)
+      case (TYPE_UINT16)
+         call capnp_set_u16(dst, off*2_int64, capnp_get_u16(src, off*2_int64), err)
+      case (TYPE_UINT32)
+         call capnp_set_u32(dst, off*4_int64, capnp_get_u32(src, off*4_int64), err)
+      case (TYPE_UINT64)
+         call capnp_set_u64(dst, off*8_int64, capnp_get_u64(src, off*8_int64), err)
+      case (TYPE_FLOAT32)
+         call capnp_set_f32(dst, off*4_int64, capnp_get_f32(src, off*4_int64), err)
+      case (TYPE_FLOAT64)
+         call capnp_set_f64(dst, off*8_int64, capnp_get_f64(src, off*8_int64), err)
+      case (TYPE_ENUM)
+         call capnp_set_u16(dst, off*2_int64, capnp_get_u16(src, off*2_int64), err)
+      case (TYPE_TEXT, TYPE_DATA, TYPE_LIST, TYPE_STRUCT, TYPE_INTERFACE, TYPE_ANY_POINTER)
+         q = capnp_getp(src, int(off), err)
+         if (err /= CAPNP_OK) return
+         call capnp_setp(dst, int(off), q, err)
+      case default
+         err = CAPNP_ERR_KIND
+      end select
+   end subroutine copy_adopted
 
    recursive subroutine fill_list(cx, schema, raw_et, parent, slot, env, jv, depth, err)
       type(json_dec_t), intent(inout) :: cx

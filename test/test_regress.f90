@@ -2524,6 +2524,24 @@ contains
             '      nbox :group { nextra @19 :Int64; nsub @20 :Sub; }'//achar(10)// &
             '    }'//achar(10)// &
             '  }'//achar(10)// &
+            '  outer :group {'//achar(10)// &
+            '    mid :group {'//achar(10)// &
+            '      mk @21 :Text;'//achar(10)// &
+            '      mu :union {'//achar(10)// &
+            '        mnone @22 :Void; mtxt @23 :Text; mnum @24 :Int32;'//achar(10)// &
+            '      }'//achar(10)// &
+            '    }'//achar(10)// &
+            '    ook @25 :Int32;'//achar(10)// &
+            '  }'//achar(10)// &
+            '}'//achar(10)// &
+            'struct Flat {'//achar(10)// &
+            '  mid :group {'//achar(10)// &
+            '    mk @0 :Text;'//achar(10)// &
+            '    mu :union {'//achar(10)// &
+            '      mnone @1 :Void; mtxt @2 :Text; mnum @3 :Int32;'//achar(10)// &
+            '    }'//achar(10)// &
+            '  }'//achar(10)// &
+            '  ok @4 :Int32;'//achar(10)// &
             '}'//achar(10)
       call spit(tmp//'/uc.capnp', src, err)
       if (.not. sh('INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
@@ -2543,6 +2561,12 @@ contains
       call check_case('Root', '{"nest":{"uu":{"nbox":{"nsub":{"a":2},"nextra":7}},"uu":{"nn":4}}}')
       call check_case('Root', '{"nest":{"uu":{"nwide":99},"uu":{"nn":4}}}')
       call check_case('Root', '{"nest":{"uu":{"ns":"a"}},"nest":{"uu":{"nn":4}}}')
+      call check_case('Root', &
+         '{"outer":{"mid":{"mk":"m","mu":{"mtxt":"a"}},"mid":{"mu":{"mnum":3}},"ook":9}}')
+      call check_case('Root', &
+         '{"outer":{"mid":{"mu":{"mtxt":"a"},"mk":"m"},"ook":1},"outer":{"mid":{"mu":{"mnum":3}}}}')
+      call check_case('Flat', '{"mid":{"mk":"m","mu":{"mtxt":"a"}},"mid":{"mu":{"mnum":3}},"ok":9}')
+      call check_case('Flat', '{"mid":{"mu":{"mtxt":"a"},"mu":{"mnum":3}},"ok":9}')
       call check_case('Root', '{"d":{"dsub":{"a":3},"kind":"dnone"}}')
       call check_case('Root', '{"d":{"dnum":42,"kind":"dnone"}}')
       call check_case('Root', '{"g":{"fsub":{"a":3},"fnone":null}}')
