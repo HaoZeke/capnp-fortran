@@ -93,10 +93,14 @@ target_include_directories(capnp_fortran
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/capnp_fortran>
 )
 
-# Free-form F2018; gfortran and typical flang accept these.
+# Free-form F2018. gfortran accepts -ffree-line-length-none.
+# LLVM flang rejects that flag, so only GNU receives it.
 if(CMAKE_Fortran_COMPILER_ID MATCHES "GNU|LLVMFlang|Flang")
   target_compile_options(capnp_fortran PRIVATE
-    $<$<COMPILE_LANGUAGE:Fortran>:-std=f2018>
+    $<$<COMPILE_LANGUAGE:Fortran>:-std=f2018>)
+endif()
+if(CMAKE_Fortran_COMPILER_ID MATCHES "GNU")
+  target_compile_options(capnp_fortran PRIVATE
     $<$<COMPILE_LANGUAGE:Fortran>:-ffree-line-length-none>)
 endif()
 
@@ -113,9 +117,13 @@ if(CAPNP_FORTRAN_BUILD_PLUGIN)
     Fortran_MODULE_DIRECTORY "${_capnp_fortran_mod_dir}"
   )
   if(CMAKE_Fortran_COMPILER_ID MATCHES "GNU|LLVMFlang|Flang")
-    target_compile_options(capnpc-fortran PRIVATE -std=f2018 -ffree-line-length-none)
+    target_compile_options(capnpc-fortran PRIVATE -std=f2018)
     target_compile_options(capnpf PRIVATE
-      $<$<COMPILE_LANGUAGE:Fortran>:-std=f2018>
+      $<$<COMPILE_LANGUAGE:Fortran>:-std=f2018>)
+  endif()
+  if(CMAKE_Fortran_COMPILER_ID MATCHES "GNU")
+    target_compile_options(capnpc-fortran PRIVATE -ffree-line-length-none)
+    target_compile_options(capnpf PRIVATE
       $<$<COMPILE_LANGUAGE:Fortran>:-ffree-line-length-none>)
   endif()
 endif()
