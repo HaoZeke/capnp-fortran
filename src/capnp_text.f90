@@ -1912,9 +1912,9 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: raw_t, t, q, et, dv
       type(capnp_brand_env_t) :: cenv
-      integer :: tw, idx, dw, pw, fate
+      integer :: tw, idx, dw, pw, fate, at
       integer(int64) :: off
-      logical :: soft, closed, grouped
+      logical :: soft, closed, grouped, dotf
       character(len=1) :: ch
       err = CAPNP_OK
       if (field_which(f) == FIELD_GROUP) then
@@ -1940,6 +1940,7 @@ contains
             return
          end if
          fate = 0
+         dotf = .false.
          if (peek(sc) == '(') fate = paren_fate(sc)
          if (fate == 4) then
             ! Junk after the group is a parse error. The previous group stays.
@@ -1957,15 +1958,23 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         ! A list or a leading-dot float is not the first field. The group clears.
+         ! `[1]` is a list. `(.5, v = 1)` still reads v.
          if (peek(sc) == '(' .and. paren_odd(sc)) then
-            call clear_inline_group(schema, idx, p, env, err)
-            if (err /= CAPNP_OK) return
-            call take_paren_group(sc)
-            err = CAPNP_ERR_ARG
-            return
+            at = sc%i
+            sc%i = sc%i + 1
+            call skip_ws(sc)
+            ch = peek(sc)
+            sc%i = at
+            dotf = ch == '.'
+            if (ch == '[') then
+               call clear_inline_group(schema, idx, p, env, err)
+               if (err /= CAPNP_OK) return
+               call take_paren_group(sc)
+               err = CAPNP_ERR_ARG
+               return
+            end if
          end if
-         if (composite_hard(sc)) then
+         if (composite_hard(sc) .and. .not. dotf) then
             sc%hard = .true.
             err = CAPNP_ERR_ARG
             return
@@ -2047,6 +2056,7 @@ contains
          closed = .false.
          grouped = .false.
          fate = 0
+         dotf = .false.
          if (peek(sc) == '+') then
             ! Unary plus is a parse error. The previous struct stays.
             call skip_to_delim(sc)
@@ -2055,10 +2065,19 @@ contains
          end if
          if (peek(sc) == '(') fate = paren_fate(sc)
          if (peek(sc) == '(' .and. fate == 0 .and. paren_odd(sc)) then
-            ! A list or a leading-dot float does not replace the struct.
-            call take_paren_group(sc)
-            err = CAPNP_ERR_ARG
-            return
+            ! `[1]` is a list. `(.5, tag = 3)` still reads the later field.
+            at = sc%i
+            sc%i = sc%i + 1
+            call skip_ws(sc)
+            ch = peek(sc)
+            sc%i = at
+            ! `.5` is a positional miss. A finished call is not.
+            dotf = ch == '.'
+            if (ch == '[') then
+               call take_paren_group(sc)
+               err = CAPNP_ERR_ARG
+               return
+            end if
          end if
          if (fate == 4) then
             ! Junk after the group keeps the previous struct.
@@ -2086,7 +2105,7 @@ contains
             closed = .true.
             err = CAPNP_ERR_ARG
          else
-         if (composite_hard(sc)) then
+         if (composite_hard(sc) .and. .not. dotf) then
             sc%hard = .true.
             err = CAPNP_ERR_ARG
             return
@@ -6405,6 +6424,7 @@ contains
    end function shorthand_rejected
 
    !> True when this token can be one positional value, not `$4` or `4 = 9`.
+   !> `.5` is that value. Junk after it still leaves the next field.
    function value_slot(sc) result(y)
       type(scan_t), intent(inout) :: sc
       logical :: y
@@ -6427,8 +6447,14 @@ contains
          sc%i = mark
          return
       end if
-      y = is_ident_start(c) .or. c == '-' .or. c == '+' .or. c == '"' .or. &
-          c == '(' .or. c == '`'
+      if (c == '.' .and. sc%i < sc%n) then
+         if (sc%s(sc%i + 1:sc%i + 1) >= '0' .and. &
+             sc%s(sc%i + 1:sc%i + 1) <= '9') y = .true.
+      end if
+      if (.not. y) then
+         y = is_ident_start(c) .or. c == '-' .or. c == '+' .or. c == '"' .or. &
+             c == '(' .or. c == '`'
+      end if
       sc%i = mark
    end function value_slot
 
