@@ -61,8 +61,8 @@ That build leaves the RPC sources out of the library.
 It also writes module files under `build/flang-new_*`.
 A later `fpm test` runs 3 cases that search `build` and open the newest module file.
 gfortran rejects the flang module, and those cases exit 1.
-Remove `build/flang-new_*` before that test.
 The 3 cases are `canonical-release`, `unloaded-guard`, and `json-unloaded-guard`.
+Remove `build/flang-new_*` before that test.
 
 LFortran. The 3 flags are required. Redirect standard input from `/dev/null`.
 
@@ -72,6 +72,16 @@ $ fpm test --compiler lfortran --flag "--separate-compilation --cpp --realloc-lh
 
 LFortran 0.71.0 stops in `src/capnp_rpc.f90` while deallocating 1
 polymorphic pointer, so that command does not finish on that compiler.
+That command writes `build/lfortran_*` before it stops, including `capnp_canonical.mod`.
+`canonical-release` opens that module and stops because the file is not a GNU Fortran module file.
+The command does not write `capnp_text.mod` or `capnp_json.mod`.
+`unloaded-guard` and `json-unloaded-guard` still use the gfortran modules.
+Remove `build/flang-new_*` and `build/lfortran_*` before the gfortran suite.
+
+```console
+$ rm -rf build/flang-new_* build/lfortran_*
+$ fpm test < /dev/null
+```
 
 `--separate-compilation` writes 1 object per file, which is what fpm links. `--cpp` preprocesses `src/capnp_endian.F90` (`#ifdef __OPTIMIZE__`). `--realloc-lhs-arrays` reallocates allocatable arrays and deferred-length characters on assignment. `< /dev/null` closes standard input so an LFortran invocation that reads a program from the terminal does not wait. Flag-by-flag notes, Meson, CMake, and pkg-config are in the [install page](docs/orgmode/install.org).
 
