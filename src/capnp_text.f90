@@ -751,8 +751,8 @@ contains
 
    !> Zero one inline group so a later assignment replaces it. Wire zeros
    !> read back as schema defaults. seen marks group nodes already on this
-   !> walk. A repeated node is a scope cycle. Nodes the walk does not enter
-   !> do not extend it.
+   !> walk. The walk returns CAPNP_ERR_DEPTH at a repeated node. Nodes the
+   !> walk does not enter do not extend it.
    subroutine clear_inline_group(schema, idx, p, env, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx

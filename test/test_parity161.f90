@@ -460,8 +460,8 @@ contains
       call finish(msg, schema, err)
    end subroutine load_two
 
-   !> Two groups, each scoped to the other. C++ 1.6.1 loads this cycle.
-   !> Text assignment must return a depth error instead of recursing.
+   !> 2 groups, each scoped to the other. Cap'n Proto 1.6.1 loads this cycle.
+   !> Text decode of (g = ()) returns CAPNP_ERR_DEPTH at a group node already entered.
    subroutine load_cycle(schema, err)
       type(capnp_dyn_schema_t), intent(out) :: schema
       integer, intent(out) :: err
