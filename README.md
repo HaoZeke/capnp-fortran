@@ -479,9 +479,10 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 ## Coverage
 
 ```console
-$ pixi run -e coverage coverage
+$ pixi run -e coverage coverage < /dev/null
 ```
 
+The `< /dev/null` is the same redirect as on `fpm test`.
 That runs `fpm test` with gfortran `--coverage` and writes `coverage-report/`. CI (`.github/workflows/coverage.yml`) uploads that report as a GitHub Actions artifact and posts a job summary and a PR comment. A [Codecov](https://codecov.io) upload runs when the secret `CODECOV_TOKEN` is set. You create that token at [app.codecov.io](https://app.codecov.io). Without the secret the upload step does not fail the job.
 
 ## Layout

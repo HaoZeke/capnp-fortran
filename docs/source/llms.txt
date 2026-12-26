@@ -34,8 +34,10 @@ Declare `type(capnp_message_t), target :: msg`. Check `err` after every call.
 ```sh
 git clone https://github.com/HaoZeke/capnp-fortran.git
 cd capnp-fortran
-fpm build && fpm test
+fpm build && fpm test < /dev/null
 ```
+
+`test_gate2` reads standard input. An open terminal keeps that read waiting.
 
 ## First message
 
