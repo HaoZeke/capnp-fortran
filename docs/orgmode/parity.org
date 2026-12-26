@@ -69,8 +69,10 @@ emit a pipeline client type. You build one with =rpc_pipeline_cap=.
 The client type extends the client of the first superclass.
 =emit_client_as_supers= in =app/capnpc_emit.f90= writes
 =<iface>_as_<S>= for each further superclass, transitive parents
-included. No schema in this tree uses =extends=, so the fpm suite
-does not call that conversion.
+included. Checked-in =.capnp= files do not use =extends=.
+=test/codegen_parity.sh= writes schemas that do. 2 fpm cases call
+the conversion. =g54= calls =child_as_beta=. =g58= calls
+=child_as_beta_begin_2= and =d_as_c=.
 
 * Generics
 
