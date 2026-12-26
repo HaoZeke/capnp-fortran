@@ -2339,16 +2339,26 @@ contains
             call capnp_set_bool(p, off, bv, err, default=capnp_def_bool(dv))
          end if
       case (TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64)
-         call j_signed(cx, jv, iv, err)
-         if (err /= CAPNP_OK) return
+         if (jv%k == JK_NUM .and. tw /= TYPE_INT64) then
+            call narrow_signed(cx, jv%num, tw, iv)
+            err = CAPNP_OK
+         else
+            call j_signed(cx, jv, iv, err)
+            if (err /= CAPNP_OK) return
+         end if
          call capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)
          if (err == CAPNP_ERR_ARG) then
             cx%value_bad = .true.
             err = CAPNP_OK
          end if
       case (TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
-         call j_unsigned(cx, jv, iv, err)
-         if (err /= CAPNP_OK) return
+         if (jv%k == JK_NUM .and. tw /= TYPE_UINT64) then
+            call narrow_unsigned(cx, jv%num, tw, iv)
+            err = CAPNP_OK
+         else
+            call j_unsigned(cx, jv, iv, err)
+            if (err /= CAPNP_OK) return
+         end if
          call capnp_put_unsigned(p, off, tw, iv, in_list, ix, dv, err)
          if (err == CAPNP_ERR_ARG) then
             cx%value_bad = .true.
@@ -2438,6 +2448,71 @@ contains
       err = CAPNP_OK
       cx%number_bad = .true.
    end subroutine recover_i64
+
+   !> 1.4.0 checks the double against the destination width.
+   !> Int64's 2^63 case is not applied before that check.
+   subroutine narrow_signed(cx, x, tw, iv)
+      type(json_dec_t), intent(inout) :: cx
+      real(real64), intent(in) :: x
+      integer, intent(in) :: tw
+      integer(int64), intent(out) :: iv
+      real(real64) :: lo, hi
+      integer(int64) :: lo_i, hi_i
+      lo = -128.0_real64
+      hi = 127.0_real64
+      lo_i = -128_int64
+      hi_i = 127_int64
+      if (tw == TYPE_INT16) then
+         lo = -32768.0_real64
+         hi = 32767.0_real64
+         lo_i = -32768_int64
+         hi_i = 32767_int64
+      else if (tw == TYPE_INT32) then
+         lo = -2147483648.0_real64
+         hi = 2147483647.0_real64
+         lo_i = -2147483648_int64
+         hi_i = 2147483647_int64
+      end if
+      call fit_f64(cx, x, lo, hi, lo_i, hi_i, iv)
+   end subroutine narrow_signed
+
+   subroutine narrow_unsigned(cx, x, tw, iv)
+      type(json_dec_t), intent(inout) :: cx
+      real(real64), intent(in) :: x
+      integer, intent(in) :: tw
+      integer(int64), intent(out) :: iv
+      real(real64) :: hi
+      integer(int64) :: hi_i
+      hi = 255.0_real64
+      hi_i = 255_int64
+      if (tw == TYPE_UINT16) then
+         hi = 65535.0_real64
+         hi_i = 65535_int64
+      else if (tw == TYPE_UINT32) then
+         hi = 4294967295.0_real64
+         hi_i = 4294967295_int64
+      end if
+      call fit_f64(cx, x, 0.0_real64, hi, 0_int64, hi_i, iv)
+   end subroutine narrow_unsigned
+
+   subroutine fit_f64(cx, x, lo, hi, lo_i, hi_i, iv)
+      type(json_dec_t), intent(inout) :: cx
+      real(real64), intent(in) :: x, lo, hi
+      integer(int64), intent(in) :: lo_i, hi_i
+      integer(int64), intent(out) :: iv
+      if (ieee_is_nan(x) .or. x < lo) then
+         iv = lo_i
+         cx%value_bad = .true.
+         return
+      end if
+      if (.not. ieee_is_finite(x) .or. x > hi) then
+         iv = hi_i
+         cx%value_bad = .true.
+         return
+      end if
+      iv = int(x, int64)
+      if (real(iv, real64) /= x) cx%value_bad = .true.
+   end subroutine fit_f64
 
    subroutine j_signed(cx, jv, iv, err)
       type(json_dec_t), intent(inout) :: cx
