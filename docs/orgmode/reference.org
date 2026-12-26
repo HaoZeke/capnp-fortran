@@ -243,7 +243,7 @@ A positive length calls the slice copy.
 
 =capnp_list_set_texts= writes every element of 1 =List(Text)=.
 =size(texts)= equals the list length.
-Array element 0 is list element 0.
+The element at =lbound(texts, 1)= is list element 0.
 1 bump covers every text that fits in 1 segment tail.
 An occupied slot uses =capnp_list_set_text=.
 A composite list uses =capnp_list_set_text=.
