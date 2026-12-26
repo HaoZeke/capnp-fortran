@@ -1444,7 +1444,7 @@ contains
       type(capnp_ptr_t) :: f
       character(len=:), allocatable :: name
       integer :: parens, mark, slots, parsed, vmark
-      logical :: saw_named, held, dirty, slot_ok, shaped_saved
+      logical :: saw_named, held, dirty, slot_ok, shaped_saved, was_hard
       err = CAPNP_OK
       held = .false.
       dirty = .false.
@@ -1463,12 +1463,42 @@ contains
       saw_named = .false.
       call skip_ws(sc)
       do while (peek(sc) == '(')
+         ! `((n = 4))` and `((u8 = 1),)` wrap the body.
+         ! `((u8 = 1), i8 = 2)` is one tuple slot, then a named field.
+         if (.not. paren_wraps_rest(sc) .and. .not. paren_trailing_body(sc)) exit
          sc%i = sc%i + 1
          parens = parens + 1
          call skip_ws(sc)
       end do
       do
          call skip_ws(sc)
+         if (peek(sc) == '(') then
+            was_hard = sc%hard
+            call take_paren_group(sc)
+            if (sc%hard .and. .not. was_hard) then
+               err = CAPNP_ERR_ARG
+               sc%struct_ok = .false.
+               return
+            end if
+            slots = slots + 1
+            slot_ok = .false.
+            held = .true.
+            dirty = .true.
+            sc%shaped = .true.
+            err = CAPNP_OK
+            call skip_ws(sc)
+            if (peek(sc) == ',') then
+               sc%i = sc%i + 1
+               cycle
+            else if (peek(sc) == ')') then
+               sc%i = sc%i + 1
+               exit
+            else
+               err = CAPNP_ERR_ARG
+               sc%struct_ok = .false.
+               return
+            end if
+         end if
          if (peek(sc) == ')') then
             sc%i = sc%i + 1
             exit
@@ -1555,6 +1585,27 @@ contains
                      sc%i = sc%i + 1
                      exit
                   end if
+                  ! `(1, 2)` is not two fields. The struct stays empty.
+                  if (.not. name_assign(sc)) then
+                     if (sc%hit) then
+                        call clear_inline_group(schema, idx, p, env, err, &
+                           all_arms=.true.)
+                        if (err /= CAPNP_OK) return
+                     end if
+                     call skip_to_delim(sc)
+                     if (sc%hard) then
+                        sc%struct_ok = .false.
+                        return
+                     end if
+                     call skip_ws(sc)
+                     if (peek(sc) == ')') sc%i = sc%i + 1
+                     sc%shaped = .true.
+                     held = .true.
+                     dirty = .true.
+                     if (slots < 1) slots = 1
+                     err = CAPNP_OK
+                     exit
+                  end if
                   ! A named field follows. The positional value is not kept.
                   if (sc%hit) then
                      call clear_inline_group(schema, idx, p, env, err, &
@@ -1570,6 +1621,11 @@ contains
                   err = CAPNP_ERR_ARG
                   sc%struct_ok = .false.
                   if (peek(sc) == ')') sc%i = sc%i + 1
+                  ! `((1))` still has the outer group closer. The next field stays.
+                  if (parens > 0) then
+                     call close_parens(sc, parens, err)
+                     err = CAPNP_ERR_ARG
+                  end if
                   return
                end if
                sc%i = sc%i + 1
@@ -1706,6 +1762,11 @@ contains
          ! init() replaces the previous group, restoring defaults.
          ! `b = 1` is not a value, so the previous group stays.
          call skip_ws(sc)
+         if (composite_hard(sc)) then
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
          if (peek(sc) /= '(' .and. shorthand_rejected(sc)) then
             ! `"a".foo` is a member. capnp 1.4.0 throws before it prints.
             if (external_primary(sc)) sc%hard = .true.
@@ -1767,6 +1828,11 @@ contains
          soft = .false.
          closed = .false.
          grouped = .false.
+         if (composite_hard(sc)) then
+            sc%hard = .true.
+            err = CAPNP_ERR_ARG
+            return
+         end if
          if (peek(sc) == '(') then
             grouped = .true.
             call parse_struct(schema, idx, q, cenv, sc, depth, err, .true.)
@@ -1866,7 +1932,7 @@ contains
                end if
                sc%i = at
             end if
-            if (hard_value(sc) .or. applied_value(sc)) sc%hard = .true.
+            call note_list_miss(sc)
             if (.not. sc%hard) call skip_field_value(sc, held)
             err = CAPNP_ERR_ARG
             return
@@ -2034,16 +2100,13 @@ contains
       parens = 0
       call skip_ws(sc)
       ch = peek(sc)
-      ! `(1(x))`, `(1).foo`, and `"a".foo` are external values.
+      ! `1 (x)` and `1.5 (x)` are calls. capnp 1.4.0 prints nothing.
       ! `+(1)` and `-(1)` are parse errors, so the message stays.
-      ! A digit is a number. The call check runs after that number.
-      if (capnp_dec_digit(ch) < 0) then
-         if (external_primary(sc)) then
-            sc%hard = .true.
-            sc%defer = .true.
-            err = CAPNP_ERR_ARG
-            return
-         end if
+      if (external_primary(sc)) then
+         sc%hard = .true.
+         sc%defer = .true.
+         err = CAPNP_ERR_ARG
+         return
       end if
       if (ch == "'" .or. ch == '{' .or. ch == '}' .or. ch == ';' .or. ch == achar(92)) then
          sc%hard = .true.
@@ -4490,6 +4553,216 @@ contains
       if (sc%s(sc%i:sc%i + 2) == '0x"') y = empty_blob(sc, sc%i + 2)
    end function rejected_blob
 
+   !> `(foo)`, `(.foo)`, `(foo.bar)`, and `(1(x))` finished at a separator.
+   function paren_closed_miss(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y, was, closed
+      integer :: mark, a, b
+      character(len=1) :: c
+      y = .false.
+      call skip_ws(sc)
+      if (peek(sc) /= '(') return
+      mark = sc%i
+      was = sc%hard
+      a = sc%i + 1
+      call take_paren_group(sc)
+      if (sc%hard .and. .not. was) then
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
+      b = sc%i - 2
+      call skip_ws(sc)
+      c = peek(sc)
+      closed = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      sc%hard = was
+      sc%i = mark
+      if (.not. closed .or. b < a) return
+      y = external_body(sc%s(a:b))
+   end function paren_closed_miss
+
+   !> True when the whole group is one external name, member, or call.
+   function external_body(body) result(y)
+      character(len=*), intent(in) :: body
+      logical :: y
+      integer :: i, n, a, b
+      character(len=1) :: c
+      y = .false.
+      n = len(body)
+      i = 1
+      b = n
+      do while (i <= b)
+         c = body(i:i)
+         if (c == '#') then
+            do while (i <= b .and. body(i:i) /= achar(10))
+               i = i + 1
+            end do
+         else if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+                  c /= achar(13)) then
+            exit
+         else
+            i = i + 1
+         end if
+      end do
+      do while (b >= i)
+         c = body(b:b)
+         if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. c == achar(13) .or. &
+             c == ',') then
+            b = b - 1
+         else
+            exit
+         end if
+      end do
+      if (i > b) return
+      if (index(body(i:b), '=') > 0) return
+      c = body(i:i)
+      if (c == '.') then
+         y = .true.
+         return
+      end if
+      if (is_ident_start(c)) then
+         a = i
+         i = i + 1
+         do while (i <= b .and. is_ident_cont(body(i:i)))
+            i = i + 1
+         end do
+         if (i > b) then
+            y = .not. literal_name(body(a:i - 1))
+            return
+         end if
+         y = body(i:i) == '.' .or. body(i:i) == '('
+         return
+      end if
+      if (c >= '0' .and. c <= '9') then
+         do while (i <= b .and. body(i:i) >= '0' .and. body(i:i) <= '9')
+            i = i + 1
+         end do
+         y = i <= b .and. body(i:i) == '('
+      end if
+   end function external_body
+
+   !> `foo`, `0X10`, `(foo)`, and `1 (x)` where a list was required.
+   subroutine note_list_miss(sc)
+      type(scan_t), intent(inout) :: sc
+      if (lex_hard(sc) .or. broken_prefix(sc)) then
+         sc%hard = .true.
+         return
+      end if
+      if (hard_value(sc) .or. applied_value(sc) .or. paren_closed_miss(sc)) then
+         sc%hard = .true.
+         sc%defer = .true.
+      end if
+   end subroutine note_list_miss
+
+   !> True when this '(' group is the whole remaining struct body.
+   function paren_wraps_rest(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y, was
+      integer :: mark
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      was = sc%hard
+      if (peek(sc) /= '(') return
+      call take_paren_group(sc)
+      if (sc%hard .and. .not. was) then
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
+      call skip_ws(sc)
+      c = peek(sc)
+      y = c == ')' .or. c == achar(0)
+      sc%hard = was
+      sc%i = mark
+   end function paren_wraps_rest
+
+   !> `((u8 = 1),)` is the body plus a trailing comma.
+   function paren_trailing_body(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y, was
+      integer :: mark
+      character(len=1) :: c
+      y = .false.
+      mark = sc%i
+      was = sc%hard
+      if (peek(sc) /= '(') return
+      call take_paren_group(sc)
+      if (sc%hard .and. .not. was) then
+         sc%hard = was
+         sc%i = mark
+         return
+      end if
+      call skip_ws(sc)
+      if (peek(sc) == ',') then
+         sc%i = sc%i + 1
+         call skip_ws(sc)
+         c = peek(sc)
+         y = c == ')' .or. c == achar(0)
+      end if
+      sc%hard = was
+      sc%i = mark
+   end function paren_trailing_body
+
+   !> A finished name, member, or call where a struct or a group was required.
+   function composite_hard(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      y = lex_hard(sc) .or. broken_prefix(sc) .or. hard_value(sc) .or. &
+          applied_value(sc) .or. paren_closed_miss(sc)
+   end function composite_hard
+
+   !> True when `name =` is the next slot.
+   function name_assign(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: mark, err
+      character(len=:), allocatable :: name
+      y = .false.
+      mark = sc%i
+      call skip_ws(sc)
+      if (.not. is_ident_start(peek(sc))) then
+         sc%i = mark
+         return
+      end if
+      call read_ident(sc, name, err)
+      if (err == CAPNP_OK) then
+         call skip_ws(sc)
+         y = peek(sc) == '='
+      end if
+      sc%i = mark
+   end function name_assign
+
+   !> One `0x"..."` token, including spaces inside the quotes.
+   subroutine consume_blob(sc)
+      type(scan_t), intent(inout) :: sc
+      integer :: d1, d2
+      if (rejected_blob(sc)) then
+         sc%hard = .true.
+         return
+      end if
+      sc%i = sc%i + 3
+      do
+         do while (peek(sc) == ' ' .or. peek(sc) == achar(9) .or. &
+                   peek(sc) == achar(10) .or. peek(sc) == achar(11) .or. &
+                   peek(sc) == achar(12) .or. peek(sc) == achar(13))
+            sc%i = sc%i + 1
+         end do
+         if (peek(sc) == '"') then
+            sc%i = sc%i + 1
+            return
+         end if
+         d1 = capnp_hex_digit(peek(sc))
+         sc%i = sc%i + 1
+         d2 = capnp_hex_digit(peek(sc))
+         if (d1 < 0 .or. d2 < 0) then
+            sc%hard = .true.
+            return
+         end if
+         sc%i = sc%i + 1
+      end do
+   end subroutine consume_blob
+
    !> True when a group shorthand is not 1 value. The previous group stays.
    function shorthand_rejected(sc) result(y)
       type(scan_t), intent(inout) :: sc
@@ -4512,6 +4785,8 @@ contains
          call take_tick(sc)
       else if (c == '-' .or. c == '+') then
          sc%i = sc%i + 1
+         ! `- 1` is the integer -1. `-(1)` is not that integer.
+         call skip_ws(sc)
          do while (capnp_dec_digit(peek(sc)) >= 0 .or. peek(sc) == '.')
             sc%i = sc%i + 1
          end do
@@ -4988,6 +5263,10 @@ contains
       logical :: esc
       call skip_ws(sc)
       c = peek(sc)
+      if (blob_at(sc)) then
+         call consume_blob(sc)
+         return
+      end if
       if (c == '(' .or. c == '[') then
          depth = 0
          q = achar(0)

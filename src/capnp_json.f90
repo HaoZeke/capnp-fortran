@@ -1994,7 +1994,8 @@ contains
       type(capnp_ptr_t) :: raw_t, t, q, et, dv, al
       type(capnp_brand_env_t) :: cenv
       type(disc_opts_t) :: gdisc, no_disc
-      integer :: tw, idx, dw, pw, mode
+      integer :: tw, idx, dw, pw, stat, mode
+      integer(int8), allocatable :: empty(:)
       integer(int64) :: off
       err = CAPNP_OK
       if (field_which(f) == FIELD_GROUP) then
@@ -2048,6 +2049,17 @@ contains
          call fill_struct(cx, schema, idx, q, cenv, no_disc, jv, depth, .false., err)
       case (TYPE_DATA)
          call fill_data(p, int(off), jv, mode, .false., 0_int64, err)
+         ! `{}` and `[]` on $Json.hex or $Json.base64 store no bytes and still print.
+         if (err /= CAPNP_OK .and. (mode == 1 .or. mode == 2) .and. &
+             (jv%k == JK_ARR .or. jv%k == JK_OBJ)) then
+            allocate (empty(0), stat=stat)
+            if (stat /= 0) then
+               err = CAPNP_ERR_ALLOC
+            else
+               call capnp_set_data(p, int(off), empty, err)
+               if (err == CAPNP_OK) cx%value_bad = .true.
+            end if
+         end if
       case default
          call fill_scalar(cx, schema, t, p, off, dv, jv, .false., 0_int64, err)
       end select

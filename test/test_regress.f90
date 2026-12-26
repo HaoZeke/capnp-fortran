@@ -3657,6 +3657,16 @@ contains
          'cmp_in text:canonical Num "(u8 = 08.5 (x), i8 = 3)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 08.5.junk, i8 = 3)"'//achar(10)// &
          'cmp_in text:canonical Num "(u8 = 1.2.3, i8 = 3)"'//achar(10)// &
+         'cmp_in text:canonical Flag "(b = 1 (x), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = (foo))"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = 0X10)"'//achar(10)// &
+         'cmp_in text:canonical Lst "(u8s = 0x\"ab cd\")"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (1, 2), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Nest "(inner = (true, false), tag = 9)"'//achar(10)// &
+         'cmp_in text:canonical Num "((u8 = 1), i8 = 2)"'//achar(10)// &
+         'cmp_in text:canonical G "(box = - 1, tag = 3)"'//achar(10)// &
+         'cmp_in text:canonical USt "(u = ((1)), tag = 7)"'//achar(10)// &
+         'cmp_in text:canonical Grid "(grid = [foo] junk, tag = 5)"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = 1.2.3)"'//achar(10)// &
          'cmp_in text:canonical Lst "(u8s = foo junk)"'//achar(10)// &
          'cmp_in text:canonical Grid "(grid = [0x\"ab\", 0x\"cd\"], tag = 5)"'//achar(10)// &
