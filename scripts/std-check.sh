@@ -75,4 +75,4 @@ echo "All sources conform to -std=f2018."
 
 # The unit suites use fpm's default flags. No extra line-length switch.
 root=$(cd "$(dirname "$0")/.." && pwd)
-(cd "$root" && fpm test)
+(cd "$root" && fpm test < /dev/null)

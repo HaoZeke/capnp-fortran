@@ -39,7 +39,7 @@ rm -rf build
 # The parity cases link the instrumented library from this one build tree.
 export CAPNP_BUILD_DIR="$ROOT/build"
 echo "==> fpm test with --coverage (gfortran=$GFORTRAN_BIN gcov=$GCOV_BIN)"
-fpm test --flag "--coverage -O0 -g" --link-flag "--coverage" "$@"
+fpm test --flag "--coverage -O0 -g" --link-flag "--coverage" "$@" < /dev/null
 
 SAMPLE_GCDA="$(find build -name 'src_*.gcda' 2>/dev/null | head -1 || true)"
 if [[ -z "${SAMPLE_GCDA}" ]]; then
