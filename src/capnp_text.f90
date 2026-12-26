@@ -1367,6 +1367,12 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      ! A member, an application, an import, or an embed does not resolve.
+      if (unresolved_value(sc)) then
+         sc%hard = .true.
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (field_which(f) == FIELD_GROUP) then
          idx = capnp_codec_find_id(schema, field_group_type_id(f))
          if (idx == 0) then
@@ -1559,7 +1565,7 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: lst, et
       integer :: n, i, at, parens, open_at
-      logical :: wrap_ok
+      logical :: wrap_ok, sole_empty
       err = CAPNP_OK
       if (depth > depth_cap(parent)) then
          err = CAPNP_ERR_DEPTH
@@ -1568,8 +1574,14 @@ contains
       parens = 0
       open_at = sc%i
       call skip_ws(sc)
+      ! Unwrap a parenthesis only when it holds 1 item. A tuple stays soft.
       do while (peek(sc) == '(')
          sc%i = sc%i + 1
+         call paren_item_count(sc, n, sole_empty)
+         if (sole_empty .or. n /= 1) then
+            sc%i = sc%i - 1
+            exit
+         end if
          parens = parens + 1
          call skip_ws(sc)
       end do
@@ -1648,6 +1660,11 @@ contains
       call value_closed(sc, closed)
       if (sc%hard .or. .not. closed) then
          sc%syntax = .true.
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (unresolved_value(sc)) then
+         sc%hard = .true.
          err = CAPNP_ERR_ARG
          return
       end if
@@ -3044,31 +3061,49 @@ contains
       call skip_to_delim(sc, err)
    end subroutine unknown_expr
 
-   subroutine take_expr(sc, ok, err)
+   subroutine take_expr(sc, ok, err, external)
       type(scan_t), intent(inout) :: sc
       logical, intent(out) :: ok
       integer, intent(out) :: err
+      !> True when the expression is a member, an application, an import,
+      !> an embed, or an absolute name.
+      logical, intent(out), optional :: external
       character(len=:), allocatable :: tok
       character(len=1) :: c
+      logical :: ext
       err = CAPNP_OK
       ok = .false.
+      ext = .false.
       call skip_ws(sc)
       c = peek(sc)
       if (c == '(' .or. c == '[') then
          call take_wrapped(sc, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            if (present(external)) external = ext
+            return
+         end if
          ok = .true.
       else if (c == '"' .or. c == '`') then
          call read_string(sc, tok, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            if (present(external)) external = ext
+            return
+         end if
          ok = .true.
       else if (c == '.') then
          call take_dot(sc, ok, err)
-         if (err /= CAPNP_OK .or. .not. ok) return
+         if (err /= CAPNP_OK .or. .not. ok) then
+            if (present(external)) external = ext
+            return
+         end if
+         ext = .true.
       else if (c == '-') then
          ! '-' applies to a number or to inf. A name or a string is not an expression.
          call take_minus(sc, ok, err)
-         if (err /= CAPNP_OK .or. .not. ok) return
+         if (err /= CAPNP_OK .or. .not. ok) then
+            if (present(external)) external = ext
+            return
+         end if
       else if ((c >= '0' .and. c <= '9') .or. is_ident_start(c)) then
          call read_numeric(sc, tok, err)
          if (err /= CAPNP_OK) then
@@ -3076,31 +3111,58 @@ contains
             if (.not. sc%hard .and. peek(sc) == '"') then
                err = CAPNP_OK
                call read_string(sc, tok, err)
-               if (err /= CAPNP_OK) return
+               if (err /= CAPNP_OK) then
+                  if (present(external)) external = ext
+                  return
+               end if
                ok = .true.
             else
+               if (present(external)) external = ext
                return
             end if
          else
             ok = .true.
+            ! import and embed take 1 string. A second string is another token.
+            if (tok == 'import' .or. tok == 'embed') then
+               call skip_ws(sc)
+               c = peek(sc)
+               if (c == '"' .or. c == '`') then
+                  call consume_one_string(sc, err)
+                  if (err /= CAPNP_OK) then
+                     if (present(external)) external = ext
+                     return
+                  end if
+                  ext = .true.
+               end if
+            end if
          end if
       else
+         if (present(external)) external = ext
          return
       end if
       do
          call skip_ws(sc)
          c = peek(sc)
          if (c == '.') then
+            ext = .true.
             sc%i = sc%i + 1
             call read_ident(sc, tok, err)
-            if (err /= CAPNP_OK) return
+            if (err /= CAPNP_OK) then
+               if (present(external)) external = ext
+               return
+            end if
          else if (c == '(') then
+            ext = .true.
             call take_wrapped(sc, err)
-            if (err /= CAPNP_OK) return
+            if (err /= CAPNP_OK) then
+               if (present(external)) external = ext
+               return
+            end if
          else
             exit
          end if
       end do
+      if (present(external)) external = ext
    end subroutine take_expr
 
    !> '-' applies to a number or to inf.
@@ -3158,7 +3220,23 @@ contains
       ok = .false.
       saved = sc%i
       call skip_ws(sc)
-      ! 0x"..." is 1 data literal. take_expr stops on the quote.
+      call take_expr(sc, expr_ok, err)
+      if (sc%hard) then
+         sc%i = saved
+         return
+      end if
+      if (err == CAPNP_OK .and. expr_ok) then
+         call skip_ws(sc)
+         c = peek(sc)
+         ok = c == achar(0) .or. c == ',' .or. c == ')' .or. c == ']'
+      end if
+      if (ok) then
+         sc%i = saved
+         return
+      end if
+      ! A data literal take_expr did not accept. A suffix is not this fallback.
+      sc%i = saved
+      call skip_ws(sc)
       if (sc%i + 2 <= sc%n) then
          if (sc%s(sc%i:sc%i + 2) == '0x"') then
             j = sc%i
@@ -3175,23 +3253,90 @@ contains
                   ok = c == ',' .or. c == ')' .or. c == ']'
                end if
             end if
-            sc%i = saved
-            return
          end if
       end if
       sc%i = saved
-      call take_expr(sc, expr_ok, err)
-      if (sc%hard) then
-         sc%i = saved
-         return
-      end if
-      if (err == CAPNP_OK .and. expr_ok) then
+   end subroutine value_closed
+
+   !> True when the value is 1 expression 1.4.0 does not resolve.
+   !> A 1-item parenthesis is opened so a suffix inside it is visible.
+   !> 2 items stay a tuple.
+   recursive function unresolved_value(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y
+      integer :: saved, err, n_item
+      logical :: ok, ext, sole_empty, was_hard
+      character(len=1) :: c
+      y = .false.
+      saved = sc%i
+      was_hard = sc%hard
+      call take_expr(sc, ok, err, ext)
+      if (.not. sc%hard .and. err == CAPNP_OK .and. ok .and. ext) then
          call skip_ws(sc)
          c = peek(sc)
-         ok = c == achar(0) .or. c == ',' .or. c == ')' .or. c == ']'
+         y = c == achar(0) .or. c == ',' .or. c == ')' .or. c == ']'
       end if
+      if (.not. y) then
+         sc%hard = was_hard
+         sc%i = saved
+         call skip_ws(sc)
+         if (peek(sc) == '(') then
+            sc%i = sc%i + 1
+            call paren_item_count(sc, n_item, sole_empty)
+            if (.not. sole_empty .and. n_item == 1) y = unresolved_value(sc)
+         end if
+      end if
+      sc%hard = was_hard
       sc%i = saved
-   end subroutine value_closed
+   end function unresolved_value
+
+   !> 1 string token. The next string stays put.
+   subroutine consume_one_string(sc, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: err
+      character(len=1) :: quote
+      err = CAPNP_OK
+      call skip_ws(sc)
+      quote = peek(sc)
+      if (quote /= '"' .and. quote /= '`') then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      sc%i = sc%i + 1
+      do
+         if (sc%i > sc%n) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (quote == '`') then
+            if (sc%s(sc%i:sc%i) == achar(10) .or. sc%s(sc%i:sc%i) == achar(13)) exit
+            sc%i = sc%i + 1
+            cycle
+         end if
+         if (sc%s(sc%i:sc%i) == achar(10)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (sc%s(sc%i:sc%i) == '\') then
+            if (sc%i + 1 > sc%n) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+            sc%i = sc%i + 2
+            cycle
+         end if
+         if (sc%s(sc%i:sc%i) == '"') exit
+         sc%i = sc%i + 1
+      end do
+      if (quote == '`') then
+         if (sc%s(sc%i:sc%i) == achar(13)) then
+            if (sc%i < sc%n) then
+               if (sc%s(sc%i + 1:sc%i + 1) == achar(10)) sc%i = sc%i + 1
+            end if
+         end if
+      end if
+      sc%i = sc%i + 1
+   end subroutine consume_one_string
 
    !> True when the ident at the scanner is true, false, void, nan, or inf.
    function literal_here(sc) result(y)
@@ -3272,8 +3417,9 @@ contains
       ok = .false.
       if (peek(sc) /= '.') return
       sc%i = sc%i + 1
+      ! A gap may sit between '.' and the name. .5 stays a broken number.
+      call skip_ws(sc)
       c = peek(sc)
-      ! .5 is '.' then a number, so the item does not parse. .name is 1 name.
       if (is_ident_start(c)) then
          sc%i = sc%i + 1
          do while (is_ident_cont(peek(sc)))

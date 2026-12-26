@@ -529,6 +529,30 @@ contains
                  '1 trailing paren drops that message', .true.)
       call match(error, '(count = 1) (count = 2) x', 'text:binary', &
                  '1 trailing name drops that message', .true.)
+      call match(error, '(b = . foo)', 'text:binary', &
+                 'spaced absolute name writes nothing', .true.)
+      call match(error, '(box = (nope = . foo))', 'text:binary', &
+                 'spaced absolute name on an unknown field keeps the struct', .true.)
+      call match(error, '(b = nan.x)', 'text:binary', &
+                 'literal member writes nothing', .true.)
+      call match(error, '(i32 = "a".x)', 'text:binary', &
+                 'string member writes nothing', .true.)
+      call match(error, '(dat = 0x"61".x)', 'text:binary', &
+                 'data member writes nothing', .true.)
+      call match(error, '(li32 = [1].x)', 'text:binary', &
+                 'list member writes nothing', .true.)
+      call match(error, '(box = (n = 1).x)', 'text:binary', &
+                 'struct member writes nothing', .true.)
+      call match(error, '(g = (gx = 1).x)', 'text:binary', &
+                 'group member writes nothing', .true.)
+      call match(error, '(i32 = import "/nope")', 'text:binary', &
+                 'import writes nothing', .true.)
+      call match(error, '(txt = embed "/nope")', 'text:binary', &
+                 'embed writes nothing', .true.)
+      call match(error, '(box = (nope = import "/nope"))', 'text:binary', &
+                 'import on an unknown field keeps the struct', .true.)
+      call match(error, '(i32 = import "a" "b")', 'text:binary', &
+                 'import with a second string stays soft', .true.)
       call match(error, '(count = 1).foo', 'text:binary', &
                  'member suffix writes defaults', .true.)
       call match(error, '(count = 1).foo.bar', 'text:binary', &
