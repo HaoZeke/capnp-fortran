@@ -6879,9 +6879,17 @@ contains
          sc%i = sc%i + 1
       end do
       call skip_ws(sc)
-      if (peek(sc) /= '=') return
-      sc%i = sc%i + 1
-      call skip_field_value(sc, clean)
+      if (peek(sc) == '=') then
+         sc%i = sc%i + 1
+         call skip_field_value(sc, clean)
+         return
+      end if
+      ! `$4 junk`, `$4 .foo`, and `$4 (x)` are one missed slot.
+      ! The next field stays. A `{` or a quote still writes 0 bytes.
+      if (peek(sc) /= ',' .and. peek(sc) /= ')' .and. peek(sc) /= ']' .and. &
+          peek(sc) /= achar(0)) then
+         call skip_to_delim(sc)
+      end if
    end subroutine skip_bad_slot
 
    !> An external name throws only when the enclosing list is finished.
