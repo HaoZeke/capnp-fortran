@@ -271,9 +271,10 @@ contains
       type(json_dec_t) :: cx
       type(jpool), target :: local_pool
       integer :: dw, pw, nul
-      logical :: token_bad, hold_pool
+      logical :: token_bad, hold_pool, took
       err = CAPNP_OK
       token_bad = .false.
+      took = .false.
       last_number_failed = .false.
       if (present(number_failed)) number_failed = .false.
       if (.not. schema%loaded) then
@@ -290,6 +291,7 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (present(brand_env)) env = brand_env
       sc%s => text
       nul = index(text, achar(0))
       if (nul > 0) then
@@ -300,6 +302,24 @@ contains
       sc%i = 1
       call scan_bind(sc, local_pool, hold_pool)
       call scan_load(sc, text)
+      if (index(text, achar(92)) == 0) then
+         if (plain_json_ready(schema, idx, env)) then
+            call plain_json_decode(cx, schema, idx, sc, msg, took, err)
+         end if
+      end if
+      if (took) then
+         token_bad = sc%nbad > 0
+         call scan_unbind(hold_pool)
+         if (err /= CAPNP_OK) return
+         if (token_bad .or. cx%number_bad .or. cx%value_bad) then
+            err = CAPNP_ERR_ARG
+            last_number_failed = .true.
+            if (present(number_failed)) number_failed = .true.
+         end if
+         return
+      end if
+      sc%i = 1
+      sc%nbad = 0
       call parse_value(sc, root, 0, err)
       if (err /= CAPNP_OK) then
          call scan_unbind(hold_pool)
@@ -324,7 +344,6 @@ contains
       if (err /= CAPNP_OK) return
       call capnp_set_root(msg, obj, err)
       if (err /= CAPNP_OK) return
-      if (present(brand_env)) env = brand_env
       call capnp_plan_prepare(schema, idx, err)
       if (err /= CAPNP_OK) return
       call fill_struct(cx, schema, idx, obj, env, no_disc, root, 0, .false., err)
@@ -6027,5 +6046,609 @@ contains
       if (at < 1) return
       y = pool%arena(a:a + n - 1) == names(at:at + nn - 1)
    end function arena_key_eq
+
+   !> True when this struct can be written from its field plan.
+   logical function plain_json_ready(schema, idx, env) result(y)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      type(capnp_brand_env_t), intent(in) :: env
+      type(disc_opts_t) :: disc
+      integer :: err
+      y = .false.
+      if (allocated(env%scopes)) then
+         if (size(env%scopes) > 0) return
+      end if
+      call capnp_plan_prepare(schema, idx, err)
+      if (err /= CAPNP_OK) return
+      y = decode_plan_plain(schema, idx, disc)
+   end function plain_json_ready
+
+   subroutine plain_open_root(schema, idx, msg, obj, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_ptr_t), intent(out) :: obj
+      integer, intent(out) :: err
+      integer :: dw, pw
+      err = CAPNP_OK
+      obj = capnp_ptr_t()
+      if (.not. capnp_builder_rewind(msg)) then
+         call capnp_message_free(msg)
+         call capnp_message_init_builder(msg, err)
+         if (err /= CAPNP_OK) return
+      end if
+      dw = node_struct_data_words(schema%nodes(idx))
+      pw = node_struct_pointer_count(schema%nodes(idx))
+      obj = capnp_new_struct(msg, dw, pw, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_root(msg, obj, err)
+   end subroutine plain_open_root
+
+   subroutine plain_json_decode(cx, schema, idx, sc, msg, took, err)
+      type(json_dec_t), intent(inout) :: cx
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      type(scan_t), intent(inout) :: sc
+      type(capnp_message_t), intent(inout), target :: msg
+      logical, intent(out) :: took
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: obj
+      logical :: bad
+      took = .false.
+      err = CAPNP_OK
+      bad = .false.
+      call jskip(sc)
+      if (jpeek(sc) /= '{') then
+         sc%i = 1
+         return
+      end if
+      call plain_open_root(schema, idx, msg, obj, err)
+      if (err /= CAPNP_OK) then
+         took = .true.
+         return
+      end if
+      call plain_fill_object(cx, schema, idx, sc, obj, bad, err)
+      if (bad) then
+         sc%i = 1
+         sc%nbad = 0
+         cx%number_bad = .false.
+         cx%value_bad = .false.
+         err = CAPNP_OK
+         return
+      end if
+      if (err /= CAPNP_OK) then
+         took = .true.
+         return
+      end if
+      call jskip(sc)
+      if (sc%i <= sc%n) err = CAPNP_ERR_ARG
+      took = .true.
+   end subroutine plain_json_decode
+
+   subroutine plain_fill_object(cx, schema, idx, sc, obj, bad, err)
+      type(json_dec_t), intent(inout) :: cx
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      type(scan_t), intent(inout) :: sc
+      type(capnp_ptr_t), intent(in) :: obj
+      logical, intent(out) :: bad
+      integer, intent(out) :: err
+      integer :: a, b, fi, nmatch, i, nf, list_fi, list_n
+      integer :: ta(256), tb(256)
+      logical :: tseen(256)
+      type(capnp_plan_field_t) :: pf
+      err = CAPNP_OK
+      bad = .false.
+      nf = schema%field_plan%nodes(idx)%nf
+      if (nf > 256) then
+         bad = .true.
+         return
+      end if
+      do i = 1, nf
+         tseen(i) = .false.
+      end do
+      list_fi = 0
+      list_n = 0
+      sc%i = sc%i + 1
+      call jskip(sc)
+      if (jpeek(sc) == '}') then
+         sc%i = sc%i + 1
+         return
+      end if
+      do
+         if (jpeek(sc) /= '"') then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         call plain_raw_span(sc, a, b, err)
+         if (err /= CAPNP_OK) return
+         call jskip(sc)
+         if (jpeek(sc) /= ':') then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         sc%i = sc%i + 1
+         call jskip(sc)
+         call plain_match(schema, idx, sc, a, b, nmatch, fi)
+         if (nmatch /= 1) then
+            bad = .true.
+            return
+         end if
+         pf = schema%field_plan%nodes(idx)%fields(fi)
+         select case (pf%tw)
+         case (TYPE_BOOL)
+            call plain_write_bool(sc, obj, pf, err)
+         case (TYPE_INT64)
+            call plain_write_i64(cx, sc, obj, pf, bad, err)
+         case (TYPE_FLOAT64)
+            call plain_write_f64(sc, obj, pf, bad, err)
+         case (TYPE_TEXT)
+            if (jpeek(sc) /= '"') then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+            call plain_raw_span(sc, ta(fi), tb(fi), err)
+            if (err /= CAPNP_OK) return
+            tseen(fi) = .true.
+         case (TYPE_LIST)
+            if (pf%etw /= TYPE_INT32) then
+               bad = .true.
+               return
+            end if
+            if (list_fi /= 0 .and. list_fi /= fi) then
+               bad = .true.
+               return
+            end if
+            call plain_parse_i32_list(sc, list_n, bad, err)
+            if (bad .or. err /= CAPNP_OK) return
+            list_fi = fi
+         case default
+            bad = .true.
+            return
+         end select
+         if (bad .or. err /= CAPNP_OK) return
+         call jskip(sc)
+         if (jpeek(sc) == ',') then
+            sc%i = sc%i + 1
+            call jskip(sc)
+            cycle
+         else if (jpeek(sc) == '}') then
+            sc%i = sc%i + 1
+            exit
+         else
+            err = CAPNP_ERR_ARG
+            return
+         end if
+      end do
+      call plain_emit_ptrs(schema, idx, sc, obj, nf, tseen, ta, tb, list_fi, list_n, err)
+   end subroutine plain_fill_object
+
+   !> Pointers land in schema order, so the bytes match capnp 1.4.0.
+   subroutine plain_emit_ptrs(schema, idx, sc, obj, nf, tseen, ta, tb, list_fi, list_n, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx, nf, list_fi, list_n
+      type(scan_t), intent(in) :: sc
+      type(capnp_ptr_t), intent(in) :: obj
+      logical, intent(in) :: tseen(256)
+      integer, intent(in) :: ta(256), tb(256)
+      integer, intent(out) :: err
+      type(capnp_plan_field_t) :: pf
+      integer :: i
+      err = CAPNP_OK
+      do i = 1, nf
+         pf = schema%field_plan%nodes(idx)%fields(i)
+         if (pf%tw == TYPE_TEXT .and. tseen(i)) then
+            if (tb(i) < ta(i)) then
+               call capnp_set_text(obj, int(pf%off), '', err)
+            else
+               call capnp_set_text(obj, int(pf%off), sc%s(ta(i):tb(i)), err)
+            end if
+            if (err /= CAPNP_OK) return
+         else if (pf%tw == TYPE_LIST .and. i == list_fi) then
+            call plain_attach_i32(obj, pf, list_n, err)
+            if (err /= CAPNP_OK) return
+         end if
+      end do
+   end subroutine plain_emit_ptrs
+
+   subroutine plain_match(schema, idx, sc, a, b, nmatch, fi)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx, a, b
+      type(scan_t), intent(in) :: sc
+      integer, intent(out) :: nmatch, fi
+      integer :: i, n, at, nn
+      nmatch = 0
+      fi = 0
+      n = 0
+      if (b >= a) n = b - a + 1
+      do i = 1, schema%field_plan%nodes(idx)%nf
+         at = schema%field_plan%nodes(idx)%fields(i)%name_at
+         nn = schema%field_plan%nodes(idx)%fields(i)%name_n
+         if (nn /= n) cycle
+         if (n > 0) then
+            if (sc%s(a:b) /= schema%field_plan%nodes(idx)%names(at:at + nn - 1)) cycle
+         end if
+         nmatch = nmatch + 1
+         fi = i
+      end do
+   end subroutine plain_match
+
+   !> Quoted bytes with the opening quote at sc%i. No escapes on this path.
+   subroutine plain_raw_span(sc, a, b, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: a, b
+      integer, intent(out) :: err
+      err = CAPNP_OK
+      a = 1
+      b = 0
+      if (jpeek(sc) /= '"') then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      sc%i = sc%i + 1
+      a = sc%i
+      do
+         if (sc%i > sc%n) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (scan_byte(sc) == iachar('"')) then
+            b = sc%i - 1
+            sc%i = sc%i + 1
+            return
+         end if
+         sc%i = sc%i + 1
+      end do
+   end subroutine plain_raw_span
+
+   subroutine plain_write_bool(sc, obj, pf, err)
+      type(scan_t), intent(inout) :: sc
+      type(capnp_ptr_t), intent(in) :: obj
+      type(capnp_plan_field_t), intent(in) :: pf
+      integer, intent(out) :: err
+      logical :: bv
+      err = CAPNP_OK
+      if (sc%i + 3 <= sc%n) then
+         if (sc%s(sc%i:sc%i + 3) == 'true') then
+            sc%i = sc%i + 4
+            bv = .true.
+            call capnp_set_bool(obj, pf%off, bv, err, default=pf%def_bool)
+            return
+         end if
+      end if
+      if (sc%i + 4 <= sc%n) then
+         if (sc%s(sc%i:sc%i + 4) == 'false') then
+            sc%i = sc%i + 5
+            bv = .false.
+            call capnp_set_bool(obj, pf%off, bv, err, default=pf%def_bool)
+            return
+         end if
+      end if
+      err = CAPNP_ERR_ARG
+   end subroutine plain_write_bool
+
+   subroutine plain_write_i64(cx, sc, obj, pf, bad, err)
+      type(json_dec_t), intent(inout) :: cx
+      type(scan_t), intent(inout) :: sc
+      type(capnp_ptr_t), intent(in) :: obj
+      type(capnp_plan_field_t), intent(in) :: pf
+      logical, intent(out) :: bad
+      integer, intent(out) :: err
+      character(len=256) :: tok
+      integer :: a, b, n
+      integer(int64) :: iv, mag
+      logical :: plain, neg
+      err = CAPNP_OK
+      bad = .false.
+      iv = 0_int64
+      if (jpeek(sc) == '"') then
+         call plain_raw_span(sc, a, b, err)
+         if (err /= CAPNP_OK) return
+         n = 0
+         if (b >= a) n = b - a + 1
+         if (n > len(tok)) then
+            bad = .true.
+            return
+         end if
+         if (n > 0) tok(1:n) = sc%s(a:b)
+         if (n <= 0) then
+            call kj_parse_i64('', iv, err)
+         else
+            call kj_parse_i64(tok(1:n), iv, err)
+         end if
+         call recover_i64(cx, iv, err)
+         if (err /= CAPNP_OK) return
+         call capnp_set_i64(obj, pf%off*8_int64, iv, err, default=pf%def_i64)
+         return
+      end if
+      call plain_num_tok(sc, tok, n, plain, neg, mag, bad, err)
+      if (bad .or. err /= CAPNP_OK) return
+      if (.not. plain) then
+         bad = .true.
+         return
+      end if
+      if (neg) then
+         iv = -mag
+      else
+         iv = mag
+      end if
+      call capnp_set_i64(obj, pf%off*8_int64, iv, err, default=pf%def_i64)
+   end subroutine plain_write_i64
+
+   subroutine plain_write_f64(sc, obj, pf, bad, err)
+      type(scan_t), intent(inout) :: sc
+      type(capnp_ptr_t), intent(in) :: obj
+      type(capnp_plan_field_t), intent(in) :: pf
+      logical, intent(out) :: bad
+      integer, intent(out) :: err
+      character(len=256) :: tok
+      integer :: n
+      integer(int64) :: mag
+      logical :: plain, neg
+      real(real64) :: fv
+      character(len=1) :: head
+      err = CAPNP_OK
+      bad = .false.
+      fv = 0.0_real64
+      head = jpeek(sc)
+      if (head == '"' .or. head == '{' .or. head == '[') then
+         bad = .true.
+         return
+      end if
+      if (head == 't' .or. head == 'f' .or. head == 'n') then
+         bad = .true.
+         return
+      end if
+      call plain_num_tok(sc, tok, n, plain, neg, mag, bad, err)
+      if (bad .or. err /= CAPNP_OK) return
+      if (n <= 0) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_parse_f64(tok(1:n), fv, err)
+      if (err /= CAPNP_OK) then
+         fv = 0.0_real64
+         err = CAPNP_OK
+         sc%nbad = sc%nbad + 1
+      end if
+      call capnp_set_f64(obj, pf%off*8_int64, fv, err, default=pf%def_f64)
+   end subroutine plain_write_f64
+
+   subroutine plain_num_tok(sc, tok, n, plain, neg, mag, bad, err)
+      type(scan_t), intent(inout) :: sc
+      character(len=*), intent(out) :: tok
+      integer, intent(out) :: n
+      logical, intent(out) :: plain, neg, bad
+      integer(int64), intent(out) :: mag
+      integer, intent(out) :: err
+      integer :: a, c, d, nd
+      err = CAPNP_OK
+      bad = .false.
+      plain = .true.
+      neg = .false.
+      mag = 0_int64
+      n = 0
+      a = sc%i
+      c = scan_byte(sc)
+      if (c == iachar('-')) then
+         neg = .true.
+         sc%i = sc%i + 1
+         c = scan_byte(sc)
+      end if
+      if (c < iachar('0') .or. c > iachar('9')) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      nd = 0
+      if (c == iachar('0')) then
+         sc%i = sc%i + 1
+         nd = 1
+      else
+         do
+            c = scan_byte(sc)
+            if (c < iachar('0') .or. c > iachar('9')) exit
+            d = c - iachar('0')
+            nd = nd + 1
+            if (nd > 15 .or. mag > 922337203685477580_int64) then
+               plain = .false.
+            else
+               mag = mag*10_int64 + int(d, int64)
+            end if
+            sc%i = sc%i + 1
+         end do
+      end if
+      c = scan_byte(sc)
+      if (c == iachar('.')) then
+         plain = .false.
+         sc%i = sc%i + 1
+         do
+            c = scan_byte(sc)
+            if (c < iachar('0') .or. c > iachar('9')) exit
+            sc%i = sc%i + 1
+         end do
+      end if
+      c = scan_byte(sc)
+      if (c == iachar('e') .or. c == iachar('E')) then
+         plain = .false.
+         sc%i = sc%i + 1
+         c = scan_byte(sc)
+         if (c == iachar('+') .or. c == iachar('-')) then
+            sc%i = sc%i + 1
+            c = scan_byte(sc)
+         end if
+         do
+            c = scan_byte(sc)
+            if (c < iachar('0') .or. c > iachar('9')) exit
+            sc%i = sc%i + 1
+         end do
+      end if
+      n = sc%i - a
+      if (n < 0) n = 0
+      if (n > len(tok)) then
+         bad = .true.
+         return
+      end if
+      if (n > 0) tok(1:n) = sc%s(a:sc%i - 1)
+   end subroutine plain_num_tok
+
+   subroutine plain_fit_i32(n, err)
+      integer, intent(in) :: n
+      integer, intent(out) :: err
+      integer(int32), allocatable :: tmp(:)
+      integer :: cap, old, stat
+      err = CAPNP_OK
+      if (n <= 0) return
+      if (allocated(flat_i32)) then
+         if (ubound(flat_i32, 1) >= n - 1) return
+         old = ubound(flat_i32, 1)
+      else
+         old = -1
+      end if
+      cap = old + 1
+      do while (cap < n)
+         if (cap < 8) then
+            cap = 8
+         else if (cap > ishft(huge(cap), -1)) then
+            cap = n
+            exit
+         else
+            cap = cap*2
+         end if
+      end do
+      allocate (tmp(0:cap - 1), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      if (old >= 0) tmp(0:old) = flat_i32(0:old)
+      if (allocated(flat_i32)) deallocate (flat_i32)
+      allocate (flat_i32(0:cap - 1), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      flat_i32(0:cap - 1) = tmp
+      deallocate (tmp)
+   end subroutine plain_fit_i32
+
+   subroutine plain_parse_i32_list(sc, n, bad, err)
+      type(scan_t), intent(inout) :: sc
+      integer, intent(out) :: n
+      logical, intent(out) :: bad
+      integer, intent(out) :: err
+      integer(int32) :: one
+      err = CAPNP_OK
+      bad = .false.
+      n = 0
+      if (jpeek(sc) /= '[') then
+         bad = .true.
+         return
+      end if
+      sc%i = sc%i + 1
+      call jskip(sc)
+      if (jpeek(sc) == ']') then
+         sc%i = sc%i + 1
+         return
+      end if
+      do
+         call plain_take_i32(sc, one, bad, err)
+         if (bad .or. err /= CAPNP_OK) return
+         n = n + 1
+         call plain_fit_i32(n, err)
+         if (err /= CAPNP_OK) return
+         flat_i32(n - 1) = one
+         call jskip(sc)
+         if (jpeek(sc) == ',') then
+            sc%i = sc%i + 1
+            call jskip(sc)
+            cycle
+         else if (jpeek(sc) == ']') then
+            sc%i = sc%i + 1
+            return
+         else
+            err = CAPNP_ERR_ARG
+            return
+         end if
+      end do
+   end subroutine plain_parse_i32_list
+
+   subroutine plain_attach_i32(obj, pf, n, err)
+      type(capnp_ptr_t), intent(in) :: obj
+      type(capnp_plan_field_t), intent(in) :: pf
+      integer, intent(in) :: n
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: lst
+      err = CAPNP_OK
+      lst = capnp_new_list(obj%msg, CAPNP_SZ_FOUR, int(n, int64), err, obj%seg)
+      if (err /= CAPNP_OK) return
+      call capnp_setp(obj, int(pf%off), lst, err)
+      if (err /= CAPNP_OK) return
+      if (n > 0) call capnp_list_set_items_i32(lst, flat_i32(0:n - 1), err)
+   end subroutine plain_attach_i32
+
+   subroutine plain_take_i32(sc, v, bad, err)
+      type(scan_t), intent(inout) :: sc
+      integer(int32), intent(out) :: v
+      logical, intent(out) :: bad
+      integer, intent(out) :: err
+      integer :: c, d, nd
+      integer(int64) :: mag
+      logical :: neg
+      err = CAPNP_OK
+      bad = .false.
+      v = 0_int32
+      neg = .false.
+      mag = 0_int64
+      c = scan_byte(sc)
+      if (c == iachar('-')) then
+         neg = .true.
+         sc%i = sc%i + 1
+         c = scan_byte(sc)
+      end if
+      if (c < iachar('0') .or. c > iachar('9')) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      nd = 0
+      if (c == iachar('0')) then
+         sc%i = sc%i + 1
+         nd = 1
+      else
+         do
+            c = scan_byte(sc)
+            if (c < iachar('0') .or. c > iachar('9')) exit
+            d = c - iachar('0')
+            nd = nd + 1
+            if (nd > 15 .or. mag > 922337203685477580_int64) then
+               bad = .true.
+               return
+            end if
+            mag = mag*10_int64 + int(d, int64)
+            sc%i = sc%i + 1
+         end do
+      end if
+      c = scan_byte(sc)
+      if (c == iachar('.') .or. c == iachar('e') .or. c == iachar('E')) then
+         bad = .true.
+         return
+      end if
+      if (neg) then
+         if (mag > 2147483648_int64) then
+            bad = .true.
+            return
+         end if
+         if (mag == 2147483648_int64) then
+            v = -2147483647_int32 - 1_int32
+         else
+            v = -int(mag, int32)
+         end if
+      else
+         if (mag > 2147483647_int64) then
+            bad = .true.
+            return
+         end if
+         v = int(mag, int32)
+      end if
+   end subroutine plain_take_i32
 
 end module capnp_json
