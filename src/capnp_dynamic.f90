@@ -65,6 +65,17 @@ module capnp_dynamic
       integer(int64) :: off = 0
       type(capnp_ptr_t) :: field
       type(capnp_ptr_t) :: def
+      !> Scalar default, decoded once. Later encodes do not reread the value.
+      logical :: def_bool = .false.
+      integer(int8) :: def_i8 = 0_int8
+      integer(int16) :: def_i16 = 0_int16
+      integer(int32) :: def_i32 = 0_int32
+      integer(int64) :: def_i64 = 0_int64
+      integer(int16) :: def_u8 = 0_int16
+      integer(int32) :: def_u16 = 0_int32
+      integer(int64) :: def_u32 = 0_int64
+      real(real32) :: def_f32 = 0.0_real32
+      real(real64) :: def_f64 = 0.0_real64
       logical :: ptr = .false.
       logical :: json_num = .false.
       logical :: json_str = .false.
@@ -77,6 +88,9 @@ module capnp_dynamic
       integer :: disc_count = 0
       integer :: nf = 0
       logical :: json_plain = .false.
+      !> Compact JSON can append this struct. Nested structs and lists stay
+      !> on this writer. Groups, unions, and annotations do not.
+      logical :: json_walk = .false.
       type(capnp_plan_field_t), allocatable :: fields(:)
       character(len=:), allocatable :: names
    end type capnp_plan_node_t

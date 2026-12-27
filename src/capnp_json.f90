@@ -85,6 +85,38 @@ module capnp_json
       character(len=:), allocatable :: val_name
    end type disc_opts_t
 
+   type :: jnode
+      integer :: k = JK_NULL
+      logical :: b = .false.
+      real(real64) :: num = 0.0_real64
+      integer :: child0 = 0
+      integer :: nchild = 0
+      integer :: str_a = 0
+      integer :: str_n = 0
+      integer :: key_a = 0
+      integer :: key_n = 0
+   end type jnode
+
+   !> One decode owns this pool. Children of a value occupy one contiguous range.
+   type :: jpool
+      type(jnode), allocatable :: buf_a(:)
+      type(jnode), allocatable :: buf_b(:)
+      type(jnode), pointer :: node(:) => null()
+      integer :: n = 0
+      integer :: side = 0
+      character(len=:), allocatable :: arena
+      character(len=:), allocatable :: arena_b
+      integer :: an = 0
+      integer :: arena_side = 0
+   end type jpool
+
+   !> Reused across decodes. n and an reset to 0. The arrays stay.
+   type(jpool), target, save :: json_pool
+   logical, save :: json_pool_live = .false.
+   !$omp threadprivate(json_pool, json_pool_live)
+   !> Exact-size ints for one list. A different length replaces it.
+   integer(int32), allocatable, save :: flat_i32(:)
+
    type :: jval
       integer :: k = JK_NULL
       logical :: b = .false.
@@ -92,6 +124,8 @@ module capnp_json
       character(len=:), allocatable :: str
       character(len=:), allocatable :: key
       type(jval), allocatable :: kids(:)
+      integer :: slot = 0
+      type(jpool), pointer :: pool => null()
       !> When this array is `nrepeat` copies of null, `kids` is unused.
       !> A void list is that shape, and storing one value per element
       !> doubles the memory of a long list.
@@ -108,6 +142,7 @@ module capnp_json
       integer :: n = 0
       !> Number tokens recovered as 0.
       integer :: nbad = 0
+      type(jpool), pointer :: pool => null()
    end type scan_t
 
    !> Flags one encode raises while it walks the message.
@@ -145,8 +180,11 @@ contains
       dst%nrepeat = src%nrepeat
       dst%rend_n = src%rend_n
       dst%rend_multi = src%rend_multi
+      dst%slot = src%slot
+      dst%pool => src%pool
       if (allocated(src%str)) dst%str = src%str
       if (allocated(src%key)) dst%key = src%key
+      if (src%slot > 0) return
       if (.not. allocated(src%kids)) return
       allocate (dst%kids(size(src%kids)), stat=stat)
       if (stat /= 0) then
@@ -229,10 +267,11 @@ contains
       type(disc_opts_t) :: no_disc
       type(jval) :: root
       type(capnp_ptr_t) :: obj
-      type(scan_t) :: sc
+      type(scan_t), target :: sc
       type(json_dec_t) :: cx
+      type(jpool), target :: local_pool
       integer :: dw, pw, nul
-      logical :: token_bad
+      logical :: token_bad, hold_pool
       err = CAPNP_OK
       token_bad = .false.
       last_number_failed = .false.
@@ -259,18 +298,26 @@ contains
          sc%n = len(text)
       end if
       sc%i = 1
+      call scan_bind(sc, local_pool, hold_pool)
       call scan_load(sc, text)
       call parse_value(sc, root, 0, err)
-      if (err /= CAPNP_OK) return
+      if (err /= CAPNP_OK) then
+         call scan_unbind(hold_pool)
+         return
+      end if
       call jskip(sc)
       if (sc%i <= sc%n) then
          err = CAPNP_ERR_ARG
+         call scan_unbind(hold_pool)
          return
       end if
       token_bad = sc%nbad > 0
-      call capnp_message_free(msg)
-      call capnp_message_init_builder(msg, err)
-      if (err /= CAPNP_OK) return
+      call scan_unbind(hold_pool)
+      if (.not. capnp_builder_rewind(msg)) then
+         call capnp_message_free(msg)
+         call capnp_message_init_builder(msg, err)
+         if (err /= CAPNP_OK) return
+      end if
       dw = node_struct_data_words(schema%nodes(idx))
       pw = node_struct_pointer_count(schema%nodes(idx))
       obj = capnp_new_struct(msg, dw, pw, err)
@@ -278,6 +325,8 @@ contains
       call capnp_set_root(msg, obj, err)
       if (err /= CAPNP_OK) return
       if (present(brand_env)) env = brand_env
+      call capnp_plan_prepare(schema, idx, err)
+      if (err /= CAPNP_OK) return
       call fill_struct(cx, schema, idx, obj, env, no_disc, root, 0, .false., err)
       ! A later type error drops the recoverable number flag, so the
       ! caller prints nothing for this message.
@@ -301,8 +350,10 @@ contains
       integer, intent(in) :: from
       integer, intent(out) :: beg, to
       integer, intent(out) :: err
-      type(scan_t) :: sc
+      type(scan_t), target :: sc
       type(jval) :: dummy
+      type(jpool), target :: local_pool
+      logical :: hold_pool
       err = CAPNP_OK
       beg = 0
       to = 0
@@ -325,7 +376,9 @@ contains
       call jskip(sc)
       if (sc%i > sc%n) return
       beg = sc%i
+      call scan_bind(sc, local_pool, hold_pool)
       call parse_value(sc, dummy, 0, err)
+      call scan_unbind(hold_pool)
       if (err /= CAPNP_OK) return
       to = sc%i - 1
       ! Bytes after the value belong to this message until the next object.
@@ -1455,6 +1508,16 @@ contains
          call fill_json_value(cx, schema, idx, p, env, jv, depth, err)
          return
       end if
+      if (decode_plan_plain(schema, idx, parent_disc)) then
+         mark = cx%n
+         if (jv%k /= JK_OBJ) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         call fill_from_plan(cx, schema, idx, p, env, jv, depth, err)
+         cx%n = mark
+         return
+      end if
       mark = cx%n
       if (jv%k /= JK_OBJ) then
          err = CAPNP_ERR_ARG
@@ -1491,7 +1554,7 @@ contains
          err = CAPNP_ERR_DEPTH
          return
       end if
-      if (.not. allocated(jv%kids)) return
+      if (j_nkid(jv) == 0) return
       fl = node_struct_fields(schema%nodes(idx), err)
       if (err /= CAPNP_OK) return
       nf = int(capnp_list_len(fl))
@@ -1708,8 +1771,8 @@ contains
       logical :: deferred, progressed, tag_set, have_child
       err = CAPNP_OK
       if (present(unresolved)) unresolved = .false.
-      if (.not. allocated(jv%kids)) return
-      nk = size(jv%kids)
+      if (j_nkid(jv) == 0) return
+      nk = j_nkid(jv)
       disc = int(node_struct_discriminant_offset(schema%nodes(idx)))
       tag_set = union_was_seen(cx, p, disc)
       have_child = .false.
@@ -1753,20 +1816,21 @@ contains
          logical, intent(out) :: defer
          type(capnp_ptr_t) :: f, old_f, al, raw_t, t, q
          type(disc_opts_t) :: gdisc, no_disc
-         type(jval) :: one
+         type(jval) :: one, cur
          character(len=:), allocatable :: key, local, raw_nm, fpfx, vkey
          integer :: plen, w, dw, pw, gidx, sidx
          logical :: is_flat, owned, nested_deferred
          defer = .false.
          key = ''
-         if (allocated(jv%kids(ki)%key)) key = jv%kids(ki)%key
+         call kid_into(jv, ki, cur)
+         if (allocated(cur%key)) key = cur%key
          plen = len(pfx)
          if (len(dkey) > 0 .and. exact_eq(key, dkey)) then
-            if (jv%kids(ki)%k /= JK_STR) then
+            if (cur%k /= JK_STR) then
                err = CAPNP_ERR_ARG
                return
             end if
-            if (.not. find_union_json_field(schema, idx, jv%kids(ki)%str, f)) return
+            if (.not. find_union_json_field(schema, idx, cur%str, f)) return
             if (tag_set) then
                err = CAPNP_ERR_ARG
                return
@@ -1802,7 +1866,7 @@ contains
                   return
                end if
                if (union_arm_void(f, env)) return
-               call fill_field(cx, schema, f, p, env, jv%kids(ki), depth + 1, err)
+               call fill_field(cx, schema, f, p, env, cur, depth + 1, err)
                return
             end if
          else if (plen <= len(key)) then
@@ -1830,7 +1894,7 @@ contains
                         field_discriminant(f), err)
                      if (err /= CAPNP_OK) return
                      if (union_arm_void(f, env)) return
-                     call fill_field(cx, schema, f, p, env, jv%kids(ki), depth + 1, err)
+                     call fill_field(cx, schema, f, p, env, cur, depth + 1, err)
                      return
                   end if
                end if
@@ -1858,7 +1922,7 @@ contains
             err = CAPNP_ERR_ALLOC
             return
          end if
-         call clone_jval(one%kids(1), jv%kids(ki), err)
+         call clone_jval(one%kids(1), cur, err)
          if (err /= CAPNP_OK) return
          if (field_which(f) == FIELD_GROUP) then
             gidx = capnp_codec_find_id(schema, field_group_type_id(f))
@@ -2234,6 +2298,8 @@ contains
       type(capnp_ptr_t) :: lst, et, inner, el
       type(capnp_brand_env_t) :: cenv
       type(disc_opts_t) :: no_disc
+      type(jval) :: one
+      real(real64), allocatable :: f64s(:)
       integer :: n, i, tw, idx
       err = CAPNP_OK
       if (depth > MAX_DEPTH) then
@@ -2251,23 +2317,30 @@ contains
          call capnp_setp(parent, slot, lst, err)
          return
       end if
-      if (allocated(jv%kids)) then
-         n = size(jv%kids)
-      else
-         n = 0
-      end if
+      n = j_nkid(jv)
       et = capnp_brand_resolve(env, raw_et)
       lst = capnp_codec_alloc_list(parent, et, n, schema, err, env=env)
       if (err /= CAPNP_OK) return
       call capnp_setp(parent, slot, lst, err)
       if (err /= CAPNP_OK) return
       tw = type_which(et)
+      if (n > 0 .and. tw == TYPE_INT32) then
+         if (flat_i32_hold(jv, n)) then
+            call capnp_list_set_items_i32(lst, flat_i32, err)
+            return
+         end if
+      end if
+      if (n > 0 .and. tw == TYPE_FLOAT64 .and. flat_num_f64(jv, f64s)) then
+         call capnp_list_set_items_f64(lst, f64s, err)
+         return
+      end if
       do i = 1, n
+         call kid_into(jv, i, one)
          select case (tw)
          case (TYPE_LIST)
             inner = type_list_element(et, err)
             if (err /= CAPNP_OK) return
-            call fill_list(cx, schema, inner, lst, i - 1, env, jv%kids(i), depth + 1, err)
+            call fill_list(cx, schema, inner, lst, i - 1, env, one, depth + 1, err)
          case (TYPE_STRUCT)
             el = capnp_list_get_struct(lst, i - 1, err)
             if (err /= CAPNP_OK) return
@@ -2278,11 +2351,11 @@ contains
             end if
             call capnp_brand_enter(env, et, cenv, err)
             if (err /= CAPNP_OK) return
-            call fill_struct(cx, schema, idx, el, cenv, no_disc, jv%kids(i), depth + 1, .false., err)
+            call fill_struct(cx, schema, idx, el, cenv, no_disc, one, depth + 1, .false., err)
          case (TYPE_DATA)
-            call fill_data(lst, i - 1, jv%kids(i), 0, .true., int(i - 1, int64), err)
+            call fill_data(lst, i - 1, one, 0, .true., int(i - 1, int64), err)
          case default
-            call fill_scalar(cx, schema, et, lst, 0_int64, capnp_ptr_t(), jv%kids(i), .true., &
+            call fill_scalar(cx, schema, et, lst, 0_int64, capnp_ptr_t(), one, .true., &
                               int(i - 1, int64), err)
          end select
          if (err /= CAPNP_OK) return
@@ -2867,51 +2940,86 @@ contains
    end subroutine j_enum
 
    recursive subroutine parse_value(sc, jv, depth, err)
-      type(scan_t), intent(inout) :: sc
+      type(scan_t), intent(inout), target :: sc
       type(jval), intent(out) :: jv
       integer, intent(in) :: depth
+      integer, intent(out) :: err
+      integer :: slot
+      err = CAPNP_OK
+      slot = pool_add(sc%pool)
+      call parse_into(sc, slot, jv, depth, err)
+   end subroutine parse_value
+
+   !> Parse one value into an existing pool slot. Direct children are one range.
+   recursive subroutine parse_into(sc, slot, jv, depth, err)
+      type(scan_t), intent(inout), target :: sc
+      integer, intent(in) :: slot, depth
+      type(jval), intent(inout) :: jv
       integer, intent(out) :: err
       character(len=1) :: c
       err = CAPNP_OK
+      jv%slot = slot
+      jv%pool => sc%pool
       call jskip(sc)
       c = jpeek(sc)
       if (c == '{') then
-         call parse_object(sc, jv, depth, err)
+         call parse_object(sc, jv, slot, depth, err)
       else if (c == '[') then
-         call parse_array(sc, jv, depth, err)
+         call parse_array(sc, jv, slot, depth, err)
       else if (c == '"') then
          jv%k = JK_STR
          call parse_string(sc, jv%str, err)
+         if (err /= CAPNP_OK) return
+         call node_set_str(sc%pool, slot, jv%str)
+         sc%pool%node(slot)%k = JK_STR
       else if (c == 't' .or. c == 'f' .or. c == 'n') then
          call parse_word(sc, jv, err)
+         if (err /= CAPNP_OK) return
+         sc%pool%node(slot)%k = jv%k
+         sc%pool%node(slot)%b = jv%b
       else
          jv%k = JK_NUM
          call parse_number(sc, jv, err)
+         if (err /= CAPNP_OK) return
+         sc%pool%node(slot)%k = jv%k
+         sc%pool%node(slot)%num = jv%num
       end if
-   end subroutine parse_value
+      if (err /= CAPNP_OK) return
+      jv%slot = slot
+      jv%pool => sc%pool
+      jv%k = sc%pool%node(slot)%k
+      jv%b = sc%pool%node(slot)%b
+      jv%num = sc%pool%node(slot)%num
+   end subroutine parse_into
 
-   recursive subroutine parse_object(sc, jv, depth, err)
-      type(scan_t), intent(inout) :: sc
-      type(jval), intent(out) :: jv
-      integer, intent(in) :: depth
+   recursive subroutine parse_object(sc, jv, slot, depth, err)
+      type(scan_t), intent(inout), target :: sc
+      type(jval), intent(inout) :: jv
+      integer, intent(in) :: slot, depth
       integer, intent(out) :: err
       type(jval) :: one
       character(len=:), allocatable :: key
-      integer :: n
+      integer :: n, i, base
       err = CAPNP_OK
       if (depth >= MAX_DEPTH) then
          err = CAPNP_ERR_DEPTH
          return
       end if
+      jv%slot = slot
+      jv%pool => sc%pool
       jv%k = JK_OBJ
+      sc%pool%node(slot)%k = JK_OBJ
       sc%i = sc%i + 1
-      n = 0
+      n = count_direct(sc)
+      base = pool_reserve(sc%pool, n)
+      sc%pool%node(slot)%child0 = base
+      sc%pool%node(slot)%nchild = n
       call jskip(sc)
       if (jpeek(sc) == '}') then
          sc%i = sc%i + 1
          return
       end if
-      do
+      do i = 1, n
          if (jpeek(sc) /= '"') then
             err = CAPNP_ERR_ARG
             return
@@ -2924,68 +3032,70 @@ contains
             return
          end if
          sc%i = sc%i + 1
-         call parse_value(sc, one, depth + 1, err)
+         call parse_into(sc, base + i - 1, one, depth + 1, err)
          if (err /= CAPNP_OK) return
-         one%key = key
-         call append_kid(jv%kids, n, one, err)
-         if (err /= CAPNP_OK) return
+         call node_set_key(sc%pool, base + i - 1, key)
          call jskip(sc)
-         if (jpeek(sc) == ',') then
+         if (i < n) then
+            if (jpeek(sc) /= ',') then
+               err = CAPNP_ERR_ARG
+               return
+            end if
             sc%i = sc%i + 1
             call jskip(sc)
-            cycle
          else if (jpeek(sc) == '}') then
             sc%i = sc%i + 1
-            exit
          else
             err = CAPNP_ERR_ARG
             return
          end if
       end do
-      call trim_kids(jv%kids, n, err)
-      if (err /= CAPNP_OK) return
    end subroutine parse_object
 
-   recursive subroutine parse_array(sc, jv, depth, err)
-      type(scan_t), intent(inout) :: sc
-      type(jval), intent(out) :: jv
-      integer, intent(in) :: depth
+   recursive subroutine parse_array(sc, jv, slot, depth, err)
+      type(scan_t), intent(inout), target :: sc
+      type(jval), intent(inout) :: jv
+      integer, intent(in) :: slot, depth
       integer, intent(out) :: err
       type(jval) :: one
-      integer :: n
+      integer :: n, i, base
       err = CAPNP_OK
       if (depth >= MAX_DEPTH) then
          err = CAPNP_ERR_DEPTH
          return
       end if
+      jv%slot = slot
+      jv%pool => sc%pool
       jv%k = JK_ARR
+      sc%pool%node(slot)%k = JK_ARR
       sc%i = sc%i + 1
-      n = 0
+      n = count_direct(sc)
+      base = pool_reserve(sc%pool, n)
+      sc%pool%node(slot)%child0 = base
+      sc%pool%node(slot)%nchild = n
       call jskip(sc)
       if (jpeek(sc) == ']') then
          sc%i = sc%i + 1
          return
       end if
-      do
-         call parse_value(sc, one, depth + 1, err)
-         if (err /= CAPNP_OK) return
-         call append_kid(jv%kids, n, one, err)
+      do i = 1, n
+         call parse_into(sc, base + i - 1, one, depth + 1, err)
          if (err /= CAPNP_OK) return
          call jskip(sc)
-         if (jpeek(sc) == ',') then
+         if (i < n) then
+            if (jpeek(sc) /= ',') then
+               err = CAPNP_ERR_ARG
+               return
+            end if
             sc%i = sc%i + 1
             call jskip(sc)
-            cycle
          else if (jpeek(sc) == ']') then
             sc%i = sc%i + 1
-            exit
          else
             err = CAPNP_ERR_ARG
             return
          end if
       end do
-      call trim_kids(jv%kids, n, err)
-      if (err /= CAPNP_OK) return
    end subroutine parse_array
 
    !> Characters inside the quotes at sc%i. That is an upper bound on the
@@ -3235,17 +3345,13 @@ contains
       integer(int8), allocatable, intent(out) :: raw(:)
       integer, intent(out) :: err
       integer :: i, n, u, stat
+      type(jval) :: one
       err = CAPNP_OK
       if (jv%k /= JK_ARR) then
          err = CAPNP_ERR_ARG
          return
       end if
-      if (.not. allocated(jv%kids)) then
-         allocate (raw(0), stat=stat)
-         if (stat /= 0) err = CAPNP_ERR_ALLOC
-         return
-      end if
-      n = size(jv%kids)
+      n = j_nkid(jv)
       if (n == 0) then
          allocate (raw(0), stat=stat)
          if (stat /= 0) err = CAPNP_ERR_ALLOC
@@ -3257,16 +3363,17 @@ contains
          return
       end if
       do i = 1, n
-         if (jv%kids(i)%k /= JK_NUM) then
+         call kid_into(jv, i, one)
+         if (one%k /= JK_NUM) then
             raw(i - 1) = 0_int8
             cycle
          end if
-         if (jv%kids(i)%num < 0.0_real64 .or. jv%kids(i)%num > 255.0_real64) then
+         if (one%num < 0.0_real64 .or. one%num > 255.0_real64) then
             err = CAPNP_ERR_ARG
             return
          end if
-         u = int(jv%kids(i)%num)
-         if (abs(jv%kids(i)%num - real(u, real64)) > 0.0_real64) then
+         u = int(one%num)
+         if (abs(one%num - real(u, real64)) > 0.0_real64) then
             err = CAPNP_ERR_ARG
             return
          end if
@@ -3815,10 +3922,12 @@ contains
       type(capnp_message_t) :: scratch
       type(capnp_ptr_t) :: obj
       type(disc_opts_t) :: no_disc
-      integer :: i, last, gidx, dw, pw
+      type(jval) :: one
+      integer :: i, last, gidx, dw, pw, nk
       logical :: union_group
       err = CAPNP_OK
-      if (.not. allocated(jv%kids)) return
+      nk = j_nkid(jv)
+      if (nk == 0) return
       union_group = .false.
       gidx = 0
       if (field_which(f) == FIELD_GROUP) then
@@ -3828,18 +3937,20 @@ contains
          end if
       end if
       if (.not. (union_group .and. in_group)) then
-         do i = 1, size(jv%kids)
-            if (.not. allocated(jv%kids(i)%key)) cycle
-            if (.not. exact_eq(jv%kids(i)%key, key)) cycle
-            call fill_field(cx, schema, f, p, env, jv%kids(i), depth, err)
+         do i = 1, nk
+            call kid_into(jv, i, one)
+            if (.not. allocated(one%key)) cycle
+            if (.not. exact_eq(one%key, key)) cycle
+            call fill_field(cx, schema, f, p, env, one, depth, err)
             if (err /= CAPNP_OK) return
          end do
          return
       end if
       last = 0
-      do i = 1, size(jv%kids)
-         if (.not. allocated(jv%kids(i)%key)) cycle
-         if (.not. exact_eq(jv%kids(i)%key, key)) cycle
+      do i = 1, nk
+         call kid_into(jv, i, one)
+         if (.not. allocated(one%key)) cycle
+         if (.not. exact_eq(one%key, key)) cycle
          if (last /= 0) then
             call capnp_message_init_builder(scratch, err)
             if (err /= CAPNP_OK) return
@@ -3855,7 +3966,8 @@ contains
                call capnp_message_free(scratch)
                return
             end if
-            call fill_struct(cx, schema, gidx, obj, env, no_disc, jv%kids(last), &
+            call kid_into(jv, last, one)
+            call fill_struct(cx, schema, gidx, obj, env, no_disc, one, &
                depth, .true., err)
             call capnp_message_free(scratch)
             if (err /= CAPNP_OK) return
@@ -3863,7 +3975,8 @@ contains
          last = i
       end do
       if (last == 0) return
-      call fill_field(cx, schema, f, p, env, jv%kids(last), depth, err)
+      call kid_into(jv, last, one)
+      call fill_field(cx, schema, f, p, env, one, depth, err)
    end subroutine fill_each_key
 
    !> A struct field whose pointer is a list or a far/other word is a
@@ -3883,13 +3996,16 @@ contains
       character(len=*), intent(in) :: key
       integer, intent(out) :: idx
       logical :: y
-      integer :: i
+      integer :: i, n
+      type(jval) :: one
       y = .false.
       idx = 0
-      if (.not. allocated(jv%kids)) return
-      do i = size(jv%kids), 1, -1
-         if (allocated(jv%kids(i)%key)) then
-            if (exact_eq(jv%kids(i)%key, key)) then
+      n = j_nkid(jv)
+      if (n == 0) return
+      do i = n, 1, -1
+         call kid_into(jv, i, one)
+         if (allocated(one%key)) then
+            if (exact_eq(one%key, key)) then
                idx = i
                y = .true.
                return
@@ -4042,8 +4158,292 @@ contains
       if (allocated(src%str)) call move_alloc(src%str, dst%str)
       if (allocated(src%key)) call move_alloc(src%key, dst%key)
       if (allocated(src%kids)) call move_alloc(src%kids, dst%kids)
+      dst%slot = src%slot
+      dst%pool => src%pool
+      src%slot = 0
+      src%pool => null()
       src%k = JK_NULL
    end subroutine take_jval
+
+   function pool_add(pool) result(slot)
+      type(jpool), intent(inout), target :: pool
+      integer :: slot
+      call pool_ensure(pool, pool%n + 1)
+      pool%n = pool%n + 1
+      slot = pool%n
+      pool%node(slot) = jnode()
+   end function pool_add
+
+   function pool_reserve(pool, n) result(base)
+      type(jpool), intent(inout), target :: pool
+      integer, intent(in) :: n
+      integer :: base, i
+      if (n <= 0) then
+         base = 0
+         return
+      end if
+      call pool_ensure(pool, pool%n + n)
+      base = pool%n + 1
+      pool%n = pool%n + n
+      do i = base, pool%n
+         pool%node(i) = jnode()
+      end do
+   end function pool_reserve
+
+   subroutine pool_ensure(pool, need)
+      type(jpool), intent(inout), target :: pool
+      integer, intent(in) :: need
+      integer :: cap, neu
+      if (.not. associated(pool%node)) then
+         allocate (pool%buf_a(max(need, 16)))
+         pool%node => pool%buf_a
+         pool%side = 1
+         pool%n = 0
+         return
+      end if
+      cap = size(pool%node)
+      if (need <= cap) return
+      neu = cap
+      do while (neu < need)
+         if (neu > huge(neu)/2) then
+            neu = need
+            exit
+         end if
+         neu = neu*2
+      end do
+      if (pool%side == 1) then
+         allocate (pool%buf_b(neu))
+         pool%buf_b(1:pool%n) = pool%buf_a(1:pool%n)
+         pool%node => pool%buf_b
+         pool%side = 2
+         deallocate (pool%buf_a)
+      else
+         allocate (pool%buf_a(neu))
+         pool%buf_a(1:pool%n) = pool%buf_b(1:pool%n)
+         pool%node => pool%buf_a
+         pool%side = 1
+         deallocate (pool%buf_b)
+      end if
+   end subroutine pool_ensure
+
+   subroutine node_set_str(pool, slot, s)
+      type(jpool), intent(inout) :: pool
+      integer, intent(in) :: slot
+      character(len=*), intent(in) :: s
+      call arena_add(pool, s, pool%node(slot)%str_a, pool%node(slot)%str_n)
+   end subroutine node_set_str
+
+   subroutine node_set_key(pool, slot, s)
+      type(jpool), intent(inout) :: pool
+      integer, intent(in) :: slot
+      character(len=*), intent(in) :: s
+      call arena_add(pool, s, pool%node(slot)%key_a, pool%node(slot)%key_n)
+   end subroutine node_set_key
+
+   subroutine arena_add(pool, s, a, n)
+      type(jpool), intent(inout) :: pool
+      character(len=*), intent(in) :: s
+      integer, intent(out) :: a, n
+      integer :: need
+      n = len(s)
+      if (n <= 0) then
+         a = -1
+         return
+      end if
+      need = pool%an + n
+      call arena_ensure(pool, need)
+      pool%arena(pool%an + 1:need) = s
+      a = pool%an + 1
+      pool%an = need
+   end subroutine arena_add
+
+   subroutine arena_ensure(pool, need)
+      type(jpool), intent(inout) :: pool
+      integer, intent(in) :: need
+      integer :: neu
+      character(len=:), allocatable :: tmp
+      if (allocated(pool%arena)) then
+         if (len(pool%arena) >= need) return
+      end if
+      neu = 64
+      if (allocated(pool%arena)) neu = len(pool%arena)
+      do while (neu < need)
+         if (neu > huge(neu)/2) then
+            neu = need
+            exit
+         end if
+         neu = neu*2
+      end do
+      allocate (character(len=neu) :: tmp)
+      if (pool%an > 0) tmp(1:pool%an) = pool%arena(1:pool%an)
+      if (allocated(pool%arena)) deallocate (pool%arena)
+      allocate (character(len=neu) :: pool%arena)
+      pool%arena(1:neu) = tmp
+   end subroutine arena_ensure
+
+   !> Commas at depth 0, plus one, or zero when the closer is next.
+   function count_direct(sc) result(n)
+      type(scan_t), intent(in) :: sc
+      integer :: n
+      integer :: i, depth, c
+      logical :: instr, esc
+      n = 0
+      i = sc%i
+      do while (i <= sc%n)
+         c = iachar(sc%s(i:i))
+         if (c == 32 .or. c == 9 .or. c == 10 .or. c == 13) then
+            i = i + 1
+         else
+            exit
+         end if
+      end do
+      if (i > sc%n) return
+      if (sc%s(i:i) == '}' .or. sc%s(i:i) == ']') return
+      n = 1
+      depth = 0
+      instr = .false.
+      esc = .false.
+      do while (i <= sc%n)
+         if (instr) then
+            if (esc) then
+               esc = .false.
+            else if (sc%s(i:i) == '\') then
+               esc = .true.
+            else if (sc%s(i:i) == '"') then
+               instr = .false.
+            end if
+         else if (sc%s(i:i) == '"') then
+            instr = .true.
+         else if (sc%s(i:i) == '{' .or. sc%s(i:i) == '[') then
+            depth = depth + 1
+         else if (sc%s(i:i) == '}' .or. sc%s(i:i) == ']') then
+            if (depth == 0) return
+            depth = depth - 1
+         else if (sc%s(i:i) == ',' .and. depth == 0) then
+            n = n + 1
+         end if
+         i = i + 1
+      end do
+   end function count_direct
+
+   logical function flat_i32_hold(jv, n) result(ok)
+      type(jval), intent(in) :: jv
+      integer, intent(in) :: n
+      integer :: i, slot
+      integer(int64) :: iv
+      real(real64) :: x
+      type(jnode) :: nd
+      real(real64), parameter :: lo = -2147483648.0_real64
+      real(real64), parameter :: hi = 2147483647.0_real64
+      ok = .false.
+      if (n <= 0 .or. jv%slot <= 0) return
+      if (.not. allocated(flat_i32)) then
+         allocate (flat_i32(0:n - 1))
+      else if (ubound(flat_i32, 1) /= n - 1) then
+         deallocate (flat_i32)
+         allocate (flat_i32(0:n - 1))
+      end if
+      do i = 1, n
+         slot = jv%pool%node(jv%slot)%child0 + i - 1
+         nd = jv%pool%node(slot)
+         if (nd%k /= JK_NUM) return
+         x = nd%num
+         if (x < lo .or. x > hi) return
+         iv = int(x, int64)
+         if (real(iv, real64) /= x) return
+         flat_i32(i - 1) = int(iv, int32)
+      end do
+      ok = .true.
+   end function flat_i32_hold
+
+   function flat_num_f64(jv, vals) result(ok)
+      type(jval), intent(in) :: jv
+      real(real64), allocatable, intent(out) :: vals(:)
+      logical :: ok
+      integer :: n, i, slot
+      type(jnode) :: nd
+      ok = .false.
+      n = j_nkid(jv)
+      if (n <= 0 .or. jv%slot <= 0) return
+      allocate (vals(0:n - 1))
+      do i = 1, n
+         slot = jv%pool%node(jv%slot)%child0 + i - 1
+         nd = jv%pool%node(slot)
+         if (nd%k /= JK_NUM) return
+         vals(i - 1) = nd%num
+      end do
+      ok = .true.
+   end function flat_num_f64
+
+   function j_nkid(jv) result(n)
+      type(jval), intent(in) :: jv
+      integer :: n
+      if (jv%slot > 0) then
+         n = jv%pool%node(jv%slot)%nchild
+      else if (allocated(jv%kids)) then
+         n = size(jv%kids)
+      else
+         n = 0
+      end if
+   end function j_nkid
+
+   subroutine view_value(pool, slot, jv)
+      type(jpool), intent(in), target :: pool
+      integer, intent(in) :: slot
+      type(jval), intent(out) :: jv
+      integer :: a, n
+      jv%slot = slot
+      jv%pool => pool
+      jv%k = pool%node(slot)%k
+      jv%b = pool%node(slot)%b
+      jv%num = pool%node(slot)%num
+      a = pool%node(slot)%str_a
+      n = pool%node(slot)%str_n
+      if (a < 0) then
+         jv%str = ''
+      else if (n > 0) then
+         jv%str = pool%arena(a:a + n - 1)
+      end if
+   end subroutine view_value
+
+   subroutine view_at(pool, slot, jv)
+      type(jpool), intent(in), target :: pool
+      integer, intent(in) :: slot
+      type(jval), intent(out) :: jv
+      integer :: a, n
+      jv%slot = slot
+      jv%pool => pool
+      jv%k = pool%node(slot)%k
+      jv%b = pool%node(slot)%b
+      jv%num = pool%node(slot)%num
+      a = pool%node(slot)%str_a
+      n = pool%node(slot)%str_n
+      if (a < 0) then
+         jv%str = ''
+      else if (n > 0) then
+         jv%str = pool%arena(a:a + n - 1)
+      end if
+      a = pool%node(slot)%key_a
+      n = pool%node(slot)%key_n
+      if (a < 0) then
+         jv%key = ''
+      else if (n > 0) then
+         jv%key = pool%arena(a:a + n - 1)
+      end if
+   end subroutine view_at
+
+   subroutine kid_into(jv, i, one)
+      type(jval), intent(in) :: jv
+      integer, intent(in) :: i
+      type(jval), intent(out) :: one
+      integer :: slot
+      if (jv%slot > 0) then
+         slot = jv%pool%node(jv%slot)%child0 + i - 1
+         call view_at(jv%pool, slot, one)
+      else
+         one = jv%kids(i)
+      end if
+   end subroutine kid_into
 
    subroutine append_kid(kids, n, src, err)
       type(jval), allocatable, intent(inout) :: kids(:)
@@ -4234,7 +4634,7 @@ contains
       if (err /= CAPNP_OK) return
       if (.not. associated(schema%field_plan)) return
       if (schema%field_plan%nodes(idx)%state /= 1) return
-      y = schema%field_plan%nodes(idx)%json_plain
+      y = schema%field_plan%nodes(idx)%json_walk
    end function json_plan_ok
 
    subroutine json_from_plan(schema, idx, p, text, err)
@@ -4243,15 +4643,33 @@ contains
       type(capnp_ptr_t), intent(in) :: p
       character(len=:), allocatable, intent(out) :: text
       integer, intent(out) :: err
-      type(capnp_plan_field_t) :: pf
+      logical :: kind_bad
+      err = CAPNP_OK
+      kind_bad = .false.
+      json_scratch%n = 0
+      if (schema%field_plan%nodes(idx)%json_plain) then
+         call json_plain_object(schema, idx, p, kind_bad, err)
+      else
+         call json_object(schema, idx, p, 0, kind_bad, err)
+      end if
+      if (err /= CAPNP_OK) return
+      call buf_take(json_scratch, text)
+      if (kind_bad) err = CAPNP_ERR_KIND
+   end subroutine json_from_plan
+
+   subroutine json_plain_object(schema, idx, p, kind_bad, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      type(capnp_ptr_t), intent(in) :: p
+      logical, intent(inout) :: kind_bad
+      integer, intent(out) :: err
       integer :: i, nshow, at, nn
       err = CAPNP_OK
-      json_scratch%n = 0
       call buf_add(json_scratch, '{', err)
       if (err /= CAPNP_OK) return
       nshow = 0
       do i = 1, schema%field_plan%nodes(idx)%nf
-         pf = schema%field_plan%nodes(idx)%fields(i)
+         associate (pf => schema%field_plan%nodes(idx)%fields(i))
          if (.not. json_show(pf, p, err)) then
             if (err /= CAPNP_OK) return
             cycle
@@ -4270,14 +4688,58 @@ contains
          end if
          call buf_add(json_scratch, '":', err)
          if (err /= CAPNP_OK) return
-         call json_emit(pf, p, err)
+         call json_emit(schema, pf, p, 0, kind_bad, err)
          if (err /= CAPNP_OK) return
          nshow = nshow + 1
+         end associate
       end do
       call buf_add(json_scratch, '}', err)
+   end subroutine json_plain_object
+
+   recursive subroutine json_object(schema, idx, p, depth, kind_bad, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx, depth
+      type(capnp_ptr_t), intent(in) :: p
+      logical, intent(inout) :: kind_bad
+      integer, intent(out) :: err
+      integer :: i, nshow, at, nn
+      err = CAPNP_OK
+      if (depth > depth_cap(p)) then
+         err = CAPNP_ERR_DEPTH
+         return
+      end if
+      call capnp_plan_prepare(schema, idx, err)
       if (err /= CAPNP_OK) return
-      call buf_take(json_scratch, text)
-   end subroutine json_from_plan
+      call buf_add(json_scratch, '{', err)
+      if (err /= CAPNP_OK) return
+      nshow = 0
+      do i = 1, schema%field_plan%nodes(idx)%nf
+         associate (pf => schema%field_plan%nodes(idx)%fields(i))
+         if (.not. json_show(pf, p, err)) then
+            if (err /= CAPNP_OK) return
+            cycle
+         end if
+         if (nshow > 0) then
+            call buf_add(json_scratch, ',', err)
+            if (err /= CAPNP_OK) return
+         end if
+         at = pf%name_at
+         nn = pf%name_n
+         call buf_add(json_scratch, '"', err)
+         if (err /= CAPNP_OK) return
+         if (nn > 0) then
+            call buf_add(json_scratch, schema%field_plan%nodes(idx)%names(at:at + nn - 1), err)
+            if (err /= CAPNP_OK) return
+         end if
+         call buf_add(json_scratch, '":', err)
+         if (err /= CAPNP_OK) return
+         call json_emit(schema, pf, p, depth, kind_bad, err)
+         if (err /= CAPNP_OK) return
+         nshow = nshow + 1
+         end associate
+      end do
+      call buf_add(json_scratch, '}', err)
+   end subroutine json_object
 
    function json_show(pf, p, err) result(y)
       type(capnp_plan_field_t), intent(in) :: pf
@@ -4295,9 +4757,12 @@ contains
       y = q%kind /= CAPNP_PK_NULL
    end function json_show
 
-   subroutine json_emit(pf, p, err)
+   subroutine json_emit(schema, pf, p, depth, kind_bad, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_plan_field_t), intent(in) :: pf
       type(capnp_ptr_t), intent(in) :: p
+      integer, intent(in) :: depth
+      logical, intent(inout) :: kind_bad
       integer, intent(out) :: err
       character(len=24) :: tmp
       character(len=:), allocatable :: text
@@ -4308,7 +4773,7 @@ contains
       type(capnp_ptr_t) :: q
       err = CAPNP_OK
       if (pf%tw == TYPE_BOOL) then
-         if (capnp_get_bool(p, pf%off, default=capnp_def_bool(pf%def))) then
+         if (capnp_get_bool(p, pf%off, default=pf%def_bool)) then
             call buf_add(json_scratch, 'true', err)
          else
             call buf_add(json_scratch, 'false', err)
@@ -4317,9 +4782,9 @@ contains
       end if
       if (pf%tw == TYPE_FLOAT32 .or. pf%tw == TYPE_FLOAT64) then
          if (pf%tw == TYPE_FLOAT32) then
-            fv = real(capnp_get_f32(p, pf%off*4_int64, default=capnp_def_f32(pf%def)), real64)
+            fv = real(capnp_get_f32(p, pf%off*4_int64, default=pf%def_f32), real64)
          else
-            fv = capnp_get_f64(p, pf%off*8_int64, default=capnp_def_f64(pf%def))
+            fv = capnp_get_f64(p, pf%off*8_int64, default=pf%def_f64)
          end if
          if (ieee_is_nan(fv)) then
             call buf_add(json_scratch, '"NaN"', err)
@@ -4338,10 +4803,10 @@ contains
       end if
       if (pf%json_str .and. pf%tw /= TYPE_TEXT) then
          if (pf%tw == TYPE_INT64) then
-            call capnp_put_i64(capnp_get_i64(p, pf%off*8_int64, default=capnp_def_i64(pf%def)), &
+            call capnp_put_i64(capnp_get_i64(p, pf%off*8_int64, default=pf%def_i64), &
                                tmp, nch)
          else
-            call capnp_put_u64(capnp_get_i64(p, pf%off*8_int64, default=capnp_def_i64(pf%def)), &
+            call capnp_put_u64(capnp_get_i64(p, pf%off*8_int64, default=pf%def_i64), &
                                tmp, nch)
          end if
          call buf_add(json_scratch, '"', err)
@@ -4353,22 +4818,22 @@ contains
       end if
       if (pf%json_num) then
          if (pf%tw == TYPE_INT8) then
-            call capnp_put_i64(int(capnp_get_i8(p, pf%off, default=capnp_def_i8(pf%def)), int64), &
+            call capnp_put_i64(int(capnp_get_i8(p, pf%off, default=pf%def_i8), int64), &
                                tmp, nch)
          else if (pf%tw == TYPE_INT16) then
-            call capnp_put_i64(int(capnp_get_i16(p, pf%off*2_int64, default=capnp_def_i16(pf%def)), &
+            call capnp_put_i64(int(capnp_get_i16(p, pf%off*2_int64, default=pf%def_i16), &
                                    int64), tmp, nch)
          else if (pf%tw == TYPE_INT32) then
-            call capnp_put_i64(int(capnp_get_i32(p, pf%off*4_int64, default=capnp_def_i32(pf%def)), &
+            call capnp_put_i64(int(capnp_get_i32(p, pf%off*4_int64, default=pf%def_i32), &
                                    int64), tmp, nch)
          else if (pf%tw == TYPE_UINT8) then
-            call capnp_put_u64(int(capnp_get_u8(p, pf%off, default=capnp_def_u8(pf%def)), int64), &
+            call capnp_put_u64(int(capnp_get_u8(p, pf%off, default=pf%def_u8), int64), &
                                tmp, nch)
          else if (pf%tw == TYPE_UINT16) then
-            call capnp_put_u64(int(capnp_get_u16(p, pf%off*2_int64, default=capnp_def_u16(pf%def)), &
+            call capnp_put_u64(int(capnp_get_u16(p, pf%off*2_int64, default=pf%def_u16), &
                                    int64), tmp, nch)
          else
-            call capnp_put_u64(capnp_get_u32(p, pf%off*4_int64, default=capnp_def_u32(pf%def)), tmp, nch)
+            call capnp_put_u64(capnp_get_u32(p, pf%off*4_int64, default=pf%def_u32), tmp, nch)
          end if
          call buf_add(json_scratch, tmp(1:nch), err)
          return
@@ -4381,21 +4846,83 @@ contains
          if (err /= CAPNP_OK) return
          if (associated(view)) then
             if (size(view) > 0) then
-               call buf_add(json_scratch, json_view_text(view), err)
+               if (size(view) <= 64) then
+                  call json_add_short(view, err)
+               else
+                  call buf_add(json_scratch, json_view_text(view), err)
+               end if
                if (err /= CAPNP_OK) return
             end if
          end if
          call buf_add(json_scratch, '"', err)
          return
       end if
-      if (pf%tw == TYPE_LIST .and. pf%etw == TYPE_INT32) then
-         q = capnp_getp(p, int(pf%off), err)
-         if (err /= CAPNP_OK) return
-         call json_i32_list(q, err)
+      if (pf%tw == TYPE_VOID) then
+         call buf_add(json_scratch, 'null', err)
          return
       end if
-      err = CAPNP_ERR_KIND
+      if (pf%tw == TYPE_LIST .and. pf%etw == TYPE_INT32) then
+         call json_emit_i32(p, pf%off, kind_bad, err)
+         return
+      end if
+      if (pf%tw == TYPE_LIST) then
+         if (json_list_direct(pf%etw)) then
+            q = capnp_getp(p, int(pf%off), err)
+            if (err /= CAPNP_OK) return
+            call json_list(schema, pf, q, depth + 1, kind_bad, err)
+         else
+            call json_jval_field(schema, pf, p, kind_bad, err)
+         end if
+         return
+      end if
+      if (pf%tw == TYPE_STRUCT) then
+         q = capnp_getp(p, int(pf%off), err)
+         if (err /= CAPNP_OK) return
+         if (q%kind /= CAPNP_PK_NULL .and. q%kind /= CAPNP_PK_STRUCT) then
+            kind_bad = .true.
+            q = capnp_ptr_t()
+         end if
+         call json_nested(schema, pf%node_idx, q, depth + 1, kind_bad, err)
+         return
+      end if
+      call json_jval_field(schema, pf, p, kind_bad, err)
    end subroutine json_emit
+
+   subroutine json_add_short(view, err)
+      integer(int8), pointer, intent(in) :: view(:)
+      integer, intent(out) :: err
+      character(len=64) :: tmp
+      integer :: n, lb, i
+      n = size(view)
+      lb = lbound(view, 1)
+      do i = 1, n
+         tmp(i:i) = achar(iand(int(view(lb + i - 1)), 255))
+      end do
+      call buf_add(json_scratch, tmp(1:n), err)
+   end subroutine json_add_short
+
+   subroutine json_i32_list_short(lst, n, err)
+      type(capnp_ptr_t), intent(in) :: lst
+      integer, intent(in) :: n
+      integer, intent(out) :: err
+      character(len=16) :: tmp
+      integer :: nch, i
+      integer(int32) :: v
+      call buf_add(json_scratch, '[', err)
+      if (err /= CAPNP_OK) return
+      do i = 0, n - 1
+         if (i > 0) then
+            call buf_add(json_scratch, ',', err)
+            if (err /= CAPNP_OK) return
+         end if
+         v = capnp_list_get_i32(lst, int(i, int64), err)
+         if (err /= CAPNP_OK) return
+         call capnp_put_i64(int(v, int64), tmp, nch)
+         call buf_add(json_scratch, tmp(1:nch), err)
+         if (err /= CAPNP_OK) return
+      end do
+      call buf_add(json_scratch, ']', err)
+   end subroutine json_i32_list_short
 
    function json_view_text(view) result(s)
       integer(int8), pointer, intent(in) :: view(:)
@@ -4425,6 +4952,22 @@ contains
       end if
    end function json_view_text
 
+   subroutine json_emit_i32(p, off, kind_bad, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      logical, intent(inout) :: kind_bad
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: q
+      q = capnp_getp(p, int(off), err)
+      if (err /= CAPNP_OK) return
+      if (.not. (q%kind == CAPNP_PK_LIST .and. capnp_list_fits(q, CAPNP_SZ_FOUR))) then
+         kind_bad = .true.
+         call buf_add(json_scratch, '[]', err)
+         return
+      end if
+      call json_i32_list(q, err)
+   end subroutine json_emit_i32
+
    subroutine json_i32_list(lst, err)
       type(capnp_ptr_t), intent(in) :: lst
       integer, intent(out) :: err
@@ -4442,6 +4985,10 @@ contains
          call buf_add(json_scratch, '[]', err)
          return
       end if
+      if (nlen <= 16_int64) then
+         call json_i32_list_short(lst, int(nlen), err)
+         return
+      end if
       allocate (vals(0:int(nlen) - 1), stat=stat)
       if (stat /= 0) then
          err = CAPNP_ERR_ALLOC
@@ -4453,6 +5000,234 @@ contains
       if (err /= CAPNP_OK) return
       call buf_add(json_scratch, body, err)
    end subroutine json_i32_list
+
+   recursive subroutine json_nested(schema, idx, p, depth, kind_bad, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx, depth
+      type(capnp_ptr_t), intent(in) :: p
+      logical, intent(inout) :: kind_bad
+      integer, intent(out) :: err
+      type(json_enc_t) :: cx
+      type(jval) :: jv
+      type(capnp_brand_env_t) :: env
+      type(disc_opts_t) :: no_disc
+      err = CAPNP_OK
+      if (idx < 1) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      call capnp_plan_prepare(schema, idx, err)
+      if (err /= CAPNP_OK) return
+      if (schema%field_plan%nodes(idx)%state == 1 .and. &
+          schema%field_plan%nodes(idx)%json_walk) then
+         call json_object(schema, idx, p, depth, kind_bad, err)
+         return
+      end if
+      cx%compact = .true.
+      call build_struct(cx, schema, idx, p, env, no_disc, depth, 0, jv, err)
+      if (err /= CAPNP_OK) return
+      call write_jval(jv, json_scratch, 0, .false., .false., err)
+      if (cx%kind_bad) kind_bad = .true.
+   end subroutine json_nested
+
+   subroutine json_jval_field(schema, pf, p, kind_bad, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_plan_field_t), intent(in) :: pf
+      type(capnp_ptr_t), intent(in) :: p
+      logical, intent(inout) :: kind_bad
+      integer, intent(out) :: err
+      type(json_enc_t) :: cx
+      type(jval) :: jv
+      type(capnp_brand_env_t) :: env
+      err = CAPNP_OK
+      cx%compact = .true.
+      call build_field_value(cx, schema, pf%field, p, env, 0, 0, jv, err)
+      if (err /= CAPNP_OK) return
+      call write_jval(jv, json_scratch, 0, .false., .false., err)
+      if (cx%kind_bad) kind_bad = .true.
+   end subroutine json_jval_field
+
+   recursive subroutine json_list(schema, pf, lst, depth, kind_bad, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_plan_field_t), intent(in) :: pf
+      type(capnp_ptr_t), intent(in) :: lst
+      integer, intent(in) :: depth
+      logical, intent(inout) :: kind_bad
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: el
+      integer(int64) :: i, nlen, bits
+      integer :: expect, nshow
+      logical :: bv
+      real(real32) :: f32
+      real(real64) :: f64
+      integer(int8) :: i8
+      integer(int16) :: i16
+      integer(int32) :: i32
+      character(len=24) :: tmp
+      character(len=:), allocatable :: text, quoted
+      integer :: nch
+      err = CAPNP_OK
+      if (depth > depth_cap(lst)) then
+         err = CAPNP_ERR_DEPTH
+         return
+      end if
+      if (pf%etw == TYPE_INT32) then
+         if (lst%kind == CAPNP_PK_LIST .and. capnp_list_fits(lst, CAPNP_SZ_FOUR)) then
+            call json_i32_list(lst, err)
+         else
+            kind_bad = .true.
+            call buf_add(json_scratch, '[]', err)
+         end if
+         return
+      end if
+      if (lst%kind /= CAPNP_PK_LIST) then
+         kind_bad = .true.
+         call buf_add(json_scratch, '[]', err)
+         return
+      end if
+      expect = capnp_codec_elem_esize(pf%etw)
+      if (expect < 0) then
+         kind_bad = .true.
+         call buf_add(json_scratch, '[]', err)
+         return
+      end if
+      if (.not. capnp_list_fits(lst, expect)) then
+         kind_bad = .true.
+         call buf_add(json_scratch, '[]', err)
+         return
+      end if
+      nlen = capnp_list_len(lst)
+      call buf_add(json_scratch, '[', err)
+      if (err /= CAPNP_OK) return
+      if (pf%etw == TYPE_VOID) then
+         if (nlen > 0_int64) then
+            call buf_add(json_scratch, 'null', err)
+            if (err /= CAPNP_OK) return
+            do i = 2_int64, nlen
+               call buf_add(json_scratch, ',null', err)
+               if (err /= CAPNP_OK) return
+            end do
+         end if
+         call buf_add(json_scratch, ']', err)
+         return
+      end if
+      nshow = 0
+      do i = 0_int64, nlen - 1_int64
+         if (nshow > 0) then
+            call buf_add(json_scratch, ',', err)
+            if (err /= CAPNP_OK) return
+         end if
+         select case (pf%etw)
+         case (TYPE_BOOL)
+            bv = capnp_list_get_bool(lst, i, err)
+            if (err /= CAPNP_OK) return
+            if (bv) then
+               call buf_add(json_scratch, 'true', err)
+            else
+               call buf_add(json_scratch, 'false', err)
+            end if
+         case (TYPE_INT8)
+            i8 = capnp_list_get_i8(lst, i, err)
+            if (err /= CAPNP_OK) return
+            call capnp_put_i64(int(i8, int64), tmp, nch)
+            call buf_add(json_scratch, tmp(1:nch), err)
+         case (TYPE_INT16)
+            i16 = capnp_list_get_i16(lst, i, err)
+            if (err /= CAPNP_OK) return
+            call capnp_put_i64(int(i16, int64), tmp, nch)
+            call buf_add(json_scratch, tmp(1:nch), err)
+         case (TYPE_INT64)
+            bits = capnp_list_get_i64(lst, i, err)
+            if (err /= CAPNP_OK) return
+            call capnp_put_i64(bits, tmp, nch)
+            call buf_add(json_scratch, '"', err)
+            if (err /= CAPNP_OK) return
+            call buf_add(json_scratch, tmp(1:nch), err)
+            if (err /= CAPNP_OK) return
+            call buf_add(json_scratch, '"', err)
+         case (TYPE_UINT8)
+            i8 = capnp_list_get_i8(lst, i, err)
+            if (err /= CAPNP_OK) return
+            call capnp_put_u64(int(capnp_u_of_i8(i8), int64), tmp, nch)
+            call buf_add(json_scratch, tmp(1:nch), err)
+         case (TYPE_UINT16)
+            i16 = capnp_list_get_i16(lst, i, err)
+            if (err /= CAPNP_OK) return
+            call capnp_put_u64(int(capnp_u_of_i16(i16), int64), tmp, nch)
+            call buf_add(json_scratch, tmp(1:nch), err)
+         case (TYPE_UINT32)
+            i32 = capnp_list_get_i32(lst, i, err)
+            if (err /= CAPNP_OK) return
+            call capnp_put_u64(capnp_u_of_i32(i32), tmp, nch)
+            call buf_add(json_scratch, tmp(1:nch), err)
+         case (TYPE_UINT64)
+            bits = capnp_list_get_i64(lst, i, err)
+            if (err /= CAPNP_OK) return
+            call capnp_put_u64(bits, tmp, nch)
+            call buf_add(json_scratch, '"', err)
+            if (err /= CAPNP_OK) return
+            call buf_add(json_scratch, tmp(1:nch), err)
+            if (err /= CAPNP_OK) return
+            call buf_add(json_scratch, '"', err)
+         case (TYPE_FLOAT32)
+            f32 = capnp_list_get_f32(lst, i, err)
+            if (err /= CAPNP_OK) return
+            call json_f64(real(f32, real64), err)
+         case (TYPE_FLOAT64)
+            f64 = capnp_list_get_f64(lst, i, err)
+            if (err /= CAPNP_OK) return
+            call json_f64(f64, err)
+         case (TYPE_TEXT)
+            call capnp_list_get_text(lst, int(i), text, err)
+            if (err /= CAPNP_OK) return
+            call json_quote(text, quoted, err)
+            if (err /= CAPNP_OK) return
+            call buf_add(json_scratch, quoted, err)
+         case (TYPE_STRUCT)
+            el = capnp_list_get_struct(lst, int(i), err)
+            if (err /= CAPNP_OK) return
+            call json_nested(schema, pf%node_idx, el, depth + 1, kind_bad, err)
+         case default
+            err = CAPNP_ERR_KIND
+         end select
+         if (err /= CAPNP_OK) return
+         nshow = nshow + 1
+      end do
+      call buf_add(json_scratch, ']', err)
+   end subroutine json_list
+
+   logical function json_list_direct(etw) result(y)
+      integer, intent(in) :: etw
+      select case (etw)
+      case (TYPE_VOID, TYPE_BOOL, TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64, &
+            TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64, &
+            TYPE_FLOAT32, TYPE_FLOAT64, TYPE_TEXT)
+         y = .true.
+      case default
+         y = .false.
+      end select
+   end function json_list_direct
+
+   subroutine json_f64(fv, err)
+      real(real64), intent(in) :: fv
+      integer, intent(out) :: err
+      character(len=:), allocatable :: text
+      integer(int64) :: bits
+      err = CAPNP_OK
+      if (ieee_is_nan(fv)) then
+         call buf_add(json_scratch, '"NaN"', err)
+      else if (.not. ieee_is_finite(fv)) then
+         bits = transfer(fv, 0_int64)
+         if (iand(bits, int(z'8000000000000000', int64)) /= 0_int64) then
+            call buf_add(json_scratch, '"-Infinity"', err)
+         else
+            call buf_add(json_scratch, '"Infinity"', err)
+         end if
+      else
+         call capnp_fmt_f64(fv, text)
+         call buf_add(json_scratch, text, err)
+      end if
+   end subroutine json_f64
 
    subroutine guard_traversal(p, limit, err)
       type(capnp_ptr_t), intent(in) :: p
@@ -4936,6 +5711,7 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: arm, slot_t, et, lst, el, body, child
       type(disc_opts_t) :: no_disc
+      type(jval) :: one
       character(len=:), allocatable :: nm, key
       integer :: bidx, vidx, n, i, dw, pw
       integer(int64) :: slot
@@ -4989,8 +5765,7 @@ contains
          if (err /= CAPNP_OK) return
          call fill_list(cx, schema, et, p, int(slot), env, jv, depth, err)
       case (JK_OBJ)
-         n = 0
-         if (allocated(jv%kids)) n = size(jv%kids)
+         n = j_nkid(jv)
          slot_t = field_slot_type(arm, err)
          if (err /= CAPNP_OK) return
          et = type_list_element(slot_t, err)
@@ -5006,8 +5781,9 @@ contains
          do i = 1, n
             el = capnp_list_get_struct(lst, i - 1, err)
             if (err /= CAPNP_OK) return
-            if (allocated(jv%kids(i)%key)) then
-               key = jv%kids(i)%key
+            call kid_into(jv, i, one)
+            if (allocated(one%key)) then
+               key = one%key
             else
                key = ''
             end if
@@ -5017,7 +5793,7 @@ contains
             if (err /= CAPNP_OK) return
             call named_set_ptr(schema, bidx, el, 'value', child, err)
             if (err /= CAPNP_OK) return
-            call fill_struct(cx, schema, vidx, child, env, no_disc, jv%kids(i), depth + 1, .false., err)
+            call fill_struct(cx, schema, vidx, child, env, no_disc, one, depth + 1, .false., err)
             if (err /= CAPNP_OK) return
          end do
       case (JK_CALL)
@@ -5040,8 +5816,7 @@ contains
             call named_set_text(schema, bidx, body, 'function', '', err)
          end if
          if (err /= CAPNP_OK) return
-         n = 0
-         if (allocated(jv%kids)) n = size(jv%kids)
+         n = j_nkid(jv)
          ! params is List(Value). Build a JSON array and reuse fill_list.
          block
             type(jval) :: arr
@@ -5055,7 +5830,8 @@ contains
                   return
                end if
                do ii = 1, n
-                  call clone_jval(arr%kids(ii), jv%kids(ii), err)
+                  call kid_into(jv, ii, one)
+                  call clone_jval(arr%kids(ii), one, err)
                   if (err /= CAPNP_OK) return
                end do
             end if
@@ -5154,5 +5930,93 @@ contains
       if (err /= CAPNP_OK) return
       call capnp_setp(obj, int(field_slot_offset(f)), val, err)
    end subroutine named_set_ptr
+
+   subroutine scan_bind(sc, local, hold)
+      type(scan_t), intent(inout) :: sc
+      type(jpool), intent(inout), target :: local
+      logical, intent(out) :: hold
+      if (.not. json_pool_live) then
+         json_pool_live = .true.
+         hold = .true.
+         json_pool%n = 0
+         json_pool%an = 0
+         sc%pool => json_pool
+      else
+         hold = .false.
+         local%n = 0
+         local%an = 0
+         sc%pool => local
+      end if
+   end subroutine scan_bind
+
+   subroutine scan_unbind(hold)
+      logical, intent(in) :: hold
+      if (hold) json_pool_live = .false.
+   end subroutine scan_unbind
+
+   logical function decode_plan_plain(schema, idx, parent_disc) result(y)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      type(disc_opts_t), intent(in) :: parent_disc
+      y = .false.
+      if (parent_disc%active) return
+      if (.not. associated(schema%field_plan)) return
+      if (idx < 1 .or. idx > size(schema%field_plan%nodes)) return
+      if (schema%field_plan%nodes(idx)%state /= 1) return
+      y = schema%field_plan%nodes(idx)%json_plain
+   end function decode_plan_plain
+
+   subroutine fill_from_plan(cx, schema, idx, p, env, jv, depth, err)
+      type(json_dec_t), intent(inout) :: cx
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx, depth
+      type(capnp_ptr_t), intent(in) :: p
+      type(capnp_brand_env_t), intent(in) :: env
+      type(jval), intent(in) :: jv
+      integer, intent(out) :: err
+      type(jval) :: one
+      integer :: i, k, nk, base, slot
+      err = CAPNP_OK
+      if (depth > MAX_DEPTH) then
+         err = CAPNP_ERR_DEPTH
+         return
+      end if
+      if (jv%slot <= 0) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      nk = jv%pool%node(jv%slot)%nchild
+      base = jv%pool%node(jv%slot)%child0
+      do i = 1, schema%field_plan%nodes(idx)%nf
+         associate (pf => schema%field_plan%nodes(idx)%fields(i))
+         do k = 0, nk - 1
+            slot = base + k
+            if (.not. arena_key_eq(jv%pool, slot, schema%field_plan%nodes(idx)%names, &
+                                   pf%name_at, pf%name_n)) cycle
+            call view_value(jv%pool, slot, one)
+            call fill_field(cx, schema, pf%field, p, env, one, depth + 1, err)
+            if (err /= CAPNP_OK) return
+         end do
+         end associate
+      end do
+   end subroutine fill_from_plan
+
+   logical function arena_key_eq(pool, slot, names, at, nn) result(y)
+      type(jpool), intent(in) :: pool
+      integer, intent(in) :: slot, at, nn
+      character(len=*), intent(in) :: names
+      integer :: a, n
+      y = .false.
+      n = pool%node(slot)%key_n
+      if (n /= nn) return
+      if (n <= 0) then
+         y = .true.
+         return
+      end if
+      a = pool%node(slot)%key_a
+      if (a < 1) return
+      if (at < 1) return
+      y = pool%arena(a:a + n - 1) == names(at:at + nn - 1)
+   end function arena_key_eq
 
 end module capnp_json

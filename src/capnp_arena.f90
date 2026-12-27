@@ -26,6 +26,7 @@ module capnp_arena
 
    public :: capnp_segment_t, capnp_message_t
    public :: capnp_message_init_builder, capnp_message_free
+   public :: capnp_builder_rewind
    public :: capnp_arena_alloc, capnp_arena_alloc_in
    public :: capnp_arena_bump
    public :: capnp_arena_take_pad
@@ -199,6 +200,35 @@ contains
       if (allocated(msg%pad_word)) deallocate (msg%pad_word)
       msg%npad = 0
    end subroutine capnp_message_free
+
+   !> Empty an owned builder and keep its first segment.
+   !> False when the caller should init a new builder.
+   logical function capnp_builder_rewind(msg) result(ok)
+      type(capnp_message_t), intent(inout) :: msg
+      integer :: i
+      ok = .false.
+      if (.not. msg%is_builder) return
+      if (.not. allocated(msg%segs) .or. msg%nsegs < 1) return
+      if (.not. msg%segs(1)%owned) return
+      if (.not. associated(msg%segs(1)%bytes)) return
+      if (size(msg%segs(1)%bytes) < CAPNP_WORD_BYTES) return
+      do i = 2, msg%nsegs
+         if (msg%segs(i)%owned .and. associated(msg%segs(i)%bytes)) &
+            deallocate (msg%segs(i)%bytes)
+         msg%segs(i)%bytes => null()
+         msg%segs(i)%len = 0_int64
+         msg%segs(i)%owned = .false.
+         msg%segs(i)%far_pad = .false.
+      end do
+      msg%nsegs = 1
+      msg%segs(1)%len = CAPNP_WORD_BYTES
+      msg%segs(1)%far_pad = .false.
+      msg%npad = 0
+      msg%depth_limit = huge(0)
+      msg%next_words = int(size(msg%segs(1)%bytes), int64)/CAPNP_WORD_BYTES
+      call clear_bytes(msg%segs(1), 0_int64, CAPNP_WORD_BYTES)
+      ok = .true.
+   end function capnp_builder_rewind
 
    !> Allocate nwords words. Without from_seg, tries the last segment and
    !> otherwise appends one. With from_seg, follows MallocMessageBuilder:

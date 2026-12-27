@@ -92,24 +92,31 @@ contains
       integer :: ind
       integer(int64) :: limit
       err = CAPNP_OK
-      text = ''
       last_cap = .false.
       if (present(saw_cap)) saw_cap = .false.
       if (.not. schema%loaded) then
          err = CAPNP_ERR_ARG
+         text = ''
          return
       end if
       if (idx < 1 .or. idx > size(schema%nodes)) then
          err = CAPNP_ERR_ARG
+         text = ''
          return
       end if
       limit = CAPNP_DEFAULT_TRAVERSAL_WORDS
       if (present(traversal_words)) limit = traversal_words
       call guard_traversal(p, limit, err)
-      if (err /= CAPNP_OK) return
-      if (node_which(schema%nodes(idx)) /= NODE_STRUCT) then
-         err = CAPNP_ERR_ARG
+      if (err /= CAPNP_OK) then
+         text = ''
          return
+      end if
+      if (.not. plan_is_struct(schema, idx)) then
+         if (node_which(schema%nodes(idx)) /= NODE_STRUCT) then
+            err = CAPNP_ERR_ARG
+            text = ''
+            return
+         end if
       end if
       ind = 1
       if (present(pretty)) then
@@ -1130,6 +1137,54 @@ contains
       y = saw .and. sc%i > sc%n
    end function root_expr_member
 
+   function plan_is_struct(schema, idx) result(y)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      logical :: y
+      y = .false.
+      if (.not. associated(schema%field_plan)) return
+      if (.not. allocated(schema%field_plan%nodes)) return
+      if (idx < 1 .or. idx > size(schema%field_plan%nodes)) return
+      y = schema%field_plan%nodes(idx)%state == 1
+   end function plan_is_struct
+
+   subroutine store_plan_default(pf)
+      type(capnp_plan_field_t), intent(inout) :: pf
+      pf%def_bool = .false.
+      pf%def_i8 = 0_int8
+      pf%def_i16 = 0_int16
+      pf%def_i32 = 0_int32
+      pf%def_i64 = 0_int64
+      pf%def_u8 = 0_int16
+      pf%def_u16 = 0_int32
+      pf%def_u32 = 0_int64
+      pf%def_f32 = 0.0_real32
+      pf%def_f64 = 0.0_real64
+      if (pf%def%kind == CAPNP_PK_NULL) return
+      select case (pf%tw)
+      case (TYPE_BOOL)
+         pf%def_bool = value_bool(pf%def)
+      case (TYPE_INT8)
+         pf%def_i8 = value_i8(pf%def)
+      case (TYPE_INT16)
+         pf%def_i16 = value_i16(pf%def)
+      case (TYPE_INT32)
+         pf%def_i32 = value_i32(pf%def)
+      case (TYPE_INT64, TYPE_UINT64)
+         pf%def_i64 = value_i64(pf%def)
+      case (TYPE_UINT8)
+         pf%def_u8 = value_u8(pf%def)
+      case (TYPE_UINT16, TYPE_ENUM)
+         pf%def_u16 = value_u16(pf%def)
+      case (TYPE_UINT32)
+         pf%def_u32 = value_u32(pf%def)
+      case (TYPE_FLOAT32)
+         pf%def_f32 = value_f32(pf%def)
+      case (TYPE_FLOAT64)
+         pf%def_f64 = value_f64(pf%def)
+      end select
+   end subroutine store_plan_default
+
    subroutine capnp_plan_prepare(schema, idx, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
@@ -1140,7 +1195,7 @@ contains
       integer(int8), pointer :: view(:)
       character(len=:), allocatable :: blob, piece
       integer :: i, nf, n, lb, stat, c
-      logical :: plain
+      logical :: plain, walk
       err = CAPNP_OK
       if (.not. associated(schema%field_plan)) return
       if (idx < 1 .or. idx > size(schema%nodes)) return
@@ -1156,6 +1211,7 @@ contains
       plan%nodes(idx)%disc_count = node_struct_discriminant_count(schema%nodes(idx))
       plan%nodes(idx)%disc_off = int(node_struct_discriminant_offset(schema%nodes(idx)))
       plain = plan%nodes(idx)%disc_count == 0
+      walk = plain
       fl = node_struct_fields(schema%nodes(idx), err)
       if (err /= CAPNP_OK) return
       nf = int(capnp_list_len(fl))
@@ -1197,8 +1253,14 @@ contains
                end if
                do c = 1, n
                   piece(c:c) = achar(iand(int(view(lb + c - 1)), 255))
-                  if (iachar(piece(c:c)) < 32 .or. piece(c:c) == '"') plain = .false.
-                  if (piece(c:c) == '\') plain = .false.
+                  if (iachar(piece(c:c)) < 32 .or. piece(c:c) == '"') then
+                     plain = .false.
+                     walk = .false.
+                  end if
+                  if (piece(c:c) == '\') then
+                     plain = .false.
+                     walk = .false.
+                  end if
                end do
                blob = blob//piece
                pf%name_n = n
@@ -1206,9 +1268,13 @@ contains
          end if
          al = field_annotations(f, err)
          if (err /= CAPNP_OK) return
-         if (capnp_list_len(al) > 0_int64) plain = .false.
+         if (capnp_list_len(al) > 0_int64) then
+            plain = .false.
+            walk = .false.
+         end if
          if (pf%fwhich == FIELD_GROUP) then
             plain = .false.
+            walk = .false.
             pf%node_idx = capnp_codec_find_id(schema, field_group_type_id(f))
          else if (pf%fwhich == FIELD_SLOT) then
             t = field_slot_type(f, err)
@@ -1217,6 +1283,7 @@ contains
             if (err /= CAPNP_OK) return
             pf%tw = type_which(t)
             pf%off = field_slot_offset(f)
+            call store_plan_default(pf)
             pf%ptr = pf%tw == TYPE_TEXT .or. pf%tw == TYPE_DATA .or. pf%tw == TYPE_LIST .or. &
                      pf%tw == TYPE_STRUCT .or. pf%tw == TYPE_INTERFACE .or. pf%tw == TYPE_ANY_POINTER
             pf%json_num = pf%tw == TYPE_BOOL .or. pf%tw == TYPE_INT8 .or. pf%tw == TYPE_INT16 .or. &
@@ -1227,20 +1294,33 @@ contains
                et = type_list_element(t, err)
                if (err /= CAPNP_OK) return
                pf%etw = type_which(et)
+               if (pf%etw == TYPE_STRUCT) &
+                  pf%node_idx = capnp_codec_find_id(schema, type_type_id(et))
                if (pf%etw /= TYPE_INT32) plain = .false.
+               if (pf%etw /= TYPE_VOID .and. pf%etw /= TYPE_BOOL .and. &
+                   pf%etw /= TYPE_INT8 .and. pf%etw /= TYPE_INT16 .and. &
+                   pf%etw /= TYPE_INT32 .and. pf%etw /= TYPE_INT64 .and. &
+                   pf%etw /= TYPE_UINT8 .and. pf%etw /= TYPE_UINT16 .and. &
+                   pf%etw /= TYPE_UINT32 .and. pf%etw /= TYPE_UINT64 .and. &
+                   pf%etw /= TYPE_FLOAT32 .and. pf%etw /= TYPE_FLOAT64 .and. &
+                   pf%etw /= TYPE_TEXT .and. pf%etw /= TYPE_STRUCT) walk = .false.
             else if (pf%tw == TYPE_STRUCT .or. pf%tw == TYPE_ENUM) then
                pf%node_idx = capnp_codec_find_id(schema, type_type_id(t))
                plain = .false.
+               if (pf%tw == TYPE_ENUM) walk = .false.
             else if (.not. (pf%json_num .or. pf%json_str .or. pf%tw == TYPE_VOID)) then
                plain = .false.
+               walk = .false.
             end if
          else
             plain = .false.
+            walk = .false.
          end if
          if (nf > 0) plan%nodes(idx)%fields(i) = pf
       end do
       plan%nodes(idx)%names = blob
       plan%nodes(idx)%json_plain = plain
+      plan%nodes(idx)%json_walk = walk
       plan%nodes(idx)%state = 1
    end subroutine capnp_plan_prepare
 
@@ -1252,8 +1332,10 @@ contains
       type(capnp_brand_env_t), intent(in) :: env
       logical, intent(out) :: handled
       integer, intent(out) :: err
-      type(capnp_plan_field_t) :: pf
+      type(capnp_plan_field_t), pointer :: pf
+      type(capnp_ptr_t) :: slot
       integer :: i, nshow, active, at, nn
+      logical :: have_slot
       err = CAPNP_OK
       handled = .false.
       if (allocated(env%scopes)) then
@@ -1276,8 +1358,9 @@ contains
       if (err /= CAPNP_OK) return
       nshow = 0
       do i = 1, schema%field_plan%nodes(idx)%nf
-         pf = schema%field_plan%nodes(idx)%fields(i)
-         if (.not. plan_show(pf, p, active, err)) then
+         pf => schema%field_plan%nodes(idx)%fields(i)
+         have_slot = .false.
+         if (.not. plan_show(pf, p, active, slot, have_slot, err)) then
             if (err /= CAPNP_OK) return
             cycle
          end if
@@ -1293,22 +1376,25 @@ contains
          end if
          call buf_add(flags%sink, ' = ', err)
          if (err /= CAPNP_OK) return
-         call emit_planned(flags, schema, pf, p, env, depth, gdepth, err)
+         call emit_planned(flags, schema, pf, p, env, depth, gdepth, slot, have_slot, err)
          if (err /= CAPNP_OK) return
          nshow = nshow + 1
       end do
       call buf_add(flags%sink, ')', err)
    end subroutine enc_from_plan
 
-   function plan_show(pf, p, active, err) result(y)
+   function plan_show(pf, p, active, slot, have_slot, err) result(y)
       type(capnp_plan_field_t), intent(in) :: pf
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: active
+      type(capnp_ptr_t), intent(out) :: slot
+      logical, intent(out) :: have_slot
       integer, intent(out) :: err
       logical :: y
-      type(capnp_ptr_t) :: q
       err = CAPNP_OK
       y = .false.
+      have_slot = .false.
+      slot = capnp_ptr_t()
       if (pf%disc /= NO_DISCRIMINANT .and. pf%disc /= active) return
       if (pf%fwhich == FIELD_GROUP) then
          y = .true.
@@ -1318,22 +1404,32 @@ contains
          y = .true.
          return
       end if
-      if (p%kind == CAPNP_PK_NULL) return
-      q = capnp_getp(p, int(pf%off), err)
+      if (p%kind == CAPNP_PK_NULL) then
+         if (pf%disc /= NO_DISCRIMINANT .and. pf%disc /= 0) y = .true.
+         return
+      end if
+      slot = capnp_getp(p, int(pf%off), err)
       if (err /= CAPNP_OK) return
-      y = q%kind /= CAPNP_PK_NULL
+      if (slot%kind == CAPNP_PK_NULL) then
+         if (pf%disc /= NO_DISCRIMINANT .and. pf%disc /= 0) y = .true.
+         return
+      end if
+      have_slot = .true.
+      y = .true.
    end function plan_show
 
-   recursive subroutine emit_planned(flags, schema, pf, p, env, depth, gdepth, err)
+   recursive subroutine emit_planned(flags, schema, pf, p, env, depth, gdepth, slot, have_slot, err)
       type(enc_flags_t), intent(inout) :: flags
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_plan_field_t), intent(in) :: pf
       type(capnp_ptr_t), intent(in) :: p
       type(capnp_brand_env_t), intent(in) :: env
       integer, intent(in) :: depth, gdepth
+      type(capnp_ptr_t), intent(in) :: slot
+      logical, intent(in) :: have_slot
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
-      character(len=:), allocatable :: text, raw_text
+      character(len=:), allocatable :: text
       integer(int8), allocatable :: raw(:)
       err = CAPNP_OK
       if (pf%fwhich == FIELD_GROUP) then
@@ -1341,64 +1437,84 @@ contains
                          text, err)
          return
       end if
+      if (pf%ptr .and. .not. have_slot) then
+         call enc_field_value(flags, schema, pf%field, p, env, 0, MODE_PREF, depth, gdepth, text, err)
+         return
+      end if
       select case (pf%tw)
       case (TYPE_VOID)
          call emit_lit(flags, .true., 'void', text, err)
       case (TYPE_BOOL)
-         if (capnp_get_bool(p, pf%off, default=capnp_def_bool(pf%def))) then
+         if (capnp_get_bool(p, pf%off, default=pf%def_bool)) then
             call emit_lit(flags, .true., 'true', text, err)
          else
             call emit_lit(flags, .true., 'false', text, err)
          end if
       case (TYPE_INT8)
-         call emit_i64(flags, .true., int(capnp_get_i8(p, pf%off, default=capnp_def_i8(pf%def)), &
+         call emit_i64(flags, .true., int(capnp_get_i8(p, pf%off, default=pf%def_i8), &
                                           int64), text, err)
       case (TYPE_INT16)
          call emit_i64(flags, .true., int(capnp_get_i16(p, pf%off*2_int64, &
-                                                       default=capnp_def_i16(pf%def)), int64), text, err)
+                                                       default=pf%def_i16), int64), text, err)
       case (TYPE_INT32)
          call emit_i64(flags, .true., int(capnp_get_i32(p, pf%off*4_int64, &
-                                                       default=capnp_def_i32(pf%def)), int64), text, err)
+                                                       default=pf%def_i32), int64), text, err)
       case (TYPE_INT64)
-         call emit_i64(flags, .true., capnp_get_i64(p, pf%off*8_int64, default=capnp_def_i64(pf%def)), &
+         call emit_i64(flags, .true., capnp_get_i64(p, pf%off*8_int64, default=pf%def_i64), &
                        text, err)
       case (TYPE_UINT8)
-         call emit_u64(flags, .true., int(capnp_get_u8(p, pf%off, default=capnp_def_u8(pf%def)), &
+         call emit_u64(flags, .true., int(capnp_get_u8(p, pf%off, default=pf%def_u8), &
                                           int64), text, err)
       case (TYPE_UINT16)
          call emit_u64(flags, .true., int(capnp_get_u16(p, pf%off*2_int64, &
-                                                       default=capnp_def_u16(pf%def)), int64), text, err)
+                                                       default=pf%def_u16), int64), text, err)
       case (TYPE_UINT32)
-         call emit_u64(flags, .true., capnp_get_u32(p, pf%off*4_int64, default=capnp_def_u32(pf%def)), &
+         call emit_u64(flags, .true., capnp_get_u32(p, pf%off*4_int64, default=pf%def_u32), &
                        text, err)
       case (TYPE_UINT64)
-         call emit_u64(flags, .true., capnp_get_i64(p, pf%off*8_int64, default=capnp_def_i64(pf%def)), &
+         call emit_u64(flags, .true., capnp_get_i64(p, pf%off*8_int64, default=pf%def_i64), &
                        text, err)
       case (TYPE_FLOAT32)
-         call emit_f32(flags, .true., capnp_get_f32(p, pf%off*4_int64, default=capnp_def_f32(pf%def)), &
+         call emit_f32(flags, .true., capnp_get_f32(p, pf%off*4_int64, default=pf%def_f32), &
                        text, err)
       case (TYPE_FLOAT64)
-         call emit_f64(flags, .true., capnp_get_f64(p, pf%off*8_int64, default=capnp_def_f64(pf%def)), &
+         call emit_f64(flags, .true., capnp_get_f64(p, pf%off*8_int64, default=pf%def_f64), &
                        text, err)
       case (TYPE_TEXT)
-         call capnp_get_text(p, int(pf%off), raw_text, err)
+         if (have_slot) then
+            q = slot
+         else
+            q = capnp_ptr_t()
+            if (p%kind /= CAPNP_PK_NULL) then
+               q = capnp_getp(p, int(pf%off), err)
+               if (err == CAPNP_ERR_KIND .or. err == CAPNP_ERR_BOUNDS) then
+                  flags%kind_bad = .true.
+                  err = CAPNP_OK
+                  q = capnp_ptr_t()
+               end if
+               if (err /= CAPNP_OK) return
+            end if
+         end if
+         call sink_quote_text_ptr(flags%sink, q, err)
          if (err == CAPNP_ERR_KIND) then
             flags%kind_bad = .true.
             err = CAPNP_OK
-            raw_text = ''
+            call sink_quote_text(flags%sink, '', err)
          end if
-         if (err /= CAPNP_OK) return
-         call sink_quote_text(flags%sink, raw_text, err)
       case (TYPE_LIST)
-         q = capnp_ptr_t()
-         if (p%kind /= CAPNP_PK_NULL) then
-            q = capnp_getp(p, int(pf%off), err)
-            if (err == CAPNP_ERR_KIND .or. err == CAPNP_ERR_BOUNDS) then
-               flags%kind_bad = .true.
-               err = CAPNP_OK
-               q = capnp_ptr_t()
+         if (have_slot) then
+            q = slot
+         else
+            q = capnp_ptr_t()
+            if (p%kind /= CAPNP_PK_NULL) then
+               q = capnp_getp(p, int(pf%off), err)
+               if (err == CAPNP_ERR_KIND .or. err == CAPNP_ERR_BOUNDS) then
+                  flags%kind_bad = .true.
+                  err = CAPNP_OK
+                  q = capnp_ptr_t()
+               end if
+               if (err /= CAPNP_OK) return
             end if
-            if (err /= CAPNP_OK) return
          end if
          if (pf%etw == TYPE_INT32 .and. q%kind == CAPNP_PK_LIST) then
             if (.not. sink_i32_list(flags%sink, q, err)) then
@@ -1412,10 +1528,18 @@ contains
                                  text, err)
          end if
       case (TYPE_STRUCT)
-         q = capnp_ptr_t()
-         if (p%kind /= CAPNP_PK_NULL) then
-            q = capnp_getp(p, int(pf%off), err)
-            if (err /= CAPNP_OK) return
+         if (have_slot) then
+            q = slot
+         else
+            q = capnp_ptr_t()
+            if (p%kind /= CAPNP_PK_NULL) then
+               q = capnp_getp(p, int(pf%off), err)
+               if (err /= CAPNP_OK) return
+            end if
+         end if
+         if (q%kind /= CAPNP_PK_NULL .and. q%kind /= CAPNP_PK_STRUCT) then
+            flags%kind_bad = .true.
+            q = capnp_ptr_t()
          end if
          if (pf%node_idx < 1) then
             err = CAPNP_ERR_ARG
@@ -4315,6 +4439,83 @@ contains
       call sink_wrap(buf, esc, err)
    end subroutine sink_quote_text
 
+   !> Quote a text pointer already in hand. A plain value is copied into the
+   !> sink. No second string is allocated for that value.
+   subroutine sink_quote_text_ptr(buf, q, err)
+      type(buf_t), intent(inout) :: buf
+      type(capnp_ptr_t), intent(in) :: q
+      integer, intent(out) :: err
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: n, i, last
+      integer :: c, pos, stat
+      logical :: plain
+      character(len=:), allocatable :: tmp, esc
+      err = CAPNP_OK
+      if (q%kind == CAPNP_PK_NULL) then
+         call sink_wrap(buf, '', err)
+         return
+      end if
+      if (q%kind /= CAPNP_PK_LIST .or. q%esize /= CAPNP_SZ_BYTE .or. q%nelem < 1_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. associated(q%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      bytes => q%msg%segs(q%seg)%bytes
+      last = q%off + q%nelem - 1_int64
+      if (bytes(last) /= 0_int8) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      n = q%nelem - 1_int64
+      plain = .true.
+      do i = 0_int64, n - 1_int64
+         c = iand(int(bytes(q%off + i)), 255)
+         if (c < 32 .or. c == 34 .or. c == 39 .or. c == 92 .or. c == 127) then
+            plain = .false.
+            exit
+         end if
+      end do
+      if (n > int(huge(pos), int64)) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      if (.not. plain .or. n > 64_int64) then
+         allocate (character(len=int(n)) :: tmp, stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         do i = 1_int64, n
+            tmp(int(i):int(i)) = achar(iand(int(bytes(q%off + i - 1_int64)), 255))
+         end do
+         if (.not. plain) then
+            call capnp_cescape_text(tmp, esc, err)
+            if (err /= CAPNP_OK) return
+            call sink_wrap(buf, esc, err)
+         else
+            call sink_wrap(buf, tmp, err)
+         end if
+         return
+      end if
+      if (buf%n > huge(pos) - int(n + 2_int64)) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      call buf_fit(buf, buf%n + int(n) + 2, err)
+      if (err /= CAPNP_OK) return
+      pos = buf%n
+      buf%s(pos + 1:pos + 1) = '"'
+      do i = 1_int64, n
+         buf%s(pos + 1 + int(i):pos + 1 + int(i)) = &
+            achar(iand(int(bytes(q%off + i - 1_int64)), 255))
+      end do
+      buf%s(pos + int(n) + 2:pos + int(n) + 2) = '"'
+      buf%n = pos + int(n) + 2
+   end subroutine sink_quote_text_ptr
+
    subroutine sink_quote_data(buf, raw, err)
       type(buf_t), intent(inout) :: buf
       integer(int8), intent(in) :: raw(:)
@@ -4388,6 +4589,8 @@ contains
       integer(int32), allocatable :: vals(:)
       done = .false.
       err = CAPNP_OK
+      if (lst%kind /= CAPNP_PK_LIST) return
+      if (.not. capnp_list_fits(lst, CAPNP_SZ_FOUR)) return
       nlen = capnp_list_len(lst)
       if (nlen < 0_int64 .or. nlen > int(huge(n), int64)) return
       n = int(nlen)
@@ -4656,10 +4859,27 @@ contains
       end if
       if (.not. associated(p%msg)) return
       if (.not. p%msg%is_builder) return
+      ! Used segment words bound the reachable size. A builder under the
+      ! limit needs no second walk. A larger builder still uses totalSize,
+      ! so CAPNP_ERR_TRAVERSAL stays the same result.
+      if (builder_word_bound(p%msg) <= limit) return
       words = capnp_total_size(p, err)
       if (err /= CAPNP_OK) return
       if (words > limit) err = CAPNP_ERR_TRAVERSAL
    end subroutine guard_traversal
+
+   function builder_word_bound(msg) result(words)
+      type(capnp_message_t), intent(in) :: msg
+      integer(int64) :: words
+      integer :: i
+      integer(int64) :: n
+      words = 0_int64
+      if (.not. allocated(msg%segs)) return
+      do i = 1, msg%nsegs
+         n = msg%segs(i)%len
+         if (n > 0_int64) words = words + (n + 7_int64)/8_int64
+      end do
+   end function builder_word_bound
 
    subroutine skip_ws(sc)
       type(scan_t), intent(inout) :: sc
