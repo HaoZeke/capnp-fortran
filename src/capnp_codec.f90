@@ -96,6 +96,12 @@ module capnp_codec
       end function c_strtof_l
    end interface
 
+   integer, parameter :: SIG_LIMB = 36
+   integer, parameter :: SIG_PMAX = 360
+   integer(int64), parameter :: SIG_MASK = 4294967295_int64
+   integer(int64), save :: sig_pow5(SIG_LIMB, 0:SIG_PMAX)
+   logical, save :: sig_pow5_ready = .false.
+
 contains
 
    function capnp_quiet_nan() result(x)
@@ -1888,13 +1894,347 @@ contains
       end if
    end subroutine capnp_f64_to_i64
 
+
+   subroutine sig_pow5_init()
+      integer :: k, i
+      integer(int64) :: acc, carry
+      if (sig_pow5_ready) return
+      sig_pow5 = 0_int64
+      sig_pow5(1, 0) = 1_int64
+      do k = 1, SIG_PMAX
+         carry = 0_int64
+         do i = 1, SIG_LIMB
+            acc = sig_pow5(i, k - 1)*5_int64 + carry
+            sig_pow5(i, k) = iand(acc, SIG_MASK)
+            carry = shiftr(acc, 32)
+         end do
+      end do
+      sig_pow5_ready = .true.
+   end subroutine sig_pow5_init
+
+   subroutine sig_shl(a, bits)
+      integer(int64), intent(inout) :: a(SIG_LIMB)
+      integer, intent(in) :: bits
+      integer :: words, b, i
+      integer(int64) :: carry, cur
+      if (bits <= 0) return
+      words = bits/32
+      b = mod(bits, 32)
+      if (words > 0) then
+         if (words >= SIG_LIMB) then
+            a = 0_int64
+            return
+         end if
+         do i = SIG_LIMB, words + 1, -1
+            a(i) = a(i - words)
+         end do
+         do i = 1, words
+            a(i) = 0_int64
+         end do
+      end if
+      if (b == 0) return
+      carry = 0_int64
+      do i = 1, SIG_LIMB
+         cur = a(i)
+         a(i) = ior(iand(shiftl(cur, b), SIG_MASK), carry)
+         carry = shiftr(cur, 32 - b)
+      end do
+   end subroutine sig_shl
+
+   subroutine sig_shift_copy(src, bits, dst, lost)
+      integer(int64), intent(in) :: src(SIG_LIMB)
+      integer, intent(in) :: bits
+      integer(int64), intent(out) :: dst(SIG_LIMB)
+      logical, intent(out) :: lost
+      integer :: i, words, b
+      integer(int64) :: carry, cur
+      dst = src
+      lost = .false.
+      if (bits <= 0) return
+      words = bits/32
+      b = mod(bits, 32)
+      if (words > 0) then
+         if (words >= SIG_LIMB) then
+            lost = any(src /= 0_int64)
+            dst = 0_int64
+            return
+         end if
+         do i = SIG_LIMB, SIG_LIMB - words + 1, -1
+            if (src(i) /= 0_int64) lost = .true.
+         end do
+         do i = SIG_LIMB, words + 1, -1
+            dst(i) = src(i - words)
+         end do
+         do i = 1, words
+            dst(i) = 0_int64
+         end do
+      end if
+      if (b == 0) return
+      carry = 0_int64
+      do i = 1, SIG_LIMB
+         cur = dst(i)
+         dst(i) = ior(iand(shiftl(cur, b), SIG_MASK), carry)
+         carry = shiftr(cur, 32 - b)
+      end do
+      if (carry /= 0_int64) lost = .true.
+   end subroutine sig_shift_copy
+
+   function sig_ge(a, b) result(y)
+      integer(int64), intent(in) :: a(SIG_LIMB), b(SIG_LIMB)
+      logical :: y
+      integer :: i
+      y = .true.
+      do i = SIG_LIMB, 1, -1
+         if (a(i) /= b(i)) then
+            y = a(i) > b(i)
+            return
+         end if
+      end do
+   end function sig_ge
+
+   function sig_eq(a, b) result(y)
+      integer(int64), intent(in) :: a(SIG_LIMB), b(SIG_LIMB)
+      logical :: y
+      y = all(a == b)
+   end function sig_eq
+
+   subroutine sig_sub(a, b)
+      integer(int64), intent(inout) :: a(SIG_LIMB)
+      integer(int64), intent(in) :: b(SIG_LIMB)
+      integer(int64) :: d, borrow
+      integer :: i
+      borrow = 0_int64
+      do i = 1, SIG_LIMB
+         d = a(i) - b(i) - borrow
+         if (d < 0_int64) then
+            d = d + 4294967296_int64
+            borrow = 1_int64
+         else
+            borrow = 0_int64
+         end if
+         a(i) = d
+      end do
+   end subroutine sig_sub
+
+   subroutine sig_mul_mant(mant, k, out)
+      integer(int64), intent(in) :: mant
+      integer, intent(in) :: k
+      integer(int64), intent(out) :: out(SIG_LIMB)
+      integer(int64) :: lo, hi, acc, carry
+      integer :: i
+      lo = iand(mant, SIG_MASK)
+      hi = shiftr(mant, 32)
+      carry = 0_int64
+      do i = 1, SIG_LIMB
+         acc = sig_pow5(i, k)*lo + carry
+         out(i) = iand(acc, SIG_MASK)
+         carry = shiftr(acc, 32)
+      end do
+      if (hi == 0_int64) return
+      carry = 0_int64
+      do i = 1, SIG_LIMB - 1
+         acc = out(i + 1) + sig_pow5(i, k)*hi + carry
+         out(i + 1) = iand(acc, SIG_MASK)
+         carry = shiftr(acc, 32)
+      end do
+   end subroutine sig_mul_mant
+
+   function sig_u64_ndig(v) result(n)
+      integer(int64), intent(in) :: v
+      integer :: n
+      integer(int64) :: x
+      x = v
+      n = 1
+      do while (x >= 10_int64)
+         x = x/10_int64
+         n = n + 1
+      end do
+   end function sig_u64_ndig
+
+   subroutine sig_u64_digits(v, buf, n)
+      integer(int64), intent(in) :: v
+      character(len=*), intent(out) :: buf
+      integer, intent(out) :: n
+      integer(int64) :: x
+      character(len=24) :: rev
+      integer :: i
+      x = v
+      n = 0
+      do
+         n = n + 1
+         rev(n:n) = achar(iachar('0') + int(mod(x, 10_int64)))
+         x = x/10_int64
+         if (x == 0_int64) exit
+      end do
+      do i = 1, n
+         buf(i:i) = rev(n - i + 1:n - i + 1)
+      end do
+   end subroutine sig_u64_digits
+
+   subroutine sig_div_round(num, den, q, ok)
+      integer(int64), intent(in) :: num(SIG_LIMB), den(SIG_LIMB)
+      integer(int64), intent(out) :: q
+      logical, intent(out) :: ok
+      integer(int64) :: rem(SIG_LIMB), sh(SIG_LIMB), twice(SIG_LIMB)
+      integer :: bit
+      logical :: lost
+      q = 0_int64
+      ok = .true.
+      if (all(den == 0_int64)) then
+         ok = .false.
+         return
+      end if
+      rem = num
+      do bit = 60, 0, -1
+         call sig_shift_copy(den, bit, sh, lost)
+         if (lost) cycle
+         if (sig_ge(rem, sh)) then
+            call sig_sub(rem, sh)
+            q = ior(q, shiftl(1_int64, bit))
+         end if
+      end do
+      call sig_shift_copy(rem, 1, twice, lost)
+      if (lost) then
+         q = q + 1_int64
+      else if (sig_eq(twice, den)) then
+         if (iand(q, 1_int64) == 1_int64) q = q + 1_int64
+      else if (sig_ge(twice, den)) then
+         q = q + 1_int64
+      end if
+   end subroutine sig_div_round
+
+   subroutine sig_scaled(mant, e2, prec, est, iv, ok)
+      integer(int64), intent(in) :: mant
+      integer, intent(in) :: e2, prec, est
+      integer(int64), intent(out) :: iv
+      logical, intent(out) :: ok
+      integer(int64) :: num(SIG_LIMB), den(SIG_LIMB)
+      integer :: k, sh, ke
+      iv = 0_int64
+      ok = .false.
+      call sig_pow5_init()
+      k = prec - 1 - est
+      if (k > SIG_PMAX .or. k < -SIG_PMAX) return
+      if (k >= 0) then
+         call sig_mul_mant(mant, k, num)
+         sh = e2 + k
+         if (sh >= 0) then
+            if (sh >= SIG_LIMB*32) return
+            call sig_shl(num, sh)
+            if (any(num(3:) /= 0_int64)) return
+            iv = ior(num(1), shiftl(num(2), 32))
+            if (iv < 0_int64) return
+            ok = .true.
+            return
+         end if
+         if (-sh >= SIG_LIMB*32) return
+         den = 0_int64
+         den(1) = 1_int64
+         call sig_shl(den, -sh)
+         call sig_div_round(num, den, iv, ok)
+         return
+      end if
+      ke = -k
+      den = sig_pow5(:, ke)
+      num = 0_int64
+      num(1) = iand(mant, SIG_MASK)
+      num(2) = shiftr(mant, 32)
+      sh = e2 + k
+      if (sh >= 0) then
+         if (sh >= SIG_LIMB*32) return
+         call sig_shl(num, sh)
+      else
+         if (-sh >= SIG_LIMB*32) return
+         call sig_shl(den, -sh)
+      end if
+      call sig_div_round(num, den, iv, ok)
+   end subroutine sig_scaled
+
+   subroutine sig_digits(val, prec, digits, m, exp10)
+      real(real64), intent(in) :: val
+      integer, intent(in) :: prec
+      character(len=*), intent(out) :: digits
+      integer, intent(out) :: m, exp10
+      integer(int64) :: bits, mant, mm, iv, p5
+      integer :: expb, e2, ee, tz, ke, est, iter, i
+      real(real64) :: lg
+      logical :: ok
+      m = 0
+      exp10 = 0
+      digits = ''
+      bits = iand(transfer(val, 0_int64), int(z'7fffffffffffffff', int64))
+      expb = int(iand(shiftr(bits, 52), 2047_int64))
+      mant = iand(bits, 4503599627370495_int64)
+      if (expb == 0) then
+         if (mant == 0_int64) return
+         e2 = -1074
+      else
+         mant = ior(mant, 4503599627370496_int64)
+         e2 = expb - 1075
+      end if
+      mm = mant
+      ee = e2
+      tz = trailz(mm)
+      mm = shiftr(mm, tz)
+      ee = ee + tz
+      if (ee >= 0 .and. ee < 62) then
+         if (shiftr(mm, 62 - ee) == 0_int64) then
+            iv = shiftl(mm, ee)
+            call sig_u64_digits(iv, digits, m)
+            if (m <= prec) then
+               exp10 = m - 1
+               return
+            end if
+         end if
+      else if (ee < 0 .and. ee >= -22) then
+         ke = -ee
+         p5 = 1_int64
+         do i = 1, ke
+            p5 = p5*5_int64
+         end do
+         if (p5 > 0_int64 .and. mm <= huge(mm)/p5) then
+            iv = mm*p5
+            call sig_u64_digits(iv, digits, m)
+            if (m <= prec) then
+               exp10 = m - 1 - ke
+               return
+            end if
+         end if
+      end if
+      lg = log10(val)
+      est = int(lg)
+      if (lg < 0.0_real64) then
+         if (real(est, real64) /= lg) est = est - 1
+      end if
+      do iter = 1, 6
+         call sig_scaled(mant, e2, prec, est, iv, ok)
+         if (.not. ok .or. iv <= 0_int64) then
+            est = est + 1
+            cycle
+         end if
+         m = sig_u64_ndig(iv)
+         if (m > prec) then
+            est = est + 1
+            cycle
+         end if
+         if (m < prec) then
+            est = est - 1
+            cycle
+         end if
+         call sig_u64_digits(iv, digits, m)
+         exp10 = est
+         return
+      end do
+      m = 0
+   end subroutine sig_digits
+
    subroutine fmt_g(val, prec, s)
       real(real64), intent(in) :: val
       integer, intent(in) :: prec
       character(len=:), allocatable, intent(out) :: s
-      character(len=64) :: raw, fspec, digits, epart
+      character(len=64) :: digits, epart
       character(len=:), allocatable :: sign_s
-      integer :: i, m, dot, ep, exp10, aexp, ios
+      integer :: m, exp10, aexp
       if (neg_bit64(val)) then
          sign_s = '-'
       else
@@ -1904,20 +2244,8 @@ contains
          s = sign_s//'0'
          return
       end if
-      write (fspec, '(a,i0,a)') '(RN, ES32.', prec - 1, 'E4)'
-      write (raw, fspec) abs(val)
-      raw = adjustl(raw)
-      ep = index(raw, 'E')
-      dot = index(raw, '.')
-      m = 0
-      do i = 1, ep - 1
-         if (i == dot) cycle
-         m = m + 1
-         digits(m:m) = raw(i:i)
-      end do
-      exp10 = 0
-      read (raw(ep + 1:), *, iostat=ios) exp10
-      if (ios /= 0) then
+      call sig_digits(abs(val), prec, digits, m, exp10)
+      if (m < 1) then
          s = '0'
          return
       end if

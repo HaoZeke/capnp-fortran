@@ -72,6 +72,10 @@ module capnp_dynamic
       integer(int64), allocatable :: ro_slot(:), ro_foff(:)
       type(capnp_ptr_t), allocatable :: ro_view(:)
       integer :: n_ro = 0
+      !> Result of the last JSON name audit for json_audit_root.
+      logical :: json_audited = .false.
+      integer :: json_audit_root = 0
+      integer :: json_audit_err = 0
    end type capnp_dyn_schema_t
 
    !> An annotation use as exposed by the C++ schema API. `value` and
@@ -177,6 +181,9 @@ contains
       if (allocated(schema%ro_view)) deallocate (schema%ro_view)
       if (allocated(schema%nodes)) deallocate (schema%nodes)
       schema%loaded = .false.
+      schema%json_audited = .false.
+      schema%json_audit_root = 0
+      schema%json_audit_err = 0
    end subroutine capnp_dyn_free
 
    !> A host array sized from a wire count. A reader charged a zero-size

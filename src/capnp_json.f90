@@ -158,7 +158,7 @@ contains
 
    subroutine capnp_json_encode(schema, idx, p, text, err, pretty, brand_env, &
                                  traversal_words)
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p
       character(len=:), allocatable, intent(out) :: text
@@ -211,7 +211,7 @@ contains
    !> number was stored as zero, truncated, or saturated. The message is
    !> complete. capnp 1.4.0 reports that failure and still writes it.
    subroutine capnp_json_decode(schema, idx, text, msg, err, brand_env, number_failed)
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       character(len=*), intent(in), target :: text
       type(capnp_message_t), intent(inout), target :: msg
@@ -4079,6 +4079,9 @@ contains
          if (allocated(kids)) deallocate (kids)
          return
       end if
+      if (allocated(kids)) then
+         if (size(kids) == n) return
+      end if
       allocate (tmp(n), stat=stat)
       if (stat /= 0) then
          err = CAPNP_ERR_ALLOC
@@ -4230,13 +4233,17 @@ contains
    !> Reject the name collisions C++ raises while building an annotated
    !> JSON handler: flattened fields, $Json.name, and discriminator keys.
    subroutine audit_json(schema, idx, err)
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       integer, intent(out) :: err
       logical, allocatable :: done(:), queued(:)
       integer, allocatable :: pending(:), stack(:)
       integer :: stat
       err = CAPNP_OK
+      if (schema%json_audited .and. schema%json_audit_root == idx) then
+         err = schema%json_audit_err
+         return
+      end if
       allocate (done(size(schema%nodes)), queued(size(schema%nodes)), &
                 pending(size(schema%nodes)), stack(size(schema%nodes)), stat=stat)
       if (stat /= 0) then
@@ -4246,6 +4253,9 @@ contains
       done = .false.
       queued = .false.
       call audit_visit(schema, idx, done, queued, pending, stack, err)
+      schema%json_audited = .true.
+      schema%json_audit_root = idx
+      schema%json_audit_err = err
    end subroutine audit_json
 
    subroutine audit_visit(schema, idx, done, queued, pending, stack, err)

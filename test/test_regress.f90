@@ -909,7 +909,7 @@ contains
 
    subroutine udiff(error, schema, n, tname, js)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(inout) :: n
       character(len=*), intent(in) :: tname, js
       type(capnp_message_t), target :: decoded
@@ -950,7 +950,7 @@ contains
 
    subroutine tdiff(error, schema, n, tname, text)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(inout) :: n
       character(len=*), intent(in) :: tname, text
       type(capnp_message_t), target :: decoded
@@ -1007,7 +1007,7 @@ contains
 
    subroutine read_int(error, schema, idx, js, fname, expect, label)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       character(len=*), intent(in) :: js, fname, label
       integer(int64), intent(in) :: expect
@@ -1031,7 +1031,7 @@ contains
    !> double to 0 and exits 1, so the check does not call capnp.
    subroutine canon_u64_max(error, schema, idx, js, label)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       character(len=*), intent(in) :: js, label
       type(capnp_message_t), target :: decoded
@@ -1059,7 +1059,7 @@ contains
    !> A double above 2^64 saturates to Uint64 max and still fails.
    subroutine soft_u64(error, schema, idx, js, label)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       character(len=*), intent(in) :: js, label
       type(capnp_message_t), target :: decoded
@@ -1096,7 +1096,7 @@ contains
    !> Recoverable JSON whose canonical bytes match capnp 1.4.0.
    subroutine soft_canon(error, schema, idx, js, label)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       character(len=*), intent(in) :: js, label
       type(capnp_message_t), target :: decoded
@@ -1126,7 +1126,7 @@ contains
 
    subroutine reject_json(error, schema, idx, js, label)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       character(len=*), intent(in) :: js, label
       type(capnp_message_t), target :: decoded
@@ -1575,7 +1575,7 @@ contains
 
    subroutine one_f32(error, schema, idx, bits, expect)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       integer(int32), intent(in) :: bits
       character(len=*), intent(in) :: expect
@@ -1632,7 +1632,7 @@ contains
    !> Text such as "(x = -0)" decodes to the same bytes as capnp encode.
    subroutine f32_match_encode(error, schema, idx, text)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       character(len=*), intent(in) :: text
       type(capnp_message_t), target :: msg
@@ -1822,7 +1822,7 @@ contains
 
    subroutine match_capnp_json(error, schema, idx, js, label)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       character(len=*), intent(in) :: js, label
       type(capnp_message_t), target :: decoded
@@ -2851,7 +2851,7 @@ contains
       call capnp_dyn_free(book)
    contains
       subroutine round_text(sch, idx, text, frag)
-         type(capnp_dyn_schema_t), intent(in) :: sch
+         type(capnp_dyn_schema_t), intent(inout) :: sch
          integer, intent(in) :: idx
          character(len=*), intent(in) :: text, frag
          type(capnp_message_t) :: msg
@@ -2873,7 +2873,7 @@ contains
       end subroutine round_text
 
       subroutine reject_text(sch, idx, text)
-         type(capnp_dyn_schema_t), intent(in) :: sch
+         type(capnp_dyn_schema_t), intent(inout) :: sch
          integer, intent(in) :: idx
          character(len=*), intent(in) :: text
          type(capnp_message_t) :: msg
@@ -2970,7 +2970,7 @@ contains
       call capnp_dyn_free(schema)
    contains
       subroutine show_has(sch, idx, text, frag)
-         type(capnp_dyn_schema_t), intent(in) :: sch
+         type(capnp_dyn_schema_t), intent(inout) :: sch
          integer, intent(in) :: idx
          character(len=*), intent(in) :: text, frag
          character(len=:), allocatable :: out
@@ -2979,7 +2979,7 @@ contains
       end subroutine show_has
 
       subroutine show_lacks(sch, idx, text, frag)
-         type(capnp_dyn_schema_t), intent(in) :: sch
+         type(capnp_dyn_schema_t), intent(inout) :: sch
          integer, intent(in) :: idx
          character(len=*), intent(in) :: text, frag
          character(len=:), allocatable :: out
@@ -2988,7 +2988,7 @@ contains
       end subroutine show_lacks
 
       subroutine render(sch, idx, text, out)
-         type(capnp_dyn_schema_t), intent(in) :: sch
+         type(capnp_dyn_schema_t), intent(inout) :: sch
          integer, intent(in) :: idx
          character(len=*), intent(in) :: text
          character(len=:), allocatable, intent(out) :: out

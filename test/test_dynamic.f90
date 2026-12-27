@@ -1644,7 +1644,7 @@ contains
    !> Bind the parameter of Box to List(...List(Text)) nested n deep and
    !> return the resolved type, or -1 with the error left in the check.
    function brand_chain_type(schema, box_idx, brand, scope_id, n) result(tw)
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: box_idx, n
       type(capnp_dyn_brand_t), intent(inout) :: brand
       integer(int64), intent(in) :: scope_id

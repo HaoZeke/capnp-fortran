@@ -126,6 +126,8 @@ contains
       call match(error, '(i32 = (5, 6))', 'text:text', 'two-item scalar tuple fails')
       call match(error, '((i8 = 1), u8 = 2)', 'text:text', 'mixed tuple fails')
       call match(error, '(i32 = - 1)', 'text:text', 'space after minus')
+      call match(error, '(f64 = -inf)', 'text:text', 'negative inf')
+      call check_inf_bound(error)
       call match(error, '(i32=-1)', 'text:text', 'glued minus fails')
       call match(error, '(u64 = -0)', 'text:text', 'unsigned negative zero')
       call match(error, '(u64 = - 0)', 'text:text', 'unsigned spaced zero')
@@ -203,6 +205,71 @@ contains
       end if
       call check_(error, sh(cmd), 'edges: '//label)
    end subroutine match
+
+   !> Rebuild the text decoder with the compiler under test and bounds checks.
+   subroutine check_inf_bound(error)
+      type(error_type), allocatable, intent(inout) :: error
+      integer :: err
+      if (allocated(error)) return
+      call spit(tmp//'/inf.capnp', &
+         '@0x9a1b2c3d4e5f6071;'//achar(10)// &
+         'struct All { i32 @0 :Int32; f64 @1 :Float64; }'//achar(10), err)
+      if (err /= 0) then
+         call test_failed(error, 'edges: inf schema')
+         return
+      end if
+      if (.not. sh('mkdir -p '//tmp//'/mods' &
+         //' && capnp compile -o- '//tmp//'/inf.capnp > '//tmp//'/inf.cgr' &
+         //' && mod=$(find build -name capnp_text.mod | xargs ls -t | head -1)' &
+         //' && lib=$(find build -name libcapnp.a | xargs ls -t | head -1)' &
+         //' && test -n "$mod" && test -n "$lib"' &
+         //' && dir=$(dirname "$mod")' &
+         //' && fc=${FPM_FC:-gfortran}' &
+         //' && "$fc" -fcheck=all -O0 -J '//tmp//'/mods -I "$dir"' &
+         //' -c src/capnp_text.f90 -o '//tmp//'/inf_text.o' &
+         //' && cat > '//tmp//'/inf_bound.f90 <<''EOF'''//achar(10)// &
+         'program inf_bound'//achar(10)// &
+         '   use capnp'//achar(10)// &
+         '   use capnp_dynamic'//achar(10)// &
+         '   use capnp_text, only: capnp_text_decode'//achar(10)// &
+         '   use, intrinsic :: iso_fortran_env, only: int8, int64, real64'//achar(10)// &
+         '   implicit none'//achar(10)// &
+         '   type(capnp_dyn_schema_t), target :: schema'//achar(10)// &
+         '   type(capnp_message_t), target :: msg'//achar(10)// &
+         '   type(capnp_ptr_t) :: root'//achar(10)// &
+         '   integer(int8), allocatable :: bytes(:)'//achar(10)// &
+         '   integer :: err, idx'//achar(10)// &
+         '   integer(int64) :: iv'//achar(10)// &
+         '   real(real64) :: fv'//achar(10)// &
+         '   character(len=512) :: path'//achar(10)// &
+         '   call get_command_argument(1, path)'//achar(10)// &
+         '   call capnp_read_file(trim(path), bytes, err)'//achar(10)// &
+         '   if (err /= capnp_ok) stop 1'//achar(10)// &
+         '   call capnp_dyn_load(schema, bytes, err)'//achar(10)// &
+         '   if (err /= capnp_ok) stop 2'//achar(10)// &
+         '   idx = capnp_dyn_find(schema, "All", err)'//achar(10)// &
+         '   if (idx <= 0) stop 3'//achar(10)// &
+         '   call capnp_text_decode(schema, idx, "(i32 = - 1)", msg, err)'//achar(10)// &
+         '   if (err /= capnp_ok) stop 4'//achar(10)// &
+         '   root = capnp_root(msg, err)'//achar(10)// &
+         '   iv = capnp_dyn_get_int(schema, idx, root, "i32", err)'//achar(10)// &
+         '   if (err /= capnp_ok .or. iv /= -1_int64) stop 5'//achar(10)// &
+         '   call capnp_message_free(msg)'//achar(10)// &
+         '   call capnp_text_decode(schema, idx, "(f64 = -inf)", msg, err)'//achar(10)// &
+         '   if (err /= capnp_ok) stop 6'//achar(10)// &
+         '   root = capnp_root(msg, err)'//achar(10)// &
+         '   fv = capnp_dyn_get_f64(schema, idx, root, "f64", err)'//achar(10)// &
+         '   if (err /= capnp_ok .or. .not. (fv < -huge(fv))) stop 7'//achar(10)// &
+         '   call capnp_message_free(msg)'//achar(10)// &
+         '   call capnp_dyn_free(schema)'//achar(10)// &
+         'end program'//achar(10)// &
+         'EOF'//achar(10)// &
+         'test -s '//tmp//'/inf_bound.f90 && "$fc" -fcheck=all -O0 -I '//tmp//'/mods -I "$dir" ' &
+         //tmp//'/inf_bound.f90 '//tmp//'/inf_text.o "$lib" -o '//tmp//'/inf_bound' &
+         //' && '//tmp//'/inf_bound '//tmp//'/inf.cgr')) then
+         call test_failed(error, 'edges: inf word bounds')
+      end if
+   end subroutine check_inf_bound
 
    subroutine run_text_layout(error)
       type(error_type), allocatable, intent(out) :: error

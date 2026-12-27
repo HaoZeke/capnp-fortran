@@ -13,6 +13,7 @@ program test_struct_bulk
    call check_errors()
    call check_empty()
    call check_reader()
+   call check_field()
    if (fails /= 0) then
       write (*, *) fails, 'struct bulk checks failed'
       stop 1
@@ -342,6 +343,73 @@ contains
       end if
       call note(all(got == exp), label//' canonical')
    end subroutine expect_file
+
+   subroutine check_field()
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: st
+      integer(int8), allocatable :: before(:), after(:)
+      integer(int64) :: base, offs(4)
+      integer :: err, i
+      integer(int32) :: g32
+      integer(int64) :: g64
+      base = huge(0_int64)/8_int64
+      offs = [base - 3_int64, base - 2_int64, base - 1_int64, base]
+      call capnp_message_init_builder(msg, err)
+      st = capnp_new_struct(msg, 0, 1, err)
+      call capnp_serialize_bytes(msg, before, err)
+      call capnp_set_i32(st, 0_int64, 1_int32, err)
+      call note(err == CAPNP_ERR_BOUNDS, 'field: empty offset 0')
+      call capnp_set_i32(st, -1_int64, 1_int32, err)
+      call note(err == CAPNP_ERR_BOUNDS, 'field: negative')
+      call capnp_set_i32(st, base - 4_int64, 1_int32, err)
+      call note(err == CAPNP_ERR_BOUNDS, 'field: i32 4 below huge/8')
+      do i = 1, 4
+         call capnp_set_i32(st, offs(i), 7_int32, err)
+         call note(err == CAPNP_ERR_BOUNDS, 'field: i32 huge')
+         call capnp_set_u32(st, offs(i), 7_int64, err)
+         call note(err == CAPNP_ERR_BOUNDS, 'field: u32 huge')
+         call capnp_set_f32(st, offs(i), 1.0_real32, err)
+         call note(err == CAPNP_ERR_BOUNDS, 'field: f32 huge')
+         call capnp_set_i64(st, offs(i) - 4_int64, 1_int64, err)
+         call note(err == CAPNP_ERR_BOUNDS, 'field: i64 huge')
+      end do
+      g32 = capnp_get_i32(st, offs(1))
+      call note(g32 == 0_int32, 'field: get i32 huge')
+      g64 = capnp_get_i64(st, base - 7_int64)
+      call note(g64 == 0_int64, 'field: get i64 huge')
+      call note(capnp_get_f32(st, offs(1)) == 0.0_real32, 'field: get f32 huge')
+      call capnp_serialize_bytes(msg, after, err)
+      if (err /= CAPNP_OK) then
+         call note(.false., 'field: bytes')
+      else if (.not. allocated(before) .or. .not. allocated(after)) then
+         call note(.false., 'field: bytes')
+      else if (size(before) /= size(after)) then
+         call note(.false., 'field: bytes')
+      else
+         call note(all(before == after), 'field: bytes')
+      end if
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      st = capnp_new_struct(msg, 1, 0, err)
+      call capnp_set_i32(st, 0_int64, 42_int32, err)
+      g32 = capnp_get_i32(st, 0_int64)
+      call note(err == CAPNP_OK .and. g32 == 42_int32, 'field: low word')
+      call capnp_set_i32(st, 4_int64, 7_int32, err)
+      g32 = capnp_get_i32(st, 4_int64)
+      call note(err == CAPNP_OK .and. g32 == 7_int32, 'field: high word')
+      call capnp_set_i32(st, 5_int64, 1_int32, err)
+      call note(err == CAPNP_ERR_BOUNDS, 'field: past the word')
+      call capnp_set_i64(st, 0_int64, 9_int64, err)
+      g64 = capnp_get_i64(st, 0_int64)
+      call note(err == CAPNP_OK .and. g64 == 9_int64, 'field: i64 in word')
+      g32 = capnp_get_i32(st, 0_int64)
+      call note(g32 == 9_int32, 'field: i32 reads the low half')
+      call capnp_set_i32(st, offs(1), 1_int32, err)
+      call note(err == CAPNP_ERR_BOUNDS, 'field: one word huge')
+      g32 = capnp_get_i32(st, 0_int64)
+      call note(g32 == 9_int32, 'field: low half after huge')
+      call capnp_message_free(msg)
+   end subroutine check_field
 
    subroutine note(ok, label)
       logical, intent(in) :: ok

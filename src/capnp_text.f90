@@ -28,6 +28,8 @@ module capnp_text
       logical :: kind_bad = .false.
       !> Output contains `<external capability>`.
       logical :: cap = .false.
+      !> Compact output (indent 0) appends here instead of building pieces.
+      type(buf_t), pointer :: sink => null()
    end type enc_flags_t
 
    type :: piece_t
@@ -110,7 +112,17 @@ contains
          if (.not. pretty) ind = 0
       end if
       if (present(brand_env)) env = brand_env
-      call enc_struct(flags, schema, idx, p, env, ind, MODE_BARE, 0, 0, text, err)
+      if (ind == 0) then
+         block
+            type(buf_t), target :: sink
+            flags%sink => sink
+            call enc_struct(flags, schema, idx, p, env, ind, MODE_BARE, 0, 0, text, err)
+            if (err == CAPNP_OK) call buf_take(sink, text)
+            flags%sink => null()
+         end block
+      else
+         call enc_struct(flags, schema, idx, p, env, ind, MODE_BARE, 0, 0, text, err)
+      end if
       if (err == CAPNP_OK .and. flags%kind_bad) err = CAPNP_ERR_KIND
       last_cap = flags%cap
       if (present(saw_cap)) saw_cap = flags%cap
@@ -1081,10 +1093,13 @@ contains
       type(piece_t), allocatable :: items(:)
       type(capnp_ptr_t) :: fl, f
       character(len=:), allocatable :: nm, val, body
+      integer(int8), pointer :: name_view(:)
+      type(buf_t), pointer :: saved_sink
       integer :: i, n, nf, active, fd
-      logical :: show
+      logical :: show, direct
       err = CAPNP_OK
       out = ''
+      direct = associated(flags%sink) .and. indent == 0
       if (depth > depth_cap(p) .or. gdepth > size(schema%nodes)) then
          err = CAPNP_ERR_DEPTH
          return
@@ -1105,6 +1120,10 @@ contains
       if (err /= CAPNP_OK) return
       nf = int(capnp_list_len(fl))
       n = 0
+      if (direct) then
+         call buf_add(flags%sink, '(', err)
+         if (err /= CAPNP_OK) return
+      end if
       do i = 0, nf - 1
          f = capnp_list_get_struct(fl, i, err)
          if (err /= CAPNP_OK) return
@@ -1119,13 +1138,41 @@ contains
             if (err /= CAPNP_OK) return
             if (.not. show) cycle
          end if
-         call field_name(f, nm, err)
-         if (err /= CAPNP_OK) return
-         call enc_field_value(flags, schema, f, p, env, next_ind(indent), MODE_PREF, depth, gdepth, val, err)
-         if (err /= CAPNP_OK) return
-         call push(items, n, nm//' = '//val, err)
-         if (err /= CAPNP_OK) return
+         if (direct) then
+            if (n > 0) then
+               call buf_add(flags%sink, ', ', err)
+               if (err /= CAPNP_OK) return
+            end if
+            name_view => null()
+            call capnp_get_text_view(f, 0, name_view, err)
+            if (err /= CAPNP_OK) return
+            call buf_add_view(flags%sink, name_view, err)
+            if (err /= CAPNP_OK) return
+            call buf_add(flags%sink, ' = ', err)
+            if (err /= CAPNP_OK) return
+            saved_sink => flags%sink
+            flags%sink => null()
+            call enc_field_value(flags, schema, f, p, env, 0, MODE_PREF, depth, gdepth, val, err)
+            flags%sink => saved_sink
+            if (err /= CAPNP_OK) return
+            call buf_add(flags%sink, val, err)
+            if (err /= CAPNP_OK) return
+            n = n + 1
+         else
+            call field_name(f, nm, err)
+            if (err /= CAPNP_OK) return
+            call enc_field_value(flags, schema, f, p, env, next_ind(indent), MODE_PREF, depth, &
+                                 gdepth, val, err)
+            if (err /= CAPNP_OK) return
+            call push(items, n, nm//' = '//val, err)
+            if (err /= CAPNP_OK) return
+         end if
       end do
+      if (direct) then
+         call buf_add(flags%sink, ')', err)
+         out = ''
+         return
+      end if
       call join_items(items, n, indent, mode, .true., body, err)
       if (err /= CAPNP_OK) return
       out = '('//body//')'
@@ -3639,6 +3686,36 @@ contains
       buf%n = need
    end subroutine buf_add
 
+   subroutine buf_add_view(buf, view, err)
+      type(buf_t), intent(inout) :: buf
+      integer(int8), pointer, intent(in) :: view(:)
+      integer, intent(out) :: err
+      character(len=256) :: tmp
+      character(len=:), allocatable :: big
+      integer :: i, n, lb, stat
+      err = CAPNP_OK
+      if (.not. associated(view)) return
+      n = size(view)
+      if (n <= 0) return
+      lb = lbound(view, 1)
+      if (n <= len(tmp)) then
+         do i = 1, n
+            tmp(i:i) = achar(iand(int(view(lb + i - 1)), 255))
+         end do
+         call buf_add(buf, tmp(1:n), err)
+         return
+      end if
+      allocate (character(len=n) :: big, stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      do i = 1, n
+         big(i:i) = achar(iand(int(view(lb + i - 1)), 255))
+      end do
+      call buf_add(buf, big, err)
+   end subroutine buf_add_view
+
    subroutine buf_take(buf, out)
       type(buf_t), intent(in) :: buf
       character(len=:), allocatable, intent(out) :: out
@@ -4671,6 +4748,21 @@ contains
       sc%i = mark
    end function import_closed
 
+   !> True when c starts `inf` and the next character is not an identifier.
+   function inf_word(sc, c) result(y)
+      type(scan_t), intent(in) :: sc
+      character(len=1), intent(in) :: c
+      logical :: y
+      y = .false.
+      if (c /= 'i') return
+      if (sc%i + 2 > sc%n) return
+      if (sc%s(sc%i:sc%i + 2) /= 'inf') return
+      if (sc%i + 3 <= sc%n) then
+         if (is_ident_cont(sc%s(sc%i + 3:sc%i + 3))) return
+      end if
+      y = .true.
+   end function inf_word
+
    function external_primary(sc) result(y)
       type(scan_t), intent(inout) :: sc
       logical :: y, was
@@ -4698,9 +4790,7 @@ contains
          sc%i = sc%i + 1
          call skip_ws(sc)
          c = peek(sc)
-         if (c == 'i' .and. sc%i + 2 <= sc%n .and. sc%s(sc%i:sc%i + 2) == 'inf' &
-             .and. (sc%i + 3 > sc%n .or. &
-                    .not. is_ident_cont(sc%s(sc%i + 3:sc%i + 3)))) then
+         if (inf_word(sc, c)) then
             sc%i = sc%i + 3
             call skip_ws(sc)
             c = peek(sc)
@@ -6087,9 +6177,7 @@ contains
          sc%i = sc%i + 1
          call skip_ws(sc)
          c = peek(sc)
-         if (c == 'i' .and. sc%i + 2 <= sc%n .and. sc%s(sc%i:sc%i + 2) == 'inf' &
-             .and. (sc%i + 3 > sc%n .or. &
-                    .not. is_ident_cont(sc%s(sc%i + 3:sc%i + 3)))) then
+         if (inf_word(sc, c)) then
             sc%i = sc%i + 3
             call skip_ws(sc)
             if (peek(sc) == '(' .or. peek(sc) == '.') y = closed_suffix(sc)
@@ -8615,8 +8703,11 @@ contains
          j = j + 1
       end do
       if (j > sc%n .or. .not. is_ident_start(sc%s(j:j))) return
-      if (sc%n >= j + 2 .and. sc%s(j:j + 2) == 'inf') then
-         if (j + 3 > sc%n .or. .not. is_ident_cont(sc%s(j + 3:j + 3))) return
+      if (j + 2 <= sc%n) then
+         if (sc%s(j:j + 2) == 'inf') then
+            if (j + 3 > sc%n) return
+            if (.not. is_ident_cont(sc%s(j + 3:j + 3))) return
+         end if
       end if
       y = .true.
    end function minus_name_at

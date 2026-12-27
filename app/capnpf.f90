@@ -356,7 +356,7 @@ contains
    !> A plain name is a schema node. A generic expression is the field
    !> type of `CapnpfBrandHost`, which schema-request compiled for us.
    subroutine bind_root(sch, name, idx, benv, err)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       character(len=*), intent(in) :: name
       integer, intent(out) :: idx
       type(capnp_brand_env_t), intent(out) :: benv
@@ -955,7 +955,7 @@ contains
    end function starts_with
 
    subroutine cmd_encode(sch, idx, benv, to_fmt, seg_words, rc)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       integer, intent(in) :: idx
       type(capnp_brand_env_t), intent(in) :: benv
       character(len=*), intent(in) :: to_fmt
@@ -979,7 +979,7 @@ contains
    end subroutine cmd_encode
 
    subroutine cmd_decode(sch, idx, benv, from_fmt, short, quiet, rc)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       integer, intent(in) :: idx
       type(capnp_brand_env_t), intent(in) :: benv
       character(len=*), intent(in) :: from_fmt
@@ -1005,7 +1005,7 @@ contains
    end subroutine cmd_decode
 
    subroutine cmd_convert(sch, idx, benv, from, to, short, seg_words, quiet, rc)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       integer, intent(in) :: idx
       type(capnp_brand_env_t), intent(in) :: benv
       character(len=*), intent(in) :: from, to
@@ -1301,7 +1301,7 @@ contains
    end subroutine empty_stream
 
    subroutine text_to_out(sch, idx, benv, text, to, pretty, seg_words, rc)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       integer, intent(in) :: idx
       type(capnp_brand_env_t), intent(in) :: benv
       character(len=*), intent(in) :: text, to
@@ -1418,7 +1418,7 @@ contains
    end function nul_lexes
 
    subroutine json_to_out(sch, idx, benv, text, to, pretty, seg_words, rc)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       integer, intent(in) :: idx
       type(capnp_brand_env_t), intent(in) :: benv
       character(len=*), intent(in) :: text, to
@@ -1482,7 +1482,7 @@ contains
    end subroutine json_to_out
 
    subroutine bytes_to_out(sch, idx, benv, raw, from, to, pretty, seg_words, rc)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       integer, intent(in) :: idx
       type(capnp_brand_env_t), intent(in) :: benv
       integer(int8), intent(in) :: raw(0:)
@@ -1682,7 +1682,7 @@ contains
    !> fail. capnp 1.4.0 does this when a binary or flat read throws
    !> after getRoot returns a null struct.
    subroutine emit_recovered(sch, idx, benv, to, pretty, seg_words, rc)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       integer, intent(in) :: idx
       type(capnp_brand_env_t), intent(in) :: benv
       character(len=*), intent(in) :: to
@@ -1715,7 +1715,7 @@ contains
    end function root_is_struct
 
    subroutine emit_one(sch, idx, env, msg, root, to, pretty, seg_words, rc)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       integer, intent(in) :: idx
       type(capnp_brand_env_t), intent(in) :: env
       type(capnp_message_t), intent(inout), target :: msg
@@ -2191,7 +2191,7 @@ contains
    ! --- eval ------------------------------------------------------------
 
    subroutine cmd_eval(sch, spec, fmt, short, seg_words, rc)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       character(len=*), intent(in) :: spec, fmt
       logical, intent(in) :: short
       integer(int64), intent(in) :: seg_words
@@ -2347,7 +2347,7 @@ contains
    end subroutine cmd_eval
 
    recursive subroutine walk_struct_eval(sch, idx, obj, env, rest, pos, fmt, pretty, seg_words, rc)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: obj
       type(capnp_brand_env_t), intent(in) :: env
@@ -2475,7 +2475,7 @@ contains
    end subroutine walk_struct_eval
 
    recursive subroutine walk_list_eval(sch, raw_et, lst, env, rest, pos, fmt, pretty, seg_words, rc)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       type(capnp_ptr_t), intent(in) :: raw_et, lst
       type(capnp_brand_env_t), intent(in) :: env
       character(len=*), intent(in) :: rest, fmt
@@ -2563,7 +2563,7 @@ contains
    end subroutine walk_list_eval
 
    subroutine emit_eval_struct(sch, idx, obj, env, fmt, pretty, seg_words, rc)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: obj
       type(capnp_brand_env_t), intent(in) :: env
@@ -2723,7 +2723,7 @@ contains
    end subroutine step_index
 
    subroutine format_slot_scalar(sch, p, t, dv, off, text, err)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       type(capnp_ptr_t), intent(in) :: p, t, dv
       integer(int64), intent(in) :: off
       character(len=:), allocatable, intent(out) :: text
@@ -2818,7 +2818,7 @@ contains
    end subroutine format_slot_scalar
 
    subroutine format_elem_scalar(sch, lst, et, ix, text, err)
-      type(capnp_dyn_schema_t), intent(in) :: sch
+      type(capnp_dyn_schema_t), intent(inout) :: sch
       type(capnp_ptr_t), intent(in) :: lst, et
       integer(int64), intent(in) :: ix
       character(len=:), allocatable, intent(out) :: text

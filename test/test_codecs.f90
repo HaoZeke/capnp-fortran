@@ -666,7 +666,7 @@ contains
 
    subroutine json_soft_case(error, schema, idx, js, label)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       character(len=*), intent(in) :: js, label
       type(capnp_message_t), target :: decoded
@@ -890,7 +890,7 @@ contains
       prev = c_setlocale(GLIBC_LC_ALL, 'C'//c_null_char)
    contains
       subroutine locale_round_trip(schema, idx, js, txt, out_txt, out_json, err)
-         type(capnp_dyn_schema_t), intent(in) :: schema
+         type(capnp_dyn_schema_t), intent(inout) :: schema
          integer, intent(in) :: idx
          character(len=*), intent(in) :: js, txt
          character(len=:), allocatable, intent(out) :: out_txt, out_json
@@ -1001,7 +1001,7 @@ contains
 
    subroutine verify_json_case(error, schema, tname, src_txt, label)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       character(len=*), intent(in) :: tname, src_txt, label
       type(capnp_message_t), target :: msg, decoded
       type(capnp_ptr_t) :: root

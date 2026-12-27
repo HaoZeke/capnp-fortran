@@ -1879,7 +1879,7 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      ! (off + 4)*8 overflows a signed int64 when off > huge(0)/8 - 4.
+      ! (off + 4_int64)*8_int64 overflows a signed int64 when off > huge(0_int64)/8_int64 - 4_int64.
       if (limit < 32_int64 .or. off > (limit - 32_int64)/8_int64) then
          err = CAPNP_ERR_BOUNDS
          return
@@ -2753,7 +2753,13 @@ contains
       if (present(default)) d = default
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
-      if (off < 0_int64 .or. (off + 1_int64)*8_int64 > data_bits(p)) return
+      if (off < 0_int64) return
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 8_int64 .or. off > (p%dbits - 8_int64)/8_int64) return
+      else
+         if (int(p%dwords, int64)*64_int64 < 8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 8_int64)/8_int64) return
+      end if
       v = ieor(cp_get_i8 (p%msg%segs(p%seg)%bytes, p%off + off), d)
    end function capnp_get_i8
 
@@ -2779,7 +2785,17 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (off < 0_int64 .or. (off + 1_int64)*8_int64 > data_bits(p)) then
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 8_int64 .or. off > (p%dbits - 8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      else if (int(p%dwords, int64)*64_int64 < 8_int64 .or. &
+               off > (int(p%dwords, int64)*64_int64 - 8_int64)/8_int64) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
@@ -3002,7 +3018,13 @@ contains
       if (present(default)) d = default
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
-      if (off < 0_int64 .or. (off + 2_int64)*8_int64 > data_bits(p)) return
+      if (off < 0_int64) return
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 16_int64 .or. off > (p%dbits - 16_int64)/8_int64) return
+      else
+         if (int(p%dwords, int64)*64_int64 < 16_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 16_int64)/8_int64) return
+      end if
       v = ieor(cp_get_i16 (p%msg%segs(p%seg)%bytes, p%off + off), d)
    end function capnp_get_i16
 
@@ -3028,7 +3050,17 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (off < 0_int64 .or. (off + 2_int64)*8_int64 > data_bits(p)) then
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 16_int64 .or. off > (p%dbits - 16_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      else if (int(p%dwords, int64)*64_int64 < 16_int64 .or. &
+               off > (int(p%dwords, int64)*64_int64 - 16_int64)/8_int64) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
@@ -3247,7 +3279,13 @@ contains
       if (present(default)) d = default
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
-      if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) return
+      if (off < 0_int64) return
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 32_int64 .or. off > (p%dbits - 32_int64)/8_int64) return
+      else
+         if (int(p%dwords, int64)*64_int64 < 32_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 32_int64)/8_int64) return
+      end if
       v = ieor(cp_get_i32 (p%msg%segs(p%seg)%bytes, p%off + off), d)
    end function capnp_get_i32
 
@@ -3273,7 +3311,17 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) then
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 32_int64 .or. off > (p%dbits - 32_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      else if (int(p%dwords, int64)*64_int64 < 32_int64 .or. &
+               off > (int(p%dwords, int64)*64_int64 - 32_int64)/8_int64) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
@@ -3482,7 +3530,13 @@ contains
       if (present(default)) d = default
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
-      if (off < 0_int64 .or. (off + 8_int64)*8_int64 > data_bits(p)) return
+      if (off < 0_int64) return
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 64_int64 .or. off > (p%dbits - 64_int64)/8_int64) return
+      else
+         if (int(p%dwords, int64)*64_int64 < 64_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 64_int64)/8_int64) return
+      end if
       v = ieor(cp_get_i64 (p%msg%segs(p%seg)%bytes, p%off + off), d)
    end function capnp_get_i64
 
@@ -3508,7 +3562,17 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (off < 0_int64 .or. (off + 8_int64)*8_int64 > data_bits(p)) then
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 64_int64 .or. off > (p%dbits - 64_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      else if (int(p%dwords, int64)*64_int64 < 64_int64 .or. &
+               off > (int(p%dwords, int64)*64_int64 - 64_int64)/8_int64) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
@@ -3719,7 +3783,13 @@ contains
       if (present(default)) d = default
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
-      if (off < 0_int64 .or. (off + 1_int64)*8_int64 > data_bits(p)) return
+      if (off < 0_int64) return
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 8_int64 .or. off > (p%dbits - 8_int64)/8_int64) return
+      else
+         if (int(p%dwords, int64)*64_int64 < 8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 8_int64)/8_int64) return
+      end if
       v = ieor(iand(int(cp_get_i8 (p%msg%segs(p%seg)%bytes, p%off + off), int16), &
                     255_int16), d)
    end function capnp_get_u8
@@ -3747,7 +3817,17 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (off < 0_int64 .or. (off + 1_int64)*8_int64 > data_bits(p)) then
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 8_int64 .or. off > (p%dbits - 8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      else if (int(p%dwords, int64)*64_int64 < 8_int64 .or. &
+               off > (int(p%dwords, int64)*64_int64 - 8_int64)/8_int64) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
@@ -3770,7 +3850,13 @@ contains
       if (present(default)) d = default
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
-      if (off < 0_int64 .or. (off + 2_int64)*8_int64 > data_bits(p)) return
+      if (off < 0_int64) return
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 16_int64 .or. off > (p%dbits - 16_int64)/8_int64) return
+      else
+         if (int(p%dwords, int64)*64_int64 < 16_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 16_int64)/8_int64) return
+      end if
       v = ieor(iand(int(cp_get_i16 (p%msg%segs(p%seg)%bytes, p%off + off), int32), &
                     65535_int32), d)
    end function capnp_get_u16
@@ -3798,7 +3884,17 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (off < 0_int64 .or. (off + 2_int64)*8_int64 > data_bits(p)) then
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 16_int64 .or. off > (p%dbits - 16_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      else if (int(p%dwords, int64)*64_int64 < 16_int64 .or. &
+               off > (int(p%dwords, int64)*64_int64 - 16_int64)/8_int64) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
@@ -3821,7 +3917,13 @@ contains
       if (present(default)) d = default
       v = d
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
-      if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) return
+      if (off < 0_int64) return
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 32_int64 .or. off > (p%dbits - 32_int64)/8_int64) return
+      else
+         if (int(p%dwords, int64)*64_int64 < 32_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 32_int64)/8_int64) return
+      end if
       v = ieor(iand(int(cp_get_i32 (p%msg%segs(p%seg)%bytes, p%off + off), int64), &
                     4294967295_int64), d)
    end function capnp_get_u32
@@ -3849,7 +3951,17 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) then
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 32_int64 .or. off > (p%dbits - 32_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      else if (int(p%dwords, int64)*64_int64 < 32_int64 .or. &
+               off > (int(p%dwords, int64)*64_int64 - 32_int64)/8_int64) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
@@ -3874,7 +3986,13 @@ contains
       if (present(default)) d = cp_f32_bits(default)
       x = cp_bits_f32 (d)
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
-      if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) return
+      if (off < 0_int64) return
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 32_int64 .or. off > (p%dbits - 32_int64)/8_int64) return
+      else
+         if (int(p%dwords, int64)*64_int64 < 32_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 32_int64)/8_int64) return
+      end if
       x = cp_bits_f32 (ieor(cp_get_i32 (p%msg%segs(p%seg)%bytes, p%off + off), d))
    end function capnp_get_f32
 
@@ -3900,7 +4018,17 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (off < 0_int64 .or. (off + 4_int64)*8_int64 > data_bits(p)) then
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 32_int64 .or. off > (p%dbits - 32_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      else if (int(p%dwords, int64)*64_int64 < 32_int64 .or. &
+               off > (int(p%dwords, int64)*64_int64 - 32_int64)/8_int64) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
@@ -3938,7 +4066,13 @@ contains
       if (present(default)) d = cp_f64_bits(default)
       x = cp_bits_f64 (d)
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
-      if (off < 0_int64 .or. (off + 8_int64)*8_int64 > data_bits(p)) return
+      if (off < 0_int64) return
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 64_int64 .or. off > (p%dbits - 64_int64)/8_int64) return
+      else
+         if (int(p%dwords, int64)*64_int64 < 64_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 64_int64)/8_int64) return
+      end if
       x = cp_bits_f64 (ieor(cp_get_i64 (p%msg%segs(p%seg)%bytes, p%off + off), d))
    end function capnp_get_f64
 
@@ -3964,7 +4098,17 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (off < 0_int64 .or. (off + 8_int64)*8_int64 > data_bits(p)) then
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 64_int64 .or. off > (p%dbits - 64_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      else if (int(p%dwords, int64)*64_int64 < 64_int64 .or. &
+               off > (int(p%dwords, int64)*64_int64 - 64_int64)/8_int64) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
@@ -4154,44 +4298,45 @@ contains
    subroutine capnp_get_text(p, i, str, err)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
-      character(len=:), allocatable, intent(out) :: str
+      character(len=:), allocatable, target, intent(out) :: str
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       integer(int64) :: n
       integer :: stat
-      character(len=:), allocatable, target :: grown
-      allocate (character(len=0) :: str, stat=stat)
-      if (stat /= 0) then
-         err = CAPNP_ERR_ALLOC
-         return
-      end if
       ! readTextPointer (layout.c++:2445) follows the pad and does not
       ! check nestingLimit. A struct at limit 1 still yields its text.
       q = getp_impl(p, i, err, charged=.true., blob=.true.)
-      if (err /= CAPNP_OK .or. q%kind == CAPNP_PK_NULL) return
+      if (err /= CAPNP_OK .or. q%kind == CAPNP_PK_NULL) then
+         str = ''
+         return
+      end if
       if (q%kind /= CAPNP_PK_LIST .or. q%esize /= CAPNP_SZ_BYTE .or. q%nelem < 1_int64) then
          err = CAPNP_ERR_KIND
+         str = ''
          return
       end if
       if (.not. text_has_nul(q)) then
          err = CAPNP_ERR_KIND
+         str = ''
          return
       end if
-      n = q%nelem - 1_int64 ! trailing NUL
-      if (n <= 0_int64) return
-      ! The copy is the only further allocate. Failure leaves the empty string.
-      allocate (character(len=n) :: grown, stat=stat)
+      n = q%nelem - 1_int64
+      if (n <= 0_int64) then
+         str = ''
+         return
+      end if
+      allocate (character(len=n) :: str, stat=stat)
       if (stat /= 0) then
          err = CAPNP_ERR_ALLOC
+         str = ''
          return
       end if
-      if (n <= 32_int64 .and. cp_host_le) then
-         call copy_words_to_char(grown, q%msg%segs(q%seg)%bytes, q%off, n)
+      if (cp_host_le) then
+         call copy_words_to_char(str, q%msg%segs(q%seg)%bytes, q%off, n)
       else
-         call capnp_memcpy(c_loc(grown), c_loc(q%msg%segs(q%seg)%bytes(q%off)), &
+         call capnp_memcpy(c_loc(str), c_loc(q%msg%segs(q%seg)%bytes(q%off)), &
                            int(n, c_size_t))
       end if
-      call move_alloc(grown, str)
    end subroutine capnp_get_text
 
 
@@ -4217,10 +4362,11 @@ contains
       character(len=*), intent(inout) :: dst
       integer(int8), intent(in), target :: bytes(0:)
       integer(int64), intent(in) :: off, n
-      integer(int64) :: i, nfull, r, w
+      integer(int64) :: i, nfull, r, w, tail
       integer :: a, b
       character(len=8) :: chunk
       nfull = n/8_int64
+      r = n - nfull*8_int64
       do i = 0_int64, nfull - 1_int64
          w = load_word(bytes, off + i*8_int64)
          chunk = transfer(w, chunk)
@@ -4228,11 +4374,18 @@ contains
          b = a + 7
          dst(a:b) = chunk
       end do
-      r = n - nfull*8_int64
-      do i = 0_int64, r - 1_int64
-         a = int(nfull*8_int64 + i) + 1
-         dst(a:a) = char(cp_u8(bytes(off + nfull*8_int64 + i)))
-      end do
+      if (r > 0_int64 .and. n >= 8_int64) then
+         tail = n - 8_int64
+         w = load_word(bytes, off + tail)
+         chunk = transfer(w, chunk)
+         a = int(tail) + 1
+         dst(a:a + 7) = chunk
+      else
+         do i = 0_int64, r - 1_int64
+            a = int(nfull*8_int64 + i) + 1
+            dst(a:a) = char(cp_u8(bytes(off + nfull*8_int64 + i)))
+         end do
+      end if
    end subroutine copy_words_to_char
 
 
