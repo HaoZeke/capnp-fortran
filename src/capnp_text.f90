@@ -691,6 +691,452 @@ contains
       end do
    end function lex_full
 
+   logical function plain_text_try(schema, idx, text, msg, brand_env, err) result(ok)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      character(len=*), intent(in) :: text
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_brand_env_t), intent(in), optional :: brand_env
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: root
+      type(capnp_plan_field_t) :: pf
+      integer :: i, n, a, b, fi, dw, pw
+      err = CAPNP_OK
+      ok = .false.
+      if (present(brand_env)) then
+         if (allocated(brand_env%scopes)) then
+            if (size(brand_env%scopes) > 0) return
+         end if
+      end if
+      if (.not. associated(schema%field_plan)) return
+      call capnp_plan_prepare(schema, idx, err)
+      if (err /= CAPNP_OK) then
+         err = CAPNP_OK
+         return
+      end if
+      if (schema%field_plan%nodes(idx)%state /= CAPNP_PLAN_FILLED) return
+      if (.not. schema%field_plan%nodes(idx)%json_plain) return
+      n = len(text)
+      i = 1
+      call plain_skip(text, n, i)
+      if (i > n .or. iachar(text(i:i)) /= ichar('(')) return
+      i = i + 1
+      if (.not. capnp_builder_rewind(msg)) then
+         call capnp_message_free(msg)
+         call capnp_message_init_builder(msg, err)
+         if (err /= CAPNP_OK) then
+            err = CAPNP_OK
+            return
+         end if
+      end if
+      dw = node_struct_data_words(schema%nodes(idx))
+      pw = node_struct_pointer_count(schema%nodes(idx))
+      root = capnp_new_struct(msg, dw, pw, err)
+      if (err /= CAPNP_OK) then
+         err = CAPNP_OK
+         return
+      end if
+      call capnp_set_root(msg, root, err)
+      if (err /= CAPNP_OK) then
+         err = CAPNP_OK
+         return
+      end if
+      do
+         call plain_skip(text, n, i)
+         if (i > n) return
+         if (iachar(text(i:i)) == ichar(')')) then
+            i = i + 1
+            exit
+         end if
+         if (.not. plain_ident(text, n, i, a, b)) return
+         call plain_skip(text, n, i)
+         if (i > n .or. iachar(text(i:i)) /= ichar('=')) return
+         i = i + 1
+         call plain_skip(text, n, i)
+         fi = plain_find(schema, idx, text, a, b)
+         if (fi < 1) return
+         pf = schema%field_plan%nodes(idx)%fields(fi)
+         if (.not. plain_value(msg, root, pf, text, n, i, err)) return
+         if (err /= CAPNP_OK) then
+            err = CAPNP_OK
+            return
+         end if
+         call plain_skip(text, n, i)
+         if (i > n) return
+         if (iachar(text(i:i)) == ichar(',')) then
+            i = i + 1
+            cycle
+         end if
+         if (iachar(text(i:i)) == ichar(')')) then
+            i = i + 1
+            exit
+         end if
+         return
+      end do
+      call plain_skip(text, n, i)
+      if (i <= n) return
+      ok = .true.
+      err = CAPNP_OK
+   end function plain_text_try
+
+   subroutine plain_skip(text, n, i)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: n
+      integer, intent(inout) :: i
+      integer :: c
+      do while (i <= n)
+         c = iachar(text(i:i))
+         if (c /= 32 .and. c /= 9 .and. c /= 10 .and. c /= 13) exit
+         i = i + 1
+      end do
+   end subroutine plain_skip
+
+   logical function plain_ident(text, n, i, a, b) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: n
+      integer, intent(inout) :: i
+      integer, intent(out) :: a, b
+      integer :: c
+      ok = .false.
+      a = i
+      b = i - 1
+      if (i > n) return
+      c = iachar(text(i:i))
+      if (.not. ((c >= ichar('A') .and. c <= ichar('Z')) .or. &
+                 (c >= ichar('a') .and. c <= ichar('z')) .or. c == ichar('_'))) return
+      i = i + 1
+      do while (i <= n)
+         c = iachar(text(i:i))
+         if (.not. ((c >= ichar('A') .and. c <= ichar('Z')) .or. &
+                    (c >= ichar('a') .and. c <= ichar('z')) .or. &
+                    (c >= ichar('0') .and. c <= ichar('9')) .or. c == ichar('_'))) exit
+         i = i + 1
+      end do
+      b = i - 1
+      ok = .true.
+   end function plain_ident
+
+   integer function plain_find(schema, idx, text, a, b) result(k)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx, a, b
+      character(len=*), intent(in) :: text
+      integer :: i, nn, at, p
+      logical :: match
+      k = 0
+      nn = b - a + 1
+      if (nn < 1) return
+      do i = 1, schema%field_plan%nodes(idx)%nf
+         if (schema%field_plan%nodes(idx)%fields(i)%name_n /= nn) cycle
+         at = schema%field_plan%nodes(idx)%fields(i)%name_at
+         match = .true.
+         do p = 1, nn
+            if (iachar(text(a + p - 1:a + p - 1)) /= &
+                iachar(schema%field_plan%nodes(idx)%names(at + p - 1:at + p - 1))) &
+               match = .false.
+         end do
+         if (.not. match) cycle
+         k = i
+         return
+      end do
+   end function plain_find
+
+   logical function plain_value(msg, root, pf, text, n, i, err) result(ok)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_ptr_t), intent(in) :: root
+      type(capnp_plan_field_t), intent(in) :: pf
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: n
+      integer, intent(inout) :: i
+      integer, intent(out) :: err
+      integer(int64) :: iv
+      real(real64) :: fv
+      real(real32) :: f32
+      integer :: a, c, fn
+      character(len=64) :: ftok
+      err = CAPNP_OK
+      ok = .false.
+      if (i > n) return
+      select case (pf%tw)
+      case (TYPE_VOID)
+         if (plain_span(text, n, i, 'void')) then
+            i = i + 4
+            ok = .true.
+         end if
+      case (TYPE_BOOL)
+         if (plain_span(text, n, i, 'true')) then
+            call capnp_set_bool(root, pf%off, .true., err, default=capnp_def_bool(pf%def))
+            i = i + 4
+            ok = err == CAPNP_OK
+         else if (plain_span(text, n, i, 'false')) then
+            call capnp_set_bool(root, pf%off, .false., err, default=capnp_def_bool(pf%def))
+            i = i + 5
+            ok = err == CAPNP_OK
+         end if
+      case (TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64, &
+            TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
+         if (.not. plain_u64(text, n, i, iv)) return
+         if (.not. plain_fits(pf%tw, iv)) return
+         call plain_put_int(root, pf, iv, err)
+         ok = err == CAPNP_OK
+      case (TYPE_FLOAT32, TYPE_FLOAT64)
+         a = i
+         if (.not. plain_float_span(text, n, i)) return
+         fn = i - a
+         if (fn < 1 .or. fn > len(ftok)) return
+         ! A raw span in capnp_parse_f64 faulted later in rpc_conn_close.
+         ftok = ' '
+         ftok(1:fn) = text(a:a + fn - 1)
+         if (pf%tw == TYPE_FLOAT32) then
+            call capnp_parse_f32(ftok(1:fn), f32, err)
+            if (err /= CAPNP_OK) return
+            call capnp_set_f32(root, pf%off*4_int64, f32, err, default=capnp_def_f32(pf%def))
+         else
+            call capnp_parse_f64(ftok(1:fn), fv, err)
+            if (err /= CAPNP_OK) return
+            call capnp_set_f64(root, pf%off*8_int64, fv, err, default=capnp_def_f64(pf%def))
+         end if
+         ok = err == CAPNP_OK
+      case (TYPE_TEXT)
+         if (iachar(text(i:i)) /= ichar('"')) return
+         a = i + 1
+         i = a
+         do while (i <= n)
+            c = iachar(text(i:i))
+            if (c == ichar('"')) exit
+            if (c == 92 .or. c == 10 .or. c == 13) return
+            i = i + 1
+         end do
+         if (i > n) return
+         if (a < i) then
+            call capnp_set_text(root, int(pf%off), text(a:i - 1), err)
+         else
+            call capnp_set_text(root, int(pf%off), '', err)
+         end if
+         i = i + 1
+         ok = err == CAPNP_OK
+      case (TYPE_LIST)
+         if (pf%etw /= TYPE_INT32) return
+         ok = plain_i32_list(msg, root, pf, text, n, i, err)
+      end select
+   end function plain_value
+
+   logical function plain_span(text, n, i, w) result(y)
+      character(len=*), intent(in) :: text, w
+      integer, intent(in) :: n, i
+      integer :: k, m
+      y = .false.
+      m = len(w)
+      if (i + m - 1 > n) return
+      do k = 1, m
+         if (iachar(text(i + k - 1:i + k - 1)) /= iachar(w(k:k))) return
+      end do
+      y = .true.
+   end function plain_span
+
+   logical function plain_u64(text, n, i, iv) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: n
+      integer, intent(inout) :: i
+      integer(int64), intent(out) :: iv
+      integer(int64) :: d
+      integer :: c
+      ok = .false.
+      iv = 0_int64
+      if (i > n) return
+      c = iachar(text(i:i))
+      if (c < ichar('0') .or. c > ichar('9')) return
+      if (c == ichar('0') .and. i < n) then
+         if (iachar(text(i + 1:i + 1)) >= ichar('0') .and. &
+             iachar(text(i + 1:i + 1)) <= ichar('9')) return
+      end if
+      do while (i <= n)
+         c = iachar(text(i:i))
+         if (c < ichar('0') .or. c > ichar('9')) exit
+         d = int(c - ichar('0'), int64)
+         if (iv > 1844674407370955161_int64) return
+         if (iv == 1844674407370955161_int64 .and. d > 5) return
+         iv = iv*10_int64 + d
+         i = i + 1
+      end do
+      ok = .true.
+   end function plain_u64
+
+   logical function plain_fits(tw, iv) result(ok)
+      integer, intent(in) :: tw
+      integer(int64), intent(in) :: iv
+      ok = .false.
+      select case (tw)
+      case (TYPE_INT8)
+         ok = iv <= 127_int64
+      case (TYPE_INT16)
+         ok = iv <= 32767_int64
+      case (TYPE_INT32)
+         ok = iv <= 2147483647_int64
+      case (TYPE_INT64)
+         ok = iv <= 9223372036854775807_int64
+      case (TYPE_UINT8)
+         ok = iv <= 255_int64
+      case (TYPE_UINT16)
+         ok = iv <= 65535_int64
+      case (TYPE_UINT32)
+         ok = iv <= 4294967295_int64
+      case (TYPE_UINT64)
+         ok = .true.
+      end select
+   end function plain_fits
+
+   subroutine plain_put_int(root, pf, iv, err)
+      type(capnp_ptr_t), intent(in) :: root
+      type(capnp_plan_field_t), intent(in) :: pf
+      integer(int64), intent(in) :: iv
+      integer, intent(out) :: err
+      select case (pf%tw)
+      case (TYPE_INT8)
+         call capnp_set_i8(root, pf%off, int(iv, int8), err, default=capnp_def_i8(pf%def))
+      case (TYPE_INT16)
+         call capnp_set_i16(root, pf%off*2_int64, int(iv, int16), err, &
+                            default=capnp_def_i16(pf%def))
+      case (TYPE_INT32)
+         call capnp_set_i32(root, pf%off*4_int64, int(iv, int32), err, &
+                            default=capnp_def_i32(pf%def))
+      case (TYPE_INT64)
+         call capnp_set_i64(root, pf%off*8_int64, iv, err, default=capnp_def_i64(pf%def))
+      case (TYPE_UINT8)
+         call capnp_set_u8(root, pf%off, int(iv, int16), err, default=capnp_def_u8(pf%def))
+      case (TYPE_UINT16)
+         call capnp_set_u16(root, pf%off*2_int64, int(iv, int32), err, &
+                            default=capnp_def_u16(pf%def))
+      case (TYPE_UINT32)
+         call capnp_set_u32(root, pf%off*4_int64, iv, err, default=capnp_def_u32(pf%def))
+      case (TYPE_UINT64)
+         call capnp_set_u64(root, pf%off*8_int64, iv, err, default=capnp_def_i64(pf%def))
+      case default
+         err = CAPNP_ERR_KIND
+      end select
+   end subroutine plain_put_int
+
+   logical function plain_float_span(text, n, i) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: n
+      integer, intent(inout) :: i
+      integer :: c
+      logical :: dot
+      ok = .false.
+      dot = .false.
+      if (i > n) return
+      c = iachar(text(i:i))
+      if (c < ichar('0') .or. c > ichar('9')) return
+      if (c == ichar('0') .and. i < n) then
+         if (iachar(text(i + 1:i + 1)) >= ichar('0') .and. &
+             iachar(text(i + 1:i + 1)) <= ichar('9')) return
+      end if
+      do while (i <= n)
+         c = iachar(text(i:i))
+         if (c >= ichar('0') .and. c <= ichar('9')) then
+            i = i + 1
+         else if (c == ichar('.') .and. .not. dot) then
+            dot = .true.
+            i = i + 1
+            if (i > n) return
+            c = iachar(text(i:i))
+            if (c < ichar('0') .or. c > ichar('9')) return
+         else if (c == ichar('e') .or. c == ichar('E')) then
+            i = i + 1
+            if (i <= n) then
+               c = iachar(text(i:i))
+               if (c == ichar('+') .or. c == ichar('-')) i = i + 1
+            end if
+            if (i > n) return
+            c = iachar(text(i:i))
+            if (c < ichar('0') .or. c > ichar('9')) return
+            do while (i <= n)
+               c = iachar(text(i:i))
+               if (c < ichar('0') .or. c > ichar('9')) exit
+               i = i + 1
+            end do
+            exit
+         else
+            exit
+         end if
+      end do
+      ok = .true.
+   end function plain_float_span
+
+   logical function plain_i32_list(msg, root, pf, text, n, i, err) result(ok)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_ptr_t), intent(in) :: root
+      type(capnp_plan_field_t), intent(in) :: pf
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: n
+      integer, intent(inout) :: i
+      integer, intent(out) :: err
+      integer(int32) :: smallv(0:15)
+      integer(int32), allocatable :: bigv(:)
+      integer(int64) :: iv
+      integer :: count, pos, j
+      type(capnp_ptr_t) :: lst
+      err = CAPNP_OK
+      ok = .false.
+      if (i > n .or. iachar(text(i:i)) /= ichar('[')) return
+      i = i + 1
+      count = 0
+      pos = i
+      call plain_skip(text, n, i)
+      if (i <= n .and. iachar(text(i:i)) == ichar(']')) then
+         i = i + 1
+         lst = capnp_new_list(msg, CAPNP_SZ_FOUR, 0_int64, err)
+         if (err /= CAPNP_OK) return
+         call capnp_setp(root, int(pf%off), lst, err)
+         ok = err == CAPNP_OK
+         return
+      end if
+      i = pos
+      do
+         call plain_skip(text, n, i)
+         if (.not. plain_u64(text, n, i, iv)) return
+         if (iv > 2147483647_int64) return
+         if (count <= 15) smallv(count) = int(iv, int32)
+         count = count + 1
+         call plain_skip(text, n, i)
+         if (i > n) return
+         if (iachar(text(i:i)) == ichar(',')) then
+            i = i + 1
+            cycle
+         end if
+         if (iachar(text(i:i)) == ichar(']')) then
+            i = i + 1
+            exit
+         end if
+         return
+      end do
+      if (count > 16) then
+         allocate (bigv(0:count - 1))
+         i = pos
+         do j = 0, count - 1
+            call plain_skip(text, n, i)
+            if (.not. plain_u64(text, n, i, iv)) return
+            bigv(j) = int(iv, int32)
+            call plain_skip(text, n, i)
+            if (j < count - 1) i = i + 1
+         end do
+         if (iachar(text(i:i)) == ichar(']')) i = i + 1
+      end if
+      lst = capnp_new_list(msg, CAPNP_SZ_FOUR, int(count, int64), err)
+      if (err /= CAPNP_OK) return
+      call capnp_setp(root, int(pf%off), lst, err)
+      if (err /= CAPNP_OK) return
+      if (count == 0) then
+         ok = .true.
+         return
+      end if
+      if (count <= 16) then
+         call capnp_list_set_items_i32(lst, smallv(0:count - 1), err)
+      else
+         call capnp_list_set_items_i32(lst, bigv, err)
+      end if
+      ok = err == CAPNP_OK
+   end function plain_i32_list
+
    subroutine capnp_text_decode(schema, idx, text, msg, err, brand_env, hard_failed)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
@@ -719,6 +1165,12 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (plain_text_try(schema, idx, text, msg, brand_env, err)) then
+         last_hard = .false.
+         if (present(hard_failed)) hard_failed = .false.
+         return
+      end if
+      err = CAPNP_OK
       call capnp_message_free(msg)
       call capnp_message_init_builder(msg, err)
       if (err /= CAPNP_OK) return
