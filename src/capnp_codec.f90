@@ -18,6 +18,8 @@ module capnp_codec
 
    public :: capnp_fmt_f64, capnp_fmt_f32
    public :: capnp_fmt_i64, capnp_fmt_u64
+   public :: capnp_put_i64, capnp_put_u64, capnp_put_f64, capnp_put_f32
+   public :: capnp_append_i32
    public :: capnp_plain_int_list, capnp_bracket_i32
    public :: capnp_parse_f64, capnp_parse_f32, capnp_parse_i64, capnp_parse_u64
    public :: capnp_cescape_text, capnp_cescape_data, capnp_cunescape
@@ -112,51 +114,84 @@ contains
    subroutine capnp_fmt_f64(x, s)
       real(real64), intent(in) :: x
       character(len=:), allocatable, intent(out) :: s
-      real(real64) :: y
-      integer :: err
-      if (ieee_is_nan(x)) then
-         s = 'nan'
-         return
-      end if
-      if (.not. ieee_is_finite(x)) then
-         if (neg_bit64(x)) then
-            s = '-inf'
-         else
-            s = 'inf'
-         end if
-         return
-      end if
-      call fmt_g(x, 15, s)
-      call capnp_parse_f64(s, y, err)
-      if (err /= CAPNP_OK .or. .not. f64_same(y, x)) &
-         call fmt_g(x, 17, s)
+      character(len=48) :: buf
+      integer :: n
+      call capnp_put_f64(x, buf, n)
+      s = buf(1:n)
    end subroutine capnp_fmt_f64
 
    subroutine capnp_fmt_f32(x, s)
       real(real32), intent(in) :: x
       character(len=:), allocatable, intent(out) :: s
+      character(len=48) :: buf
+      integer :: n
+      call capnp_put_f32(x, buf, n)
+      s = buf(1:n)
+   end subroutine capnp_fmt_f32
+
+   subroutine capnp_put_f64(x, dst, n)
+      real(real64), intent(in) :: x
+      character(len=*), intent(out) :: dst
+      integer, intent(out) :: n
+      character(len=48) :: buf
+      real(real64) :: y
+      integer :: err
+      n = 0
+      if (len(dst) < 32) return
+      if (ieee_is_nan(x)) then
+         dst(1:3) = 'nan'
+         n = 3
+         return
+      end if
+      if (.not. ieee_is_finite(x)) then
+         if (neg_bit64(x)) then
+            dst(1:4) = '-inf'
+            n = 4
+         else
+            dst(1:3) = 'inf'
+            n = 3
+         end if
+         return
+      end if
+      call fmt_g_buf(x, 15, buf, n)
+      call capnp_parse_f64(buf(1:n), y, err)
+      if (err /= CAPNP_OK .or. .not. f64_same(y, x)) call fmt_g_buf(x, 17, buf, n)
+      dst(1:n) = buf(1:n)
+   end subroutine capnp_put_f64
+
+   subroutine capnp_put_f32(x, dst, n)
+      real(real32), intent(in) :: x
+      character(len=*), intent(out) :: dst
+      integer, intent(out) :: n
+      character(len=48) :: buf
       real(real32) :: y
       integer :: err
+      n = 0
+      if (len(dst) < 32) return
       if (ieee_is_nan(x)) then
-         s = 'nan'
+         dst(1:3) = 'nan'
+         n = 3
          return
       end if
       if (.not. ieee_is_finite(x)) then
          if (neg_bit32(x)) then
-            s = '-inf'
+            dst(1:4) = '-inf'
+            n = 4
          else
-            s = 'inf'
+            dst(1:3) = 'inf'
+            n = 3
          end if
          return
       end if
-      call fmt_g(real(x, real64), 6, s)
-      call capnp_parse_f32(s, y, err)
+      call fmt_g_buf(real(x, real64), 6, buf, n)
+      call capnp_parse_f32(buf(1:n), y, err)
       ! glibc strtof sets ERANGE for every subnormal, so the C++ printer
       ! rejects the six-digit form and reprints with eight digits. A libc
       ! that does not set ERANGE can keep the shorter text.
       if (err /= CAPNP_OK .or. .not. f32_same(y, x) .or. f32_subnormal(x)) &
-         call fmt_g(real(x, real64), 8, s)
-   end subroutine capnp_fmt_f32
+         call fmt_g_buf(real(x, real64), 8, buf, n)
+      dst(1:n) = buf(1:n)
+   end subroutine capnp_put_f32
 
    subroutine capnp_fmt_i64(v, s)
       integer(int64), intent(in) :: v
@@ -280,6 +315,13 @@ contains
       buf(pos:pos) = ']'
       out = buf(1:pos)
    end subroutine capnp_bracket_i32
+
+   subroutine capnp_append_i32(buf, pos, v)
+      character(len=*), intent(inout) :: buf
+      integer, intent(inout) :: pos
+      integer(int32), intent(in) :: v
+      call append_i32(buf, pos, v)
+   end subroutine capnp_append_i32
 
    subroutine capnp_put_i64(v, dst, n)
       integer(int64), intent(in) :: v
@@ -2228,58 +2270,93 @@ contains
       m = 0
    end subroutine sig_digits
 
-   subroutine fmt_g(val, prec, s)
+   subroutine fmt_g_buf(val, prec, dst, n)
       real(real64), intent(in) :: val
       integer, intent(in) :: prec
-      character(len=:), allocatable, intent(out) :: s
+      character(len=*), intent(out) :: dst
+      integer, intent(out) :: n
       character(len=64) :: digits, epart
-      character(len=:), allocatable :: sign_s
-      integer :: m, exp10, aexp
-      if (neg_bit64(val)) then
-         sign_s = '-'
-      else
-         sign_s = ''
-      end if
+      integer :: m, exp10, aexp, p, ne, z
+      logical :: neg
+      n = 1
+      dst(1:1) = '0'
+      neg = neg_bit64(val)
       if (iand(transfer(val, 0_int64), int(z'7fffffffffffffff', int64)) == 0_int64) then
-         s = sign_s//'0'
+         if (neg) then
+            dst(1:2) = '-0'
+            n = 2
+         end if
          return
       end if
       call sig_digits(abs(val), prec, digits, m, exp10)
-      if (m < 1) then
-         s = '0'
-         return
-      end if
+      if (m < 1) return
       do while (m > 1)
          if (digits(m:m) /= '0') exit
          m = m - 1
       end do
+      p = 1
+      if (neg) then
+         dst(1:1) = '-'
+         p = 2
+      end if
       if (exp10 >= -4 .and. exp10 < prec) then
          if (exp10 >= m - 1) then
-            s = sign_s//digits(1:m)//repeat('0', exp10 - (m - 1))
+            dst(p:p + m - 1) = digits(1:m)
+            p = p + m
+            z = exp10 - (m - 1)
+            do ne = 1, z
+               dst(p:p) = '0'
+               p = p + 1
+            end do
          else if (exp10 >= 0) then
-            s = sign_s//digits(1:exp10 + 1)//'.'//digits(exp10 + 2:m)
+            dst(p:p + exp10) = digits(1:exp10 + 1)
+            p = p + exp10 + 1
+            dst(p:p) = '.'
+            p = p + 1
+            z = m - exp10 - 1
+            dst(p:p + z - 1) = digits(exp10 + 2:m)
+            p = p + z
          else
-            s = sign_s//'0.'//repeat('0', -exp10 - 1)//digits(1:m)
+            dst(p:p + 1) = '0.'
+            p = p + 2
+            z = -exp10 - 1
+            do ne = 1, z
+               dst(p:p) = '0'
+               p = p + 1
+            end do
+            dst(p:p + m - 1) = digits(1:m)
+            p = p + m
          end if
       else
-         if (m == 1) then
-            s = sign_s//digits(1:1)
-         else
-            s = sign_s//digits(1:1)//'.'//digits(2:m)
+         dst(p:p) = digits(1:1)
+         p = p + 1
+         if (m > 1) then
+            dst(p:p) = '.'
+            p = p + 1
+            dst(p:p + m - 2) = digits(2:m)
+            p = p + m - 1
          end if
          aexp = abs(exp10)
+         if (exp10 < 0) then
+            dst(p:p + 1) = 'e-'
+            p = p + 2
+         else
+            dst(p:p) = 'e'
+            p = p + 1
+         end if
          if (aexp < 100) then
-            write (epart, '(i2.2)') aexp
+            dst(p:p) = achar(iachar('0') + aexp/10)
+            dst(p + 1:p + 1) = achar(iachar('0') + mod(aexp, 10))
+            p = p + 2
          else
             write (epart, '(i0)') aexp
-         end if
-         if (exp10 < 0) then
-            s = s//'e-'//trim(epart)
-         else
-            s = s//'e'//trim(epart)
+            ne = len_trim(epart)
+            dst(p:p + ne - 1) = epart(1:ne)
+            p = p + ne
          end if
       end if
-   end subroutine fmt_g
+      n = p - 1
+   end subroutine fmt_g_buf
 
    pure function neg_bit64(x) result(y)
       real(real64), intent(in) :: x

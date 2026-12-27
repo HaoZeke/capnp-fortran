@@ -53,6 +53,38 @@ module capnp_dynamic
       character(len=:), allocatable :: s
    end type dyn_nm
 
+   !> One struct field, decoded once from the schema node.
+   type, public :: capnp_plan_field_t
+      integer :: name_at = 1
+      integer :: name_n = 0
+      integer :: disc = 65535
+      integer :: fwhich = 0
+      integer :: tw = -1
+      integer :: etw = -1
+      integer :: node_idx = 0
+      integer(int64) :: off = 0
+      type(capnp_ptr_t) :: field
+      type(capnp_ptr_t) :: def
+      logical :: ptr = .false.
+      logical :: json_num = .false.
+      logical :: json_str = .false.
+   end type capnp_plan_field_t
+
+   !> Decoded fields of one struct node. names holds every field name.
+   type, public :: capnp_plan_node_t
+      integer :: state = 0
+      integer :: disc_off = 0
+      integer :: disc_count = 0
+      integer :: nf = 0
+      logical :: json_plain = .false.
+      type(capnp_plan_field_t), allocatable :: fields(:)
+      character(len=:), allocatable :: names
+   end type capnp_plan_node_t
+
+   type, public :: capnp_plan_t
+      type(capnp_plan_node_t), allocatable :: nodes(:)
+   end type capnp_plan_t
+
    !> A loaded compiled schema: the CGR message plus a node index.
    type :: capnp_dyn_schema_t
       type(capnp_message_t) :: cgr
@@ -76,6 +108,8 @@ module capnp_dynamic
       logical :: json_audited = .false.
       integer :: json_audit_root = 0
       integer :: json_audit_err = 0
+      !> Decoded field plans. Allocated by capnp_dyn_load. Encode fills a node once.
+      type(capnp_plan_t), pointer :: field_plan => null()
    end type capnp_dyn_schema_t
 
    !> An annotation use as exposed by the C++ schema API. `value` and
@@ -165,6 +199,18 @@ contains
          call capnp_dyn_free(schema)
          return
       end if
+      allocate (schema%field_plan, stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         call capnp_dyn_free(schema)
+         return
+      end if
+      allocate (schema%field_plan%nodes(n), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         call capnp_dyn_free(schema)
+         return
+      end if
       schema%loaded = .true.
    end subroutine capnp_dyn_load
 
@@ -184,6 +230,8 @@ contains
       schema%json_audited = .false.
       schema%json_audit_root = 0
       schema%json_audit_err = 0
+      if (associated(schema%field_plan)) deallocate (schema%field_plan)
+      schema%field_plan => null()
    end subroutine capnp_dyn_free
 
    !> A host array sized from a wire count. A reader charged a zero-size

@@ -5,11 +5,12 @@ module capnp_text
    use capnp
    use capnp_schema
    use capnp_codec
-   use capnp_dynamic, only: capnp_dyn_schema_t
+   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_plan_t, capnp_plan_field_t
    implicit none
    private
 
    public :: capnp_text_encode, capnp_text_decode
+   public :: capnp_plan_prepare
    public :: capnp_text_encode_value, capnp_text_encode_list, capnp_text_encode_enum
    public :: capnp_text_span, capnp_text_hard_failed, capnp_text_saw_capability
 
@@ -40,6 +41,9 @@ module capnp_text
       character(len=:), allocatable :: s
       integer :: n = 0
    end type buf_t
+   !> Compact encodes reset this buffer and append into it.
+   type(buf_t), save, target :: enc_scratch
+   !$omp threadprivate(enc_scratch)
 
    type :: scan_t
       character(len=:), pointer :: s => null()
@@ -113,13 +117,15 @@ contains
       end if
       if (present(brand_env)) env = brand_env
       if (ind == 0) then
-         block
-            type(buf_t), target :: sink
-            flags%sink => sink
-            call enc_struct(flags, schema, idx, p, env, ind, MODE_BARE, 0, 0, text, err)
-            if (err == CAPNP_OK) call buf_take(sink, text)
-            flags%sink => null()
-         end block
+         enc_scratch%n = 0
+         flags%sink => enc_scratch
+         call enc_struct(flags, schema, idx, p, env, ind, MODE_BARE, 0, 0, text, err)
+         if (err == CAPNP_OK) then
+            call buf_take(enc_scratch, text)
+         else
+            text = ''
+         end if
+         flags%sink => null()
       else
          call enc_struct(flags, schema, idx, p, env, ind, MODE_BARE, 0, 0, text, err)
       end if
@@ -157,7 +163,21 @@ contains
       if (present(traversal_words)) limit = traversal_words
       call guard_traversal(lst, limit, err)
       if (err /= CAPNP_OK) return
-      call enc_list(flags, schema, et, lst, env, ind, MODE_BARE, 0, text, err)
+      if (ind == 0) then
+         block
+            type(buf_t), target :: sink
+            flags%sink => sink
+            call enc_list(flags, schema, et, lst, env, ind, MODE_BARE, 0, text, err)
+            if (err == CAPNP_OK) then
+               call buf_take(sink, text)
+            else
+               text = ''
+            end if
+            flags%sink => null()
+         end block
+      else
+         call enc_list(flags, schema, et, lst, env, ind, MODE_BARE, 0, text, err)
+      end if
       if (err == CAPNP_OK .and. flags%kind_bad) err = CAPNP_ERR_KIND
       last_cap = flags%cap
       if (present(saw_cap)) saw_cap = flags%cap
@@ -851,7 +871,21 @@ contains
          end if
          et = type_list_element(typ, err)
          if (err /= CAPNP_OK) return
-         call enc_list(flags, schema, et, q, env, ind, MODE_BARE, 0, text, err)
+         if (ind == 0) then
+            block
+               type(buf_t), target :: sink
+               flags%sink => sink
+               call enc_list(flags, schema, et, q, env, ind, MODE_BARE, 0, text, err)
+               if (err == CAPNP_OK) then
+                  call buf_take(sink, text)
+               else
+                  text = ''
+               end if
+               flags%sink => null()
+            end block
+         else
+            call enc_list(flags, schema, et, q, env, ind, MODE_BARE, 0, text, err)
+         end if
       case (TYPE_STRUCT)
          q = capnp_ptr_t()
          if (val%kind /= CAPNP_PK_NULL) then
@@ -865,7 +899,21 @@ contains
          end if
          call capnp_brand_enter(env, typ, cenv, err)
          if (err /= CAPNP_OK) return
-         call enc_struct(flags, schema, idx, q, cenv, ind, MODE_BARE, 0, 0, text, err)
+         if (ind == 0) then
+            block
+               type(buf_t), target :: sink
+               flags%sink => sink
+               call enc_struct(flags, schema, idx, q, cenv, ind, MODE_BARE, 0, 0, text, err)
+               if (err == CAPNP_OK) then
+                  call buf_take(sink, text)
+               else
+                  text = ''
+               end if
+               flags%sink => null()
+            end block
+         else
+            call enc_struct(flags, schema, idx, q, cenv, ind, MODE_BARE, 0, 0, text, err)
+         end if
       case (TYPE_ANY_POINTER)
          text = '<opaque pointer>'
       case (TYPE_INTERFACE)
@@ -1082,6 +1130,317 @@ contains
       y = saw .and. sc%i > sc%n
    end function root_expr_member
 
+   subroutine capnp_plan_prepare(schema, idx, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      integer, intent(out) :: err
+      type(capnp_plan_t), pointer :: plan
+      type(capnp_ptr_t) :: fl, f, t, et, al
+      type(capnp_plan_field_t) :: pf
+      integer(int8), pointer :: view(:)
+      character(len=:), allocatable :: blob, piece
+      integer :: i, nf, n, lb, stat, c
+      logical :: plain
+      err = CAPNP_OK
+      if (.not. associated(schema%field_plan)) return
+      if (idx < 1 .or. idx > size(schema%nodes)) return
+      plan => schema%field_plan
+      if (.not. allocated(plan%nodes)) return
+      if (idx > size(plan%nodes)) return
+      if (plan%nodes(idx)%state == 1) return
+      if (allocated(plan%nodes(idx)%fields)) deallocate (plan%nodes(idx)%fields)
+      if (node_which(schema%nodes(idx)) /= NODE_STRUCT) then
+         plan%nodes(idx)%state = 2
+         return
+      end if
+      plan%nodes(idx)%disc_count = node_struct_discriminant_count(schema%nodes(idx))
+      plan%nodes(idx)%disc_off = int(node_struct_discriminant_offset(schema%nodes(idx)))
+      plain = plan%nodes(idx)%disc_count == 0
+      fl = node_struct_fields(schema%nodes(idx), err)
+      if (err /= CAPNP_OK) return
+      nf = int(capnp_list_len(fl))
+      plan%nodes(idx)%nf = nf
+      blob = ''
+      if (nf > 0) then
+         allocate (plan%nodes(idx)%fields(nf), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+      end if
+      do i = 1, nf
+         f = capnp_list_get_struct(fl, i - 1, err)
+         if (err /= CAPNP_OK) return
+         pf%node_idx = 0
+         pf%etw = -1
+         pf%tw = -1
+         pf%ptr = .false.
+         pf%json_num = .false.
+         pf%json_str = .false.
+         pf%name_n = 0
+         pf%field = f
+         pf%disc = field_discriminant(f)
+         pf%fwhich = field_which(f)
+         view => null()
+         call capnp_get_text_view(f, 0, view, err)
+         if (err /= CAPNP_OK) return
+         pf%name_at = len(blob) + 1
+         if (associated(view)) then
+            n = size(view)
+            lb = lbound(view, 1)
+            if (n > 0) then
+               if (allocated(piece)) deallocate (piece)
+               allocate (character(len=n) :: piece, stat=stat)
+               if (stat /= 0) then
+                  err = CAPNP_ERR_ALLOC
+                  return
+               end if
+               do c = 1, n
+                  piece(c:c) = achar(iand(int(view(lb + c - 1)), 255))
+                  if (iachar(piece(c:c)) < 32 .or. piece(c:c) == '"') plain = .false.
+                  if (piece(c:c) == '\') plain = .false.
+               end do
+               blob = blob//piece
+               pf%name_n = n
+            end if
+         end if
+         al = field_annotations(f, err)
+         if (err /= CAPNP_OK) return
+         if (capnp_list_len(al) > 0_int64) plain = .false.
+         if (pf%fwhich == FIELD_GROUP) then
+            plain = .false.
+            pf%node_idx = capnp_codec_find_id(schema, field_group_type_id(f))
+         else if (pf%fwhich == FIELD_SLOT) then
+            t = field_slot_type(f, err)
+            if (err /= CAPNP_OK) return
+            pf%def = field_slot_default(f, err)
+            if (err /= CAPNP_OK) return
+            pf%tw = type_which(t)
+            pf%off = field_slot_offset(f)
+            pf%ptr = pf%tw == TYPE_TEXT .or. pf%tw == TYPE_DATA .or. pf%tw == TYPE_LIST .or. &
+                     pf%tw == TYPE_STRUCT .or. pf%tw == TYPE_INTERFACE .or. pf%tw == TYPE_ANY_POINTER
+            pf%json_num = pf%tw == TYPE_BOOL .or. pf%tw == TYPE_INT8 .or. pf%tw == TYPE_INT16 .or. &
+                          pf%tw == TYPE_INT32 .or. pf%tw == TYPE_UINT8 .or. pf%tw == TYPE_UINT16 .or. &
+                          pf%tw == TYPE_UINT32 .or. pf%tw == TYPE_FLOAT32 .or. pf%tw == TYPE_FLOAT64
+            pf%json_str = pf%tw == TYPE_INT64 .or. pf%tw == TYPE_UINT64 .or. pf%tw == TYPE_TEXT
+            if (pf%tw == TYPE_LIST) then
+               et = type_list_element(t, err)
+               if (err /= CAPNP_OK) return
+               pf%etw = type_which(et)
+               if (pf%etw /= TYPE_INT32) plain = .false.
+            else if (pf%tw == TYPE_STRUCT .or. pf%tw == TYPE_ENUM) then
+               pf%node_idx = capnp_codec_find_id(schema, type_type_id(t))
+               plain = .false.
+            else if (.not. (pf%json_num .or. pf%json_str .or. pf%tw == TYPE_VOID)) then
+               plain = .false.
+            end if
+         else
+            plain = .false.
+         end if
+         if (nf > 0) plan%nodes(idx)%fields(i) = pf
+      end do
+      plan%nodes(idx)%names = blob
+      plan%nodes(idx)%json_plain = plain
+      plan%nodes(idx)%state = 1
+   end subroutine capnp_plan_prepare
+
+   recursive subroutine enc_from_plan(flags, schema, idx, p, env, depth, gdepth, handled, err)
+      type(enc_flags_t), intent(inout) :: flags
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx, depth, gdepth
+      type(capnp_ptr_t), intent(in) :: p
+      type(capnp_brand_env_t), intent(in) :: env
+      logical, intent(out) :: handled
+      integer, intent(out) :: err
+      type(capnp_plan_field_t) :: pf
+      integer :: i, nshow, active, at, nn
+      err = CAPNP_OK
+      handled = .false.
+      if (allocated(env%scopes)) then
+         if (size(env%scopes) > 0) return
+      end if
+      if (.not. associated(schema%field_plan)) return
+      call capnp_plan_prepare(schema, idx, err)
+      if (err /= CAPNP_OK) return
+      if (schema%field_plan%nodes(idx)%state /= 1) return
+      handled = .true.
+      active = -1
+      if (schema%field_plan%nodes(idx)%disc_count > 0) then
+         if (p%kind == CAPNP_PK_NULL) then
+            active = 0
+         else
+            active = capnp_which(p, schema%field_plan%nodes(idx)%disc_off)
+         end if
+      end if
+      call buf_add(flags%sink, '(', err)
+      if (err /= CAPNP_OK) return
+      nshow = 0
+      do i = 1, schema%field_plan%nodes(idx)%nf
+         pf = schema%field_plan%nodes(idx)%fields(i)
+         if (.not. plan_show(pf, p, active, err)) then
+            if (err /= CAPNP_OK) return
+            cycle
+         end if
+         if (nshow > 0) then
+            call buf_add(flags%sink, ', ', err)
+            if (err /= CAPNP_OK) return
+         end if
+         at = pf%name_at
+         nn = pf%name_n
+         if (nn > 0) then
+            call buf_add(flags%sink, schema%field_plan%nodes(idx)%names(at:at + nn - 1), err)
+            if (err /= CAPNP_OK) return
+         end if
+         call buf_add(flags%sink, ' = ', err)
+         if (err /= CAPNP_OK) return
+         call emit_planned(flags, schema, pf, p, env, depth, gdepth, err)
+         if (err /= CAPNP_OK) return
+         nshow = nshow + 1
+      end do
+      call buf_add(flags%sink, ')', err)
+   end subroutine enc_from_plan
+
+   function plan_show(pf, p, active, err) result(y)
+      type(capnp_plan_field_t), intent(in) :: pf
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(in) :: active
+      integer, intent(out) :: err
+      logical :: y
+      type(capnp_ptr_t) :: q
+      err = CAPNP_OK
+      y = .false.
+      if (pf%disc /= NO_DISCRIMINANT .and. pf%disc /= active) return
+      if (pf%fwhich == FIELD_GROUP) then
+         y = .true.
+         return
+      end if
+      if (.not. pf%ptr) then
+         y = .true.
+         return
+      end if
+      if (p%kind == CAPNP_PK_NULL) return
+      q = capnp_getp(p, int(pf%off), err)
+      if (err /= CAPNP_OK) return
+      y = q%kind /= CAPNP_PK_NULL
+   end function plan_show
+
+   recursive subroutine emit_planned(flags, schema, pf, p, env, depth, gdepth, err)
+      type(enc_flags_t), intent(inout) :: flags
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_plan_field_t), intent(in) :: pf
+      type(capnp_ptr_t), intent(in) :: p
+      type(capnp_brand_env_t), intent(in) :: env
+      integer, intent(in) :: depth, gdepth
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: q
+      character(len=:), allocatable :: text, raw_text
+      integer(int8), allocatable :: raw(:)
+      err = CAPNP_OK
+      if (pf%fwhich == FIELD_GROUP) then
+         call enc_struct(flags, schema, pf%node_idx, p, env, 0, MODE_BARE, depth, gdepth + 1, &
+                         text, err)
+         return
+      end if
+      select case (pf%tw)
+      case (TYPE_VOID)
+         call emit_lit(flags, .true., 'void', text, err)
+      case (TYPE_BOOL)
+         if (capnp_get_bool(p, pf%off, default=capnp_def_bool(pf%def))) then
+            call emit_lit(flags, .true., 'true', text, err)
+         else
+            call emit_lit(flags, .true., 'false', text, err)
+         end if
+      case (TYPE_INT8)
+         call emit_i64(flags, .true., int(capnp_get_i8(p, pf%off, default=capnp_def_i8(pf%def)), &
+                                          int64), text, err)
+      case (TYPE_INT16)
+         call emit_i64(flags, .true., int(capnp_get_i16(p, pf%off*2_int64, &
+                                                       default=capnp_def_i16(pf%def)), int64), text, err)
+      case (TYPE_INT32)
+         call emit_i64(flags, .true., int(capnp_get_i32(p, pf%off*4_int64, &
+                                                       default=capnp_def_i32(pf%def)), int64), text, err)
+      case (TYPE_INT64)
+         call emit_i64(flags, .true., capnp_get_i64(p, pf%off*8_int64, default=capnp_def_i64(pf%def)), &
+                       text, err)
+      case (TYPE_UINT8)
+         call emit_u64(flags, .true., int(capnp_get_u8(p, pf%off, default=capnp_def_u8(pf%def)), &
+                                          int64), text, err)
+      case (TYPE_UINT16)
+         call emit_u64(flags, .true., int(capnp_get_u16(p, pf%off*2_int64, &
+                                                       default=capnp_def_u16(pf%def)), int64), text, err)
+      case (TYPE_UINT32)
+         call emit_u64(flags, .true., capnp_get_u32(p, pf%off*4_int64, default=capnp_def_u32(pf%def)), &
+                       text, err)
+      case (TYPE_UINT64)
+         call emit_u64(flags, .true., capnp_get_i64(p, pf%off*8_int64, default=capnp_def_i64(pf%def)), &
+                       text, err)
+      case (TYPE_FLOAT32)
+         call emit_f32(flags, .true., capnp_get_f32(p, pf%off*4_int64, default=capnp_def_f32(pf%def)), &
+                       text, err)
+      case (TYPE_FLOAT64)
+         call emit_f64(flags, .true., capnp_get_f64(p, pf%off*8_int64, default=capnp_def_f64(pf%def)), &
+                       text, err)
+      case (TYPE_TEXT)
+         call capnp_get_text(p, int(pf%off), raw_text, err)
+         if (err == CAPNP_ERR_KIND) then
+            flags%kind_bad = .true.
+            err = CAPNP_OK
+            raw_text = ''
+         end if
+         if (err /= CAPNP_OK) return
+         call sink_quote_text(flags%sink, raw_text, err)
+      case (TYPE_LIST)
+         q = capnp_ptr_t()
+         if (p%kind /= CAPNP_PK_NULL) then
+            q = capnp_getp(p, int(pf%off), err)
+            if (err == CAPNP_ERR_KIND .or. err == CAPNP_ERR_BOUNDS) then
+               flags%kind_bad = .true.
+               err = CAPNP_OK
+               q = capnp_ptr_t()
+            end if
+            if (err /= CAPNP_OK) return
+         end if
+         if (pf%etw == TYPE_INT32 .and. q%kind == CAPNP_PK_LIST) then
+            if (.not. sink_i32_list(flags%sink, q, err)) then
+               call enc_field_value(flags, schema, pf%field, p, env, 0, MODE_PREF, depth, gdepth, &
+                                    text, err)
+            end if
+         else if (q%kind == CAPNP_PK_NULL) then
+            call emit_lit(flags, .true., '[]', text, err)
+         else
+            call enc_field_value(flags, schema, pf%field, p, env, 0, MODE_PREF, depth, gdepth, &
+                                 text, err)
+         end if
+      case (TYPE_STRUCT)
+         q = capnp_ptr_t()
+         if (p%kind /= CAPNP_PK_NULL) then
+            q = capnp_getp(p, int(pf%off), err)
+            if (err /= CAPNP_OK) return
+         end if
+         if (pf%node_idx < 1) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         call enc_struct(flags, schema, pf%node_idx, q, env, 0, MODE_BARE, depth + 1, 0, text, err)
+      case (TYPE_DATA)
+         call capnp_get_data(p, int(pf%off), raw, err)
+         if (err == CAPNP_ERR_KIND) then
+            flags%kind_bad = .true.
+            err = CAPNP_OK
+            raw = [integer(int8) ::]
+         end if
+         if (err /= CAPNP_OK) return
+         call sink_quote_data(flags%sink, raw, err)
+      case (TYPE_ANY_POINTER)
+         call emit_lit(flags, .true., '<opaque pointer>', text, err)
+      case (TYPE_INTERFACE)
+         flags%cap = .true.
+         call emit_lit(flags, .true., '<external capability>', text, err)
+      case default
+         call enc_field_value(flags, schema, pf%field, p, env, 0, MODE_PREF, depth, gdepth, text, err)
+      end select
+   end subroutine emit_planned
+
    recursive subroutine enc_struct(flags, schema, idx, p, env, indent, mode, depth, gdepth, out, err)
       type(enc_flags_t), intent(inout) :: flags
       type(capnp_dyn_schema_t), intent(in) :: schema
@@ -1094,12 +1453,11 @@ contains
       type(capnp_ptr_t) :: fl, f
       character(len=:), allocatable :: nm, val, body
       integer(int8), pointer :: name_view(:)
-      type(buf_t), pointer :: saved_sink
       integer :: i, n, nf, active, fd
       logical :: show, direct
       err = CAPNP_OK
-      out = ''
       direct = associated(flags%sink) .and. indent == 0
+      if (.not. direct) out = ''
       if (depth > depth_cap(p) .or. gdepth > size(schema%nodes)) then
          err = CAPNP_ERR_DEPTH
          return
@@ -1107,6 +1465,12 @@ contains
       if (idx < 1 .or. idx > size(schema%nodes)) then
          err = CAPNP_ERR_ARG
          return
+      end if
+      if (direct) then
+         call enc_from_plan(flags, schema, idx, p, env, depth, gdepth, direct, err)
+         if (direct) return
+         if (err /= CAPNP_OK) return
+         direct = associated(flags%sink) .and. indent == 0
       end if
       active = -1
       if (node_struct_discriminant_count(schema%nodes(idx)) > 0) then
@@ -1150,12 +1514,7 @@ contains
             if (err /= CAPNP_OK) return
             call buf_add(flags%sink, ' = ', err)
             if (err /= CAPNP_OK) return
-            saved_sink => flags%sink
-            flags%sink => null()
             call enc_field_value(flags, schema, f, p, env, 0, MODE_PREF, depth, gdepth, val, err)
-            flags%sink => saved_sink
-            if (err /= CAPNP_OK) return
-            call buf_add(flags%sink, val, err)
             if (err /= CAPNP_OK) return
             n = n + 1
          else
@@ -1170,7 +1529,6 @@ contains
       end do
       if (direct) then
          call buf_add(flags%sink, ')', err)
-         out = ''
          return
       end if
       call join_items(items, n, indent, mode, .true., body, err)
@@ -1192,8 +1550,10 @@ contains
       integer(int8), allocatable :: raw(:)
       integer :: tw, idx, ord
       integer(int64) :: off, bits
+      logical :: direct
       err = CAPNP_OK
-      out = ''
+      direct = associated(flags%sink) .and. indent == 0
+      if (.not. direct) out = ''
       if (field_which(f) == FIELD_GROUP) then
          idx = capnp_codec_find_id(schema, field_group_type_id(f))
          if (idx == 0) then
@@ -1212,39 +1572,42 @@ contains
       off = field_slot_offset(f)
       select case (tw)
       case (TYPE_VOID)
-         out = 'void'
+         call emit_lit(flags, direct, 'void', out, err)
       case (TYPE_BOOL)
          if (capnp_get_bool(p, off, default=capnp_def_bool(dv))) then
-            out = 'true'
+            call emit_lit(flags, direct, 'true', out, err)
          else
-            out = 'false'
+            call emit_lit(flags, direct, 'false', out, err)
          end if
       case (TYPE_INT8)
-         call capnp_fmt_i64(int(capnp_get_i8(p, off, default=capnp_def_i8(dv)), int64), out)
+         call emit_i64(flags, direct, int(capnp_get_i8(p, off, default=capnp_def_i8(dv)), int64), out, err)
       case (TYPE_INT16)
-         call capnp_fmt_i64(int(capnp_get_i16(p, off*2_int64, default=capnp_def_i16(dv)), int64), out)
+         call emit_i64(flags, direct, &
+            int(capnp_get_i16(p, off*2_int64, default=capnp_def_i16(dv)), int64), out, err)
       case (TYPE_INT32)
-         call capnp_fmt_i64(int(capnp_get_i32(p, off*4_int64, default=capnp_def_i32(dv)), int64), out)
+         call emit_i64(flags, direct, &
+            int(capnp_get_i32(p, off*4_int64, default=capnp_def_i32(dv)), int64), out, err)
       case (TYPE_INT64)
-         call capnp_fmt_i64(capnp_get_i64(p, off*8_int64, default=capnp_def_i64(dv)), out)
+         call emit_i64(flags, direct, capnp_get_i64(p, off*8_int64, default=capnp_def_i64(dv)), out, err)
       case (TYPE_UINT8)
-         call capnp_fmt_u64(int(capnp_get_u8(p, off, default=capnp_def_u8(dv)), int64), out)
+         call emit_u64(flags, direct, int(capnp_get_u8(p, off, default=capnp_def_u8(dv)), int64), out, err)
       case (TYPE_UINT16, TYPE_ENUM)
          ord = int(capnp_get_u16(p, off*2_int64, default=capnp_def_u16(dv)))
          if (tw == TYPE_ENUM) then
             call enum_text(schema, type_type_id(t), ord, out, err)
+            if (err == CAPNP_OK .and. direct) call buf_add(flags%sink, out, err)
          else
-            call capnp_fmt_u64(int(ord, int64), out)
+            call emit_u64(flags, direct, int(ord, int64), out, err)
          end if
       case (TYPE_UINT32)
-         call capnp_fmt_u64(capnp_get_u32(p, off*4_int64, default=capnp_def_u32(dv)), out)
+         call emit_u64(flags, direct, capnp_get_u32(p, off*4_int64, default=capnp_def_u32(dv)), out, err)
       case (TYPE_UINT64)
          bits = capnp_get_i64(p, off*8_int64, default=capnp_def_i64(dv))
-         call capnp_fmt_u64(bits, out)
+         call emit_u64(flags, direct, bits, out, err)
       case (TYPE_FLOAT32)
-         call capnp_fmt_f32(capnp_get_f32(p, off*4_int64, default=capnp_def_f32(dv)), out)
+         call emit_f32(flags, direct, capnp_get_f32(p, off*4_int64, default=capnp_def_f32(dv)), out, err)
       case (TYPE_FLOAT64)
-         call capnp_fmt_f64(capnp_get_f64(p, off*8_int64, default=capnp_def_f64(dv)), out)
+         call emit_f64(flags, direct, capnp_get_f64(p, off*8_int64, default=capnp_def_f64(dv)), out, err)
       case (TYPE_TEXT)
          q = capnp_ptr_t()
          if (p%kind /= CAPNP_PK_NULL) then
@@ -1267,9 +1630,13 @@ contains
             end if
             if (err /= CAPNP_OK) return
          end if
-         call capnp_cescape_text(s, esc, err)
-         if (err /= CAPNP_OK) return
-         out = '"'//esc//'"'
+         if (direct) then
+            call sink_quote_text(flags%sink, s, err)
+         else
+            call capnp_cescape_text(s, esc, err)
+            if (err /= CAPNP_OK) return
+            out = '"'//esc//'"'
+         end if
       case (TYPE_DATA)
          q = capnp_ptr_t()
          if (p%kind /= CAPNP_PK_NULL) then
@@ -1280,10 +1647,8 @@ contains
             if (dv%kind /= CAPNP_PK_NULL) then
                call value_data(dv, raw, err)
                if (err /= CAPNP_OK) return
-               call capnp_cescape_data(raw, esc, err)
-               if (err /= CAPNP_OK) return
             else
-               esc = ''
+               raw = [integer(int8) ::]
             end if
          else
             call capnp_get_data(p, int(off), raw, err)
@@ -1293,10 +1658,14 @@ contains
                raw = [integer(int8) ::]
             end if
             if (err /= CAPNP_OK) return
+         end if
+         if (direct) then
+            call sink_quote_data(flags%sink, raw, err)
+         else
             call capnp_cescape_data(raw, esc, err)
             if (err /= CAPNP_OK) return
+            out = '"'//esc//'"'
          end if
-         out = '"'//esc//'"'
       case (TYPE_LIST)
          q = capnp_ptr_t()
          if (p%kind /= CAPNP_PK_NULL) then
@@ -1338,9 +1707,9 @@ contains
          if (err /= CAPNP_OK) return
          call enc_struct(flags, schema, idx, q, cenv, indent, mode, depth + 1, 0, out, err)
       case (TYPE_ANY_POINTER)
-         out = '<opaque pointer>'
+         call emit_lit(flags, direct, '<opaque pointer>', out, err)
       case (TYPE_INTERFACE)
-         out = '<external capability>'
+         call emit_lit(flags, direct, '<external capability>', out, err)
          flags%cap = .true.
       case default
          err = CAPNP_ERR_KIND
@@ -1360,24 +1729,55 @@ contains
       character(len=:), allocatable :: el, body
       integer(int64) :: i, nlen
       integer :: n, stat
+      logical :: direct
       err = CAPNP_OK
-      out = ''
+      direct = associated(flags%sink) .and. indent == 0
+      if (.not. direct) out = ''
       if (depth > depth_cap(lst)) then
          err = CAPNP_ERR_DEPTH
          return
       end if
       if (lst%kind /= CAPNP_PK_LIST) then
          if (lst%kind /= CAPNP_PK_NULL) flags%kind_bad = .true.
-         out = '[]'
+         call emit_lit(flags, direct, '[]', out, err)
          return
       end if
       et = capnp_brand_resolve(env, raw_et)
       if (.not. list_readable(et, lst)) then
          flags%kind_bad = .true.
-         out = '[]'
+         call emit_lit(flags, direct, '[]', out, err)
          return
       end if
       nlen = capnp_list_len(lst)
+      if (direct) then
+         if (type_which(et) == TYPE_INT32) then
+            if (sink_i32_list(flags%sink, lst, err)) return
+            if (err /= CAPNP_OK) return
+         else if (nlen > 64_int64) then
+            if (capnp_plain_int_list(et, lst, ', ', .false., out, err)) then
+               if (err == CAPNP_OK) call buf_add(flags%sink, out, err)
+               return
+            end if
+            if (err /= CAPNP_OK) return
+         else if (sink_plain_ints(flags%sink, et, lst, err)) then
+            return
+         end if
+         if (err /= CAPNP_OK) return
+         call buf_add(flags%sink, '[', err)
+         if (err /= CAPNP_OK) return
+         n = 0
+         do i = 0_int64, nlen - 1_int64
+            if (n > 0) then
+               call buf_add(flags%sink, ', ', err)
+               if (err /= CAPNP_OK) return
+            end if
+            call enc_element(flags, schema, et, lst, i, env, 0, MODE_BARE, depth + 1, el, err)
+            if (err /= CAPNP_OK) return
+            n = n + 1
+         end do
+         call buf_add(flags%sink, ']', err)
+         return
+      end if
       if (indent == 0 .and. type_which(et) == TYPE_INT32 .and. nlen > 0_int64 .and. &
           nlen <= int(huge(n), int64)) then
          block
@@ -1425,55 +1825,92 @@ contains
       integer(int8), allocatable :: raw(:)
       integer :: tw, idx, ord
       integer(int64) :: bits
+      integer(int8) :: i8
+      integer(int16) :: i16
+      integer(int32) :: i32
+      real(real32) :: f32
+      real(real64) :: f64
+      logical :: direct, bit
       err = CAPNP_OK
-      out = ''
+      direct = associated(flags%sink) .and. indent == 0
+      if (.not. direct) out = ''
       tw = type_which(et)
       select case (tw)
       case (TYPE_VOID)
-         out = 'void'
+         call emit_lit(flags, direct, 'void', out, err)
       case (TYPE_BOOL)
-         if (capnp_list_get_bool(lst, i, err)) then
-            out = 'true'
+         bit = capnp_list_get_bool(lst, i, err)
+         if (err /= CAPNP_OK) return
+         if (bit) then
+            call emit_lit(flags, direct, 'true', out, err)
          else
-            out = 'false'
+            call emit_lit(flags, direct, 'false', out, err)
          end if
       case (TYPE_INT8)
-         call capnp_fmt_i64(int(capnp_list_get_i8(lst, i, err), int64), out)
+         i8 = capnp_list_get_i8(lst, i, err)
+         if (err /= CAPNP_OK) return
+         call emit_i64(flags, direct, int(i8, int64), out, err)
       case (TYPE_INT16)
-         call capnp_fmt_i64(int(capnp_list_get_i16(lst, i, err), int64), out)
+         i16 = capnp_list_get_i16(lst, i, err)
+         if (err /= CAPNP_OK) return
+         call emit_i64(flags, direct, int(i16, int64), out, err)
       case (TYPE_INT32)
-         call capnp_fmt_i64(int(capnp_list_get_i32(lst, i, err), int64), out)
+         i32 = capnp_list_get_i32(lst, i, err)
+         if (err /= CAPNP_OK) return
+         call emit_i64(flags, direct, int(i32, int64), out, err)
       case (TYPE_INT64)
-         call capnp_fmt_i64(capnp_list_get_i64(lst, i, err), out)
+         bits = capnp_list_get_i64(lst, i, err)
+         if (err /= CAPNP_OK) return
+         call emit_i64(flags, direct, bits, out, err)
       case (TYPE_UINT8)
-         call capnp_fmt_u64(int(capnp_u_of_i8(capnp_list_get_i8(lst, i, err)), int64), out)
+         i8 = capnp_list_get_i8(lst, i, err)
+         if (err /= CAPNP_OK) return
+         call emit_u64(flags, direct, int(capnp_u_of_i8(i8), int64), out, err)
       case (TYPE_UINT16)
-         call capnp_fmt_u64(int(capnp_u_of_i16(capnp_list_get_i16(lst, i, err)), int64), out)
+         i16 = capnp_list_get_i16(lst, i, err)
+         if (err /= CAPNP_OK) return
+         call emit_u64(flags, direct, int(capnp_u_of_i16(i16), int64), out, err)
       case (TYPE_UINT32)
-         bits = capnp_u_of_i32(capnp_list_get_i32(lst, i, err))
-         call capnp_fmt_u64(bits, out)
+         i32 = capnp_list_get_i32(lst, i, err)
+         if (err /= CAPNP_OK) return
+         call emit_u64(flags, direct, capnp_u_of_i32(i32), out, err)
       case (TYPE_UINT64)
-         call capnp_fmt_u64(capnp_list_get_i64(lst, i, err), out)
+         bits = capnp_list_get_i64(lst, i, err)
+         if (err /= CAPNP_OK) return
+         call emit_u64(flags, direct, bits, out, err)
       case (TYPE_FLOAT32)
-         call capnp_fmt_f32(capnp_list_get_f32(lst, i, err), out)
+         f32 = capnp_list_get_f32(lst, i, err)
+         if (err /= CAPNP_OK) return
+         call emit_f32(flags, direct, f32, out, err)
       case (TYPE_FLOAT64)
-         call capnp_fmt_f64(capnp_list_get_f64(lst, i, err), out)
+         f64 = capnp_list_get_f64(lst, i, err)
+         if (err /= CAPNP_OK) return
+         call emit_f64(flags, direct, f64, out, err)
       case (TYPE_ENUM)
          ord = capnp_u_of_i16(capnp_list_get_i16(lst, i, err))
          if (err /= CAPNP_OK) return
          call enum_text(schema, type_type_id(et), ord, out, err)
+         if (err == CAPNP_OK .and. direct) call buf_add(flags%sink, out, err)
       case (TYPE_TEXT)
          call capnp_list_get_text(lst, int(i), s, err)
          if (err /= CAPNP_OK) return
-         call capnp_cescape_text(s, esc, err)
-         if (err /= CAPNP_OK) return
-         out = '"'//esc//'"'
+         if (direct) then
+            call sink_quote_text(flags%sink, s, err)
+         else
+            call capnp_cescape_text(s, esc, err)
+            if (err /= CAPNP_OK) return
+            out = '"'//esc//'"'
+         end if
       case (TYPE_DATA)
          call capnp_get_data(lst, int(i), raw, err)
          if (err /= CAPNP_OK) return
-         call capnp_cescape_data(raw, esc, err)
-         if (err /= CAPNP_OK) return
-         out = '"'//esc//'"'
+         if (direct) then
+            call sink_quote_data(flags%sink, raw, err)
+         else
+            call capnp_cescape_data(raw, esc, err)
+            if (err /= CAPNP_OK) return
+            out = '"'//esc//'"'
+         end if
       case (TYPE_LIST)
          q = capnp_list_getp(lst, int(i), err)
          if (err /= CAPNP_OK) return
@@ -1492,9 +1929,9 @@ contains
          if (err /= CAPNP_OK) return
          call enc_struct(flags, schema, idx, el, cenv, indent, mode, depth, 0, out, err)
       case (TYPE_ANY_POINTER)
-         out = '<opaque pointer>'
+         call emit_lit(flags, direct, '<opaque pointer>', out, err)
       case (TYPE_INTERFACE)
-         out = '<external capability>'
+         call emit_lit(flags, direct, '<external capability>', out, err)
          flags%cap = .true.
       case default
          err = CAPNP_ERR_KIND
@@ -3642,22 +4079,17 @@ contains
       call buf_take(buf, out)
    end subroutine join_items
 
-   subroutine buf_add(buf, piece, err)
+   subroutine buf_fit(buf, need, err)
       type(buf_t), intent(inout) :: buf
-      character(len=*), intent(in) :: piece
+      integer, intent(in) :: need
       integer, intent(out) :: err
-      integer :: need, cap, stat
+      integer :: cap, stat
       character(len=:), allocatable :: tmp
       err = CAPNP_OK
-      if (buf%n < 0) then
+      if (buf%n < 0 .or. need < 0) then
          err = CAPNP_ERR_ALLOC
          return
       end if
-      if (len(piece) > huge(need) - buf%n) then
-         err = CAPNP_ERR_ALLOC
-         return
-      end if
-      need = buf%n + len(piece)
       if (.not. allocated(buf%s)) then
          cap = max(need, 64)
          allocate (character(len=cap) :: buf%s, stat=stat)
@@ -3682,6 +4114,25 @@ contains
          if (buf%n > 0) tmp(1:buf%n) = buf%s(1:buf%n)
          call move_alloc(tmp, buf%s)
       end if
+   end subroutine buf_fit
+
+   subroutine buf_add(buf, piece, err)
+      type(buf_t), intent(inout) :: buf
+      character(len=*), intent(in) :: piece
+      integer, intent(out) :: err
+      integer :: need
+      err = CAPNP_OK
+      if (buf%n < 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      if (len(piece) > huge(need) - buf%n) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      need = buf%n + len(piece)
+      call buf_fit(buf, need, err)
+      if (err /= CAPNP_OK) return
       if (len(piece) > 0) buf%s(buf%n + 1:need) = piece
       buf%n = need
    end subroutine buf_add
@@ -3715,6 +4166,471 @@ contains
       end do
       call buf_add(buf, big, err)
    end subroutine buf_add_view
+
+   subroutine emit_lit(flags, direct, lit, out, err)
+      type(enc_flags_t), intent(inout) :: flags
+      logical, intent(in) :: direct
+      character(len=*), intent(in) :: lit
+      character(len=:), allocatable, intent(inout) :: out
+      integer, intent(out) :: err
+      err = CAPNP_OK
+      if (direct) then
+         call buf_add(flags%sink, lit, err)
+      else
+         out = lit
+      end if
+   end subroutine emit_lit
+
+   subroutine emit_i64(flags, direct, v, out, err)
+      type(enc_flags_t), intent(inout) :: flags
+      logical, intent(in) :: direct
+      integer(int64), intent(in) :: v
+      character(len=:), allocatable, intent(inout) :: out
+      integer, intent(out) :: err
+      character(len=24) :: tmp
+      integer :: n
+      err = CAPNP_OK
+      if (direct) then
+         call capnp_put_i64(v, tmp, n)
+         call buf_add(flags%sink, tmp(1:n), err)
+      else
+         call capnp_fmt_i64(v, out)
+      end if
+   end subroutine emit_i64
+
+   subroutine emit_u64(flags, direct, bits, out, err)
+      type(enc_flags_t), intent(inout) :: flags
+      logical, intent(in) :: direct
+      integer(int64), intent(in) :: bits
+      character(len=:), allocatable, intent(inout) :: out
+      integer, intent(out) :: err
+      character(len=24) :: tmp
+      integer :: n
+      err = CAPNP_OK
+      if (direct) then
+         call capnp_put_u64(bits, tmp, n)
+         call buf_add(flags%sink, tmp(1:n), err)
+      else
+         call capnp_fmt_u64(bits, out)
+      end if
+   end subroutine emit_u64
+
+   subroutine emit_f64(flags, direct, v, out, err)
+      type(enc_flags_t), intent(inout) :: flags
+      logical, intent(in) :: direct
+      real(real64), intent(in) :: v
+      character(len=:), allocatable, intent(inout) :: out
+      integer, intent(out) :: err
+      character(len=48) :: tmp
+      integer :: n
+      err = CAPNP_OK
+      if (direct) then
+         call capnp_put_f64(v, tmp, n)
+         call buf_add(flags%sink, tmp(1:n), err)
+      else
+         call capnp_fmt_f64(v, out)
+      end if
+   end subroutine emit_f64
+
+   subroutine emit_f32(flags, direct, v, out, err)
+      type(enc_flags_t), intent(inout) :: flags
+      logical, intent(in) :: direct
+      real(real32), intent(in) :: v
+      character(len=:), allocatable, intent(inout) :: out
+      integer, intent(out) :: err
+      character(len=48) :: tmp
+      integer :: n
+      err = CAPNP_OK
+      if (direct) then
+         call capnp_put_f32(v, tmp, n)
+         call buf_add(flags%sink, tmp(1:n), err)
+      else
+         call capnp_fmt_f32(v, out)
+      end if
+   end subroutine emit_f32
+
+   logical function text_is_plain(s) result(ok)
+      character(len=*), intent(in) :: s
+      integer :: i, c
+      ok = .true.
+      do i = 1, len(s)
+         c = iachar(s(i:i))
+         if (c < 32 .or. c == 34 .or. c == 39 .or. c == 92 .or. c == 127) then
+            ok = .false.
+            return
+         end if
+      end do
+   end function text_is_plain
+
+   logical function data_is_plain(raw) result(ok)
+      integer(int8), intent(in) :: raw(:)
+      integer :: i, c, lb
+      ok = .true.
+      lb = lbound(raw, 1)
+      do i = 0, size(raw) - 1
+         c = iand(int(raw(lb + i)), 255)
+         if (c < 32 .or. c == 34 .or. c == 39 .or. c == 92 .or. c >= 127) then
+            ok = .false.
+            return
+         end if
+      end do
+   end function data_is_plain
+
+   subroutine sink_wrap(buf, s, err)
+      type(buf_t), intent(inout) :: buf
+      character(len=*), intent(in) :: s
+      integer, intent(out) :: err
+      integer :: n, pos, extra
+      err = CAPNP_OK
+      n = len(s)
+      if (n > huge(extra) - 2) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      extra = n + 2
+      if (buf%n > huge(extra) - extra) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      call buf_fit(buf, buf%n + extra, err)
+      if (err /= CAPNP_OK) return
+      pos = buf%n
+      buf%s(pos + 1:pos + 1) = '"'
+      if (n > 0) buf%s(pos + 2:pos + 1 + n) = s
+      buf%s(pos + n + 2:pos + n + 2) = '"'
+      buf%n = pos + n + 2
+   end subroutine sink_wrap
+
+   subroutine sink_quote_text(buf, s, err)
+      type(buf_t), intent(inout) :: buf
+      character(len=*), intent(in) :: s
+      integer, intent(out) :: err
+      character(len=:), allocatable :: esc
+      if (text_is_plain(s)) then
+         call sink_wrap(buf, s, err)
+         return
+      end if
+      call capnp_cescape_text(s, esc, err)
+      if (err /= CAPNP_OK) return
+      call sink_wrap(buf, esc, err)
+   end subroutine sink_quote_text
+
+   subroutine sink_quote_data(buf, raw, err)
+      type(buf_t), intent(inout) :: buf
+      integer(int8), intent(in) :: raw(:)
+      integer, intent(out) :: err
+      character(len=:), allocatable :: esc
+      if (data_is_plain(raw)) then
+         call quote_data_plain(buf, raw, err)
+         return
+      end if
+      call capnp_cescape_data(raw, esc, err)
+      if (err /= CAPNP_OK) return
+      call sink_wrap(buf, esc, err)
+   end subroutine sink_quote_data
+
+   subroutine quote_data_plain(buf, raw, err)
+      type(buf_t), intent(inout) :: buf
+      integer(int8), intent(in) :: raw(:)
+      integer, intent(out) :: err
+      integer :: n, i, lb, pos
+      err = CAPNP_OK
+      n = size(raw)
+      if (n > huge(pos) - 2) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      if (buf%n > huge(pos) - (n + 2)) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      call buf_fit(buf, buf%n + n + 2, err)
+      if (err /= CAPNP_OK) return
+      pos = buf%n
+      buf%s(pos + 1:pos + 1) = '"'
+      lb = lbound(raw, 1)
+      do i = 1, n
+         buf%s(pos + 1 + i:pos + 1 + i) = achar(iand(int(raw(lb + i - 1)), 255))
+      end do
+      buf%s(pos + n + 2:pos + n + 2) = '"'
+      buf%n = pos + n + 2
+   end subroutine quote_data_plain
+
+   subroutine place_i64(s, pos, v)
+      character(len=*), intent(inout) :: s
+      integer, intent(inout) :: pos
+      integer(int64), intent(in) :: v
+      character(len=24) :: tmp
+      integer :: n
+      call capnp_put_i64(v, tmp, n)
+      s(pos:pos + n - 1) = tmp(1:n)
+      pos = pos + n
+   end subroutine place_i64
+
+   subroutine place_u64(s, pos, bits)
+      character(len=*), intent(inout) :: s
+      integer, intent(inout) :: pos
+      integer(int64), intent(in) :: bits
+      character(len=24) :: tmp
+      integer :: n
+      call capnp_put_u64(bits, tmp, n)
+      s(pos:pos + n - 1) = tmp(1:n)
+      pos = pos + n
+   end subroutine place_u64
+
+   logical function sink_i32_list(sink, lst, err) result(done)
+      type(buf_t), intent(inout) :: sink
+      type(capnp_ptr_t), intent(in) :: lst
+      integer, intent(out) :: err
+      integer :: n, i, pos, need, stat
+      integer(int64) :: nlen
+      integer(int32) :: one
+      integer(int32), allocatable :: vals(:)
+      done = .false.
+      err = CAPNP_OK
+      nlen = capnp_list_len(lst)
+      if (nlen < 0_int64 .or. nlen > int(huge(n), int64)) return
+      n = int(nlen)
+      if (n == 0) then
+         call buf_add(sink, '[]', err)
+         done = .true.
+         return
+      end if
+      if (n > (huge(need) - 2)/13) then
+         err = CAPNP_ERR_ALLOC
+         done = .true.
+         return
+      end if
+      need = 2 + n*13
+      if (n > 16) then
+         allocate (vals(0:n - 1), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            done = .true.
+            return
+         end if
+         call capnp_list_get_items_i32(lst, vals, err)
+         if (err /= CAPNP_OK) then
+            if (err /= CAPNP_ERR_KIND) done = .true.
+            if (err == CAPNP_ERR_KIND) err = CAPNP_OK
+            return
+         end if
+      end if
+      if (sink%n > huge(need) - need) then
+         err = CAPNP_ERR_ALLOC
+         done = .true.
+         return
+      end if
+      call buf_fit(sink, sink%n + need, err)
+      if (err /= CAPNP_OK) then
+         done = .true.
+         return
+      end if
+      pos = sink%n + 1
+      sink%s(pos:pos) = '['
+      pos = pos + 1
+      do i = 0, n - 1
+         if (i > 0) then
+            sink%s(pos:pos + 1) = ', '
+            pos = pos + 2
+         end if
+         if (n > 16) then
+            call capnp_append_i32(sink%s, pos, vals(i))
+         else
+            one = capnp_list_get_i32(lst, int(i, int64), err)
+            if (err /= CAPNP_OK) then
+               done = .true.
+               return
+            end if
+            call capnp_append_i32(sink%s, pos, one)
+         end if
+      end do
+      sink%s(pos:pos) = ']'
+      sink%n = pos
+      done = .true.
+   end function sink_i32_list
+
+   logical function sink_plain_ints(sink, et, lst, err) result(done)
+      type(buf_t), intent(inout) :: sink
+      type(capnp_ptr_t), intent(in) :: et, lst
+      integer, intent(out) :: err
+      integer :: tw, dmax, n, pos, need, stat, i
+      integer(int64) :: nlen, need64
+      logical :: uns
+      integer(int64) :: smallv(0:63)
+      integer(int64), allocatable :: words(:)
+      integer(int8), allocatable :: a8(:)
+      integer(int16), allocatable :: a16(:)
+      integer(int32), allocatable :: a32(:)
+      integer(int64), allocatable :: a64(:)
+      done = .false.
+      err = CAPNP_OK
+      tw = type_which(et)
+      select case (tw)
+      case (TYPE_INT8); dmax = 4
+      case (TYPE_INT16); dmax = 6
+      case (TYPE_INT32); dmax = 11
+      case (TYPE_INT64); dmax = 20
+      case (TYPE_UINT8); dmax = 3
+      case (TYPE_UINT16); dmax = 5
+      case (TYPE_UINT32); dmax = 10
+      case (TYPE_UINT64); dmax = 20
+      case default
+         return
+      end select
+      uns = tw == TYPE_UINT8 .or. tw == TYPE_UINT16 .or. tw == TYPE_UINT32 .or. &
+            tw == TYPE_UINT64
+      nlen = capnp_list_len(lst)
+      if (nlen < 0_int64 .or. nlen > int(huge(n), int64)) return
+      n = int(nlen)
+      if (n == 0) then
+         call buf_add(sink, '[]', err)
+         done = .true.
+         return
+      end if
+      if (n <= 64) then
+         call fill_small()
+      else
+         call fill_bulk()
+      end if
+      if (err /= CAPNP_OK) then
+         if (err /= CAPNP_ERR_KIND) done = .true.
+         if (err == CAPNP_ERR_KIND) err = CAPNP_OK
+         return
+      end if
+      need64 = 2_int64 + int(n, int64)*int(dmax + 2, int64)
+      if (need64 > int(huge(need), int64)) return
+      need = int(need64)
+      if (sink%n > huge(need) - need) then
+         err = CAPNP_ERR_ALLOC
+         done = .true.
+         return
+      end if
+      call buf_fit(sink, sink%n + need, err)
+      if (err /= CAPNP_OK) then
+         done = .true.
+         return
+      end if
+      pos = sink%n + 1
+      sink%s(pos:pos) = '['
+      pos = pos + 1
+      do i = 0, n - 1
+         if (i > 0) then
+            sink%s(pos:pos + 1) = ', '
+            pos = pos + 2
+         end if
+         if (n <= 64) then
+            if (uns) then
+               call place_u64(sink%s, pos, smallv(i))
+            else
+               call place_i64(sink%s, pos, smallv(i))
+            end if
+         else
+            if (uns) then
+               call place_u64(sink%s, pos, words(i))
+            else
+               call place_i64(sink%s, pos, words(i))
+            end if
+         end if
+      end do
+      sink%s(pos:pos) = ']'
+      sink%n = pos
+      done = .true.
+   contains
+      subroutine fill_small()
+         integer :: j
+         integer(int64) :: ix
+         ix = 0
+         do j = 0, n - 1
+            ix = int(j, int64)
+            select case (tw)
+            case (TYPE_INT8)
+               smallv(j) = int(capnp_list_get_i8(lst, ix, err), int64)
+            case (TYPE_UINT8)
+               smallv(j) = int(capnp_u_of_i8(capnp_list_get_i8(lst, ix, err)), int64)
+            case (TYPE_INT16)
+               smallv(j) = int(capnp_list_get_i16(lst, ix, err), int64)
+            case (TYPE_UINT16)
+               smallv(j) = int(capnp_u_of_i16(capnp_list_get_i16(lst, ix, err)), int64)
+            case (TYPE_INT32)
+               smallv(j) = int(capnp_list_get_i32(lst, ix, err), int64)
+            case (TYPE_UINT32)
+               smallv(j) = capnp_u_of_i32(capnp_list_get_i32(lst, ix, err))
+            case (TYPE_INT64)
+               smallv(j) = capnp_list_get_i64(lst, ix, err)
+            case (TYPE_UINT64)
+               smallv(j) = capnp_list_get_i64(lst, ix, err)
+            end select
+            if (err /= CAPNP_OK) return
+         end do
+      end subroutine fill_small
+      subroutine fill_bulk()
+         integer :: j
+         allocate (words(0:n - 1), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         select case (tw)
+         case (TYPE_INT8, TYPE_UINT8)
+            allocate (a8(0:n - 1), stat=stat)
+            if (stat /= 0) then
+               err = CAPNP_ERR_ALLOC
+               return
+            end if
+            call capnp_list_get_items_i8(lst, a8, err)
+            if (err /= CAPNP_OK) return
+            do j = 0, n - 1
+               if (tw == TYPE_UINT8) then
+                  words(j) = int(capnp_u_of_i8(a8(j)), int64)
+               else
+                  words(j) = int(a8(j), int64)
+               end if
+            end do
+         case (TYPE_INT16, TYPE_UINT16)
+            allocate (a16(0:n - 1), stat=stat)
+            if (stat /= 0) then
+               err = CAPNP_ERR_ALLOC
+               return
+            end if
+            call capnp_list_get_items_i16(lst, a16, err)
+            if (err /= CAPNP_OK) return
+            do j = 0, n - 1
+               if (tw == TYPE_UINT16) then
+                  words(j) = int(capnp_u_of_i16(a16(j)), int64)
+               else
+                  words(j) = int(a16(j), int64)
+               end if
+            end do
+         case (TYPE_INT32, TYPE_UINT32)
+            allocate (a32(0:n - 1), stat=stat)
+            if (stat /= 0) then
+               err = CAPNP_ERR_ALLOC
+               return
+            end if
+            call capnp_list_get_items_i32(lst, a32, err)
+            if (err /= CAPNP_OK) return
+            do j = 0, n - 1
+               if (tw == TYPE_UINT32) then
+                  words(j) = capnp_u_of_i32(a32(j))
+               else
+                  words(j) = int(a32(j), int64)
+               end if
+            end do
+         case (TYPE_INT64, TYPE_UINT64)
+            allocate (a64(0:n - 1), stat=stat)
+            if (stat /= 0) then
+               err = CAPNP_ERR_ALLOC
+               return
+            end if
+            call capnp_list_get_items_i64(lst, a64, err)
+            if (err /= CAPNP_OK) return
+            do j = 0, n - 1
+               words(j) = a64(j)
+            end do
+         end select
+      end subroutine fill_bulk
+   end function sink_plain_ints
 
    subroutine buf_take(buf, out)
       type(buf_t), intent(in) :: buf

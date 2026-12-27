@@ -34,7 +34,8 @@ module capnp_json
    use capnp
    use capnp_schema
    use capnp_codec
-   use capnp_dynamic, only: capnp_dyn_schema_t
+   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_plan_field_t
+   use capnp_text, only: capnp_plan_prepare
    use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_is_finite
    use, intrinsic :: iso_c_binding, only: c_loc, c_f_pointer
    implicit none
@@ -68,6 +69,8 @@ module capnp_json
       character(len=:), allocatable :: s
       integer :: n = 0
    end type buf_t
+   type(buf_t), save :: json_scratch
+   !$omp threadprivate(json_scratch)
 
    type :: jname_t
       character(len=:), allocatable :: key
@@ -197,6 +200,10 @@ contains
       if (present(pretty)) do_pretty = pretty
       cx%compact = .not. do_pretty
       if (present(brand_env)) env = brand_env
+      if (cx%compact .and. json_plan_ok(schema, idx, env)) then
+         call json_from_plan(schema, idx, p, text, err)
+         return
+      end if
       call build_struct(cx, schema, idx, p, env, no_disc, 0, 0, root, err)
       if (err /= CAPNP_OK) return
       call plan_jval(root, 0, .false., do_pretty, err)
@@ -4212,6 +4219,240 @@ contains
          out = buf%s(1:buf%n)
       end if
    end subroutine buf_take
+
+   function json_plan_ok(schema, idx, env) result(y)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      type(capnp_brand_env_t), intent(in) :: env
+      logical :: y
+      integer :: err
+      y = .false.
+      if (allocated(env%scopes)) then
+         if (size(env%scopes) > 0) return
+      end if
+      call capnp_plan_prepare(schema, idx, err)
+      if (err /= CAPNP_OK) return
+      if (.not. associated(schema%field_plan)) return
+      if (schema%field_plan%nodes(idx)%state /= 1) return
+      y = schema%field_plan%nodes(idx)%json_plain
+   end function json_plan_ok
+
+   subroutine json_from_plan(schema, idx, p, text, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx
+      type(capnp_ptr_t), intent(in) :: p
+      character(len=:), allocatable, intent(out) :: text
+      integer, intent(out) :: err
+      type(capnp_plan_field_t) :: pf
+      integer :: i, nshow, at, nn
+      err = CAPNP_OK
+      json_scratch%n = 0
+      call buf_add(json_scratch, '{', err)
+      if (err /= CAPNP_OK) return
+      nshow = 0
+      do i = 1, schema%field_plan%nodes(idx)%nf
+         pf = schema%field_plan%nodes(idx)%fields(i)
+         if (.not. json_show(pf, p, err)) then
+            if (err /= CAPNP_OK) return
+            cycle
+         end if
+         if (nshow > 0) then
+            call buf_add(json_scratch, ',', err)
+            if (err /= CAPNP_OK) return
+         end if
+         at = pf%name_at
+         nn = pf%name_n
+         call buf_add(json_scratch, '"', err)
+         if (err /= CAPNP_OK) return
+         if (nn > 0) then
+            call buf_add(json_scratch, schema%field_plan%nodes(idx)%names(at:at + nn - 1), err)
+            if (err /= CAPNP_OK) return
+         end if
+         call buf_add(json_scratch, '":', err)
+         if (err /= CAPNP_OK) return
+         call json_emit(pf, p, err)
+         if (err /= CAPNP_OK) return
+         nshow = nshow + 1
+      end do
+      call buf_add(json_scratch, '}', err)
+      if (err /= CAPNP_OK) return
+      call buf_take(json_scratch, text)
+   end subroutine json_from_plan
+
+   function json_show(pf, p, err) result(y)
+      type(capnp_plan_field_t), intent(in) :: pf
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(out) :: err
+      logical :: y
+      type(capnp_ptr_t) :: q
+      err = CAPNP_OK
+      y = .true.
+      if (.not. pf%ptr) return
+      y = .false.
+      if (p%kind == CAPNP_PK_NULL) return
+      q = capnp_getp(p, int(pf%off), err)
+      if (err /= CAPNP_OK) return
+      y = q%kind /= CAPNP_PK_NULL
+   end function json_show
+
+   subroutine json_emit(pf, p, err)
+      type(capnp_plan_field_t), intent(in) :: pf
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(out) :: err
+      character(len=24) :: tmp
+      character(len=:), allocatable :: text
+      integer(int8), pointer :: view(:)
+      real(real64) :: fv
+      integer(int64) :: bits
+      integer :: nch
+      type(capnp_ptr_t) :: q
+      err = CAPNP_OK
+      if (pf%tw == TYPE_BOOL) then
+         if (capnp_get_bool(p, pf%off, default=capnp_def_bool(pf%def))) then
+            call buf_add(json_scratch, 'true', err)
+         else
+            call buf_add(json_scratch, 'false', err)
+         end if
+         return
+      end if
+      if (pf%tw == TYPE_FLOAT32 .or. pf%tw == TYPE_FLOAT64) then
+         if (pf%tw == TYPE_FLOAT32) then
+            fv = real(capnp_get_f32(p, pf%off*4_int64, default=capnp_def_f32(pf%def)), real64)
+         else
+            fv = capnp_get_f64(p, pf%off*8_int64, default=capnp_def_f64(pf%def))
+         end if
+         if (ieee_is_nan(fv)) then
+            call buf_add(json_scratch, '"NaN"', err)
+         else if (.not. ieee_is_finite(fv)) then
+            bits = transfer(fv, 0_int64)
+            if (iand(bits, int(z'8000000000000000', int64)) /= 0_int64) then
+               call buf_add(json_scratch, '"-Infinity"', err)
+            else
+               call buf_add(json_scratch, '"Infinity"', err)
+            end if
+         else
+            call capnp_fmt_f64(fv, text)
+            call buf_add(json_scratch, text, err)
+         end if
+         return
+      end if
+      if (pf%json_str .and. pf%tw /= TYPE_TEXT) then
+         if (pf%tw == TYPE_INT64) then
+            call capnp_put_i64(capnp_get_i64(p, pf%off*8_int64, default=capnp_def_i64(pf%def)), &
+                               tmp, nch)
+         else
+            call capnp_put_u64(capnp_get_i64(p, pf%off*8_int64, default=capnp_def_i64(pf%def)), &
+                               tmp, nch)
+         end if
+         call buf_add(json_scratch, '"', err)
+         if (err /= CAPNP_OK) return
+         call buf_add(json_scratch, tmp(1:nch), err)
+         if (err /= CAPNP_OK) return
+         call buf_add(json_scratch, '"', err)
+         return
+      end if
+      if (pf%json_num) then
+         if (pf%tw == TYPE_INT8) then
+            call capnp_put_i64(int(capnp_get_i8(p, pf%off, default=capnp_def_i8(pf%def)), int64), &
+                               tmp, nch)
+         else if (pf%tw == TYPE_INT16) then
+            call capnp_put_i64(int(capnp_get_i16(p, pf%off*2_int64, default=capnp_def_i16(pf%def)), &
+                                   int64), tmp, nch)
+         else if (pf%tw == TYPE_INT32) then
+            call capnp_put_i64(int(capnp_get_i32(p, pf%off*4_int64, default=capnp_def_i32(pf%def)), &
+                                   int64), tmp, nch)
+         else if (pf%tw == TYPE_UINT8) then
+            call capnp_put_u64(int(capnp_get_u8(p, pf%off, default=capnp_def_u8(pf%def)), int64), &
+                               tmp, nch)
+         else if (pf%tw == TYPE_UINT16) then
+            call capnp_put_u64(int(capnp_get_u16(p, pf%off*2_int64, default=capnp_def_u16(pf%def)), &
+                                   int64), tmp, nch)
+         else
+            call capnp_put_u64(capnp_get_u32(p, pf%off*4_int64, default=capnp_def_u32(pf%def)), tmp, nch)
+         end if
+         call buf_add(json_scratch, tmp(1:nch), err)
+         return
+      end if
+      if (pf%tw == TYPE_TEXT) then
+         view => null()
+         call capnp_get_text_view(p, int(pf%off), view, err)
+         if (err /= CAPNP_OK) return
+         call buf_add(json_scratch, '"', err)
+         if (err /= CAPNP_OK) return
+         if (associated(view)) then
+            if (size(view) > 0) then
+               call buf_add(json_scratch, json_view_text(view), err)
+               if (err /= CAPNP_OK) return
+            end if
+         end if
+         call buf_add(json_scratch, '"', err)
+         return
+      end if
+      if (pf%tw == TYPE_LIST .and. pf%etw == TYPE_INT32) then
+         q = capnp_getp(p, int(pf%off), err)
+         if (err /= CAPNP_OK) return
+         call json_i32_list(q, err)
+         return
+      end if
+      err = CAPNP_ERR_KIND
+   end subroutine json_emit
+
+   function json_view_text(view) result(s)
+      integer(int8), pointer, intent(in) :: view(:)
+      character(len=:), allocatable :: s
+      integer(int8) :: tmp(8)
+      character(len=8) :: chunk
+      integer :: n, lb, n8, i, tail, stat
+      n = size(view)
+      lb = lbound(view, 1)
+      allocate (character(len=n) :: s, stat=stat)
+      if (stat /= 0) then
+         s = ''
+         return
+      end if
+      n8 = n/8
+      do i = 0, n8 - 1
+         tmp = view(lb + i*8:lb + i*8 + 7)
+         chunk = transfer(tmp, chunk)
+         s(i*8 + 1:i*8 + 8) = chunk
+      end do
+      tail = n - n8*8
+      if (tail > 0) then
+         tmp = 0_int8
+         tmp(1:tail) = view(lb + n8*8:lb + n - 1)
+         chunk = transfer(tmp, chunk)
+         s(n8*8 + 1:n) = chunk(1:tail)
+      end if
+   end function json_view_text
+
+   subroutine json_i32_list(lst, err)
+      type(capnp_ptr_t), intent(in) :: lst
+      integer, intent(out) :: err
+      integer(int32), allocatable :: vals(:)
+      character(len=:), allocatable :: body
+      integer(int64) :: nlen
+      integer :: stat
+      err = CAPNP_OK
+      if (lst%kind /= CAPNP_PK_LIST) then
+         call buf_add(json_scratch, '[]', err)
+         return
+      end if
+      nlen = capnp_list_len(lst)
+      if (nlen <= 0_int64) then
+         call buf_add(json_scratch, '[]', err)
+         return
+      end if
+      allocate (vals(0:int(nlen) - 1), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      call capnp_list_get_items_i32(lst, vals, err)
+      if (err /= CAPNP_OK) return
+      call capnp_bracket_i32(vals, int(nlen), ',', body, err)
+      if (err /= CAPNP_OK) return
+      call buf_add(json_scratch, body, err)
+   end subroutine json_i32_list
 
    subroutine guard_traversal(p, limit, err)
       type(capnp_ptr_t), intent(in) :: p
