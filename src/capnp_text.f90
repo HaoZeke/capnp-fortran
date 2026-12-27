@@ -1073,7 +1073,7 @@ contains
       integer(int32) :: smallv(0:15)
       integer(int32), allocatable :: bigv(:)
       integer(int64) :: iv
-      integer :: count, pos, j
+      integer :: count, pos, j, cap, stat
       type(capnp_ptr_t) :: lst
       err = CAPNP_OK
       ok = .false.
@@ -1091,6 +1091,38 @@ contains
          return
       end if
       i = pos
+      if (n - pos > 48) then
+         cap = (n - pos)/2 + 2
+         allocate (bigv(0:cap - 1), stat=stat)
+         if (stat /= 0) return
+         do
+            call plain_skip(text, n, i)
+            if (.not. plain_u64(text, n, i, iv)) return
+            if (iv > 2147483647_int64) return
+            if (count >= cap) return
+            bigv(count) = int(iv, int32)
+            count = count + 1
+            call plain_skip(text, n, i)
+            if (i > n) return
+            if (iachar(text(i:i)) == ichar(',')) then
+               i = i + 1
+               cycle
+            end if
+            if (iachar(text(i:i)) == ichar(']')) then
+               i = i + 1
+               exit
+            end if
+            return
+         end do
+         if (count < 1) return
+         lst = capnp_new_list(msg, CAPNP_SZ_FOUR, int(count, int64), err)
+         if (err /= CAPNP_OK) return
+         call capnp_setp(root, int(pf%off), lst, err)
+         if (err /= CAPNP_OK) return
+         call capnp_list_set_items_i32(lst, bigv(0:count - 1), err)
+         ok = err == CAPNP_OK
+         return
+      end if
       do
          call plain_skip(text, n, i)
          if (.not. plain_u64(text, n, i, iv)) return
