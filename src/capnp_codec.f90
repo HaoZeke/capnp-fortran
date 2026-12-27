@@ -457,6 +457,96 @@ contains
       ok = .true.
    end function dec_i53
 
+   !> One IEEE operation when the significand is at most 2^53 and the power
+   !> of ten is from 10^-15 to 10^15. A longer decimal returns false.
+   function clinger_f64(tok, x) result(ok)
+      character(len=*), intent(in) :: tok
+      real(real64), intent(out) :: x
+      logical :: ok
+      integer :: i, n, dig, exp, exp_sign, nd, frac
+      logical :: neg, saw_dot
+      integer(int64) :: mag
+      integer(int64), parameter :: lim = 9007199254740992_int64
+      integer(int64), parameter :: ten_i(0:15) = [ &
+         1_int64, 10_int64, 100_int64, 1000_int64, 10000_int64, 100000_int64, &
+         1000000_int64, 10000000_int64, 100000000_int64, 1000000000_int64, &
+         10000000000_int64, 100000000000_int64, 1000000000000_int64, &
+         10000000000000_int64, 100000000000000_int64, 1000000000000000_int64]
+      real(real64) :: scale
+      ok = .false.
+      x = 0.0_real64
+      n = len(tok)
+      if (n < 1) return
+      i = 1
+      neg = .false.
+      if (tok(1:1) == '+') then
+         i = 2
+      else if (tok(1:1) == '-') then
+         neg = .true.
+         i = 2
+      end if
+      if (i > n) return
+      mag = 0_int64
+      nd = 0
+      frac = 0
+      saw_dot = .false.
+      do while (i <= n)
+         if (tok(i:i) == '.') then
+            if (saw_dot) return
+            saw_dot = .true.
+            i = i + 1
+            cycle
+         end if
+         if (tok(i:i) < '0' .or. tok(i:i) > '9') exit
+         dig = iachar(tok(i:i)) - iachar('0')
+         if (mag > lim/10_int64) return
+         mag = mag*10_int64 + int(dig, int64)
+         if (mag > lim) return
+         nd = nd + 1
+         if (saw_dot) frac = frac + 1
+         i = i + 1
+      end do
+      if (nd < 1) return
+      exp = 0
+      if (i <= n) then
+         if (tok(i:i) /= 'e' .and. tok(i:i) /= 'E') return
+         i = i + 1
+         if (i > n) return
+         exp_sign = 1
+         if (tok(i:i) == '+') then
+            i = i + 1
+         else if (tok(i:i) == '-') then
+            exp_sign = -1
+            i = i + 1
+         end if
+         if (i > n .or. tok(i:i) < '0' .or. tok(i:i) > '9') return
+         do while (i <= n)
+            if (tok(i:i) < '0' .or. tok(i:i) > '9') return
+            dig = iachar(tok(i:i)) - iachar('0')
+            if (exp > 100000) return
+            exp = exp*10 + dig
+            i = i + 1
+         end do
+         if (exp_sign < 0) exp = -exp
+      else if (.not. saw_dot) then
+         return
+      end if
+      exp = exp - frac
+      if (exp > 15 .or. exp < -15) return
+      scale = real(ten_i(abs(exp)), real64)
+      if (exp >= 0) then
+         x = real(mag, real64)*scale
+      else
+         x = real(mag, real64)/scale
+      end if
+      if (mag == 0_int64 .and. neg) then
+         x = transfer(ibset(0_int64, 63), x)
+      else if (neg) then
+         x = -x
+      end if
+      ok = .true.
+   end function clinger_f64
+
    !> Decimal text as strtod_l in the C locale. The whole slice is consumed.
    subroutine read_c_f64(tok, x, err)
       character(len=*), intent(in) :: tok
@@ -549,8 +639,8 @@ contains
 
    !> The whole token as C-locale strtod reads it, which is what KJ's
    !> NoLocaleStrtod gives: the radix is '.' whatever the process locale.
-   !> An integer from -2^53 to 2^53 is converted directly. Any other decimal goes
-   !> through strtod_l or strtof_l in the C locale.
+   !> An integer from -2^53 to 2^53 is converted directly. A short decimal uses
+   !> one IEEE operation. Any other decimal goes through strtod_l or strtof_l.
    subroutine capnp_parse_f64(tok, x, err)
       character(len=*), intent(in) :: tok
       real(real64), intent(out) :: x
@@ -564,6 +654,7 @@ contains
       select case (form)
       case (FLT_DEC)
          if (dec_i53(tok(a:), x)) return
+         if (clinger_f64(tok(a:), x)) return
          call read_c_f64(tok(a:), x, err)
          return
       case (FLT_HEX)
