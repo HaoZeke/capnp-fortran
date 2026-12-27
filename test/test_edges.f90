@@ -785,7 +785,7 @@ contains
       call match(error, '(i32 = 12abc).foo (count = 2)', 'text:binary', &
                  'member suffix after a lex error stops the stream', .true.)
       call match(error, wrap_n(63, 'i32 = 1')//'.foo', 'text:binary', &
-                 'member suffix inside 63 parentheses matches', .true.)
+                 'token inside 63 parentheses matches', .true.)
       call match(error, wrap_n(64, '')//'.foo', 'text:binary', &
                  'member suffix on 64 empty parentheses matches', .true.)
       call match(error, wrap_n(64, ' # x'//achar(10))//'.foo', 'text:binary', &
