@@ -519,7 +519,8 @@ contains
             exp_sign = -1
             i = i + 1
          end if
-         if (i > n .or. tok(i:i) < '0' .or. tok(i:i) > '9') return
+         if (i > n) return
+         if (tok(i:i) < '0' .or. tok(i:i) > '9') return
          do while (i <= n)
             if (tok(i:i) < '0' .or. tok(i:i) > '9') return
             dig = iachar(tok(i:i)) - iachar('0')
@@ -640,7 +641,7 @@ contains
    !> The whole token as C-locale strtod reads it, which is what KJ's
    !> NoLocaleStrtod gives: the radix is '.' whatever the process locale.
    !> An integer from -2^53 to 2^53 is converted directly. A short decimal uses
-   !> one IEEE operation. Any other decimal goes through strtod_l or strtof_l.
+   !> one IEEE operation. Any other decimal goes through strtod_l.
    subroutine capnp_parse_f64(tok, x, err)
       character(len=*), intent(in) :: tok
       real(real64), intent(out) :: x
