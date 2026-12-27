@@ -275,6 +275,8 @@ A negative =num= returns =CAPNP_ERR_ARG=.
 A =width= outside 1 to 20 returns =CAPNP_ERR_ARG=.
 A text longer than 256 bytes returns =CAPNP_ERR_ARG=.
 The lead length, the digit count, and the trail length are added as 64-bit integers before that check.
+An element index outside the list returns =CAPNP_ERR_BOUNDS= and leaves the message bytes unchanged.
+A composite list whose elements have no pointer word returns =CAPNP_ERR_KIND= and leaves the message bytes unchanged.
 =capnp_list_set_text_decs= uses 1 lead, 1 width, and 1 trail for every element.
 =size(nums)= equals the list length, and the element at =lbound(nums, 1)= is list element 0.
 A message that is not a builder returns =CAPNP_ERR_ARG=.

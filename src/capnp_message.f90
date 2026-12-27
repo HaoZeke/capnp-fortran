@@ -4643,23 +4643,58 @@ contains
       integer, intent(in) :: i
       character(len=*), intent(in), target :: str
       integer, intent(out) :: err
-      type(capnp_ptr_t) :: q
+      type(capnp_ptr_t) :: q, host
       integer(int64) :: n
+      logical :: prefer_seg
       if (p%frozen .or. .not. associated(p%msg)) then
          err = CAPNP_ERR_ARG
          return
       end if
       n = len(str, kind=int64)
-      if (text_place(p, i, str, n, err)) return
-      if (text_near(p, i, str, n)) then
-         err = CAPNP_OK
+      host = p
+      prefer_seg = .true.
+      if (p%esize == unread_esize) then
+         call open_pending(p, host, err)
+         if (err /= CAPNP_OK) return
+         prefer_seg = .false.
+      else
+         if (text_place(p, i, str, n, err)) return
+         if (text_near(p, i, str, n)) then
+            err = CAPNP_OK
+            return
+         end if
+      end if
+      if (.not. associated(host%msg)) then
+         err = CAPNP_ERR_ARG
          return
       end if
-      if (p%esize == unread_esize) then
-         q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, n + 1_int64, err, zero=.false.)
-      else
+      if (host%frozen .or. .not. host%msg%is_builder) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      select case (host%kind)
+      case (CAPNP_PK_STRUCT)
+         if (i < 0 .or. i >= host%pwords) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      case (CAPNP_PK_LIST)
+         if (host%esize /= CAPNP_SZ_PTR) then
+            err = CAPNP_ERR_KIND
+            return
+         else if (i < 0 .or. int(i, int64) >= host%nelem) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      case default
+         err = CAPNP_ERR_KIND
+         return
+      end select
+      if (prefer_seg) then
          q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, n + 1_int64, err, p%seg, &
                             zero=.false.)
+      else
+         q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, n + 1_int64, err, zero=.false.)
       end if
       if (err /= CAPNP_OK) return
       if (n > 0_int64) then
@@ -4667,7 +4702,7 @@ contains
                            int(n, c_size_t))
       end if
       call zero_span(q%msg, q%seg, q%off + n, list_alloc_bytes(8, n + 1_int64) - n)
-      call capnp_setp(p, i, q, err)
+      call capnp_setp(host, i, q, err)
    end subroutine capnp_set_text
 
    !> Place a byte list for str in p's segment and write a near pointer.
@@ -4746,13 +4781,44 @@ contains
       integer, intent(in) :: i
       integer(int8), intent(in), target :: bytes(:)
       integer, intent(out) :: err
-      type(capnp_ptr_t) :: q
+      type(capnp_ptr_t) :: q, host
       integer(int64) :: n
       if (p%frozen .or. .not. associated(p%msg)) then
          err = CAPNP_ERR_ARG
          return
       end if
       n = size(bytes, kind=int64)
+      host = p
+      if (p%esize == unread_esize) then
+         call open_pending(p, host, err)
+         if (err /= CAPNP_OK) return
+      end if
+      if (.not. associated(host%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (host%frozen .or. .not. host%msg%is_builder) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      select case (host%kind)
+      case (CAPNP_PK_STRUCT)
+         if (i < 0 .or. i >= host%pwords) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      case (CAPNP_PK_LIST)
+         if (host%esize /= CAPNP_SZ_PTR) then
+            err = CAPNP_ERR_KIND
+            return
+         else if (i < 0 .or. int(i, int64) >= host%nelem) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      case default
+         err = CAPNP_ERR_KIND
+         return
+      end select
       q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, n, err, zero=.false.)
       if (err /= CAPNP_OK) return
       if (n > 0_int64) then
@@ -4764,7 +4830,7 @@ contains
          end if
       end if
       call zero_span(q%msg, q%seg, q%off + n, list_alloc_bytes(8, n) - n)
-      call capnp_setp(p, i, q, err)
+      call capnp_setp(host, i, q, err)
    end subroutine capnp_set_data
 
    !> Text element i of a List(Text).
@@ -4831,6 +4897,18 @@ contains
          return
       end if
       if (p%esize == CAPNP_SZ_COMPOSITE) then
+         if (.not. associated(p%msg)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (.not. p%msg%is_builder) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (p%pwords < 1) then
+            err = CAPNP_ERR_KIND
+            return
+         end if
          el = capnp_list_get_struct(p, i, err)
          if (err /= CAPNP_OK) return
          call capnp_set_text(el, 0, str, err)

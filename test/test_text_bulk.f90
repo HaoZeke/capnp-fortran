@@ -27,6 +27,7 @@ program test_text_bulk
    call check_decs()
    call check_decs_reader()
    call check_texts_reader()
+   call check_slot_alloc()
    if (fails /= 0) then
       write (*, *) fails, 'text bulk checks failed'
       stop 1
@@ -576,6 +577,73 @@ contains
       end if
       call capnp_message_free(msg)
    end subroutine check_texts_reader
+
+   subroutine check_slot_alloc()
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst, st
+      integer(int8), allocatable :: before(:), after(:)
+      integer(int8) :: raw(0:1)
+      integer(int64) :: nums(0:1)
+      integer :: e, es
+      nums = [4_int64, 5_int64]
+      raw = [7_int8, 8_int8]
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 2_int64, e)
+      call capnp_serialize_bytes(msg, before, e)
+      call capnp_list_set_text_dec(lst, 9, '', 4_int64, 2, '', es)
+      call capnp_serialize_bytes(msg, after, e)
+      call stayed(es, CAPNP_ERR_BOUNDS, before, after, e, 'dec index')
+      call capnp_list_set_text(lst, -1, 'ab', es)
+      call capnp_serialize_bytes(msg, after, e)
+      call stayed(es, CAPNP_ERR_BOUNDS, before, after, e, 'text index')
+      st = capnp_new_struct(msg, 1, 0, e)
+      call capnp_serialize_bytes(msg, before, e)
+      call capnp_set_text(st, 0, 'ab', es)
+      call capnp_serialize_bytes(msg, after, e)
+      call stayed(es, CAPNP_ERR_BOUNDS, before, after, e, 'text struct')
+      call capnp_set_data(st, 0, raw, es)
+      call capnp_serialize_bytes(msg, after, e)
+      call stayed(es, CAPNP_ERR_BOUNDS, before, after, e, 'data struct')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_composite_list(msg, 2_int64, 1, 0, e)
+      call capnp_serialize_bytes(msg, before, e)
+      call capnp_list_set_text_decs(lst, '', nums, 2, '', es)
+      call capnp_serialize_bytes(msg, after, e)
+      call stayed(es, CAPNP_ERR_KIND, before, after, e, 'decs data composite')
+      call capnp_list_set_text_dec(lst, 0, '', 4_int64, 2, '', es)
+      call capnp_serialize_bytes(msg, after, e)
+      call stayed(es, CAPNP_ERR_KIND, before, after, e, 'dec data composite')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_composite_list(msg, 2_int64, 0, 0, e)
+      call capnp_serialize_bytes(msg, before, e)
+      call capnp_list_set_text_decs(lst, '', nums, 2, '', es)
+      call capnp_serialize_bytes(msg, after, e)
+      call stayed(es, CAPNP_ERR_KIND, before, after, e, 'decs void composite')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, e)
+      lst = capnp_new_list(msg, CAPNP_SZ_PTR, 1_int64, e)
+      call capnp_list_set_text_dec(lst, 0, '', 12_int64, 4, '', e)
+      if (e /= CAPNP_OK) call boom('dec in range after reject')
+      call capnp_message_free(msg)
+   end subroutine check_slot_alloc
+
+   subroutine stayed(got, want, before, after, ser, tag)
+      integer, intent(in) :: got, want, ser
+      integer(int8), intent(in) :: before(:), after(:)
+      character(len=*), intent(in) :: tag
+      if (got /= want .or. ser /= CAPNP_OK) then
+         call boom(tag)
+      else if (size(before) /= size(after)) then
+         call boom(tag)
+      else if (any(before /= after)) then
+         call boom(tag)
+      end if
+   end subroutine stayed
 
    subroutine same(a, b, tag)
       integer(int8), intent(in) :: a(:), b(:)
