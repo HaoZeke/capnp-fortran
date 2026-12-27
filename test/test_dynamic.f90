@@ -1822,12 +1822,12 @@ contains
    end subroutine run_deep_groups
 
    !> Clearing a union group arm resets any inner union discriminant as well
-   !> as the slots, and a cyclic group schema terminates with CAPNP_ERR_DEPTH.
+   !> as the slots. A group field that names its own node is rejected.
    subroutine run_nested_union_clear(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema, cschema
-      type(capnp_message_t), target :: msg, cgr, cmsg
-      type(capnp_ptr_t) :: root, croot, nodes, n0, n1, fl0, fl1, f, sroot
+      type(capnp_message_t), target :: msg, cgr
+      type(capnp_ptr_t) :: root, croot, nodes, n0, n1, fl0, fl1, f
       integer(int8), allocatable :: bytes(:)
       character(len=:), allocatable :: s
       integer(int64) :: v
@@ -1913,16 +1913,8 @@ contains
 
       call capnp_serialize_bytes(cgr, bytes, err)
       call capnp_dyn_load(cschema, bytes, err)
-      idx = capnp_dyn_find(cschema, 'Cyclic', err)
-      call check_(error, err == CAPNP_OK .and. idx > 0, 'nested-union: cyclic schema loaded')
-      call capnp_message_init_builder(cmsg, err)
-      sroot = capnp_dyn_new_root(cschema, idx, cmsg, err)
-      call capnp_dyn_select(cschema, idx, sroot, 'g', err)
-      call check_(error, err == CAPNP_OK, 'nested-union: select cyclic group arm')
-      call capnp_dyn_select(cschema, idx, sroot, 'a', err)
-      call check_(error, err == CAPNP_ERR_DEPTH, &
-                  'nested-union: cyclic group terminates with CAPNP_ERR_DEPTH')
-      call capnp_message_free(cmsg)
+      call check_(error, err == CAPNP_ERR_ARG .and. .not. cschema%loaded, &
+                  'nested-union: self-group rejected')
       call capnp_dyn_free(cschema)
       call capnp_message_free(cgr)
    end subroutine run_nested_union_clear

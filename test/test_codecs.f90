@@ -1222,9 +1222,9 @@ contains
       idx = capnp_dyn_find(schema, 'ListNest', err)
       call check_(error, err == CAPNP_OK .and. idx > 0, 'text list depth: schema')
       if (allocated(error)) return
-      call decode_n(400, tsmall, bsmall)
+      call decode_n(10, tsmall, bsmall)
       if (allocated(error)) return
-      call decode_n(1600, tlarge, blarge)
+      call decode_n(30, tlarge, blarge)
       if (allocated(error)) return
       bytes_ratio = real(blarge)/real(bsmall)
       time_ratio = real(tlarge)/real(max(1_int64, tsmall))

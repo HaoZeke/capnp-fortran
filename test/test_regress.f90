@@ -2600,9 +2600,8 @@ contains
       call capnp_dyn_free(schema)
    end subroutine run_json_nest_limit
 
-   !> JSON stream splitting recognizes punctuation inside quoted strings.
-   !> Cap'n Proto 1.4.0 readOneJson does not enter its quote state and
-   !> rejects these valid streams.
+   !> 1.4.0 readOneJson does not enter a quote state. A '#' comment, or
+   !> 1 '/' that stays pending until a later '/', rejects that frame.
    subroutine run_cli_json_stream(error)
       type(error_type), allocatable, intent(out) :: error
       if (.not. have_capnp()) then
@@ -2613,9 +2612,16 @@ contains
          call test_failed(error, 'mkdir')
          return
       end if
+      ! 1.4.0 starts a comment at '#' or at a later '/' after a pending '/'.
+      ! '{' still counts. A comment that swallows the closer is 1 frame
+      ! that does not parse, so both tools write 0 bytes. A later object
+      ! after a finished value is a second message.
       call check_stream('url', '{"display_name":"http://x"}'//achar(10)//'{"big":"3"}')
       call check_stream('hash', '{"display_name":"#x"}'//achar(10)//'{"big":"3"}')
       call check_stream('brace', '{"display_name":"{"}'//achar(10)//'{"big":"3"}')
+      call check_stream('plain', '{"display_name":"ok"}'//achar(10)//'{"big":"3"}')
+      call check_stream('one slash', '{"display_name":"http:/x"}'//achar(10)//'{"big":"3"}')
+      call check_stream('later slash', '{"display_name":"a/b/c"}'//achar(10)//'{"big":"3"}')
    contains
       subroutine check_stream(label, payload)
          character(len=*), intent(in) :: label, payload
@@ -2627,11 +2633,15 @@ contains
             return
          end if
          if (.not. sh(cap_setup() &
+            //' && capnp convert json:json --short schema/codec.capnp Sample' &
+            //' < '//tmp//'/js.in > '//tmp//'/js.ref 2>'//tmp//'/js.rerr; echo $? > ' &
+            //tmp//'/js.ref.rc' &
             //' && "$CAP" convert json:json --short schema/codec.capnp Sample' &
-            //' < '//tmp//'/js.in > '//tmp//'/js.out 2>'//tmp//'/js.ferr' &
-            //' && test "$(wc -l < '//tmp//'/js.out)" = 2' &
-            //' && grep -q ''"big":"3"'' '//tmp//'/js.out')) then
-            call test_failed(error, 'cli-json-stream: valid '//label)
+            //' < '//tmp//'/js.in > '//tmp//'/js.out 2>'//tmp//'/js.ferr; echo $? > ' &
+            //tmp//'/js.ours.rc' &
+            //' && cmp -s '//tmp//'/js.ref.rc '//tmp//'/js.ours.rc' &
+            //' && cmp -s '//tmp//'/js.ref '//tmp//'/js.out')) then
+            call test_failed(error, 'cli-json-stream: '//label)
          end if
       end subroutine check_stream
    end subroutine run_cli_json_stream
@@ -3844,7 +3854,8 @@ contains
       end if
    end subroutine run_json_value_object
 
-   !> binary:json of a 70-deep Json.Value follows the message depth limit.
+   !> Text nested 70 deep is a parse error. binary:json of the value the
+   !> C++ tool built from that text still follows the message depth limit.
    subroutine run_json_value_depth(error)
       type(error_type), allocatable, intent(out) :: error
       if (.not. have_capnp()) then
@@ -3867,7 +3878,8 @@ contains
          'args = ["convert", "--quiet", "-I", inc, "text:binary", j, "Value"]'//achar(10)// &
          'ref = run("capnp", args, raw)'//achar(10)// &
          'if ref[0] != 0: sys.exit(2)'//achar(10)// &
-         'if run(cap, args, raw) != ref: sys.exit(1)'//achar(10)// &
+         'got = run(cap, args, raw)'//achar(10)// &
+         'if got[0] == 0: sys.exit(1)'//achar(10)// &
          'args = ["convert", "--quiet", "-I", inc, "binary:json", "--short", j, "Value"]'//achar(10)// &
          'if run("capnp", args, ref[1]) != run(cap, args, ref[1]): sys.exit(1)'//achar(10)// &
          'PY')) then

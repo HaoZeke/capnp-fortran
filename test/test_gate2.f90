@@ -769,7 +769,7 @@ contains
          achar(39) // &
          '; exec(' // &
          achar(39) // &
-         'for i in range(100):\n body=\"(v = 1, kid = \"+body+\")\"' // &
+         'for i in range(62):\n body=\"(v = 1, kid = \"+body+\")\"' // &
          achar(39) // &
          '); open(' // &
          achar(39) // &

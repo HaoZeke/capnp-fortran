@@ -27,7 +27,7 @@ module capnp_json
    use capnp
    use capnp_schema
    use capnp_codec
-   use capnp_dynamic, only: capnp_dyn_schema_t
+   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_dyn_setp
    use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_is_finite
    implicit none
    private
@@ -45,7 +45,9 @@ module capnp_json
    !> Mirror of the last decode's soft failure for capnp_json_number_failed
    !> only. Pass number_failed to capnp_json_decode to stay reentrant.
    logical, save :: last_number_failed = .false.
-   !$omp threadprivate(last_number_failed)
+   !> A JSON number token did not parse. The value is 0 and the message stays.
+   logical, save :: lex_number_bad = .false.
+   !$omp threadprivate(last_number_failed, lex_number_bad)
    integer, parameter :: JN_TAG = 1, JN_VALUE = 2, JN_NORMAL = 3
    integer, parameter :: JN_FLAT = 4, JN_FLAT_U = 5
    integer, parameter :: JK_NULL = 0, JK_BOOL = 1, JK_NUM = 2, JK_STR = 3
@@ -212,6 +214,7 @@ contains
       integer :: dw, pw, nul
       err = CAPNP_OK
       last_number_failed = .false.
+      lex_number_bad = .false.
       if (present(number_failed)) number_failed = .false.
       if (.not. schema%loaded) then
          err = CAPNP_ERR_ARG
@@ -256,6 +259,7 @@ contains
       ! A later type error drops the recoverable number flag, so the
       ! caller prints nothing for this message.
       if (err /= CAPNP_OK) return
+      if (lex_number_bad) cx%number_bad = .true.
       if (cx%number_bad .or. cx%value_bad) then
          err = CAPNP_ERR_ARG
          last_number_failed = .true.
@@ -1501,7 +1505,7 @@ contains
          else
             call json_field_name(f, nm, err)
             if (err /= CAPNP_OK) return
-            call fill_each_key(cx, schema, f, p, env, jv, pfx//nm, depth + 1, err)
+            call fill_each_key(cx, schema, idx, f, p, env, jv, pfx//nm, depth + 1, err)
             if (err /= CAPNP_OK) return
          end if
       end do
@@ -1530,17 +1534,24 @@ contains
 
    !> Zero the storage of one field. A known union tag does this after
    !> selecting the arm, which drops a member written earlier in the
-   !> object. A void arm has no storage. A group clears its first union
-   !> member and then its other fields.
-   recursive subroutine clear_field(schema, f, p, env, err)
+   !> object. A void arm has no storage. disc0_only skips the active-arm
+   !> clear. Discriminant 0 is still cleared, and so are the fields
+   !> outside the union. A nested group uses that same clear, so its
+   !> non-zero arm keeps its bits and its pointer. A scalar arm at
+   !> discriminant 0 does not stay.
+   recursive subroutine clear_field(schema, f, p, env, err, disc0_only)
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_ptr_t), intent(in) :: f, p
       type(capnp_brand_env_t), intent(in) :: env
       integer, intent(out) :: err
+      logical, intent(in), optional :: disc0_only
       type(capnp_ptr_t) :: t, fl, child
       integer(int64) :: off
       integer :: tw, gidx, i, nf
+      logical :: keep_arm
       err = CAPNP_OK
+      keep_arm = .false.
+      if (present(disc0_only)) keep_arm = disc0_only
       if (field_which(f) == FIELD_GROUP) then
          gidx = capnp_codec_find_id(schema, field_group_type_id(f))
          if (gidx == 0) then
@@ -1550,10 +1561,12 @@ contains
          fl = node_struct_fields(schema%nodes(gidx), err)
          if (err /= CAPNP_OK) return
          nf = int(capnp_list_len(fl))
-         ! Clear the active arm first so switching away from a group drops
-         ! any non-zero inner arm before resetting the discriminant to 0.
+         ! A tag inside this object drops the active arm. A later value of
+         ! the group skips that clear. Discriminant 0 is still cleared.
+         ! A nested group uses that same clear, so its non-zero arm stays.
+         ! A scalar arm at discriminant 0 does not stay.
          if (node_struct_discriminant_count(schema%nodes(gidx)) > 0) then
-            if (active_union_field(schema, gidx, p, child)) then
+            if (.not. keep_arm .and. active_union_field(schema, gidx, p, child)) then
                call clear_field(schema, child, p, env, err)
                if (err /= CAPNP_OK) return
             end if
@@ -1564,7 +1577,7 @@ contains
                call capnp_set_which(p, &
                   int(node_struct_discriminant_offset(schema%nodes(gidx))), 0, err)
                if (err /= CAPNP_OK) return
-               call clear_field(schema, child, p, env, err)
+               call clear_field(schema, child, p, env, err, disc0_only=.true.)
                if (err /= CAPNP_OK) return
                exit
             end do
@@ -1573,7 +1586,7 @@ contains
             child = capnp_list_get_struct(fl, i, err)
             if (err /= CAPNP_OK) return
             if (field_discriminant(child) /= NO_DISCRIMINANT) cycle
-            call clear_field(schema, child, p, env, err)
+            call clear_field(schema, child, p, env, err, disc0_only=.true.)
             if (err /= CAPNP_OK) return
          end do
          return
@@ -1736,7 +1749,7 @@ contains
                   return
                end if
                if (union_arm_void(f, env)) return
-               call fill_field(cx, schema, f, p, env, jv%kids(ki), depth + 1, err)
+               call fill_field(cx, schema, idx, f, p, env, jv%kids(ki), depth + 1, err)
                return
             end if
          else if (plen <= len(key)) then
@@ -1759,7 +1772,7 @@ contains
                         field_discriminant(f), err)
                      if (err /= CAPNP_OK) return
                      if (union_arm_void(f, env)) return
-                     call fill_field(cx, schema, f, p, env, jv%kids(ki), depth + 1, err)
+                     call fill_field(cx, schema, idx, f, p, env, jv%kids(ki), depth + 1, err)
                      return
                   end if
                end if
@@ -1950,9 +1963,54 @@ contains
       end do
    end subroutine struct_matches_any
 
-   recursive subroutine fill_field(cx, schema, f, p, env, jv, depth, err)
+   !> Decode this object into a temporary and adopt that temporary.
+   !> The temporary is freed. init() clears discriminant 0 and the
+   !> fields outside the union. A nested group uses that same clear,
+   !> so its non-zero arm keeps its bits and its pointer. A scalar
+   !> arm at discriminant 0 does not stay. The copy writes the
+   !> temporary's active arm and the fields outside the union. A null
+   !> active arm with a schema default copies that default. A null
+   !> struct arm with no default uses the schema size. A null text,
+   !> data, or list stays null. Another arm of a union
+   !> keeps its bits and its pointer. 1 earlier key of a nested union
+   !> is not copied.
+   recursive subroutine adopt_group(cx, schema, owner, idx, f, p, env, gdisc, jv, &
+                                     depth, err)
       type(json_dec_t), intent(inout) :: cx
       type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: owner, idx, depth
+      type(capnp_ptr_t), intent(in) :: f, p
+      type(capnp_brand_env_t), intent(in) :: env
+      type(disc_opts_t), intent(in) :: gdisc
+      type(jval), intent(in) :: jv
+      integer, intent(out) :: err
+      type(capnp_message_t), target :: tmp
+      type(capnp_ptr_t) :: q
+      character(len=:), allocatable :: nm
+      integer :: saved
+      err = CAPNP_OK
+      call field_name(f, nm, err)
+      if (err /= CAPNP_OK) return
+      saved = cx%n
+      call capnp_message_init_builder(tmp, err)
+      if (err /= CAPNP_OK) return
+      q = capnp_new_struct(tmp, p%dwords, p%pwords, err)
+      if (err /= CAPNP_OK) then
+         call capnp_message_free(tmp)
+         return
+      end if
+      call fill_struct(cx, schema, idx, q, env, gdisc, jv, depth, .true., err)
+      cx%n = saved
+      if (err == CAPNP_OK) then
+         call capnp_dyn_setp(schema, owner, p, nm, q, err, adopt=.true.)
+      end if
+      call capnp_message_free(tmp)
+   end subroutine adopt_group
+
+   recursive subroutine fill_field(cx, schema, owner, f, p, env, jv, depth, err)
+      type(json_dec_t), intent(inout) :: cx
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: owner
       type(capnp_ptr_t), intent(in) :: f, p
       type(capnp_brand_env_t), intent(in) :: env
       type(jval), intent(in) :: jv
@@ -1974,7 +2032,23 @@ contains
          if (err /= CAPNP_OK) return
          call read_disc_opts(al, gdisc, err)
          if (err /= CAPNP_OK) return
-         call clear_field(schema, f, p, env, err)
+         if (jv%k == JK_OBJ) then
+            ! 1.4.0 decodes this object into a temporary and adopts it.
+            ! The temporary is freed. init() clears discriminant 0 and the
+            ! fields outside the union. A nested group uses that same clear,
+            ! so its non-zero arm keeps its bits and its pointer. A scalar
+            ! arm at discriminant 0 does not stay. The copy writes the
+            ! temporary's active arm and the fields outside the union. A
+            ! null active arm with a schema default copies that default.
+            ! A null struct arm with no default uses the schema size. A
+            ! null text, data, or list stays null. Another arm
+            ! of a union keeps its bits and its pointer. 1 earlier key of
+            ! a nested union is not copied.
+            call adopt_group(cx, schema, owner, idx, f, p, env, gdisc, jv, &
+               depth, err)
+            return
+         end if
+         call clear_field(schema, f, p, env, err, disc0_only=.true.)
          if (err /= CAPNP_OK) return
          call fill_struct(cx, schema, idx, p, env, gdisc, jv, depth, .true., err)
          return
@@ -2115,16 +2189,34 @@ contains
             call capnp_set_bool(p, off, bv, err, default=capnp_def_bool(dv))
          end if
       case (TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64)
-         call j_signed(cx, jv, iv, err)
-         if (err /= CAPNP_OK) return
+         if (jv%k == JK_NUM .and. tw /= TYPE_INT64) then
+            call narrow_signed(cx, jv%num, tw, iv)
+            err = CAPNP_OK
+         else if (jv%k == JK_STR .and. tw /= TYPE_INT64) then
+            ! 1.4.0 parses the quoted token as Int64, then keeps the low
+            ! bits of the field. Text tokens still saturate in put_signed.
+            call quoted_signed(cx, jv%str, tw, iv, err)
+            if (err /= CAPNP_OK) return
+         else
+            call j_signed(cx, jv, iv, err)
+            if (err /= CAPNP_OK) return
+         end if
          call capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)
          if (err == CAPNP_ERR_ARG) then
             cx%value_bad = .true.
             err = CAPNP_OK
          end if
       case (TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
-         call j_unsigned(cx, jv, iv, err)
-         if (err /= CAPNP_OK) return
+         if (jv%k == JK_NUM .and. tw /= TYPE_UINT64) then
+            call narrow_unsigned(cx, jv%num, tw, iv)
+            err = CAPNP_OK
+         else if (jv%k == JK_STR .and. tw /= TYPE_UINT64) then
+            call quoted_unsigned(cx, jv%str, tw, iv, err)
+            if (err /= CAPNP_OK) return
+         else
+            call j_unsigned(cx, jv, iv, err)
+            if (err /= CAPNP_OK) return
+         end if
          call capnp_put_unsigned(p, off, tw, iv, in_list, ix, dv, err)
          if (err == CAPNP_ERR_ARG) then
             cx%value_bad = .true.
@@ -2214,6 +2306,129 @@ contains
       err = CAPNP_OK
       cx%number_bad = .true.
    end subroutine recover_i64
+
+   !> 1.4.0 checks the double against the destination width.
+   !> Int64's 2^63 case is not applied before that check.
+   subroutine narrow_signed(cx, x, tw, iv)
+      type(json_dec_t), intent(inout) :: cx
+      real(real64), intent(in) :: x
+      integer, intent(in) :: tw
+      integer(int64), intent(out) :: iv
+      real(real64) :: lo, hi
+      integer(int64) :: lo_i, hi_i
+      lo = -128.0_real64
+      hi = 127.0_real64
+      lo_i = -128_int64
+      hi_i = 127_int64
+      if (tw == TYPE_INT16) then
+         lo = -32768.0_real64
+         hi = 32767.0_real64
+         lo_i = -32768_int64
+         hi_i = 32767_int64
+      else if (tw == TYPE_INT32) then
+         lo = -2147483648.0_real64
+         hi = 2147483647.0_real64
+         lo_i = -2147483648_int64
+         hi_i = 2147483647_int64
+      end if
+      call fit_f64(cx, x, lo, hi, lo_i, hi_i, iv)
+   end subroutine narrow_signed
+
+   subroutine narrow_unsigned(cx, x, tw, iv)
+      type(json_dec_t), intent(inout) :: cx
+      real(real64), intent(in) :: x
+      integer, intent(in) :: tw
+      integer(int64), intent(out) :: iv
+      real(real64) :: hi
+      integer(int64) :: hi_i
+      hi = 255.0_real64
+      hi_i = 255_int64
+      if (tw == TYPE_UINT16) then
+         hi = 65535.0_real64
+         hi_i = 65535_int64
+      else if (tw == TYPE_UINT32) then
+         hi = 4294967295.0_real64
+         hi_i = 4294967295_int64
+      end if
+      call fit_f64(cx, x, 0.0_real64, hi, 0_int64, hi_i, iv)
+   end subroutine narrow_unsigned
+
+   subroutine fit_f64(cx, x, lo, hi, lo_i, hi_i, iv)
+      type(json_dec_t), intent(inout) :: cx
+      real(real64), intent(in) :: x, lo, hi
+      integer(int64), intent(in) :: lo_i, hi_i
+      integer(int64), intent(out) :: iv
+      if (ieee_is_nan(x) .or. x < lo) then
+         iv = lo_i
+         cx%value_bad = .true.
+         return
+      end if
+      if (.not. ieee_is_finite(x) .or. x > hi) then
+         iv = hi_i
+         cx%value_bad = .true.
+         return
+      end if
+      iv = int(x, int64)
+      if (real(iv, real64) /= x) cx%value_bad = .true.
+   end subroutine fit_f64
+
+   !> Low bits of a quoted Int64. A token that does not parse stays 0.
+   subroutine quoted_signed(cx, tok, tw, iv, err)
+      type(json_dec_t), intent(inout) :: cx
+      character(len=*), intent(in) :: tok
+      integer, intent(in) :: tw
+      integer(int64), intent(out) :: iv
+      integer, intent(out) :: err
+      integer :: bits
+      integer(int64) :: raw, wrapped
+      call kj_parse_i64(tok, raw, err)
+      if (err /= CAPNP_OK) then
+         call recover_i64(cx, raw, err)
+         iv = raw
+         return
+      end if
+      bits = 32
+      if (tw == TYPE_INT8) bits = 8
+      if (tw == TYPE_INT16) bits = 16
+      call mask_signed(raw, bits, wrapped)
+      iv = wrapped
+      if (wrapped /= raw) cx%value_bad = .true.
+   end subroutine quoted_signed
+
+   subroutine quoted_unsigned(cx, tok, tw, iv, err)
+      type(json_dec_t), intent(inout) :: cx
+      character(len=*), intent(in) :: tok
+      integer, intent(in) :: tw
+      integer(int64), intent(out) :: iv
+      integer, intent(out) :: err
+      integer :: bits
+      integer(int64) :: raw, wrapped
+      call kj_parse_u64(tok, raw, err)
+      if (err /= CAPNP_OK) then
+         call recover_i64(cx, raw, err)
+         iv = raw
+         return
+      end if
+      bits = 32
+      if (tw == TYPE_UINT8) bits = 8
+      if (tw == TYPE_UINT16) bits = 16
+      wrapped = iand(raw, ishft(1_int64, bits) - 1_int64)
+      iv = wrapped
+      if (wrapped /= raw) cx%value_bad = .true.
+   end subroutine quoted_unsigned
+
+   pure subroutine mask_signed(raw, bits, wrapped)
+      integer(int64), intent(in) :: raw
+      integer, intent(in) :: bits
+      integer(int64), intent(out) :: wrapped
+      integer(int64) :: low
+      low = iand(raw, ishft(1_int64, bits) - 1_int64)
+      if (btest(low, bits - 1)) then
+         wrapped = low - ishft(1_int64, bits)
+      else
+         wrapped = low
+      end if
+   end subroutine mask_signed
 
    subroutine j_signed(cx, jv, iv, err)
       type(json_dec_t), intent(inout) :: cx
@@ -2906,8 +3121,13 @@ contains
       if (jpeek(sc) == 'e' .or. jpeek(sc) == 'E') then
          sc%i = sc%i + 1
          if (jpeek(sc) == '+' .or. jpeek(sc) == '-') sc%i = sc%i + 1
+         ! 1.4.0 keeps a bare exponent in the token. This branch sets
+         ! the value to 0 and returns before capnp_parse_f64. The
+         ! message is still written.
          if (capnp_dec_digit(jpeek(sc)) < 0) then
-            err = CAPNP_ERR_ARG
+            jv%str = sc%s(a:sc%i - 1)
+            jv%num = 0.0_real64
+            lex_number_bad = .true.
             return
          end if
          do while (capnp_dec_digit(jpeek(sc)) >= 0)
@@ -2916,6 +3136,11 @@ contains
       end if
       jv%str = sc%s(a:sc%i - 1)
       call capnp_parse_f64(jv%str, jv%num, err)
+      if (err /= CAPNP_OK) then
+         jv%num = 0.0_real64
+         err = CAPNP_OK
+         lex_number_bad = .true.
+      end if
    end subroutine parse_number
 
    subroutine bytes_from_array(jv, raw, err)
@@ -3447,9 +3672,10 @@ contains
 
    !> Decode every occurrence of key in document order. A wrong-typed
    !> earlier value is an error even when a later value would fit.
-   recursive subroutine fill_each_key(cx, schema, f, p, env, jv, key, depth, err)
+   recursive subroutine fill_each_key(cx, schema, owner, f, p, env, jv, key, depth, err)
       type(json_dec_t), intent(inout) :: cx
       type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: owner
       type(capnp_ptr_t), intent(in) :: f, p
       type(capnp_brand_env_t), intent(in) :: env
       type(jval), intent(in) :: jv
@@ -3462,7 +3688,7 @@ contains
       do i = 1, size(jv%kids)
          if (.not. allocated(jv%kids(i)%key)) cycle
          if (.not. exact_eq(jv%kids(i)%key, key)) cycle
-         call fill_field(cx, schema, f, p, env, jv%kids(i), depth, err)
+         call fill_field(cx, schema, owner, f, p, env, jv%kids(i), depth, err)
          if (err /= CAPNP_OK) return
       end do
    end subroutine fill_each_key
