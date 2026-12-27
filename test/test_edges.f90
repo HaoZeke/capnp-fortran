@@ -815,12 +815,12 @@ contains
       call match(error, '(txt = "a#b") (i32 = 3).foo', 'text:binary', &
                  'member suffix after a blind comment matches', .true.)
       call match(error, '(txt = "a(b") ().foo', 'text:binary', &
-                 'member suffix after an empty blind group matches', .true.)
+                 'member suffix after an empty group in a blind frame matches', .true.)
       call match(error, '(txt = "a(b") '//wrap_n(63, 'i32 = 1')//'.foo', &
-                 'text:binary', 'blind member suffix inside 63 parentheses matches', &
+                 'text:binary', 'token inside 63 parentheses in a blind frame matches', &
                  .true.)
       call member_zero(error, '(txt = "a(b") '//wrap_n(64, 'i32 = 1')//'.foo', &
-                       'blind member suffix inside 64 parentheses writes 0 bytes')
+                       'token inside 64 parentheses in a blind frame writes 0 bytes')
       call member_keeps(error, &
                         '(i32 = 1) (txt = "a(b") '//wrap_n(64, 'i32 = 1')// &
                         '.foo (i32 = 2)', '(i32 = 1)', &
