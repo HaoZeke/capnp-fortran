@@ -4566,22 +4566,17 @@ contains
       y = ieee_is_finite(x)
    end function ieee_finite
 
-   subroutine buf_add(buf, piece, err)
+   subroutine buf_fit(buf, need, err)
       type(buf_t), intent(inout) :: buf
-      character(len=*), intent(in) :: piece
+      integer, intent(in) :: need
       integer, intent(out) :: err
-      integer :: need, cap, stat
+      integer :: cap, stat
       character(len=:), allocatable :: tmp
       err = CAPNP_OK
-      if (buf%n < 0) then
+      if (buf%n < 0 .or. need < 0) then
          err = CAPNP_ERR_ALLOC
          return
       end if
-      if (len(piece) > huge(need) - buf%n) then
-         err = CAPNP_ERR_ALLOC
-         return
-      end if
-      need = buf%n + len(piece)
       if (.not. allocated(buf%s)) then
          cap = max(need, 64)
          allocate (character(len=cap) :: buf%s, stat=stat)
@@ -4606,6 +4601,25 @@ contains
          if (buf%n > 0) tmp(1:buf%n) = buf%s(1:buf%n)
          call move_alloc(tmp, buf%s)
       end if
+   end subroutine buf_fit
+
+   subroutine buf_add(buf, piece, err)
+      type(buf_t), intent(inout) :: buf
+      character(len=*), intent(in) :: piece
+      integer, intent(out) :: err
+      integer :: need
+      err = CAPNP_OK
+      if (buf%n < 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      if (len(piece) > huge(need) - buf%n) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      need = buf%n + len(piece)
+      call buf_fit(buf, need, err)
+      if (err /= CAPNP_OK) return
       if (len(piece) > 0) buf%s(buf%n + 1:need) = piece
       buf%n = need
    end subroutine buf_add
@@ -4846,11 +4860,7 @@ contains
          if (err /= CAPNP_OK) return
          if (associated(view)) then
             if (size(view) > 0) then
-               if (size(view) <= 64) then
-                  call json_add_short(view, err)
-               else
-                  call buf_add(json_scratch, json_view_text(view), err)
-               end if
+               call json_add_view(view, err)
                if (err /= CAPNP_OK) return
             end if
          end if
@@ -4888,69 +4898,39 @@ contains
       call json_jval_field(schema, pf, p, kind_bad, err)
    end subroutine json_emit
 
-   subroutine json_add_short(view, err)
+   subroutine json_add_view(view, err)
       integer(int8), pointer, intent(in) :: view(:)
       integer, intent(out) :: err
-      character(len=64) :: tmp
-      integer :: n, lb, i
-      n = size(view)
-      lb = lbound(view, 1)
-      do i = 1, n
-         tmp(i:i) = achar(iand(int(view(lb + i - 1)), 255))
-      end do
-      call buf_add(json_scratch, tmp(1:n), err)
-   end subroutine json_add_short
-
-   subroutine json_i32_list_short(lst, n, err)
-      type(capnp_ptr_t), intent(in) :: lst
-      integer, intent(in) :: n
-      integer, intent(out) :: err
-      character(len=16) :: tmp
-      integer :: nch, i
-      integer(int32) :: v
-      call buf_add(json_scratch, '[', err)
-      if (err /= CAPNP_OK) return
-      do i = 0, n - 1
-         if (i > 0) then
-            call buf_add(json_scratch, ',', err)
-            if (err /= CAPNP_OK) return
-         end if
-         v = capnp_list_get_i32(lst, int(i, int64), err)
-         if (err /= CAPNP_OK) return
-         call capnp_put_i64(int(v, int64), tmp, nch)
-         call buf_add(json_scratch, tmp(1:nch), err)
-         if (err /= CAPNP_OK) return
-      end do
-      call buf_add(json_scratch, ']', err)
-   end subroutine json_i32_list_short
-
-   function json_view_text(view) result(s)
-      integer(int8), pointer, intent(in) :: view(:)
-      character(len=:), allocatable :: s
       integer(int8) :: tmp(8)
       character(len=8) :: chunk
-      integer :: n, lb, n8, i, tail, stat
+      integer :: n, lb, n8, i, tail, base
+      err = CAPNP_OK
+      if (.not. associated(view)) return
       n = size(view)
-      lb = lbound(view, 1)
-      allocate (character(len=n) :: s, stat=stat)
-      if (stat /= 0) then
-         s = ''
+      if (n <= 0) return
+      if (json_scratch%n > huge(n) - n) then
+         err = CAPNP_ERR_ALLOC
          return
       end if
+      call buf_fit(json_scratch, json_scratch%n + n, err)
+      if (err /= CAPNP_OK) return
+      lb = lbound(view, 1)
+      base = json_scratch%n
       n8 = n/8
       do i = 0, n8 - 1
          tmp = view(lb + i*8:lb + i*8 + 7)
          chunk = transfer(tmp, chunk)
-         s(i*8 + 1:i*8 + 8) = chunk
+         json_scratch%s(base + i*8 + 1:base + i*8 + 8) = chunk
       end do
       tail = n - n8*8
       if (tail > 0) then
-         tmp = 0_int8
-         tmp(1:tail) = view(lb + n8*8:lb + n - 1)
-         chunk = transfer(tmp, chunk)
-         s(n8*8 + 1:n) = chunk(1:tail)
+         do i = 0, tail - 1
+            json_scratch%s(base + n8*8 + 1 + i:base + n8*8 + 1 + i) = &
+               achar(iand(int(view(lb + n8*8 + i)), 255))
+         end do
       end if
-   end function json_view_text
+      json_scratch%n = base + n
+   end subroutine json_add_view
 
    subroutine json_emit_i32(p, off, kind_bad, err)
       type(capnp_ptr_t), intent(in) :: p
@@ -4972,9 +4952,9 @@ contains
       type(capnp_ptr_t), intent(in) :: lst
       integer, intent(out) :: err
       integer(int32), allocatable :: vals(:)
-      character(len=:), allocatable :: body
+      integer(int32) :: one
       integer(int64) :: nlen
-      integer :: stat
+      integer :: n, i, pos, need, stat
       err = CAPNP_OK
       if (lst%kind /= CAPNP_PK_LIST) then
          call buf_add(json_scratch, '[]', err)
@@ -4985,20 +4965,49 @@ contains
          call buf_add(json_scratch, '[]', err)
          return
       end if
-      if (nlen <= 16_int64) then
-         call json_i32_list_short(lst, int(nlen), err)
-         return
-      end if
-      allocate (vals(0:int(nlen) - 1), stat=stat)
-      if (stat /= 0) then
+      if (nlen > int(huge(n), int64)) then
          err = CAPNP_ERR_ALLOC
          return
       end if
-      call capnp_list_get_items_i32(lst, vals, err)
+      n = int(nlen)
+      if (n > (huge(need) - 2)/12) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      need = 2 + n*12
+      if (json_scratch%n > huge(need) - need) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      if (n > 16) then
+         allocate (vals(0:n - 1), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         call capnp_list_get_items_i32(lst, vals, err)
+         if (err /= CAPNP_OK) return
+      end if
+      call buf_fit(json_scratch, json_scratch%n + need, err)
       if (err /= CAPNP_OK) return
-      call capnp_bracket_i32(vals, int(nlen), ',', body, err)
-      if (err /= CAPNP_OK) return
-      call buf_add(json_scratch, body, err)
+      pos = json_scratch%n + 1
+      json_scratch%s(pos:pos) = '['
+      pos = pos + 1
+      do i = 0, n - 1
+         if (i > 0) then
+            json_scratch%s(pos:pos) = ','
+            pos = pos + 1
+         end if
+         if (n > 16) then
+            call capnp_append_i32(json_scratch%s, pos, vals(i))
+         else
+            one = capnp_list_get_i32(lst, int(i, int64), err)
+            if (err /= CAPNP_OK) return
+            call capnp_append_i32(json_scratch%s, pos, one)
+         end if
+      end do
+      json_scratch%s(pos:pos) = ']'
+      json_scratch%n = pos
    end subroutine json_i32_list
 
    recursive subroutine json_nested(schema, idx, p, depth, kind_bad, err)
