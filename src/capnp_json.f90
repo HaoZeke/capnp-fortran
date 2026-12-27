@@ -3024,6 +3024,10 @@ contains
          sc%i = sc%i + 1
          return
       end if
+      if (n < 1) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       do i = 1, n
          if (jpeek(sc) /= '"') then
             err = CAPNP_ERR_ARG
@@ -3081,6 +3085,10 @@ contains
       call jskip(sc)
       if (jpeek(sc) == ']') then
          sc%i = sc%i + 1
+         return
+      end if
+      if (n < 1) then
+         err = CAPNP_ERR_ARG
          return
       end if
       do i = 1, n
@@ -6045,7 +6053,9 @@ contains
       type(capnp_plan_field_t) :: pf
       integer :: i, n, a, b, fi, nf, dw, pw, list_fi, list_n
       integer :: ta(256), tb(256)
-      logical :: tseen(256), bad
+      integer(int32) :: smallv(0:31)
+      integer(int32), allocatable :: bigv(:)
+      logical :: tseen(256), bad, use_big
       err = CAPNP_OK
       ok = .false.
       if (allocated(env%scopes)) then
@@ -6083,10 +6093,12 @@ contains
       end do
       list_fi = 0
       list_n = 0
+      use_big = .false.
       i = i + 1
       call span_ws(text, n, i, bad)
       if (bad) return
-      if (i <= n .and. iachar(text(i:i)) == ichar('}')) then
+      if (i > n) return
+      if (iachar(text(i:i)) == ichar('}')) then
          i = i + 1
       else
          do
@@ -6103,7 +6115,7 @@ contains
             if (fi < 1) return
             pf = schema%field_plan%nodes(idx)%fields(fi)
             if (.not. span_store(text, n, i, root, pf, fi, ta, tb, tseen, &
-                                  list_fi, list_n, err)) return
+                                  list_fi, list_n, smallv, bigv, use_big, err)) return
             if (err /= CAPNP_OK) return
             call span_ws(text, n, i, bad)
             if (bad .or. i > n) return
@@ -6121,7 +6133,8 @@ contains
             return
          end do
       end if
-      call span_emit(schema, idx, text, root, nf, tseen, ta, tb, list_fi, list_n, err)
+      call span_emit(schema, idx, text, root, nf, tseen, ta, tb, list_fi, &
+                     list_n, smallv, bigv, use_big, err)
       if (err /= CAPNP_OK) return
       call span_ws(text, n, i, bad)
       if (bad .or. i <= n) return
@@ -6219,14 +6232,16 @@ contains
    end function span_word
 
    logical function span_store(text, n, i, root, pf, fi, ta, tb, tseen, &
-                                list_fi, list_n, err) result(ok)
+                                list_fi, list_n, smallv, bigv, use_big, err) result(ok)
       character(len=*), intent(in) :: text
       integer, intent(in) :: n, fi
       integer, intent(inout) :: i, list_fi, list_n
       type(capnp_ptr_t), intent(in) :: root
       type(capnp_plan_field_t), intent(in) :: pf
       integer, intent(inout) :: ta(256), tb(256)
-      logical, intent(inout) :: tseen(256)
+      integer(int32), intent(inout) :: smallv(0:31)
+      integer(int32), allocatable, intent(inout) :: bigv(:)
+      logical, intent(inout) :: tseen(256), use_big
       integer, intent(out) :: err
       integer :: a, b, fn
       integer(int64) :: iv
@@ -6272,7 +6287,8 @@ contains
          if (.not. span_number(text, n, i)) return
          fn = i - a
          if (fn < 1 .or. fn > len(tok)) return
-         ! A raw span in capnp_parse_f64 faulted later in rpc_conn_close.
+         ! capnp_parse_f64 takes this local buffer.
+         ! A slice of the input faulted in rpc_conn_close.
          tok = ' '
          tok(1:fn) = text(a:a + fn - 1)
          call capnp_parse_f64(tok(1:fn), fv, err)
@@ -6292,7 +6308,8 @@ contains
       case (TYPE_LIST)
          if (pf%etw /= TYPE_INT32) return
          if (list_fi /= 0 .and. list_fi /= fi) return
-         if (.not. span_i32_list(text, n, i, list_n, err)) return
+         if (.not. span_i32_list(text, n, i, list_n, smallv, bigv, use_big, &
+                                  err)) return
          if (err /= CAPNP_OK) return
          list_fi = fi
          ok = .true.
@@ -6300,13 +6317,16 @@ contains
    end function span_store
 
    !> Pointers land in schema order, so the bytes match capnp 1.4.0.
-   subroutine span_emit(schema, idx, text, root, nf, tseen, ta, tb, list_fi, list_n, err)
+   subroutine span_emit(schema, idx, text, root, nf, tseen, ta, tb, list_fi, &
+                         list_n, smallv, bigv, use_big, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx, nf, list_fi, list_n
       character(len=*), intent(in) :: text
       type(capnp_ptr_t), intent(in) :: root
-      logical, intent(in) :: tseen(256)
+      logical, intent(in) :: tseen(256), use_big
       integer, intent(in) :: ta(256), tb(256)
+      integer(int32), intent(in) :: smallv(0:31)
+      integer(int32), allocatable, intent(in) :: bigv(:)
       integer, intent(out) :: err
       type(capnp_plan_field_t) :: pf
       type(capnp_ptr_t) :: lst
@@ -6326,7 +6346,13 @@ contains
             if (err /= CAPNP_OK) return
             call capnp_setp(root, int(pf%off), lst, err)
             if (err /= CAPNP_OK) return
-            if (list_n > 0) call capnp_list_set_items_i32(lst, flat_i32(0:list_n - 1), err)
+            if (list_n > 0) then
+               if (use_big) then
+                  call capnp_list_set_items_i32(lst, bigv(0:list_n - 1), err)
+               else
+                  call capnp_list_set_items_i32(lst, smallv(0:list_n - 1), err)
+               end if
+            end if
             if (err /= CAPNP_OK) return
          end if
       end do
@@ -6394,21 +6420,43 @@ contains
    end function span_number
 
 
-   logical function span_i32_list(text, n, i, count, err) result(ok)
+   logical function span_i32_list(text, n, i, count, smallv, bigv, use_big, &
+                                   err) result(ok)
       character(len=*), intent(in) :: text
       integer, intent(in) :: n
       integer, intent(inout) :: i
       integer, intent(out) :: count
+      integer(int32), intent(inout) :: smallv(0:31)
+      integer(int32), allocatable, intent(inout) :: bigv(:)
+      logical, intent(out) :: use_big
       integer, intent(out) :: err
-      integer :: c, d, nd
+      integer :: c, d, nd, cap, stat
       integer(int64) :: mag
       integer(int32) :: one
       logical :: neg
       err = CAPNP_OK
       ok = .false.
       count = 0
+      use_big = .false.
+      stat = 0
       if (i > n) return
       if (iachar(text(i:i)) /= ichar('[')) return
+      if (n - i > 64) then
+         cap = (n - i)/2 + 2
+         if (.not. allocated(bigv)) then
+            allocate (bigv(0:cap - 1), stat=stat)
+         else if (ubound(bigv, 1) < cap - 1) then
+            deallocate (bigv)
+            allocate (bigv(0:cap - 1), stat=stat)
+         end if
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         use_big = .true.
+      else
+         cap = 32
+      end if
       i = i + 1
       do
          do while (i <= n)
@@ -6470,14 +6518,13 @@ contains
             if (mag > 2147483647_int64) return
             one = int(mag, int32)
          end if
-         count = count + 1
-         if (.not. allocated(flat_i32)) then
-            call plain_fit_i32(count, err)
-         else if (count - 1 > ubound(flat_i32, 1)) then
-            call plain_fit_i32(count, err)
+         if (count >= cap) return
+         if (use_big) then
+            bigv(count) = one
+         else
+            smallv(count) = one
          end if
-         if (err /= CAPNP_OK) return
-         flat_i32(count - 1) = one
+         count = count + 1
          do while (i <= n)
             c = iachar(text(i:i))
             if (c == 0 .or. c == 92) return
@@ -6498,46 +6545,5 @@ contains
          return
       end do
    end function span_i32_list
-
-   subroutine plain_fit_i32(n, err)
-      integer, intent(in) :: n
-      integer, intent(out) :: err
-      integer(int32), allocatable :: tmp(:)
-      integer :: cap, old, stat
-      err = CAPNP_OK
-      if (n <= 0) return
-      if (allocated(flat_i32)) then
-         if (ubound(flat_i32, 1) >= n - 1) return
-         old = ubound(flat_i32, 1)
-      else
-         old = -1
-      end if
-      cap = old + 1
-      do while (cap < n)
-         if (cap < 8) then
-            cap = 8
-         else if (cap > ishft(huge(cap), -1)) then
-            cap = n
-            exit
-         else
-            cap = cap*2
-         end if
-      end do
-      allocate (tmp(0:cap - 1), stat=stat)
-      if (stat /= 0) then
-         err = CAPNP_ERR_ALLOC
-         return
-      end if
-      if (old >= 0) tmp(0:old) = flat_i32(0:old)
-      if (allocated(flat_i32)) deallocate (flat_i32)
-      allocate (flat_i32(0:cap - 1), stat=stat)
-      if (stat /= 0) then
-         err = CAPNP_ERR_ALLOC
-         return
-      end if
-      flat_i32(0:cap - 1) = tmp
-      deallocate (tmp)
-   end subroutine plain_fit_i32
-
 
 end module capnp_json
