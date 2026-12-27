@@ -63,7 +63,7 @@ contains
       call init_tmp()
       ! One assignment per case. An array constructor of these values
       ! leaves the case-name temporaries allocated on gfortran.
-      allocate (testsuite(67))
+      allocate (testsuite(68))
       testsuite(1) = new_unittest("comment-eof", run_comment_eof)
       testsuite(2) = new_unittest("segment-bomb", run_segment_bomb)
       testsuite(3) = new_unittest("binary-stdout", run_binary_stdout)
@@ -131,6 +131,7 @@ contains
       testsuite(65) = new_unittest("shorthand-group-list", run_shorthand_group_list)
       testsuite(66) = new_unittest("version-gate", run_version_gate)
       testsuite(67) = new_unittest("unused-decl", run_unused_decl)
+      testsuite(68) = new_unittest("text-active-arm", run_text_active_arm)
    end subroutine collect_regress
 
    subroutine check_(error, cond, name)
@@ -3204,6 +3205,52 @@ contains
       call capnp_message_free(msg)
       call capnp_dyn_free(schema)
    end subroutine run_text_inactive_arm
+
+   !> Compact text keeps an active non-zero union arm when its pointer is null.
+   !> The printed value is the schema default. capnp 1.4.0 --short is the reference.
+   subroutine run_text_active_arm(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_dyn_schema_t), target :: schema
+      type(capnp_message_t) :: msg
+      type(capnp_ptr_t) :: root
+      integer(int8), allocatable :: bytes(:)
+      character(len=:), allocatable :: text
+      integer :: uidx, err, disc
+      if (.not. have_capnp()) then
+         call schema_skip(error)
+         return
+      end if
+      call load_codec(error, schema)
+      if (allocated(error)) return
+      uidx = capnp_dyn_find(schema, 'UnionDefaults', err)
+      call check_(error, uidx > 0, 'active arm: node')
+      do disc = 0, 4
+         if (allocated(error)) exit
+         call capnp_message_init_builder(msg, err)
+         root = capnp_dyn_new_root(schema, uidx, msg, err)
+         call capnp_set_i32(root, 0_int64, 10_int32, err)
+         call capnp_set_which(root, 2, disc, err)
+         call capnp_set_i32(root, 8_int64, 20_int32, err)
+         call capnp_serialize_bytes(msg, bytes, err)
+         call capnp_write_file(tmp//'/ua.bin', bytes, err)
+         if (.not. sh('INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
+            //' && capnp convert -I"$INC" binary:text --short schema/codec.capnp' &
+            //' UnionDefaults < '//tmp//'/ua.bin > '//tmp//'/ua.txt')) then
+            call test_failed(error, 'active arm: capnp convert')
+            call capnp_message_free(msg)
+            exit
+         end if
+         call capnp_text_encode(schema, uidx, root, text, err, pretty=.false.)
+         call check_(error, err == CAPNP_OK, 'active arm: status')
+         call check_file_text(error, text, tmp//'/ua.txt', 'active arm: compact')
+         if (disc == 1) then
+            call check_(error, index(text, 'u1ptr = "fallback"') > 0, &
+                        'active arm: null text keeps its default')
+         end if
+         call capnp_message_free(msg)
+      end do
+      call capnp_dyn_free(schema)
+   end subroutine run_text_active_arm
 
    !> A pointer of the wrong kind still prints the recovered value and fails.
    subroutine run_bin_ptr_kind(error)

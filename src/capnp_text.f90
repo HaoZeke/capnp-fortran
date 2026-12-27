@@ -5,7 +5,8 @@ module capnp_text
    use capnp
    use capnp_schema
    use capnp_codec
-   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_plan_t, capnp_plan_field_t
+   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_plan_t, capnp_plan_field_t, &
+      CAPNP_PLAN_FILLED, CAPNP_PLAN_NOT_STRUCT
    implicit none
    private
 
@@ -41,7 +42,6 @@ module capnp_text
       character(len=:), allocatable :: s
       integer :: n = 0
    end type buf_t
-   !> Compact encodes reset this buffer and append into it.
    type(buf_t), save, target :: enc_scratch
    !$omp threadprivate(enc_scratch)
 
@@ -1145,7 +1145,7 @@ contains
       if (.not. associated(schema%field_plan)) return
       if (.not. allocated(schema%field_plan%nodes)) return
       if (idx < 1 .or. idx > size(schema%field_plan%nodes)) return
-      y = schema%field_plan%nodes(idx)%state == 1
+      y = schema%field_plan%nodes(idx)%state == CAPNP_PLAN_FILLED
    end function plan_is_struct
 
    subroutine store_plan_default(pf)
@@ -1202,10 +1202,10 @@ contains
       plan => schema%field_plan
       if (.not. allocated(plan%nodes)) return
       if (idx > size(plan%nodes)) return
-      if (plan%nodes(idx)%state == 1) return
+      if (plan%nodes(idx)%state == CAPNP_PLAN_FILLED) return
       if (allocated(plan%nodes(idx)%fields)) deallocate (plan%nodes(idx)%fields)
       if (node_which(schema%nodes(idx)) /= NODE_STRUCT) then
-         plan%nodes(idx)%state = 2
+         plan%nodes(idx)%state = CAPNP_PLAN_NOT_STRUCT
          return
       end if
       plan%nodes(idx)%disc_count = node_struct_discriminant_count(schema%nodes(idx))
@@ -1321,7 +1321,7 @@ contains
       plan%nodes(idx)%names = blob
       plan%nodes(idx)%json_plain = plain
       plan%nodes(idx)%json_walk = walk
-      plan%nodes(idx)%state = 1
+      plan%nodes(idx)%state = CAPNP_PLAN_FILLED
    end subroutine capnp_plan_prepare
 
    recursive subroutine enc_from_plan(flags, schema, idx, p, env, depth, gdepth, handled, err)
@@ -1344,7 +1344,7 @@ contains
       if (.not. associated(schema%field_plan)) return
       call capnp_plan_prepare(schema, idx, err)
       if (err /= CAPNP_OK) return
-      if (schema%field_plan%nodes(idx)%state /= 1) return
+      if (schema%field_plan%nodes(idx)%state /= CAPNP_PLAN_FILLED) return
       handled = .true.
       active = -1
       if (schema%field_plan%nodes(idx)%disc_count > 0) then

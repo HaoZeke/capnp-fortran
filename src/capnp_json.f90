@@ -34,7 +34,7 @@ module capnp_json
    use capnp
    use capnp_schema
    use capnp_codec
-   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_plan_field_t
+   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_plan_field_t, CAPNP_PLAN_FILLED
    use capnp_text, only: capnp_plan_prepare
    use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_is_finite
    use, intrinsic :: iso_c_binding, only: c_loc, c_f_pointer
@@ -4647,7 +4647,7 @@ contains
       call capnp_plan_prepare(schema, idx, err)
       if (err /= CAPNP_OK) return
       if (.not. associated(schema%field_plan)) return
-      if (schema%field_plan%nodes(idx)%state /= 1) return
+      if (schema%field_plan%nodes(idx)%state /= CAPNP_PLAN_FILLED) return
       y = schema%field_plan%nodes(idx)%json_walk
    end function json_plan_ok
 
@@ -5027,7 +5027,7 @@ contains
       end if
       call capnp_plan_prepare(schema, idx, err)
       if (err /= CAPNP_OK) return
-      if (schema%field_plan%nodes(idx)%state == 1 .and. &
+      if (schema%field_plan%nodes(idx)%state == CAPNP_PLAN_FILLED .and. &
           schema%field_plan%nodes(idx)%json_walk) then
          call json_object(schema, idx, p, depth, kind_bad, err)
          return
@@ -5971,7 +5971,7 @@ contains
       if (parent_disc%active) return
       if (.not. associated(schema%field_plan)) return
       if (idx < 1 .or. idx > size(schema%field_plan%nodes)) return
-      if (schema%field_plan%nodes(idx)%state /= 1) return
+      if (schema%field_plan%nodes(idx)%state /= CAPNP_PLAN_FILLED) return
       y = schema%field_plan%nodes(idx)%json_plain
    end function decode_plan_plain
 

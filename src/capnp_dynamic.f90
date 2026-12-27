@@ -22,6 +22,7 @@ module capnp_dynamic
    public :: capnp_dyn_get_any_struct, capnp_dyn_get_any_list
    public :: capnp_dyn_select, capnp_dyn_which, capnp_dyn_has, capnp_dyn_field_type
    public :: CAPNP_HAS_NON_NULL, CAPNP_HAS_NON_DEFAULT
+   public :: CAPNP_PLAN_FILLED, CAPNP_PLAN_NOT_STRUCT
    public :: capnp_dyn_brand_t, capnp_dyn_brand_scope_t, capnp_dyn_brand_binding_t
    public :: capnp_dyn_field_schema, capnp_dyn_load_brand
    public :: capnp_dyn_annotation_t, capnp_dyn_node_annotations
@@ -52,6 +53,10 @@ module capnp_dynamic
    type :: dyn_nm
       character(len=:), allocatable :: s
    end type dyn_nm
+
+   !> capnp_plan_node_t%state. 0 means the node is not prepared.
+   integer, parameter :: CAPNP_PLAN_FILLED = 1
+   integer, parameter :: CAPNP_PLAN_NOT_STRUCT = 2
 
    !> One struct field, decoded once from the schema node.
    type, public :: capnp_plan_field_t
