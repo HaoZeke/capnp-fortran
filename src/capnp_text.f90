@@ -719,7 +719,8 @@ contains
       n = len(text)
       i = 1
       call plain_skip(text, n, i)
-      if (i > n .or. iachar(text(i:i)) /= ichar('(')) return
+      if (i > n) return
+      if (iachar(text(i:i)) /= ichar('(')) return
       i = i + 1
       if (.not. capnp_builder_rewind(msg)) then
          call capnp_message_free(msg)
@@ -750,7 +751,8 @@ contains
          end if
          if (.not. plain_ident(text, n, i, a, b)) return
          call plain_skip(text, n, i)
-         if (i > n .or. iachar(text(i:i)) /= ichar('=')) return
+         if (i > n) return
+         if (iachar(text(i:i)) /= ichar('=')) return
          i = i + 1
          call plain_skip(text, n, i)
          fi = plain_find(schema, idx, text, a, b)
@@ -851,8 +853,9 @@ contains
       integer(int64) :: iv
       real(real64) :: fv
       real(real32) :: f32
-      integer :: a, c, fn
+      integer :: a, c, fn, k
       character(len=64) :: ftok
+      logical :: digs
       err = CAPNP_OK
       ok = .false.
       if (i > n) return
@@ -883,12 +886,40 @@ contains
          if (.not. plain_float_span(text, n, i)) return
          fn = i - a
          if (fn < 1 .or. fn > len(ftok)) return
-         ! A raw span in capnp_parse_f64 faulted later in rpc_conn_close.
+         ! The float parsers take this local buffer.
+         ! A slice of the input faulted in rpc_conn_close.
          ftok = ' '
          ftok(1:fn) = text(a:a + fn - 1)
+         if (fn >= 20) then
+            digs = .true.
+            do k = 1, fn
+               c = iachar(ftok(k:k))
+               if (c < ichar('0') .or. c > ichar('9')) then
+                  digs = .false.
+                  exit
+               end if
+            end do
+            ! A pure digit token wider than uint64 keeps the low 64 bits.
+            if (digs) then
+               if (fn > 20) return
+               if (ftok(1:20) > '18446744073709551615') return
+            end if
+         end if
          if (pf%tw == TYPE_FLOAT32) then
-            call capnp_parse_f32(ftok(1:fn), f32, err)
-            if (err /= CAPNP_OK) return
+            digs = .false.
+            do k = 1, fn
+               c = iachar(ftok(k:k))
+               if (c == ichar('.') .or. c == ichar('e') .or. c == ichar('E')) digs = .true.
+            end do
+            if (digs) then
+               ! 1.4.0 reads the token as a double, then casts to float32.
+               call capnp_parse_f64(ftok(1:fn), fv, err)
+               if (err /= CAPNP_OK) return
+               f32 = real(fv, real32)
+            else
+               call capnp_parse_f32(ftok(1:fn), f32, err)
+               if (err /= CAPNP_OK) return
+            end if
             call capnp_set_f32(root, pf%off*4_int64, f32, err, default=capnp_def_f32(pf%def))
          else
             call capnp_parse_f64(ftok(1:fn), fv, err)
@@ -965,6 +996,11 @@ contains
       integer, intent(in) :: tw
       integer(int64), intent(in) :: iv
       ok = .false.
+      ! iv is a uint64 bit pattern. The sign bit is 2^63 or more, so only UInt64 fits.
+      if (iv < 0_int64) then
+         ok = tw == TYPE_UINT64
+         return
+      end if
       select case (tw)
       case (TYPE_INT8)
          ok = iv <= 127_int64
@@ -1077,18 +1113,21 @@ contains
       type(capnp_ptr_t) :: lst
       err = CAPNP_OK
       ok = .false.
-      if (i > n .or. iachar(text(i:i)) /= ichar('[')) return
+      if (i > n) return
+      if (iachar(text(i:i)) /= ichar('[')) return
       i = i + 1
       count = 0
       pos = i
       call plain_skip(text, n, i)
-      if (i <= n .and. iachar(text(i:i)) == ichar(']')) then
-         i = i + 1
-         lst = capnp_new_list(msg, CAPNP_SZ_FOUR, 0_int64, err)
-         if (err /= CAPNP_OK) return
-         call capnp_setp(root, int(pf%off), lst, err)
-         ok = err == CAPNP_OK
-         return
+      if (i <= n) then
+         if (iachar(text(i:i)) == ichar(']')) then
+            i = i + 1
+            lst = capnp_new_list(msg, CAPNP_SZ_FOUR, 0_int64, err)
+            if (err /= CAPNP_OK) return
+            call capnp_setp(root, int(pf%off), lst, err)
+            ok = err == CAPNP_OK
+            return
+         end if
       end if
       i = pos
       if (n - pos > 48) then
@@ -1098,7 +1137,7 @@ contains
          do
             call plain_skip(text, n, i)
             if (.not. plain_u64(text, n, i, iv)) return
-            if (iv > 2147483647_int64) return
+            if (iv < 0_int64 .or. iv > 2147483647_int64) return
             if (count >= cap) return
             bigv(count) = int(iv, int32)
             count = count + 1
@@ -1126,7 +1165,7 @@ contains
       do
          call plain_skip(text, n, i)
          if (.not. plain_u64(text, n, i, iv)) return
-         if (iv > 2147483647_int64) return
+         if (iv < 0_int64 .or. iv > 2147483647_int64) return
          if (count <= 15) smallv(count) = int(iv, int32)
          count = count + 1
          call plain_skip(text, n, i)
