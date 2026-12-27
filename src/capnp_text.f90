@@ -1596,7 +1596,7 @@ contains
    !> and leaves the previous arm's bits. A group arm does the same
    !> unless junk follows the group or the shorthand is not 1 value.
    !> An unstored scalar leaves the discriminant where it was.
-   subroutine parse_assigned(schema, idx, f, p, env, sc, depth, err)
+   recursive subroutine parse_assigned(schema, idx, f, p, env, sc, depth, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx, depth
       type(capnp_ptr_t), intent(in) :: f, p

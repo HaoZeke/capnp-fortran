@@ -128,6 +128,7 @@ contains
       call match(error, '(i32 = - 1)', 'text:text', 'space after minus')
       call match(error, '(f64 = -inf)', 'text:text', 'negative inf')
       call check_inf_bound(error)
+      call check_nested_assign(error)
       call match(error, '(i32=-1)', 'text:text', 'glued minus fails')
       call match(error, '(u64 = -0)', 'text:text', 'unsigned negative zero')
       call match(error, '(u64 = - 0)', 'text:text', 'unsigned spaced zero')
@@ -270,6 +271,68 @@ contains
          call test_failed(error, 'edges: inf word bounds')
       end if
    end subroutine check_inf_bound
+
+   !> Rebuild the text decoder with bounds checks and read a nested value.
+   subroutine check_nested_assign(error)
+      type(error_type), allocatable, intent(inout) :: error
+      integer :: err
+      if (allocated(error)) return
+      call spit(tmp//'/nest.capnp', &
+         '@0x9a1b2c3d4e5f6072;'//achar(10)// &
+         'struct Inner { v @0 :Int32; }'//achar(10)// &
+         'struct Outer { inner @0 :Inner; }'//achar(10), err)
+      if (err /= 0) then
+         call test_failed(error, 'edges: nested schema')
+         return
+      end if
+      if (.not. sh('mkdir -p '//tmp//'/mods' &
+         //' && capnp compile -o- '//tmp//'/nest.capnp > '//tmp//'/nest.cgr' &
+         //' && mod=$(find build -name capnp_text.mod | xargs ls -t | head -1)' &
+         //' && lib=$(find build -name libcapnp.a | xargs ls -t | head -1)' &
+         //' && test -n "$mod" && test -n "$lib"' &
+         //' && dir=$(dirname "$mod")' &
+         //' && fc=${FPM_FC:-gfortran}' &
+         //' && "$fc" -fcheck=all -O0 -J '//tmp//'/mods -I "$dir"' &
+         //' -c src/capnp_text.f90 -o '//tmp//'/nest_text.o' &
+         //' && cat > '//tmp//'/nest_assign.f90 <<''EOF'''//achar(10)// &
+         'program nest_assign'//achar(10)// &
+         '   use capnp'//achar(10)// &
+         '   use capnp_dynamic'//achar(10)// &
+         '   use capnp_text, only: capnp_text_decode'//achar(10)// &
+         '   use, intrinsic :: iso_fortran_env, only: int8, int32'//achar(10)// &
+         '   implicit none'//achar(10)// &
+         '   type(capnp_dyn_schema_t), target :: schema'//achar(10)// &
+         '   type(capnp_message_t), target :: msg'//achar(10)// &
+         '   type(capnp_ptr_t) :: root, inner'//achar(10)// &
+         '   integer(int8), allocatable :: bytes(:)'//achar(10)// &
+         '   integer :: err, idx'//achar(10)// &
+         '   integer(int32) :: iv'//achar(10)// &
+         '   character(len=512) :: path'//achar(10)// &
+         '   call get_command_argument(1, path)'//achar(10)// &
+         '   call capnp_read_file(trim(path), bytes, err)'//achar(10)// &
+         '   if (err /= capnp_ok) stop 1'//achar(10)// &
+         '   call capnp_dyn_load(schema, bytes, err)'//achar(10)// &
+         '   if (err /= capnp_ok) stop 2'//achar(10)// &
+         '   idx = capnp_dyn_find(schema, "Outer", err)'//achar(10)// &
+         '   if (idx <= 0) stop 3'//achar(10)// &
+         '   call capnp_text_decode(schema, idx, "(inner = (v = 4))", msg, err)'//achar(10)// &
+         '   if (err /= capnp_ok) stop 4'//achar(10)// &
+         '   root = capnp_root(msg, err)'//achar(10)// &
+         '   if (err /= capnp_ok) stop 5'//achar(10)// &
+         '   inner = capnp_getp(root, 0, err)'//achar(10)// &
+         '   if (err /= capnp_ok) stop 6'//achar(10)// &
+         '   iv = capnp_get_i32(inner, 0_int64)'//achar(10)// &
+         '   if (iv /= 4_int32) stop 7'//achar(10)// &
+         '   call capnp_message_free(msg)'//achar(10)// &
+         '   call capnp_dyn_free(schema)'//achar(10)// &
+         'end program'//achar(10)// &
+         'EOF'//achar(10)// &
+         'test -s '//tmp//'/nest_assign.f90 && "$fc" -fcheck=all -O0 -I '//tmp//'/mods -I "$dir" ' &
+         //tmp//'/nest_assign.f90 '//tmp//'/nest_text.o "$lib" -o '//tmp//'/nest_assign' &
+         //' && '//tmp//'/nest_assign '//tmp//'/nest.cgr')) then
+         call test_failed(error, 'edges: nested parenthesis value')
+      end if
+   end subroutine check_nested_assign
 
    subroutine run_text_layout(error)
       type(error_type), allocatable, intent(out) :: error
