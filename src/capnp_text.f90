@@ -853,9 +853,8 @@ contains
       integer(int64) :: iv
       real(real64) :: fv
       real(real32) :: f32
-      integer :: a, c, fn, k
+      integer :: a, c, fn
       character(len=64) :: ftok
-      logical :: digs
       err = CAPNP_OK
       ok = .false.
       if (i > n) return
@@ -886,40 +885,16 @@ contains
          if (.not. plain_float_span(text, n, i)) return
          fn = i - a
          if (fn < 1 .or. fn > len(ftok)) return
-         ! The float parsers take this local buffer.
+         ! capnp_parse_f32 and capnp_parse_f64 take a local buffer.
          ! A slice of the input faulted in rpc_conn_close.
          ftok = ' '
          ftok(1:fn) = text(a:a + fn - 1)
          if (fn >= 20) then
-            digs = .true.
-            do k = 1, fn
-               c = iachar(ftok(k:k))
-               if (c < ichar('0') .or. c > ichar('9')) then
-                  digs = .false.
-                  exit
-               end if
-            end do
-            ! A pure digit token wider than uint64 keeps the low 64 bits.
-            if (digs) then
-               if (fn > 20) return
-               if (ftok(1:20) > '18446744073709551615') return
-            end if
+            if (plain_wide_digits(ftok(1:fn))) return
          end if
          if (pf%tw == TYPE_FLOAT32) then
-            digs = .false.
-            do k = 1, fn
-               c = iachar(ftok(k:k))
-               if (c == ichar('.') .or. c == ichar('e') .or. c == ichar('E')) digs = .true.
-            end do
-            if (digs) then
-               ! 1.4.0 reads the token as a double, then casts to float32.
-               call capnp_parse_f64(ftok(1:fn), fv, err)
-               if (err /= CAPNP_OK) return
-               f32 = real(fv, real32)
-            else
-               call capnp_parse_f32(ftok(1:fn), f32, err)
-               if (err /= CAPNP_OK) return
-            end if
+            call parse_text_f32(ftok(1:fn), f32, err)
+            if (err /= CAPNP_OK) return
             call capnp_set_f32(root, pf%off*4_int64, f32, err, default=capnp_def_f32(pf%def))
          else
             call capnp_parse_f64(ftok(1:fn), fv, err)
@@ -996,10 +971,9 @@ contains
       integer, intent(in) :: tw
       integer(int64), intent(in) :: iv
       ok = .false.
-      ! iv is a uint64 bit pattern. The sign bit is 2^63 or more, so only UInt64 fits.
+      ! iv keeps the low 64 bits. At or above 2^63 only UInt64 fits.
       if (iv < 0_int64) then
-         ok = tw == TYPE_UINT64
-         return
+         if (tw /= TYPE_UINT64) return
       end if
       select case (tw)
       case (TYPE_INT8)
@@ -1098,6 +1072,24 @@ contains
       ok = .true.
    end function plain_float_span
 
+   !> Pure digits of length 20 or more that do not fit in uint64.
+   logical function plain_wide_digits(tok) result(y)
+      character(len=*), intent(in) :: tok
+      integer :: k, c, n
+      y = .false.
+      n = len(tok)
+      if (n < 20) return
+      do k = 1, n
+         c = iachar(tok(k:k))
+         if (c < ichar('0') .or. c > ichar('9')) return
+      end do
+      if (n > 20) then
+         y = .true.
+         return
+      end if
+      y = tok(1:20) > '18446744073709551615'
+   end function plain_wide_digits
+
    logical function plain_i32_list(msg, root, pf, text, n, i, err) result(ok)
       type(capnp_message_t), intent(inout), target :: msg
       type(capnp_ptr_t), intent(in) :: root
@@ -1137,7 +1129,8 @@ contains
          do
             call plain_skip(text, n, i)
             if (.not. plain_u64(text, n, i, iv)) return
-            if (iv < 0_int64 .or. iv > 2147483647_int64) return
+            if (iv < 0_int64) return
+            if (iv > 2147483647_int64) return
             if (count >= cap) return
             bigv(count) = int(iv, int32)
             count = count + 1
@@ -1165,7 +1158,8 @@ contains
       do
          call plain_skip(text, n, i)
          if (.not. plain_u64(text, n, i, iv)) return
-         if (iv < 0_int64 .or. iv > 2147483647_int64) return
+         if (iv < 0_int64) return
+         if (iv > 2147483647_int64) return
          if (count <= 15) smallv(count) = int(iv, int32)
          count = count + 1
          call plain_skip(text, n, i)
@@ -4311,8 +4305,11 @@ contains
             else
                if (external_name(tok)) call miss_name(sc, tok, parens)
                if (.not. sc%hard) then
-                  if (parens > 0 .or. len(tok) < 1 .or. tok(1:1) /= '-') &
+                  if (parens > 0 .or. len(tok) < 1) then
                      sc%shaped = .true.
+                  else if (tok(1:1) /= '-') then
+                     sc%shaped = .true.
+                  end if
                   call close_open(sc, parens)
                end if
                err = CAPNP_ERR_ARG
@@ -4371,8 +4368,11 @@ contains
             else
                if (external_name(tok)) call miss_name(sc, tok, parens)
                if (.not. sc%hard) then
-                  if (parens > 0 .or. len(tok) < 1 .or. tok(1:1) /= '-') &
+                  if (parens > 0 .or. len(tok) < 1) then
                      sc%shaped = .true.
+                  else if (tok(1:1) /= '-') then
+                     sc%shaped = .true.
+                  end if
                   call close_open(sc, parens)
                end if
                err = CAPNP_ERR_ARG
@@ -5747,8 +5747,9 @@ contains
                err = CAPNP_ERR_ARG
                return
             end if
-            if (quote == '`' .and. (sc%s(sc%i:sc%i) == achar(10) .or. &
-                                     sc%s(sc%i:sc%i) == achar(13))) exit
+            if (quote == '`') then
+               if (sc%s(sc%i:sc%i) == achar(10) .or. sc%s(sc%i:sc%i) == achar(13)) exit
+            end if
             if (quote == '"' .and. sc%s(sc%i:sc%i) == achar(10)) then
                err = CAPNP_ERR_ARG
                return
@@ -5765,7 +5766,9 @@ contains
                sc%i = sc%i + 2
                cycle
             end if
-            if (quote == '"' .and. sc%s(sc%i:sc%i) == '"') exit
+            if (quote == '"') then
+               if (sc%s(sc%i:sc%i) == '"') exit
+            end if
             sc%i = sc%i + 1
          end do
          if (sc%i > a) then
@@ -6608,12 +6611,14 @@ contains
          return
       end if
       if (c == '.') then
-         if (sc%i < sc%n .and. capnp_dec_digit(sc%s(sc%i + 1:sc%i + 1)) >= 0) then
-            sc%i = sc%i + 1
-            ok = consume_frac(sc)
-            ! Kind 5 is a leading-dot float. `.5(x)` is not a call.
-            if (ok) kind = 5
-            return
+         if (sc%i < sc%n) then
+            if (capnp_dec_digit(sc%s(sc%i + 1:sc%i + 1)) >= 0) then
+               sc%i = sc%i + 1
+               ok = consume_frac(sc)
+               ! Kind 5 is a leading-dot float. `.5(x)` is not a call.
+               if (ok) kind = 5
+               return
+            end if
          end if
          sc%i = sc%i + 1
          call skip_ws(sc)
@@ -7070,7 +7075,8 @@ contains
       character(len=1) :: c, q
       logical :: esc
       y = .false.
-      if (sc%i > sc%n .or. sc%s(sc%i:sc%i) /= '(') return
+      if (sc%i > sc%n) return
+      if (sc%s(sc%i:sc%i) /= '(') return
       j = sc%i
       do while (sole_inner(sc%s, j, sc%n, inner))
          j = inner
@@ -7123,7 +7129,9 @@ contains
             cycle
          end if
          if (depth /= 1 .or. .not. is_ident_start(c)) cycle
-         do while (j <= sc%n .and. is_ident_cont(sc%s(j:j)))
+         do
+            if (.not. (j <= sc%n)) exit
+            if (.not. (is_ident_cont(sc%s(j:j)))) exit
             j = j + 1
          end do
          do while (j <= sc%n)
@@ -7132,9 +7140,11 @@ contains
                 c /= achar(13)) exit
             j = j + 1
          end do
-         if (j <= sc%n .and. sc%s(j:j) == '=') then
-            y = .true.
-            return
+         if (j <= sc%n) then
+            if (sc%s(j:j) == '=') then
+               y = .true.
+               return
+            end if
          end if
       end do
    end function paren_names_field
@@ -7334,7 +7344,8 @@ contains
       i = a
       j = b
       call trim_span(s, i, j)
-      if (i > j .or. s(i:i) /= '(') return
+      if (i > j) return
+      if (s(i:i) /= '(') return
       depth = 0
       k = i
       do while (k <= j)
@@ -7636,7 +7647,9 @@ contains
       if (sc%i < sc%n) then
          if (sc%s(sc%i:sc%i) == '0' .and. (sc%s(sc%i + 1:sc%i + 1) == 'x' .or. &
              sc%s(sc%i + 1:sc%i + 1) == 'X')) then
-            if (sc%i + 2 <= sc%n .and. sc%s(sc%i + 2:sc%i + 2) == '"') return
+            if (sc%i + 2 <= sc%n) then
+               if (sc%s(sc%i + 2:sc%i + 2) == '"') return
+            end if
             sc%i = sc%i + 2
             if (capnp_hex_digit(peek(sc)) < 0) return
             do while (capnp_hex_digit(peek(sc)) >= 0)
@@ -7889,45 +7902,58 @@ contains
       y = .false.
       j = sc%i
       ! `-.5.foo` is a member. `-.5.e2` is the exponent of that float.
-      if (j <= sc%n .and. sc%s(j:j) == '-') then
-         j = j + 1
-         do while (j <= sc%n)
-            c = sc%s(j:j)
-            if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
-                c /= achar(13)) exit
+      if (j <= sc%n) then
+         if (sc%s(j:j) == '-') then
             j = j + 1
-         end do
+            do while (j <= sc%n)
+               c = sc%s(j:j)
+               if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+                   c /= achar(13)) exit
+               j = j + 1
+            end do
+         end if
       end if
-      if (j > sc%n .or. sc%s(j:j) /= '.') return
+      if (j > sc%n) return
+      if (sc%s(j:j) /= '.') return
       j = j + 1
-      if (j > sc%n .or. sc%s(j:j) < '0' .or. sc%s(j:j) > '9') return
+      if (j > sc%n) return
+      if (sc%s(j:j) < '0' .or. sc%s(j:j) > '9') return
       do while (j <= sc%n)
          c = sc%s(j:j)
          if (c < '0' .or. c > '9') exit
          j = j + 1
       end do
-      if (j <= sc%n .and. (sc%s(j:j) == 'e' .or. sc%s(j:j) == 'E')) then
-         j = j + 1
-         if (j <= sc%n .and. (sc%s(j:j) == '+' .or. sc%s(j:j) == '-')) j = j + 1
-         do while (j <= sc%n)
-            c = sc%s(j:j)
-            if (c < '0' .or. c > '9') exit
+      if (j <= sc%n) then
+         if (sc%s(j:j) == 'e' .or. sc%s(j:j) == 'E') then
             j = j + 1
-         end do
+            if (j <= sc%n) then
+               if (sc%s(j:j) == '+' .or. sc%s(j:j) == '-') j = j + 1
+            end if
+            do while (j <= sc%n)
+               c = sc%s(j:j)
+               if (c < '0' .or. c > '9') exit
+               j = j + 1
+            end do
+         end if
       end if
-      if (j > sc%n .or. sc%s(j:j) /= '.') return
+      if (j > sc%n) return
+      if (sc%s(j:j) /= '.') return
       k = j + 1
-      if (k <= sc%n .and. (sc%s(k:k) == 'e' .or. sc%s(k:k) == 'E')) then
-         k = k + 1
-         if (k <= sc%n .and. (sc%s(k:k) == '+' .or. sc%s(k:k) == '-')) k = k + 1
-         do while (k <= sc%n)
-            c = sc%s(k:k)
-            if (c < '0' .or. c > '9') exit
+      if (k <= sc%n) then
+         if (sc%s(k:k) == 'e' .or. sc%s(k:k) == 'E') then
             k = k + 1
-         end do
-         if (k > sc%n) return
-         c = sc%s(k:k)
-         if (.not. (is_ident_start(c) .or. c == '.')) return
+            if (k <= sc%n) then
+               if (sc%s(k:k) == '+' .or. sc%s(k:k) == '-') k = k + 1
+            end if
+            do while (k <= sc%n)
+               c = sc%s(k:k)
+               if (c < '0' .or. c > '9') exit
+               k = k + 1
+            end do
+            if (k > sc%n) return
+            c = sc%s(k:k)
+            if (.not. (is_ident_start(c) .or. c == '.')) return
+         end if
       end if
       j = j + 1
       if (j <= sc%n) y = is_ident_start(sc%s(j:j))
@@ -7955,8 +7981,12 @@ contains
       if (j < sc%n) then
          if (sc%s(j:j + 1) == '0x' .or. sc%s(j:j + 1) == '0X') then
             ! `0x"..."` is a blob. `0x` and `0xG` are not tokens.
-            if (.not. (j + 2 <= sc%n .and. sc%s(j + 2:j + 2) == '"')) then
-               if (j + 2 > sc%n .or. capnp_hex_digit(sc%s(j + 2:j + 2)) < 0) then
+            if (j + 2 > sc%n) then
+               y = .true.
+               return
+            end if
+            if (sc%s(j + 2:j + 2) /= '"') then
+               if (capnp_hex_digit(sc%s(j + 2:j + 2)) < 0) then
                   y = .true.
                   return
                end if
@@ -8119,7 +8149,11 @@ contains
          sc%i = sc%i + 1
          if (c == '"') return
          if (c == achar(92)) then
-            if (sc%i > sc%n .or. sc%s(sc%i:sc%i) == achar(10)) then
+            if (sc%i > sc%n) then
+               sc%hard = .true.
+               return
+            end if
+            if (sc%s(sc%i:sc%i) == achar(10)) then
                sc%hard = .true.
                return
             end if
@@ -8557,9 +8591,17 @@ contains
       end if
       if (sc%s(j:j + 1) /= '0x') return
       j = j + 2
-      if (j > sc%n .or. capnp_hex_digit(sc%s(j:j)) < 0) then
-         if (j <= sc%n .and. sc%s(j:j) == '"') then
-            if (sc%s(j - 2:j - 1) == '0X' .or. empty_blob(sc, j)) y = .true.
+      if (j > sc%n) then
+         y = .true.
+         return
+      end if
+      if (capnp_hex_digit(sc%s(j:j)) < 0) then
+         if (sc%s(j:j) == '"') then
+            if (empty_blob(sc, j)) then
+               y = .true.
+            else if (sc%s(j - 2:j - 1) == '0X') then
+               y = .true.
+            end if
             return
          end if
          y = .true.
@@ -8628,7 +8670,8 @@ contains
             return
          else
             if (j >= sc%n) return
-            if (capnp_hex_digit(c) < 0 .or. capnp_hex_digit(sc%s(j + 1:j + 1)) < 0) return
+            if (capnp_hex_digit(c) < 0) return
+            if (capnp_hex_digit(sc%s(j + 1:j + 1)) < 0) return
             nhex = nhex + 1
             j = j + 2
          end if
@@ -8731,7 +8774,9 @@ contains
          if (is_ident_start(c)) then
             a = i
             i = i + 1
-            do while (i <= b .and. is_ident_cont(body(i:i)))
+            do
+               if (.not. (i <= b)) exit
+               if (.not. (is_ident_cont(body(i:i)))) exit
                i = i + 1
             end do
             if (body(a:i - 1) == 'inf') y = application_tail(body(i:b))
@@ -8753,7 +8798,9 @@ contains
       if (is_ident_start(c)) then
          a = i
          i = i + 1
-         do while (i <= b .and. is_ident_cont(body(i:i)))
+         do
+            if (.not. (i <= b)) exit
+            if (.not. (is_ident_cont(body(i:i)))) exit
             i = i + 1
          end do
          if (i > b) then
@@ -8776,7 +8823,8 @@ contains
       logical :: esc
       y = .false.
       n = len(body)
-      if (n < 2 .or. body(1:1) /= '(') return
+      if (n < 2) return
+      if (body(1:1) /= '(') return
       depth = 0
       q = achar(0)
       esc = .false.
@@ -8902,7 +8950,8 @@ contains
       character(len=1) :: c
       y = .false.
       n = len(body)
-      if (n < 2 .or. body(1:1) /= '.') return
+      if (n < 2) return
+      if (body(1:1) /= '.') return
       i = 2
       do while (i <= n)
          c = body(i:i)
@@ -8914,7 +8963,9 @@ contains
       c = body(i:i)
       if (is_ident_start(c)) then
          i = i + 1
-         do while (i <= n .and. is_ident_cont(body(i:i)))
+         do
+            if (.not. (i <= n)) exit
+            if (.not. (is_ident_cont(body(i:i)))) exit
             i = i + 1
          end do
          if (i > n) then
@@ -8930,16 +8981,21 @@ contains
          if (c < '0' .or. c > '9') exit
          i = i + 1
       end do
-      if (i <= n .and. (body(i:i) == 'e' .or. body(i:i) == 'E')) then
-         i = i + 1
-         if (i <= n .and. (body(i:i) == '+' .or. body(i:i) == '-')) i = i + 1
-         do while (i <= n)
-            c = body(i:i)
-            if (c < '0' .or. c > '9') exit
+      if (i <= n) then
+         if (body(i:i) == 'e' .or. body(i:i) == 'E') then
             i = i + 1
-         end do
+            if (i <= n) then
+               if (body(i:i) == '+' .or. body(i:i) == '-') i = i + 1
+            end if
+            do while (i <= n)
+               c = body(i:i)
+               if (c < '0' .or. c > '9') exit
+               i = i + 1
+            end do
+         end if
       end if
-      if (i > n .or. body(i:i) /= '.') return
+      if (i > n) return
+      if (body(i:i) /= '.') return
       y = member_chain_closed(body(i:n))
    end function dot_body_external
 
@@ -8952,7 +9008,8 @@ contains
       logical :: esc
       y = .false.
       n = len(body)
-      if (n < 2 .or. body(1:1) /= '[') return
+      if (n < 2) return
+      if (body(1:1) /= '[') return
       depth = 0
       q = achar(0)
       esc = .false.
@@ -9029,9 +9086,12 @@ contains
                 c /= achar(13)) exit
             i = i + 1
          end do
-         if (i > n .or. .not. is_ident_start(body(i:i))) return
+         if (i > n) return
+         if (.not. is_ident_start(body(i:i))) return
          i = i + 1
-         do while (i <= n .and. is_ident_cont(body(i:i)))
+         do
+            if (.not. (i <= n)) exit
+            if (.not. (is_ident_cont(body(i:i)))) exit
             i = i + 1
          end do
       else
@@ -9074,15 +9134,23 @@ contains
       if (i > n) return
       a = i
       c = body(i:i)
-      if (c == '0' .and. i + 1 <= n .and. &
-          (body(i + 1:i + 1) == 'x' .or. body(i + 1:i + 1) == 'X')) then
-         if (i + 2 <= n .and. body(i + 2:i + 2) == '"') return
+      if (c == '0' .and. i + 1 <= n) then
+         if (body(i + 1:i + 1) == 'x' .or. body(i + 1:i + 1) == 'X') then
+         if (i + 2 <= n) then
+            if (body(i + 2:i + 2) == '"') return
+         end if
          i = i + 2
-         if (i > n .or. capnp_hex_digit(body(i:i)) < 0) then
+         if (i > n) then
             i = a
             return
          end if
-         do while (i <= n .and. capnp_hex_digit(body(i:i)) >= 0)
+         if (capnp_hex_digit(body(i:i)) < 0) then
+            i = a
+            return
+         end if
+         do
+            if (.not. (i <= n)) exit
+            if (.not. (capnp_hex_digit(body(i:i)) >= 0)) exit
             i = i + 1
          end do
          if (i <= n) then
@@ -9094,10 +9162,13 @@ contains
          end if
          ok = .true.
          return
+         end if
       end if
       if (c == '0') then
          i = i + 1
-         do while (i <= n .and. capnp_oct_digit(body(i:i)) >= 0)
+         do
+            if (.not. (i <= n)) exit
+            if (.not. (capnp_oct_digit(body(i:i)) >= 0)) exit
             i = i + 1
          end do
          if (i <= n) then
@@ -9117,7 +9188,10 @@ contains
       end if
       if (c < '1' .or. c > '9') return
       i = i + 1
-      do while (i <= n .and. body(i:i) >= '0' .and. body(i:i) <= '9')
+      do
+         if (.not. (i <= n)) exit
+         if (.not. (body(i:i) >= '0')) exit
+         if (.not. (body(i:i) <= '9')) exit
          i = i + 1
       end do
       if (i <= n) then
@@ -9141,22 +9215,38 @@ contains
       ok = .false.
       n = len(body)
       a = i
-      if (i > n .or. body(i:i) < '0' .or. body(i:i) > '9') return
-      do while (i <= n .and. body(i:i) >= '0' .and. body(i:i) <= '9')
+      if (i > n) return
+      if (body(i:i) < '0' .or. body(i:i) > '9') return
+      do
+         if (.not. (i <= n)) exit
+         if (.not. (body(i:i) >= '0')) exit
+         if (.not. (body(i:i) <= '9')) exit
          i = i + 1
       end do
-      if (i <= n .and. body(i:i) == '.') then
+      if (i <= n) then
+         if (body(i:i) == '.') then
          i = i + 1
-         do while (i <= n .and. body(i:i) >= '0' .and. body(i:i) <= '9')
+         do
+            if (.not. (i <= n)) exit
+            if (.not. (body(i:i) >= '0')) exit
+            if (.not. (body(i:i) <= '9')) exit
             i = i + 1
          end do
+         end if
       end if
-      if (i <= n .and. (body(i:i) == 'e' .or. body(i:i) == 'E')) then
-         i = i + 1
-         if (i <= n .and. (body(i:i) == '+' .or. body(i:i) == '-')) i = i + 1
-         do while (i <= n .and. body(i:i) >= '0' .and. body(i:i) <= '9')
+      if (i <= n) then
+         if (body(i:i) == 'e' .or. body(i:i) == 'E') then
             i = i + 1
-         end do
+            if (i <= n) then
+               if (body(i:i) == '+' .or. body(i:i) == '-') i = i + 1
+            end if
+            do
+               if (.not. (i <= n)) exit
+               if (.not. (body(i:i) >= '0')) exit
+               if (.not. (body(i:i) <= '9')) exit
+               i = i + 1
+            end do
+         end if
       end if
       if (i <= n) then
          c = body(i:i)
@@ -9178,7 +9268,8 @@ contains
       logical :: esc
       close_at = 0
       n = len(body)
-      if (i > n .or. body(i:i) /= '(') return
+      if (i > n) return
+      if (body(i:i) /= '(') return
       depth = 0
       q = achar(0)
       esc = .false.
@@ -9308,12 +9399,16 @@ contains
             i = i + 1
          end if
       end do
-      if (i > n .or. body(i:i) /= '.') return
+      if (i > n) return
+      if (body(i:i) /= '.') return
       do
          i = i + 1
-         if (i > n .or. .not. is_ident_start(body(i:i))) return
+         if (i > n) return
+         if (.not. is_ident_start(body(i:i))) return
          i = i + 1
-         do while (i <= n .and. is_ident_cont(body(i:i)))
+         do
+            if (.not. (i <= n)) exit
+            if (.not. (is_ident_cont(body(i:i)))) exit
             i = i + 1
          end do
          if (i > n) then
@@ -9523,7 +9618,9 @@ contains
              c /= achar(13)) exit
          j = j + 1
       end do
-      if (j <= sc%n .and. is_ident_start(sc%s(j:j))) return
+      if (j <= sc%n) then
+         if (is_ident_start(sc%s(j:j))) return
+      end if
       y = .true.
    end function soft_skipped_group
 
@@ -9642,7 +9739,8 @@ contains
       character(len=1) :: c
       y = .false.
       j = sc%i
-      if (j > sc%n .or. sc%s(j:j) /= '.') return
+      if (j > sc%n) return
+      if (sc%s(j:j) /= '.') return
       j = j + 1
       do while (j <= sc%n)
          c = sc%s(j:j)
@@ -9650,22 +9748,28 @@ contains
              c /= achar(13)) exit
          j = j + 1
       end do
-      if (j > sc%n .or. sc%s(j:j) < '0' .or. sc%s(j:j) > '9') return
+      if (j > sc%n) return
+      if (sc%s(j:j) < '0' .or. sc%s(j:j) > '9') return
       do while (j <= sc%n)
          c = sc%s(j:j)
          if (c < '0' .or. c > '9') exit
          j = j + 1
       end do
-      if (j <= sc%n .and. (sc%s(j:j) == 'e' .or. sc%s(j:j) == 'E')) then
+      if (j <= sc%n) then
+         if (sc%s(j:j) == 'e' .or. sc%s(j:j) == 'E') then
          j = j + 1
-         if (j <= sc%n .and. (sc%s(j:j) == '+' .or. sc%s(j:j) == '-')) j = j + 1
+         if (j <= sc%n) then
+            if (sc%s(j:j) == '+' .or. sc%s(j:j) == '-') j = j + 1
+         end if
          do while (j <= sc%n)
             c = sc%s(j:j)
             if (c < '0' .or. c > '9') exit
             j = j + 1
          end do
+         end if
       end if
-      if (j > sc%n .or. sc%s(j:j) /= '.') return
+      if (j > sc%n) return
+      if (sc%s(j:j) /= '.') return
       j = j + 1
       do while (j <= sc%n)
          c = sc%s(j:j)
@@ -9902,7 +10006,8 @@ contains
              c /= achar(13)) exit
          j = j - 1
       end do
-      if (j < 1 .or. sc%s(j:j) /= '-') return
+      if (j < 1) return
+      if (sc%s(j:j) /= '-') return
       j = sc%i + 1
       do while (j <= sc%n)
          c = sc%s(j:j)
@@ -9920,9 +10025,18 @@ contains
       character(len=*), intent(in) :: tok
       integer, intent(in) :: parens
       if (.not. literal_name(tok) .and. .not. sc%hard) then
-         if (len(tok) == 0 .or. tok(1:1) /= '-') then
+         if (len(tok) == 0) then
             if (parens > 0) then
                ! `(red,)` on a bool is the name red. Close it, then throw.
+               if (external_group(sc, parens)) then
+                  call release_parens(sc, parens)
+                  call mark_external(sc)
+               end if
+            else if (name_finished(sc)) then
+               call mark_external(sc)
+            end if
+         else if (tok(1:1) /= '-') then
+            if (parens > 0) then
                if (external_group(sc, parens)) then
                   call release_parens(sc, parens)
                   call mark_external(sc)
@@ -9939,9 +10053,10 @@ contains
             sc%shaped = .true.
          end if
       end if
-      if (parens > 0 .and. .not. sc%hard .and. len(tok) > 0 .and. tok(1:1) == '-' &
-          .and. tok /= '-inf') then
-         if (group_attaches(sc, parens)) sc%shaped = .true.
+      if (parens > 0 .and. .not. sc%hard .and. len(tok) > 0) then
+         if (tok(1:1) == '-' .and. tok /= '-inf') then
+            if (group_attaches(sc, parens)) sc%shaped = .true.
+         end if
       end if
       if (parens > 0 .and. .not. sc%hard) call release_parens(sc, parens)
    end subroutine miss_name
@@ -10327,7 +10442,8 @@ contains
              c /= achar(13)) exit
          j = j + 1
       end do
-      if (j > sc%n .or. sc%s(j:j) /= '-') return
+      if (j > sc%n) return
+      if (sc%s(j:j) /= '-') return
       j = j + 1
       do while (j <= sc%n)
          c = sc%s(j:j)
@@ -10353,7 +10469,8 @@ contains
              c /= achar(13)) exit
          j = j + 1
       end do
-      if (j > sc%n .or. sc%s(j:j) /= '-') return
+      if (j > sc%n) return
+      if (sc%s(j:j) /= '-') return
       j = j + 1
       do while (j <= sc%n)
          c = sc%s(j:j)
@@ -10361,7 +10478,8 @@ contains
              c /= achar(13)) exit
          j = j + 1
       end do
-      if (j > sc%n .or. .not. is_ident_start(sc%s(j:j))) return
+      if (j > sc%n) return
+      if (.not. is_ident_start(sc%s(j:j))) return
       if (j + 2 <= sc%n) then
          if (sc%s(j:j + 2) == 'inf') then
             if (j + 3 > sc%n) return
@@ -10480,14 +10598,16 @@ contains
       integer :: i
       y = .false.
       if (len(body) == 0) return
-      if (len(body) >= 2 .and. body(1:1) == '0' .and. &
-          (body(2:2) == 'x' .or. body(2:2) == 'X')) then
+      if (len(body) >= 2) then
+         if (body(1:1) == '0' .and. &
+             (body(2:2) == 'x' .or. body(2:2) == 'X')) then
          if (len(body) < 3) return
          do i = 3, len(body)
             if (capnp_hex_digit(body(i:i)) < 0) return
          end do
          y = .true.
          return
+         end if
       end if
       if (body(1:1) == '0' .and. len(body) >= 2) then
          do i = 2, len(body)
