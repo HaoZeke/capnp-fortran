@@ -207,7 +207,11 @@ contains
       call check_(error, sh(cmd), 'edges: '//label)
    end subroutine match
 
-   !> Rebuild the text decoder with the compiler under test and bounds checks.
+   !> Recompile the text decoder with bounds checks.
+   !> `(i32 = - 1)` and `(f64 = -inf)` stay inside the text.
+   !> FPM_FC selects the compiler. flang takes -module-dir.
+   !> gfortran takes -J and -fcheck=all. LFortran takes -J.
+   !> LFortran also takes --separate-compilation --cpp --realloc-lhs-arrays.
    subroutine check_inf_bound(error)
       type(error_type), allocatable, intent(inout) :: error
       integer :: err
@@ -226,7 +230,12 @@ contains
          //' && test -n "$mod" && test -n "$lib"' &
          //' && dir=$(dirname "$mod")' &
          //' && fc=${FPM_FC:-gfortran}' &
-         //' && "$fc" -fcheck=all -O0 -J '//tmp//'/mods -I "$dir"' &
+         //' && case $(basename "$fc") in' &
+         //' *lfortran*) modflag=-J;' &
+         //' chk="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' *flang*) modflag=-module-dir; chk=;;' &
+         //' *) modflag=-J; chk=-fcheck=all;; esac' &
+         //' && "$fc" $chk -O0 "$modflag" '//tmp//'/mods -I "$dir"' &
          //' -c src/capnp_text.f90 -o '//tmp//'/inf_text.o' &
          //' && cat > '//tmp//'/inf_bound.f90 <<''EOF'''//achar(10)// &
          'program inf_bound'//achar(10)// &
@@ -265,7 +274,7 @@ contains
          '   call capnp_dyn_free(schema)'//achar(10)// &
          'end program'//achar(10)// &
          'EOF'//achar(10)// &
-         'test -s '//tmp//'/inf_bound.f90 && "$fc" -fcheck=all -O0 -I '//tmp//'/mods -I "$dir" ' &
+         'test -s '//tmp//'/inf_bound.f90 && "$fc" $chk -O0 "$modflag" '//tmp//'/mods -I "$dir" ' &
          //tmp//'/inf_bound.f90 '//tmp//'/inf_text.o "$lib" -o '//tmp//'/inf_bound' &
          //' && '//tmp//'/inf_bound '//tmp//'/inf.cgr')) then
          call test_failed(error, 'edges: inf word bounds')
@@ -292,7 +301,12 @@ contains
          //' && test -n "$mod" && test -n "$lib"' &
          //' && dir=$(dirname "$mod")' &
          //' && fc=${FPM_FC:-gfortran}' &
-         //' && "$fc" -fcheck=all -O0 -J '//tmp//'/mods -I "$dir"' &
+         //' && case $(basename "$fc") in' &
+         //' *lfortran*) modflag=-J;' &
+         //' chk="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' *flang*) modflag=-module-dir; chk=;;' &
+         //' *) modflag=-J; chk=-fcheck=all;; esac' &
+         //' && "$fc" $chk -O0 "$modflag" '//tmp//'/mods -I "$dir"' &
          //' -c src/capnp_text.f90 -o '//tmp//'/nest_text.o' &
          //' && cat > '//tmp//'/nest_assign.f90 <<''EOF'''//achar(10)// &
          'program nest_assign'//achar(10)// &
@@ -327,7 +341,7 @@ contains
          '   call capnp_dyn_free(schema)'//achar(10)// &
          'end program'//achar(10)// &
          'EOF'//achar(10)// &
-         'test -s '//tmp//'/nest_assign.f90 && "$fc" -fcheck=all -O0 -I '//tmp//'/mods -I "$dir" ' &
+         'test -s '//tmp//'/nest_assign.f90 && "$fc" $chk -O0 "$modflag" '//tmp//'/mods -I "$dir" ' &
          //tmp//'/nest_assign.f90 '//tmp//'/nest_text.o "$lib" -o '//tmp//'/nest_assign' &
          //' && '//tmp//'/nest_assign '//tmp//'/nest.cgr')) then
          call test_failed(error, 'edges: nested parenthesis value')
