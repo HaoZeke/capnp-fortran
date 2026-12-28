@@ -50,7 +50,8 @@ LIB_SOURCES=(
 for f in "$SRC"/src/*.f90; do
   b=$(basename "$f")
   known="${LIB_SOURCES[*]} capnp_schema.f90 capnp_dynamic.f90 capnp_codec.f90"
-  known="$known capnp_text.f90 capnp_json_i32.f90 capnp_json.f90 stream_capnp.f90"
+  known="$known capnp_text_i32.f90 capnp_text.f90 capnp_json_i32.f90"
+  known="$known capnp_json.f90 stream_capnp.f90"
   case " $known " in
     *" $b "*) ;;
     *) echo "build.sh: $b is not in LIB_SOURCES; add it in dependency order" >&2; exit 1 ;;

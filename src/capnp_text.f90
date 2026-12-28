@@ -8,6 +8,7 @@ module capnp_text
    use capnp_codec
    use capnp_dynamic, only: capnp_dyn_schema_t, capnp_plan_t, capnp_plan_field_t, &
       CAPNP_PLAN_FILLED, CAPNP_PLAN_NOT_STRUCT
+   use capnp_text_i32, only: text_i32_fill
    implicit none
    private
 
@@ -1501,54 +1502,7 @@ contains
          cap = (n - pos)/2 + 2
          allocate (bigv(0:cap - 1), stat=stat)
          if (stat /= 0) return
-         do
-            call plain_skip(text, n, i)
-            block
-               integer :: c
-               integer(int64) :: d
-               logical :: big
-               iv = 0_int64
-               big = .false.
-               d = 0_int64
-               if (i > n) return
-               c = iachar(text(i:i))
-               if (c < ichar('0') .or. c > ichar('9')) return
-               if (c == ichar('0') .and. i < n) then
-                  if (iachar(text(i + 1:i + 1)) >= ichar('0') .and. &
-                      iachar(text(i + 1:i + 1)) <= ichar('9')) return
-               end if
-               do while (i <= n)
-                  c = iachar(text(i:i))
-                  if (c < ichar('0') .or. c > ichar('9')) exit
-                  d = int(c - ichar('0'), int64)
-                  i = i + 1
-                  if (iv > 922337203685477579_int64) then
-                     big = .true.
-                     exit
-                  end if
-                  iv = iv*10_int64 + d
-               end do
-               if (big) then
-                  if (.not. plain_u64_big(text, n, i, iv, d)) return
-               end if
-            end block
-            if (iv < 0_int64) return
-            if (iv > 2147483647_int64) return
-            if (count >= cap) return
-            bigv(count) = int(iv, int32)
-            count = count + 1
-            call plain_skip(text, n, i)
-            if (i > n) return
-            if (iachar(text(i:i)) == ichar(',')) then
-               i = i + 1
-               cycle
-            end if
-            if (iachar(text(i:i)) == ichar(']')) then
-               i = i + 1
-               exit
-            end if
-            return
-         end do
+         if (.not. text_i32_fill(text, n, i, bigv, count)) return
          if (count < 1) return
          call prefix_i32_list(msg, cur, root, int(pf%off), int(count, int64), &
                               bigv, err)
