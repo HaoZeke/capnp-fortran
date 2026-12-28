@@ -89,28 +89,28 @@ bytes, or 971 or 19428 JSON bytes.
 
 | Row | N | develop | capnp-fortran | c-capnproto |
 |-----+---+---------+---------------+-------------|
-| text decode | 4 | 8057 | 522 | 2535 |
-| text decode | 256 | 44410 | 2082 | 31623 |
-| text decode | 4096 | 610686 | 26246 | 373546 |
-| JSON decode | 4 | 16195 | 663 | 2582 |
-| JSON decode | 256 | 62223 | 2188 | 37081 |
-| JSON decode | 4096 | 819922 | 28396 | 490428 |
-| text encode | 4 | 12576 | 409 | 1007 |
-| text encode | 256 | 43434 | 2122 | 13329 |
-| text encode | 4096 | 555143 | 35119 | 313632 |
-| JSON encode | 4 | 15412 | 589 | 1342 |
-| JSON encode | 256 | 54187 | 2147 | 16109 |
-| JSON encode | 4096 | 646764 | 34119 | 239740 |
+| text decode | 4 | 8669 | 540 | 1713 |
+| text decode | 256 | 42269 | 2343 | 26641 |
+| text decode | 4096 | 608122 | 30683 | 560682 |
+| JSON decode | 4 | 13329 | 535 | 2763 |
+| JSON decode | 256 | 61035 | 2048 | 32472 |
+| JSON decode | 4096 | 853017 | 29979 | 528338 |
+| text encode | 4 | 8708 | 386 | 915 |
+| text encode | 256 | 44656 | 1953 | 14913 |
+| text encode | 4096 | 636917 | 35121 | 213281 |
+| JSON encode | 4 | 15301 | 603 | 1412 |
+| JSON encode | 256 | 47307 | 2172 | 17378 |
+| JSON encode | 4096 | 599665 | 35768 | 237806 |
 
-26246 ns decodes 4096 text elements. 26246 ns is 0.070 of the
-c-capnproto row and 0.043 of develop.
-28396 ns decodes 4096 JSON elements. 28396 ns is 0.058 of the
+30683 ns decodes 4096 text elements. 30683 ns is 0.055 of the
+c-capnproto row and 0.050 of develop.
+29979 ns decodes 4096 JSON elements. 29979 ns is 0.057 of the
 c-capnproto row and 0.035 of develop.
-35119 ns encodes 4096 text elements. 35119 ns is 0.112 of the
-c-capnproto row and 0.063 of develop.
-34119 ns encodes 4096 JSON elements. 34119 ns is 0.142 of the
-c-capnproto row and 0.053 of develop.
-The 4-element rows are 522 ns, 663 ns, 409 ns, and 589 ns.
+35121 ns encodes 4096 text elements. 35121 ns is 0.165 of the
+c-capnproto row and 0.055 of develop.
+35768 ns encodes 4096 JSON elements. 35768 ns is 0.150 of the
+c-capnproto row and 0.060 of develop.
+The 4-element rows are 540 ns, 535 ns, 386 ns, and 603 ns.
 Each is below the c-capnproto time.
 
 #+include: "../../example/bulk_list/bulk_list.f90" src fortran
