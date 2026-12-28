@@ -12,10 +12,10 @@ Pre-1.0 minor releases may include breaking API changes.
 
 ### Breaking
 
-- A generated server is a concrete type with a c_funptr slot for each method.
-  The root server holds rpc_server_t, and a child extends that concrete server.
+- A generated server is a derived type with a c_funptr slot for each method.
+  The root server keeps rpc_server_t, and a child extends that derived type.
   A capability setter takes the declared client type, so a child client is passed as that parent component.
-- The RPC server and the byte stream are plain derived types.
+- The remote procedure call (RPC) server and the byte stream are plain derived types.
   A server stores its call and free procedures in c_funptr components.
   A byte stream stores send, receive, poll, close.
   `rpc_byte_stream_init` and `rpc_stream_bind` set up that stream.
@@ -33,7 +33,7 @@ Pre-1.0 minor releases may include breaking API changes.
   That matches the Cap'n Proto 1.6.1 lexer.
   64 empty parentheses still decode, and 65 are a parse error.
   capnp_text_span accepts 64 empty parentheses and returns CAPNP_ERR_ARG for a 65th open parenthesis or bracket.
-- The schema loader rejects a field or discriminant offset outside the struct.
+- The schema loader rejects a field or `discriminant` offset outside the struct.
   It rejects a group whose scope differs from the struct that references it.
   A nested group raises each scope struct to at least the group's data-word and pointer counts.
 
@@ -53,7 +53,7 @@ Pre-1.0 minor releases may include breaking API changes.
 - Codegen parity accepts LLVM flang's `_QMcapnp_rpcP` module symbols.
 - The codegen and bounds checks recompile with the compiler that wrote the module files.
 - The codegen-rpc-name test takes `intent(out)` on its error argument, as the other testdrive cases do.
-- The test harness treats an fpm profile named flang-new-20 as flang 20.
+- The test driver treats an fpm profile named flang-new-20 as flang 20.
 - The tutorial compiles `schema/addressbook.capnp` and runs `example/write_read/write_read.f90`.
   A performance page shows `capnp_list_set_items_i32` and `capnp_list_get_all_i32`.
 
@@ -66,19 +66,19 @@ Pre-1.0 minor releases may include breaking API changes.
   A plain struct encodes from the decoded field plan.
 - On a builder, `text_near` writes the text at the tail of the pointer segment for an empty struct pointer slot or an empty
   pointer-list element.
-It runs when the index is in range, the handle is already read, the slot is empty and inside the segment, the text is below
+  It runs when the index is in range, the handle is already read, the slot is empty and inside the segment, the text is below
   536870911 bytes, and the tail has room.
   The pointer is then a near pointer.
   A text of 256 bytes or more uses that path when the conditions above hold.
   A text of 536870911 bytes or more is passed to `capnp_new_list`.
-  The element count is the byte length plus 1 trailing NUL, and a count of 536870912 or more is rejected.
+  The element count is the byte length plus 1 trailing null (NUL), and a count of 536870912 or more is rejected.
   The longest accepted text is 536870910 bytes, Cap'n Proto C++ 1.4.0 `MAX_TEXT_SIZE`, and its element count adds 1 trailing NUL.
-After `text_near` returns false, a builder whose handle is already read requests a text below 536870911 bytes from the pointer
+  After `text_near` returns false, a builder whose handle is already read requests a text below 536870911 bytes from the pointer
   segment.
   An occupied slot is left alone, so a replacement uses that request.
   The object is placed in that segment only when the segment can hold it.
   When the pointer segment is too short for the object, the latest segment is tried with 1 landing-pad word in front of the object.
-  A new segment is opened when the latest segment is too short for the object and that pad.
+  When that latest segment is also short, a new segment opens with the same 1 word pad.
   An unread handle calls the list allocator with no preferred segment.
 - Text decode of a plain struct is faster.
   The struct fields are Bool, integer, float, Text, List(Int32).
@@ -122,7 +122,7 @@ After `text_near` returns false, a builder whose handle is already read requests
   (foo,) writes 0 bytes.
   (([1])) keeps the list element.
   -.foo keeps the message.
-  import "..."(x) and import "...".foo write 0 bytes.
+  `import "..."(x)` and `import "...".foo` write 0 bytes.
   A sigil in a named value keeps the later field.
   A bracket inside a missed group stays outside the following list.
 - -inf selects a union group arm and stores the float.
@@ -159,29 +159,31 @@ After `text_near` returns false, a builder whose handle is already read requests
   The message handle keeps npad as its last component. Its byte size is a compiler choice.
 - A comment inside (,) leaves the struct unset.
   A closing parenthesis in that comment stays in the comment.
-  A quote or a backtick in that comment stays in the comment.
+  A quote or a backtick there remains part of the comment.
 - A comment inside the parentheses still opens the list.
   A newline comment before ([],) stores the empty list.
-  A newline comment before ([2]) stores [2].
+  The same comment before ([2]) stores [2].
 - A comment or a backtick after a missed number stays inside that value.
   Junk after a parenthesized unsigned comma leaves that value unset.
-  A finished call, a non-token byte, or a non-ASCII byte inside that value writes 0 bytes.
+  That value writes 0 bytes on a finished call, a non-token byte, or a non-ASCII byte.
   +(1) on a non-number keeps the message.
 - A data store whose segment is outside 1:nsegs returns CAPNP_ERR_BOUNDS before the byte list is built.
-  Generated init and set return before they allocate when the segment is outside 1:nsegs.
-  Dynamic init and a same-message dynamic set return before they allocate.
-  A codec struct allocation and a codec list allocation return before they allocate.
+  Generated init and set return before they allocate on a segment past 1:nsegs.
+  Dynamic init and a same-message dynamic set return early, with no allocation.
+  A codec struct allocation and a codec list allocation stop before any new object.
   A missed Int32 prefix returns before it allocates.
   An upgrade of a slot of at least 0 on a dropped host returns CAPNP_ERR_SEGMENT before the new struct or list.
   An upgrade of slot -1 returns CAPNP_ERR_BOUNDS when the object segment is outside 1:nsegs.
   A null object returns before the segment read.
-- A field load, field store, pointer store, or copy through a handle whose segment is past the message's segment count returns the
-  default or `CAPNP_ERR_BOUNDS`.
+- The builder rejects a handle before allocating when its object lies outside the live bytes of its segment.
+  `capnp_copy` rejects a dropped or truncated source before allocating.
+- The call returns the default or `CAPNP_ERR_BOUNDS` for a field load, a field store, a pointer store, or a copy
+  through a handle whose segment is past the message's segment count.
   A handle into segment 2 no longer faults after its message is started again as a default builder.
 - A field narrower than 64 bits stores the low bits of a quoted JSON integer.
   The decode reports a recoverable failure when those bits differ.
   An unquoted JSON number of at least 2^63 stores 127, 32767, or 2147483647 in an Int8, Int16, or Int32 field.
-  That number stores 255, 65535, or 4294967295 in a Uint8, Uint16, or Uint32 field, and the decode reports a recoverable failure.
+  That number stores 255, 65535, or 4294967295 in a Uint8, Uint16, or Uint32 field. The decode reports a recoverable failure.
 - A finished member after a struct list element writes 0 bytes. Junk after that member keeps the list.
 - A finished member in a struct list element writes 0 bytes.
   Junk after that element keeps the message.
@@ -217,7 +219,7 @@ After `text_near` returns false, a builder whose handle is already read requests
   (-1(x)) on a list or a bool writes 0 bytes.
   A tuple in a group keeps the later field.
 - A missed scalar leaves the previous union arm in place.
-  A stored scalar sets the discriminant and keeps the other arm's bits.
+  A stored scalar sets the `discriminant` and keeps the other arm's bits.
 - A named union set again inside 1 group keeps the later value.
   A later value of the parent group keeps the text pointer.
 - A negative text integer that fits in Int64 stores 0 on an unsigned field.
@@ -234,7 +236,7 @@ After `text_near` returns false, a builder whose handle is already read requests
   A finished call in that list writes 0 bytes.
 - A parenthesized unsigned text integer above 2^63 still reads the next field.
 - A parenthesized unsigned value keeps the message when a call has junk or a second element.
-  A member of a nested group, a list, a string, or a blob writes 0 bytes.
+  That member writes 0 bytes for a nested group, a list, a string, or a blob.
 - A positional comma still reads a later named field.
   (g = (,,1, n = 8), tag = 4) stores n.
 - A positional list inside a tuple stays in that tuple.
@@ -254,8 +256,8 @@ After `text_near` returns false, a builder whose handle is already read requests
 - A struct pointer stays set when its union group ends on an empty slot.
   (mid = (inner = (.5(x)))) keeps the outer struct.
   (v = (1+) junk) leaves the value unset.
-- A text integer of at least 2^63 on a UInt8, UInt16, or UInt32 field stores 255, 65535, or 4294967295, and the decode reports a
-  failure.
+- At 2^63 or above, that text integer stores 255, 65535, or 4294967295 on a UInt8, UInt16, or UInt32 field.
+  The decode reports a failure.
 - A text or data store whose pointer slot is out of range returns before it allocates.
   An out-of-range decimal element leaves the segment length unchanged.
 - A token the 1.4.0 lexer rejects writes 0 bytes on every field.
@@ -274,7 +276,7 @@ After `text_near` returns false, a builder whose handle is already read requests
 - A wrong-type literal, a union arm, and a non-list element now follow Cap'n Proto 1.4.0.
 - An empty segment table is allocated with a length that is not a compile-time constant, so the allocation status stays checked when
   LFortran drops the check for a literal zero length.
-- An extended RPC server's type-bound `dispatch` runs again on gfortran and LFortran when `dispatch_fp` is null.
+- `dispatch` runs again on gfortran and LFortran for an extended RPC server when `dispatch_fp` is null.
 - An extra parenthesis keeps the unsigned range error.
   ((foo)) prints the empty struct, and ((0X10), tag = 4) writes 0 bytes.
 - An integer or float value stores 0 when an unquoted JSON exponent has no digits, and the decode reports a recoverable failure.
@@ -295,7 +297,7 @@ After `text_near` returns false, a builder whose handle is already read requests
 - Junk after a finished plain group keeps the previous value.
   A union arm still clears.
 - Junk after a list element zeros every union arm.
-  A group init still keeps every arm except discriminant 0.
+  A group init still keeps every arm except `discriminant` 0.
 - Junk after a list leaves a list stored earlier in that slot.
   A deferred name in an unfinished list stays fatal.
 - Junk after a list prints the message when an element name is finished.
