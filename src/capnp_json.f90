@@ -4966,6 +4966,52 @@ contains
       call buf_add(json_scratch, '"', err)
    end subroutine json_quote_arena
 
+   subroutine json_quote_view(view, err)
+      integer(int8), pointer, intent(in) :: view(:)
+      integer, intent(out) :: err
+      integer :: n, lb, i, c, stat
+      character(len=:), allocatable :: raw, quoted
+      logical :: special
+      err = CAPNP_OK
+      if (.not. associated(view)) then
+         call buf_add(json_scratch, '""', err)
+         return
+      end if
+      n = size(view)
+      if (n <= 0) then
+         call buf_add(json_scratch, '""', err)
+         return
+      end if
+      lb = lbound(view, 1)
+      special = .false.
+      do i = 0, n - 1
+         c = iand(int(view(lb + i)), 255)
+         if (c < 32 .or. c == 34 .or. c == 92) then
+            special = .true.
+            exit
+         end if
+      end do
+      if (.not. special) then
+         call buf_add(json_scratch, '"', err)
+         if (err /= CAPNP_OK) return
+         call json_add_view(view, err)
+         if (err /= CAPNP_OK) return
+         call buf_add(json_scratch, '"', err)
+         return
+      end if
+      allocate (character(len=n) :: raw, stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      do i = 1, n
+         raw(i:i) = achar(iand(int(view(lb + i - 1)), 255))
+      end do
+      call json_quote(raw, quoted, err)
+      if (err /= CAPNP_OK) return
+      call buf_add(json_scratch, quoted, err)
+   end subroutine json_quote_view
+
    subroutine json_i32_arena(bytes, off, nelem, err)
       integer(int8), intent(in) :: bytes(0:)
       integer(int64), intent(in) :: off, nelem
@@ -5124,22 +5170,25 @@ contains
                if (associated(q%msg)) then
                   if (allocated(q%msg%arena_a)) then
                      call json_quote_arena(q%msg%arena_a, q%off, q%nelem, err)
+                     if (err == CAPNP_ERR_KIND) then
+                        kind_bad = .true.
+                        err = CAPNP_OK
+                        call buf_add(json_scratch, '""', err)
+                     end if
                      return
                   end if
                end if
             end if
          end if
          call capnp_get_text_view(p, int(pf%off), view, err)
-         if (err /= CAPNP_OK) return
-         call buf_add(json_scratch, '"', err)
-         if (err /= CAPNP_OK) return
-         if (associated(view)) then
-            if (size(view) > 0) then
-               call json_add_view(view, err)
-               if (err /= CAPNP_OK) return
-            end if
+         if (err == CAPNP_ERR_KIND) then
+            kind_bad = .true.
+            err = CAPNP_OK
+            call buf_add(json_scratch, '""', err)
+            return
          end if
-         call buf_add(json_scratch, '"', err)
+         if (err /= CAPNP_OK) return
+         call json_quote_view(view, err)
          return
       end if
       if (pf%tw == TYPE_VOID) then
