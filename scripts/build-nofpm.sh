@@ -124,6 +124,8 @@ TEST_MODULES=(
 TEST_PROGRAMS=(
   test/reentrancy.f90
   test/rpc_extend_echo.F90
+  test/scratch_threads_mod.f90
+  test/scratch_threads.f90
 )
 
 # Run one command with retries (qemu/gfortran occasional SIGSEGV).
@@ -314,15 +316,21 @@ for suite in "${SUITES[@]}"; do
   fi
 done
 
+prog_objs=("${TEST_C_OBJS[@]}")
 for prog in "${TEST_PROGRAMS[@]}"; do
   name=$(basename "$prog")
   name="${name%.f90}"
   name="${name%.F90}"
-  link_exe "$OUT/test/$name" "$prog" "${TEST_C_OBJS[@]}" "${LIB_OBJS[@]}" -lpthread
-  echo "== $name"
-  if ! "$OUT/test/$name"; then
-    echo "test program failed: $name" >&2
-    status=3
+  if grep -Eq '^[[:space:]]*program[[:space:]]' "$prog"; then
+    link_exe "$OUT/test/$name" "$prog" "${prog_objs[@]}" "${LIB_OBJS[@]}" -lpthread
+    echo "== $name"
+    if ! "$OUT/test/$name"; then
+      echo "test program failed: $name" >&2
+      status=3
+    fi
+  else
+    compile_unit "$prog" "$OUT/$name.o"
+    prog_objs+=("$OUT/$name.o")
   fi
 done
 exit $status

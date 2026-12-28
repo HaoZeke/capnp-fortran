@@ -629,6 +629,15 @@ contains
       end select
    end subroutine dyn_resolve_anyptr
 
+   !> CAPNP_ERR_BOUNDS when p was bound to an older message generation.
+   subroutine dyn_reject_stale(p, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(out) :: err
+      err = CAPNP_OK
+      if (.not. associated(p%msg)) return
+      if (p%live_gen /= p%msg%live_gen) err = CAPNP_ERR_BOUNDS
+   end subroutine dyn_reject_stale
+
    !> Zero one slot. Wire zero reads back as the field's default.
    subroutine dyn_zero_slot(p, f, err)
       type(capnp_ptr_t), intent(in) :: p, f
@@ -1559,6 +1568,8 @@ contains
       if (.not. associated(host%msg) .or. .not. associated(q%msg)) return
       if (associated(q%msg, host%msg)) return
       if (.not. host%msg%is_builder) return
+      call dyn_reject_stale(host, err)
+      if (err /= CAPNP_OK) return
       copied = capnp_copy(host%msg, q, err)
       if (err /= CAPNP_OK) return
       q = copied
@@ -2204,6 +2215,8 @@ contains
       if (present(adopt)) do_adopt = adopt
       call dyn_field(schema, idx, fname, f, err)
       if (err /= CAPNP_OK) return
+      call dyn_reject_stale(p, err)
+      if (err /= CAPNP_OK) return
       if (field_which(f) == FIELD_GROUP) then
          call dyn_set_group(schema, idx, p, f, value, do_adopt, err)
          return
@@ -2440,6 +2453,8 @@ contains
       type(capnp_ptr_t) :: t, q, elem
       integer(int64) :: off
       integer :: cidx, slot
+      call dyn_reject_stale(dst, err)
+      if (err /= CAPNP_OK) return
       call dyn_set_in_union(schema, gidx, dst, f, err)
       if (err /= CAPNP_OK) return
       if (field_which(f) == FIELD_GROUP) then
@@ -2662,6 +2677,8 @@ contains
       if (err /= CAPNP_OK) return
       call dyn_init_target(schema, idx, p, f, t, TYPE_STRUCT, err)
       if (err /= CAPNP_OK) return
+      call dyn_reject_stale(p, err)
+      if (err /= CAPNP_OK) return
       ! dynamic.c++ init (672-706) runs setInUnion before any check.
       call dyn_set_in_union(schema, idx, p, f, err)
       if (err /= CAPNP_OK) return
@@ -2719,6 +2736,8 @@ contains
       t = field_slot_type(f, err)
       if (err /= CAPNP_OK) return
       call dyn_init_target(schema, idx, p, f, t, TYPE_LIST, err)
+      if (err /= CAPNP_OK) return
+      call dyn_reject_stale(p, err)
       if (err /= CAPNP_OK) return
       ! dynamic.c++ init(field, size) (708-752) runs setInUnion before any
       ! check, so a failed init still selects the arm.

@@ -5,7 +5,12 @@ module test_wire
    use capnp
    use capnp_codec, only: capnp_codec_new_struct, capnp_codec_alloc_list
    use capnp_dynamic, only: capnp_dyn_schema_t, capnp_dyn_load, capnp_dyn_find, &
-                            capnp_dyn_field_schema, capnp_dyn_free
+                            capnp_dyn_field_schema, capnp_dyn_free, capnp_dyn_new_root, &
+                            capnp_dyn_set_bool, capnp_dyn_setp, capnp_dyn_init_struct, &
+                            capnp_dyn_init_list
+   use rpc_capnp, only: message_t, message_new, message_unimplemented_init, &
+                        payload_t, payload_new, payload_content_set, &
+                        exception_t, exception_new, exception_reason_set
    use capnp_schema, only: type_list_element
    implicit none
    private
@@ -4244,10 +4249,17 @@ contains
    subroutine test_reinit_reuse_offset(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
-      type(capnp_ptr_t) :: old, fresh, copied, unread
+      type(capnp_ptr_t) :: old, fresh, copied, unread, ilist, plist, q, nil
+      type(capnp_dyn_schema_t) :: schema
+      type(message_t) :: old_msg, live_msg, made
+      type(payload_t) :: old_pay, live_pay
+      type(exception_t) :: old_exc, live_exc
       integer(int8) :: raw(1)
+      integer(int8), allocatable :: schema_bytes(:)
+      integer(int32), target :: ivals(0:3)
       integer(int64) :: bump, old_off
-      integer :: err, nsegs
+      character(len=2), target :: texts(2)
+      integer :: err, nsegs, sink_idx
       raw(1) = iachar('Q', int8)
       call capnp_message_init_builder(msg, err)
       old = capnp_new_struct(msg, 1, 1, err)
@@ -4310,6 +4322,160 @@ contains
       call capnp_set_bool(fresh, 0_int64, .true., err)
       call check(error, err == CAPNP_OK .and. msg%nsegs == nsegs, &
                  'reuse: new handle stores')
+      if (allocated(error)) return
+      nil = capnp_ptr_t()
+      call capnp_set_root(msg, nil, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'reuse: null root has no message')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      ilist = capnp_new_list(msg, CAPNP_SZ_FOUR, 4_int64, err)
+      call check(error, err == CAPNP_OK, 'reuse bulk: i32 list')
+      if (allocated(error)) return
+      old_off = ilist%off
+      call capnp_message_init_builder(msg, err)
+      fresh = capnp_new_list(msg, CAPNP_SZ_FOUR, 4_int64, err)
+      call check(error, err == CAPNP_OK .and. fresh%off == old_off, &
+                 'reuse bulk: i32 offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      ivals = [9_int32, 8_int32, 7_int32, 6_int32]
+      call capnp_list_set_items_i32(ilist, ivals, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse bulk: i32 items')
+      if (allocated(error)) return
+      call capnp_list_set_items_i32(fresh, ivals, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'reuse bulk: live i32 items')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      plist = capnp_new_list(msg, CAPNP_SZ_PTR, 2_int64, err)
+      call check(error, err == CAPNP_OK, 'reuse bulk: pointer list')
+      if (allocated(error)) return
+      old_off = plist%off
+      call capnp_message_init_builder(msg, err)
+      fresh = capnp_new_list(msg, CAPNP_SZ_PTR, 2_int64, err)
+      call check(error, err == CAPNP_OK .and. fresh%off == old_off, &
+                 'reuse bulk: pointer offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      texts(1) = 'ab'
+      texts(2) = 'cd'
+      call capnp_list_set_texts(plist, texts, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse bulk: texts')
+      if (allocated(error)) return
+      call capnp_list_set_texts(fresh, texts, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > bump, &
+                 'reuse bulk: live texts grow')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      old_msg = message_new(msg, err)
+      call check(error, err == CAPNP_OK, 'reuse rpc: message')
+      if (allocated(error)) return
+      old_off = old_msg%p%off
+      call capnp_message_init_builder(msg, err)
+      live_msg = message_new(msg, err)
+      call check(error, err == CAPNP_OK .and. live_msg%p%off == old_off, &
+                 'reuse rpc: message offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      made = message_unimplemented_init(old_msg, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse rpc: unimplemented init')
+      if (allocated(error)) return
+      made = message_unimplemented_init(live_msg, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > bump, &
+                 'reuse rpc: live unimplemented init')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      old_pay = payload_new(msg, err)
+      call check(error, err == CAPNP_OK, 'reuse rpc: payload')
+      if (allocated(error)) return
+      old_off = old_pay%p%off
+      call capnp_message_init_builder(msg, err)
+      live_pay = payload_new(msg, err)
+      call check(error, err == CAPNP_OK .and. live_pay%p%off == old_off, &
+                 'reuse rpc: payload offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call payload_content_set(old_pay, nil, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse rpc: payload set')
+      if (allocated(error)) return
+      call payload_content_set(live_pay, nil, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'reuse rpc: live null payload')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      old_exc = exception_new(msg, err)
+      call check(error, err == CAPNP_OK, 'reuse rpc: exception')
+      if (allocated(error)) return
+      old_off = old_exc%p%off
+      call capnp_message_init_builder(msg, err)
+      live_exc = exception_new(msg, err)
+      call check(error, err == CAPNP_OK .and. live_exc%p%off == old_off, &
+                 'reuse rpc: exception offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call exception_reason_set(old_exc, 'no', err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse rpc: exception text')
+      if (allocated(error)) return
+      call exception_reason_set(live_exc, 'ok', err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > bump, &
+                 'reuse rpc: live exception text')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_read_file('test/fixtures/kitchen.cgr.bin', schema_bytes, err)
+      call check(error, err == CAPNP_OK, 'reuse dyn: schema')
+      if (allocated(error)) return
+      call capnp_dyn_load(schema, schema_bytes, err)
+      sink_idx = capnp_dyn_find(schema, 'Sink', err)
+      call check(error, err == CAPNP_OK .and. sink_idx > 0, 'reuse dyn: sink')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      old = capnp_dyn_new_root(schema, sink_idx, msg, err)
+      call check(error, err == CAPNP_OK, 'reuse dyn: root')
+      if (allocated(error)) return
+      old_off = old%off
+      call capnp_message_init_builder(msg, err)
+      fresh = capnp_dyn_new_root(schema, sink_idx, msg, err)
+      call check(error, err == CAPNP_OK .and. fresh%off == old_off, 'reuse dyn: offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call capnp_dyn_set_bool(schema, sink_idx, old, 'flag', .false., err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse dyn: bool')
+      if (allocated(error)) return
+      q = capnp_dyn_init_struct(schema, sink_idx, old, 'origin', err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse dyn: init struct')
+      if (allocated(error)) return
+      q = capnp_dyn_init_list(schema, sink_idx, old, 'tags', 1_int64, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse dyn: init list')
+      if (allocated(error)) return
+      call capnp_dyn_setp(schema, sink_idx, old, 'stuff', nil, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse dyn: setp')
+      if (allocated(error)) return
+      call capnp_dyn_set_bool(schema, sink_idx, fresh, 'flag', .false., err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'reuse dyn: live bool')
+      if (allocated(error)) return
+      call capnp_dyn_setp(schema, sink_idx, fresh, 'stuff', nil, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'reuse dyn: live null setp')
+      call capnp_dyn_free(schema)
       call capnp_message_free(msg)
    end subroutine test_reinit_reuse_offset
 

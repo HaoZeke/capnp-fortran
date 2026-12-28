@@ -3842,6 +3842,10 @@ contains
          call capnp_list_set_i8 (opened(p), i, v, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -3995,6 +3999,10 @@ contains
          call capnp_list_set_all_i8 (r, arr, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       n = capnp_list_len(p)
       if (size(arr, kind=int64) /= n) then
@@ -4138,6 +4146,10 @@ contains
             return
          end if
          call capnp_list_set_i16 (opened(p), i, v, err)
+         return
+      end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       err = CAPNP_OK
@@ -4285,6 +4297,10 @@ contains
          call capnp_list_set_all_i16 (r, arr, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       n = capnp_list_len(p)
       if (size(arr, kind=int64) /= n) then
@@ -4430,6 +4446,10 @@ contains
          call capnp_list_set_i32 (opened(p), i, v, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -4563,6 +4583,10 @@ contains
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
          call capnp_list_set_all_i32 (r, arr, err)
+         return
+      end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       err = CAPNP_OK
@@ -4710,6 +4734,10 @@ contains
          call capnp_list_set_i64 (opened(p), i, v, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -4843,6 +4871,10 @@ contains
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
          call capnp_list_set_all_i64 (r, arr, err)
+         return
+      end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       err = CAPNP_OK
@@ -5515,6 +5547,10 @@ contains
          call capnp_list_set_bool(opened(p), i, v, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -5861,6 +5897,10 @@ contains
          call capnp_list_set_text(r, i, str, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%frozen) then
          err = CAPNP_ERR_ARG
          return
@@ -6003,6 +6043,10 @@ contains
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
          call capnp_list_set_all_bool(r, arr, err)
+         return
+      end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       err = CAPNP_OK
@@ -9367,6 +9411,10 @@ contains
          call capnp_list_set_struct_i32(r, off, arr, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (p%kind /= CAPNP_PK_LIST .or. .not. associated(p%msg)) then
          err = CAPNP_ERR_KIND
@@ -9923,6 +9971,10 @@ contains
          call capnp_list_set_texts(r, texts, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen .or. .not. associated(p%msg)) then
          err = CAPNP_ERR_ARG
@@ -10140,6 +10192,10 @@ contains
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
          call capnp_list_set_text_decs(r, lead, nums, width, trail, err)
+         return
+      end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       err = CAPNP_OK
@@ -10797,6 +10853,10 @@ contains
          call capnp_list_set_slice_i8 (r, offset, count, arr, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (count < 0_int64) then
          err = CAPNP_ERR_ARG
@@ -10911,6 +10971,10 @@ contains
          end if
          r = opened(p)
          call capnp_list_set_items_i8 (r, arr, err)
+         return
+      end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       err = CAPNP_OK
@@ -11031,6 +11095,10 @@ contains
          call capnp_list_set_slice_i16 (r, offset, count, arr, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (count < 0_int64) then
          err = CAPNP_ERR_ARG
@@ -11145,6 +11213,10 @@ contains
          end if
          r = opened(p)
          call capnp_list_set_items_i16 (r, arr, err)
+         return
+      end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       err = CAPNP_OK
@@ -11265,6 +11337,10 @@ contains
          call capnp_list_set_slice_i32 (r, offset, count, arr, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (count < 0_int64) then
          err = CAPNP_ERR_ARG
@@ -11379,6 +11455,10 @@ contains
          end if
          r = opened(p)
          call capnp_list_set_items_i32 (r, arr, err)
+         return
+      end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       err = CAPNP_OK
@@ -11499,6 +11579,10 @@ contains
          call capnp_list_set_slice_i64 (r, offset, count, arr, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (count < 0_int64) then
          err = CAPNP_ERR_ARG
@@ -11613,6 +11697,10 @@ contains
          end if
          r = opened(p)
          call capnp_list_set_items_i64 (r, arr, err)
+         return
+      end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       err = CAPNP_OK
@@ -11733,6 +11821,10 @@ contains
          call capnp_list_set_slice_f32 (r, offset, count, arr, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (count < 0_int64) then
          err = CAPNP_ERR_ARG
@@ -11838,6 +11930,10 @@ contains
          end if
          r = opened(p)
          call capnp_list_set_items_f32 (r, arr, err)
+         return
+      end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       err = CAPNP_OK
@@ -11958,6 +12054,10 @@ contains
          call capnp_list_set_slice_f64 (r, offset, count, arr, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (count < 0_int64) then
          err = CAPNP_ERR_ARG
@@ -12065,6 +12165,10 @@ contains
          call capnp_list_set_items_f64 (r, arr, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (p%frozen) then
          err = CAPNP_ERR_ARG
@@ -12152,6 +12256,10 @@ contains
          call capnp_list_set_slice_bool(r, offset, count, arr, err)
          return
       end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       err = CAPNP_OK
       if (count < 0_int64) then
          err = CAPNP_ERR_ARG
@@ -12232,6 +12340,10 @@ contains
          end if
          r = opened(p)
          call capnp_list_set_items_bool(r, arr, err)
+         return
+      end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       err = CAPNP_OK

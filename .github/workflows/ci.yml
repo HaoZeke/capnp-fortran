@@ -69,6 +69,10 @@ jobs:
       # The depth suite is the image that used to abort on a double-far cap.
       - name: depth suite under gfortran -fcheck=all
         run: pixi run -- fpm test tester --flag=-fcheck=all -- depth
+      # pthread workers, compiled without OpenMP. The saved encode buffer
+      # is one object in that build, so each worker must keep its own bytes.
+      - name: compact encode scratch is private to each pthread
+        run: pixi run -- fpm test --target scratch_threads
       - name: codecs agree across OpenMP threads
         env:
           OMP_NUM_THREADS: 4
