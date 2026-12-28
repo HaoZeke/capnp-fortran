@@ -124,7 +124,8 @@ TEST_MODULES=(
 TEST_PROGRAMS=(
   test/reentrancy.f90
   test/rpc_extend_echo.F90
-  test/scratch_threads_mod.f90
+  test/scratch_state.f90
+  test/scratch_worker.f90
   test/scratch_threads.f90
 )
 
