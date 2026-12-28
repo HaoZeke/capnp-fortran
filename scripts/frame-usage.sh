@@ -71,7 +71,7 @@ source_stamp() {
       "$src/src/capnp_kinds.f90" \
       "$src/src/capnp_endian.F90" \
       "$src/src/capnp_pointer.f90" \
-      "$src/src/capnp_arena.f90" \
+      "$src/src/capnp_arena.F90" \
       "$src/src/capnp_message.f90"
   } | sha256sum | awk '{print $1}'
 }
@@ -88,7 +88,7 @@ compile_one() {
     "$fc" "${FPM_FLAGS[@]}" "$opt" -g -fstack-usage -fcallgraph-info=su -J . \
       -c "$src/src/capnp_pointer.f90" -o capnp_pointer.o
     "$fc" "${FPM_FLAGS[@]}" "$opt" -g -fstack-usage -fcallgraph-info=su -J . \
-      -c "$src/src/capnp_arena.f90" -o capnp_arena.o
+      -c "$src/src/capnp_arena.F90" -o capnp_arena.o
     "$fc" "${FPM_FLAGS[@]}" "$opt" -g -fstack-usage -fcallgraph-info=su \
       -fopt-info-inline-optimized-missed=inline.txt -I . -J . \
       -c "$src/src/capnp_message.f90" -o capnp_message.o

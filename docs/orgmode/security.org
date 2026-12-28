@@ -57,7 +57,7 @@ Deserialize those bytes with a reader.
 
 A segment above 536870912 words is rejected. A first segment above
 536870911 words is rejected (=MAX_SEGMENT_WORDS= and
-=LAST_LEGAL_SEGMENT_WORDS= in =src/capnp_arena.f90=). 536870912 words
+=LAST_LEGAL_SEGMENT_WORDS= in =src/capnp_arena.F90=). 536870912 words
 is 4 GiB.
 
 =capnp_is_canonical= still stops a builder walk at 64 levels. A

@@ -497,7 +497,9 @@ contains
    end subroutine capnp_message_table
 
    subroutine stamp_assign_id(msg)
+#if defined(__GNUC__) && (__GNUC__ >= 13)
       !GCC$ ATTRIBUTES NOINLINE :: stamp_assign_id
+#endif
       type(capnp_message_t), intent(inout), target :: msg
       type(c_ptr) :: p
       integer(c_intptr_t) :: id
@@ -937,7 +939,9 @@ contains
    ! The assign_id test then moves the builder fast path 16 bytes off a 64 byte boundary.
    ! That build runs large build_scalars 4% slower.
    subroutine release_message(msg)
+#if defined(__GNUC__) && (__GNUC__ >= 13)
       !GCC$ ATTRIBUTES NOINLINE :: release_message
+#endif
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_message_t), intent(inout) :: msg
       integer :: i, nseg

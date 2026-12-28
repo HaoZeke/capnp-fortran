@@ -11,7 +11,7 @@ SOURCES=(
   src/capnp_kinds.f90
   src/capnp_endian.F90
   src/capnp_pointer.f90
-  src/capnp_arena.f90
+  src/capnp_arena.F90
   src/capnp_message.f90
   src/capnp_any.f90
   src/capnp_serialize.f90
