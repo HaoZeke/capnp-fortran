@@ -241,31 +241,70 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       type(capnp_dyn_schema_t), intent(out) :: schema
       character(len=*), intent(in) :: src
+      character(len=:), allocatable :: dir, cap, cgr
       integer(int8), allocatable :: bytes(:)
       integer :: err, u, st, cs
       if (allocated(error)) return
-      open (newunit=u, file='/tmp/parity161.capnp', status='replace', action='write', &
-            iostat=err)
+      dir = parity_dir()
+      cap = dir//'/parity161.capnp'
+      cgr = dir//'/parity161.cgr'
+      open (newunit=u, file=cap, status='replace', action='write', iostat=err)
       if (err /= 0) then
          call test_failed(error, 'write schema')
+         call remove_parity(dir)
          return
       end if
       write (u, '(a)', iostat=err) src
       close (u)
       if (err /= 0) then
          call test_failed(error, 'write schema')
+         call remove_parity(dir)
          return
       end if
-      call execute_command_line('capnp compile -o- /tmp/parity161.capnp > /tmp/parity161.cgr', &
+      call execute_command_line('capnp compile -o- "'//cap//'" > "'//cgr//'"', &
                                 exitstat=st, cmdstat=cs, wait=.true.)
       if (cs /= 0 .or. st /= 0) then
          call test_failed(error, 'compile schema')
+         call remove_parity(dir)
          return
       end if
-      call capnp_read_file('/tmp/parity161.cgr', bytes, err)
+      call capnp_read_file(cgr, bytes, err)
+      call remove_parity(dir)
       call capnp_dyn_load(schema, bytes, err)
       if (err /= CAPNP_OK) call test_failed(error, 'load schema')
    end subroutine compile_src
+
+   !> A pid-suffixed directory under TMPDIR. Two suites must not share
+   !> parity161.capnp.
+   function parity_dir() result(dir)
+      character(len=:), allocatable :: dir
+      character(len=512) :: env
+      character(len=16) :: pid
+      integer :: n, st, rc, cs
+      interface
+         function c_getpid() bind(c, name='getpid') result(p)
+            import :: c_int
+            integer(c_int) :: p
+         end function c_getpid
+      end interface
+      call get_environment_variable('TMPDIR', env, length=n, status=st)
+      if (st /= 0 .or. n < 1) then
+         dir = '/tmp'
+      else
+         dir = env(1:n)
+         if (dir(len(dir):len(dir)) == '/') dir = dir(:len(dir) - 1)
+      end if
+      write (pid, '(i0)') int(c_getpid())
+      dir = dir//'/capnpf-parity161-'//trim(pid)
+      call execute_command_line('mkdir -p "'//dir//'"', exitstat=rc, cmdstat=cs)
+      if (cs /= 0 .or. rc /= 0) error stop 'test_parity161: cannot create work directory'
+   end function parity_dir
+
+   subroutine remove_parity(dir)
+      character(len=*), intent(in) :: dir
+      integer :: rc, cs
+      call execute_command_line('rm -rf "'//dir//'"', exitstat=rc, cmdstat=cs)
+   end subroutine remove_parity
 
    subroutine run_schema(error)
       type(error_type), allocatable, intent(out) :: error

@@ -15,7 +15,9 @@ module test_wire
    implicit none
    private
 
-   public :: collect_wire
+   public :: collect_wire, release_wire_tmp
+
+   character(len=:), allocatable :: wire_root
 
 contains
 
@@ -3037,16 +3039,44 @@ contains
    function reader_pid_path(tag) result(path)
       character(len=*), intent(in) :: tag
       character(len=:), allocatable :: path
+      path = wire_dir()//'/'//tag//'.bin'
+   end function reader_pid_path
+
+   !> One directory per process, under TMPDIR.
+   function wire_dir() result(dir)
+      character(len=:), allocatable :: dir
+      character(len=512) :: env
       character(len=16) :: buf
+      integer :: n, st, rc, cs
       interface
          function c_getpid() bind(c, name='getpid') result(pid)
             use iso_c_binding, only: c_int
             integer(c_int) :: pid
          end function c_getpid
       end interface
+      if (allocated(wire_root)) then
+         dir = wire_root
+         return
+      end if
+      call get_environment_variable('TMPDIR', env, length=n, status=st)
+      if (st /= 0 .or. n < 1) then
+         wire_root = '/tmp'
+      else
+         wire_root = env(1:n)
+         if (wire_root(len(wire_root):len(wire_root)) == '/') &
+            wire_root = wire_root(:len(wire_root) - 1)
+      end if
       write (buf, '(i0)') int(c_getpid())
-      path = '/tmp/capnpf-wire-'//trim(buf)//'-'//tag//'.bin'
-   end function reader_pid_path
+      wire_root = wire_root//'/capnpf-wire-'//trim(buf)
+      call execute_command_line('mkdir -p "'//wire_root//'"', exitstat=rc, cmdstat=cs)
+      dir = wire_root
+   end function wire_dir
+
+   subroutine release_wire_tmp()
+      integer :: rc, cs
+      if (.not. allocated(wire_root)) return
+      call execute_command_line('rm -rf "'//wire_root//'"', exitstat=rc, cmdstat=cs)
+   end subroutine release_wire_tmp
 
    subroutine close_delete(unit, path)
       integer, intent(in) :: unit
@@ -3780,8 +3810,10 @@ contains
       integer(int8) :: none(0), zframe(0:7), tframe(0:7), sframe(0:3)
       integer(c_intptr_t) :: id
       integer :: err, unit
-      character(len=*), parameter :: path = '/tmp/capnp-clear-assign.bin'
-      character(len=*), parameter :: ppath = '/tmp/capnp-clear-assign.pk'
+      character(len=:), allocatable :: path, ppath, misspath
+      path = wire_dir()//'/clear-assign.bin'
+      ppath = wire_dir()//'/clear-assign.pk'
+      misspath = wire_dir()//'/clear-assign-missing.bin'
       call capnp_message_init_builder(src, err)
       if (err /= CAPNP_OK) then
          call check(error, .false., 'clear: source')
@@ -3885,7 +3917,7 @@ contains
       call capnp_deserialize_bytes(bytes, arr(1), err)
       call keep_clear(error, 'clear: array', arr(1), err, .true.)
       if (allocated(error)) return
-      call capnp_read_message('/tmp/capnp-clear-assign-missing.bin', missing, err)
+      call capnp_read_message(misspath, missing, err)
       call check(error, err == CAPNP_ERR_IO .and. missing%assign_id /= 0_c_intptr_t .and. &
                  missing%nsegs == 0, 'clear: missing file')
       if (allocated(error)) return

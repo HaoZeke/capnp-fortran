@@ -53,8 +53,21 @@ contains
       if (allocated(tmp)) return
       pid = c_getpid()
       write (buf, '(i0)') pid
-      tmp = '/tmp/capnpf-codec-'//trim(buf)
+      tmp = tmp_parent()//'/capnpf-codec-'//trim(buf)
    end subroutine init_codec_tmp
+
+   function tmp_parent() result(parent)
+      character(len=:), allocatable :: parent
+      character(len=512) :: env
+      integer :: n, st
+      call get_environment_variable('TMPDIR', env, length=n, status=st)
+      if (st /= 0 .or. n < 1) then
+         parent = '/tmp'
+         return
+      end if
+      parent = env(1:n)
+      if (parent(len(parent):len(parent)) == '/') parent = parent(:len(parent) - 1)
+   end function tmp_parent
 
    !> Remove this process's codec directory. A shared /tmp name collides
    !> when two suites run together.
@@ -1497,7 +1510,7 @@ contains
          //' && ! "$CAP" eval schema/kitchen.capnp "primes[9]" 2>/dev/null' &
          //' && ! "$CAP" convert bogus:text schema/common.capnp Vec3 < /dev/null 2>/dev/null'), &
          'cli-ext: error exit codes')
-      call check_(error, index(tmp, '/tmp/capnpf-codec-') == 1, &
+      call check_(error, index(tmp, tmp_parent()//'/capnpf-codec-') == 1, &
          'cli-ext: codec files live in a per-process directory')
       call check_(error, sh(capnpf_setup() &
          //' && export CAP' &

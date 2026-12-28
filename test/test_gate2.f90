@@ -16,7 +16,7 @@ program test_gate2
          integer(c_size_t) :: r
       end function c_readlink
    end interface
-   character(len=:), allocatable :: cap
+   character(len=:), allocatable :: cap, g2root
    integer :: skipped = 0, rc0, st0, nci
    call get_environment_variable('CI', length=nci)
    call execute_command_line('command -v capnp > /dev/null 2>&1', exitstat=rc0, cmdstat=st0)
@@ -31,6 +31,7 @@ program test_gate2
       stop
    end if
    cap = capnpf_path()
+   call init_g2root()
    call case_0()
    call case_1()
    call case_2()
@@ -76,6 +77,7 @@ program test_gate2
    if (skipped > 0) then
       write (*, '(a,i0,a)') 'test_gate2: ', skipped, ' case(s) skipped'
    end if
+   call cleanup_g2root()
 contains
    !> capnpf from the same fpm profile as this test.
    function capnpf_path() result(p)
@@ -95,28 +97,76 @@ contains
       p = p//'/app/capnpf'
    end function capnpf_path
 
+   !> One directory per process, under TMPDIR, so two suites do not share
+   !> the gate files.
+   subroutine init_g2root()
+      character(len=512) :: env
+      character(len=16) :: pid
+      integer :: n, st, rc, cs
+      call get_environment_variable('TMPDIR', env, length=n, status=st)
+      if (st /= 0 .or. n < 1) then
+         g2root = '/tmp'
+      else
+         g2root = env(1:n)
+         if (g2root(len(g2root):len(g2root)) == '/') g2root = g2root(:len(g2root) - 1)
+      end if
+      write (pid, '(i0)') int(c_getpid())
+      g2root = g2root//'/capnpf-g2-'//trim(pid)
+      call execute_command_line('mkdir -p "'//g2root//'"', exitstat=rc, cmdstat=cs)
+      if (cs /= 0 .or. rc /= 0) error stop 'test_gate2: cannot create work directory'
+   end subroutine init_g2root
+
+   subroutine cleanup_g2root()
+      integer :: rc, cs
+      if (.not. allocated(g2root)) return
+      call execute_command_line('rm -rf "'//g2root//'"', exitstat=rc, cmdstat=cs)
+   end subroutine cleanup_g2root
+
+   !> The case text names files under /tmp. Point those names into this
+   !> process directory. The source splits the prefix across concatenations,
+   !> so the rewrite runs on the joined command.
+   function redirect_g2(s) result(out)
+      character(len=*), intent(in) :: s
+      character(len=:), allocatable :: out
+      integer :: i
+      integer, parameter :: n = 9
+      out = ''
+      i = 1
+      do while (i <= len(s))
+         if (i + n - 1 <= len(s) .and. s(i:i + n - 1) == '/tmp/g2-') then
+            out = out//g2root//'/'
+            i = i + n
+         else
+            out = out//s(i:i)
+            i = i + 1
+         end if
+      end do
+   end function redirect_g2
+
    !> Run one shell case. Exit 77 means a tool it needs is missing.
    subroutine gate(name, cmd)
       character(len=*), intent(in) :: name, cmd
-      character(len=64) :: path
+      character(len=:), allocatable :: script, body
       integer :: u, rc, st
-      write (path, '(a,i0,a)') '/tmp/g2-cmd-', c_getpid(), '.sh'
-      open (newunit=u, file=trim(path), status='replace')
+      script = g2root//'/cmd.sh'
+      open (newunit=u, file=script, status='replace')
       write (u, '(a)') "CAP='"//cap//"'; export CAP"
       ! A packaged capnp searches its own include directory, which a conda
       ! build does not. capnpf adds that directory, so the reference must.
       write (u, '(a)') 'if CAPNP_BIN=$(type -P capnp); then capnp() { local sub=$1; shift; ' &
          //'"$CAPNP_BIN" "$sub" -I"$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)" "$@"; }; fi'
-      write (u, '(a)') trim(cmd)
+      body = redirect_g2(cmd)
+      write (u, '(a)') body
       close (u)
-      call execute_command_line('bash '//trim(path), exitstat=rc, cmdstat=st)
-      open (newunit=u, file=trim(path))
+      call execute_command_line('bash "'//script//'"', exitstat=rc, cmdstat=st)
+      open (newunit=u, file=script)
       close (u, status='delete')
       if (rc == 77) then
          write (*, '(a)') 'test_gate2: '//name//' skipped, a tool it needs is missing'
          skipped = skipped + 1
       else if (st /= 0 .or. rc /= 0) then
          write (*, '(a)') 'test_gate2: '//name//' failed'
+         call cleanup_g2root()
          error stop 1
       end if
    end subroutine gate

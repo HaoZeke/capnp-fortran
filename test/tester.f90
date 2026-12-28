@@ -5,7 +5,7 @@ program tester
    use testdrive, only: run_testsuite, testsuite_type, &
         select_suite, run_selected, get_argument, unittest_type, &
         error_type, collect_interface
-   use test_wire, only: collect_wire
+   use test_wire, only: collect_wire, release_wire_tmp
    use test_addressbook, only: collect_addressbook
    use test_canonical, only: collect_canonical
    use test_codecs, only: collect_codecs, release_codecs_tmp
@@ -23,7 +23,7 @@ program tester
    use test_stream, only: collect_stream
    use test_codegen_parity, only: collect_codegen_parity
    use test_idents, only: collect_idents
-   use test_codegen, only: collect_codegen
+   use test_codegen, only: collect_codegen, release_codegen_tmp
    use test_rpc_lifetime, only: collect_rpc_lifetime
    use test_rpc_callback, only: collect_rpc_callback
    use test_net, only: collect_net
@@ -192,6 +192,8 @@ contains
       call release_regress_tmp()
       call release_edges_tmp()
       call release_limits_tmp()
+      call release_wire_tmp()
+      call release_codegen_tmp()
    end subroutine release_temps
 
    !> True for the RPC suites. Each of their tests runs under a deadline.

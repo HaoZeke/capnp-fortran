@@ -27,7 +27,7 @@ contains
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       character(len=16) :: buf
       write (buf, '(i0)') int(c_getpid())
-      tmp = '/tmp/capnpf-edges-'//trim(buf)
+      tmp = tmp_parent()//'/capnpf-edges-'//trim(buf)
       ! One assignment per case. An array constructor of these values
       ! leaves the case-name temporaries allocated on gfortran.
       allocate (testsuite(12))
@@ -48,6 +48,19 @@ contains
    subroutine release_edges_tmp()
       if (allocated(tmp)) call execute_command_line('rm -rf -- '//tmp, wait=.true.)
    end subroutine release_edges_tmp
+
+   function tmp_parent() result(parent)
+      character(len=:), allocatable :: parent
+      character(len=512) :: env
+      integer :: n, st
+      call get_environment_variable('TMPDIR', env, length=n, status=st)
+      if (st /= 0 .or. n < 1) then
+         parent = '/tmp'
+         return
+      end if
+      parent = env(1:n)
+      if (parent(len(parent):len(parent)) == '/') parent = parent(:len(parent) - 1)
+   end function tmp_parent
 
    subroutine check_(error, cond, name)
       type(error_type), allocatable, intent(inout) :: error

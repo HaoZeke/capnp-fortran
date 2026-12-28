@@ -28,8 +28,21 @@ contains
       if (allocated(tmp)) return
       pid = c_getpid()
       write (buf, '(i0)') pid
-      tmp = '/tmp/capnpf-limits-'//trim(buf)
+      tmp = tmp_parent()//'/capnpf-limits-'//trim(buf)
    end subroutine init_tmp
+
+   function tmp_parent() result(parent)
+      character(len=:), allocatable :: parent
+      character(len=512) :: env
+      integer :: n, st
+      call get_environment_variable('TMPDIR', env, length=n, status=st)
+      if (st /= 0 .or. n < 1) then
+         parent = '/tmp'
+         return
+      end if
+      parent = env(1:n)
+      if (parent(len(parent):len(parent)) == '/') parent = parent(:len(parent) - 1)
+   end function tmp_parent
 
    subroutine release_limits_tmp()
       if (.not. allocated(tmp)) return
