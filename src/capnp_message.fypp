@@ -3788,7 +3788,7 @@ contains
          return
       end if
       do i = 0_int64, n - 1_int64
-         call capnp_list_set_i32(p, int(i), arr(i), err)
+         call capnp_list_set_i32(p, i, arr(i), err)
          if (err /= CAPNP_OK) return
       end do
    end subroutine capnp_list_set_struct_i32

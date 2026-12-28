@@ -10242,7 +10242,7 @@ contains
    subroutine skip_field_value(sc, clean)
       type(scan_t), intent(inout) :: sc
       logical, intent(out) :: clean
-      integer :: depth, mark
+      integer :: depth, mark, tok, tend
       character(len=1) :: c, q
       logical :: esc
       clean = .true.
@@ -10258,7 +10258,9 @@ contains
          clean = .false.
          return
       end if
+      tok = sc%i
       call consume_primary(sc)
+      tend = sc%i
       if (sc%hard) then
          call drop_skipped_lists(sc, mark)
          return
@@ -10312,6 +10314,8 @@ contains
       call skip_ws(sc)
       c = peek(sc)
       if (c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)) then
+         ! `08` is not one token. The unknown field does not adopt the struct.
+         if (bad_octal_token(sc%s, tok, tend)) clean = .false.
          call drop_skipped_lists(sc, mark)
          return
       end if
@@ -10319,6 +10323,27 @@ contains
       call skip_to_delim(sc)
       call drop_skipped_lists(sc, mark)
    end subroutine skip_field_value
+
+   !> True when [a, b) is 0 followed by digits and one of those digits is 8 or 9.
+   !> `00` and `07` are octal. `08` is not one token.
+   pure function bad_octal_token(s, a, b) result(y)
+      character(len=*), intent(in) :: s
+      integer, intent(in) :: a, b
+      logical :: y
+      integer :: i
+      character(len=1) :: c
+      y = .false.
+      if (a < 1 .or. b <= a .or. b - 1 > len(s)) return
+      if (s(a:a) /= '0') return
+      if (a + 1 < b) then
+         if (s(a + 1:a + 1) == 'x' .or. s(a + 1:a + 1) == 'X') return
+      end if
+      do i = a + 1, b - 1
+         c = s(i:i)
+         if (c < '0' .or. c > '9') return
+         if (c == '8' .or. c == '9') y = .true.
+      end do
+   end function bad_octal_token
 
    subroutine consume_primary(sc)
       type(scan_t), intent(inout) :: sc
