@@ -86,6 +86,36 @@ die() {
   exit 1
 }
 
+# fpm test can run this script when that fpm is not on PATH.
+# The parent of the tester is that fpm. Use its executable.
+FPM_BIN=
+resolve_fpm_bin() {
+  local pid exe base ppid
+  if command -v fpm >/dev/null 2>&1; then
+    command -v fpm
+    return 0
+  fi
+  pid=$PPID
+  for _ in 1 2 3 4 5 6 7 8; do
+    [[ -r "/proc/$pid/exe" || -r "/proc/$pid/cmdline" ]] || break
+    exe=$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)
+    base=$(basename "$exe")
+    case "$base" in
+      fpm|fpm-[0-9]*)
+        printf '%s\n' "$exe"
+        return 0
+        ;;
+    esac
+    ppid=$(awk '/^PPid:/{print $2}' "/proc/$pid/status" 2>/dev/null || true)
+    [[ -n "$ppid" && "$ppid" != 0 && "$ppid" != "$pid" ]] || break
+    pid=$ppid
+  done
+  return 1
+}
+if fpm_bin=$(resolve_fpm_bin); then
+  FPM_BIN=$fpm_bin
+fi
+
 # Exit 77 asks the Fortran runner to skip the case. A missing C++ compiler,
 # pkg-config, python3, capnp, or the dev schemas skips only when CI is unset.
 skip_dev() {
@@ -284,7 +314,7 @@ build_private() {
     elif [[ -n $nested_fc ]]; then
       fpm_args+=(--compiler "$nested_fc")
     fi
-    env -u GIT_DIR -u GIT_WORK_TREE fpm "${fpm_args[@]}" \
+    env -u GIT_DIR -u GIT_WORK_TREE "$FPM_BIN" "${fpm_args[@]}" \
       > "$log" 2>&1 || {
       cat "$log" >&2
       rm -f "$log"
@@ -308,7 +338,7 @@ BIN= MOD= LIB=
 if [[ -n "$BUILD_DIR" ]]; then
   discover "$BUILD_DIR" || die "incomplete build in $BUILD_DIR: $DISCOVER_ERR"
 else
-  command -v fpm > /dev/null || die "fpm not found; pass a build directory or set CAPNP_BUILD_DIR"
+  [[ -n "$FPM_BIN" && -x "$FPM_BIN" ]] || die "fpm not found; pass a build directory or set CAPNP_BUILD_DIR"
   build_private || die "incomplete build in $PRIVATE_BUILD: $DISCOVER_ERR"
 fi
 BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
