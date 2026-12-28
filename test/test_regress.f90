@@ -3591,6 +3591,9 @@ contains
          'cmp_in json:text Num "{\"u16\":\"18446744073709551615\"}"'//achar(10)// &
          'cmp_in text:text Num "(u16 = 18446744073709551615)"'//achar(10)// &
          'cmp_in text:text Num "(u8 = 9223372036854775808)"'//achar(10)// &
+         'cmp_in text:text Def "(u16 = 9223372036854775808)"'//achar(10)// &
+         'cmp_in text:text SL "(l = [9223372036854775808])"'//achar(10)// &
+         'cmp_in text:text SL "(l = [1, 18446744073709551615, 3])"'//achar(10)// &
          'cmp_in text:text Def "(u16 = -1)"'//achar(10)// &
          'cmp_in text:canonical Def "(u16 = -1)"'//achar(10)// &
          'cmp_in text:text Def "(u16 = -0)"'//achar(10)// &

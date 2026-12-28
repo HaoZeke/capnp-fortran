@@ -946,7 +946,7 @@ contains
       integer, intent(in) :: n
       integer, intent(inout) :: i
       integer(int64), intent(out) :: iv
-      integer(int64) :: d
+      integer(int64) :: d, lo, hi
       integer :: c
       ok = .false.
       iv = 0_int64
@@ -961,10 +961,23 @@ contains
          c = iachar(text(i:i))
          if (c < ichar('0') .or. c > ichar('9')) exit
          d = int(c - ichar('0'), int64)
-         if (iv > 1844674407370955161_int64) return
-         if (iv == 1844674407370955161_int64 .and. d > 5) return
-         iv = iv*10_int64 + d
          i = i + 1
+         if (iv <= 922337203685477579_int64) then
+            iv = iv*10_int64 + d
+            cycle
+         end if
+         ! The product can pass 2^63, and a signed overflow is undefined.
+         ! The caller tests iv < 0, so the halves are multiplied apart.
+         if (iv > 1844674407370955161_int64) return
+         if (iv == 1844674407370955161_int64 .and. d > 5_int64) return
+         lo = iand(iv, 4294967295_int64)*10_int64 + d
+         hi = ishft(iv, -32)*10_int64 + ishft(lo, -32)
+         iv = ior(ishft(hi, 32), iand(lo, 4294967295_int64))
+         if (i <= n) then
+            c = iachar(text(i:i))
+            if (c >= ichar('0') .and. c <= ichar('9')) return
+         end if
+         exit
       end do
       ok = .true.
    end function plain_u64
