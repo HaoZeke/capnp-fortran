@@ -95,6 +95,7 @@ TEST_MODULES=(
   test/test_interop.f90
   test/test_kitchen.f90
   test/test_parity.f90
+  test/test_parity161.f90
   test/test_rpc.f90
   test/test_rpc_handoff.f90
   test/test_rpc_typed.f90
