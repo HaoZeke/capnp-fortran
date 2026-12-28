@@ -6284,7 +6284,7 @@ contains
          fn = i - a
          if (fn < 1 .or. fn > len(tok)) return
          ! capnp_parse_f64 takes this local buffer.
-         ! A slice of the input faulted in rpc_conn_close.
+         ! The token is copied here so the parser gets one contiguous character variable of that length.
          tok = ' '
          tok(1:fn) = text(a:a + fn - 1)
          call capnp_parse_f64(tok(1:fn), fv, err)

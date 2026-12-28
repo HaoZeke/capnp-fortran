@@ -885,8 +885,8 @@ contains
          if (.not. plain_float_span(text, n, i)) return
          fn = i - a
          if (fn < 1 .or. fn > len(ftok)) return
-         ! capnp_parse_f32 and capnp_parse_f64 take a local buffer.
-         ! A slice of the input faulted in rpc_conn_close.
+         ! parse_text_f32 and capnp_parse_f64 take this local buffer.
+         ! The token is copied here so each parser gets one contiguous character variable of that length.
          ftok = ' '
          ftok(1:fn) = text(a:a + fn - 1)
          if (fn >= 20) then
