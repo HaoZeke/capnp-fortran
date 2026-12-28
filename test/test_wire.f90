@@ -16,7 +16,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(69))
+      allocate (testsuite(70))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -155,6 +155,8 @@ contains
       testsuite(68)%test => test_parent_view_assign
       testsuite(69)%name = "reinit-stale-stores"
       testsuite(69)%test => test_reinit_stale_stores
+      testsuite(70)%name = "reinit-trunc-segment"
+      testsuite(70)%test => test_reinit_trunc_segment
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -4156,6 +4158,79 @@ contains
       call capnp_message_free(fresh)
       call capnp_message_free(live)
    end subroutine test_reinit_stale_stores
+
+   !> A handle whose bytes sit past a truncated segment 1 is not live.
+   !> Stores, copies, and upgrades return before the builder grows.
+   !> An empty composite list on a dropped segment is the same.
+   subroutine test_reinit_trunc_segment(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg, fresh
+      type(capnp_ptr_t) :: host, second, built, copied
+      integer(int8) :: raw(1)
+      integer(int8), allocatable :: stale_bytes(:), fresh_bytes(:)
+      integer(int64) :: bump
+      integer :: err, nsegs
+      raw(1) = iachar('Q', int8)
+      call capnp_message_init_builder(msg, err)
+      host = capnp_new_struct(msg, 1, 1, err)
+      call check(error, err == CAPNP_OK .and. host%seg == 1, 'trunc: setup')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == 1, 'trunc: reinit')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call capnp_seg_live(host, err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: seg live')
+      if (allocated(error)) return
+      call capnp_set_data(host, 0, raw, err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: set data')
+      if (allocated(error)) return
+      call capnp_set_text(host, 0, 'hi', err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: set text')
+      if (allocated(error)) return
+      copied = capnp_copy(msg, host, err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: copy')
+      if (allocated(error)) return
+      call capnp_upgrade(host, -1, host, 2, 0, err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: upgrade')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      host = capnp_new_struct(msg, 2, 0, err)
+      call capnp_message_init_builder(msg, err)
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call capnp_upgrade(host, -1, host, 2, 0, err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: upgrade already wide')
+      if (allocated(error)) return
+      built = capnp_new_struct(msg, 1, 0, err)
+      call capnp_set_bool(built, 0_int64, .true., err)
+      call capnp_set_root(msg, built, err)
+      call capnp_serialize_bytes(msg, stale_bytes, err)
+      call capnp_message_init_builder(fresh, err)
+      built = capnp_new_struct(fresh, 1, 0, err)
+      call capnp_set_bool(built, 0_int64, .true., err)
+      call capnp_set_root(fresh, built, err)
+      call capnp_serialize_bytes(fresh, fresh_bytes, err)
+      call check(error, err == CAPNP_OK .and. allocated(stale_bytes) .and. &
+                 allocated(fresh_bytes) .and. size(stale_bytes) == size(fresh_bytes) .and. &
+                 all(stale_bytes == fresh_bytes), 'trunc: later struct matches fresh')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      call capnp_message_free(fresh)
+      call capnp_message_init_builder(msg, err, first_words=2_int64)
+      host = capnp_new_struct(msg, 1, 0, err)
+      second = capnp_new_composite_list(msg, 0_int64, 2, 1, err)
+      call check(error, err == CAPNP_OK .and. second%seg > 1, 'trunc: empty composite seg')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      copied = capnp_copy(msg, second, err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: copy empty composite')
+      call capnp_message_free(msg)
+   end subroutine test_reinit_trunc_segment
 
    subroutine hold_store(error, err, msg, nsegs, bump, tag)
       type(error_type), allocatable, intent(inout) :: error

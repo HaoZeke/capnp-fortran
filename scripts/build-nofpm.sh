@@ -16,6 +16,9 @@
 # Defaults favour reliability: -O0, no -fcheck, and per-unit retries.
 set -euo pipefail
 
+# shellcheck source=fortran-modflag.sh
+. "$(dirname "$0")/fortran-modflag.sh"
+
 FC=${FC:-gfortran}
 CC=${CC:-gcc}
 AR=${AR:-ar}
@@ -145,8 +148,10 @@ with_retries() {
 
 compile_unit() {
   local f=$1 o=$2
+  local modflag
+  modflag=$(fortran_modflag "$FC")
   echo "compile: $f"
-  with_retries "$FC" $FFLAGS -J "$OUT" -c "$f" -o "$o"
+  with_retries "$FC" $FFLAGS "$modflag" "$OUT" -c "$f" -o "$o"
 }
 
 link_exe() {

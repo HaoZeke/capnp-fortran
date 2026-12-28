@@ -1332,7 +1332,8 @@ contains
          //' && (cd '//ptmp//' && "$CAP" req.bin)' &
          //' && test -s '//ptmp//'/addressbook_capnp.f90' &
          //' && export ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}exitcode=23"' &
-         //' && rc=0; "$CAP" '//ptmp//'/missing.bin >/dev/null 2>'//ptmp//'/miss.err || rc=$?' &
+         //' && rc=0; "$CAP" '//ptmp//'/missing.bin </dev/null >/dev/null 2>'//ptmp &
+         //'/miss.err || rc=$?' &
          //'; test "$rc" -eq 1 && ! grep -q LeakSanitizer '//ptmp//'/miss.err' &
          //' && ! grep -q "ERROR STOP" '//ptmp//'/miss.err' &
          //' && rc=0; printf "" | "$CAP" >/dev/null 2>'//ptmp//'/empty.err || rc=$?' &
@@ -1891,23 +1892,29 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       if (allocated(error)) return
       if (.not. sh('mkdir -p '//tmp//'/mods' &
-         //' && moddir=$(awk "/\"-J\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" build/compile_commands.json || true)' &
+         //' && moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" build/compile_commands.json || true)' &
          //' && mod="$moddir/capnp_text.mod"' &
          //' && if [ ! -f "$mod" ]; then mod=$(find build -name capnp_text.mod | xargs ls -t | head -1); fi' &
          //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
          //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && test -n "$mod" && test -n "$lib"' &
          //' && dir=$(dirname "$mod")' &
-         //' && fc=gfortran; fcheck="-fcheck=all";' &
-         //' case "$dir" in' &
-         //' */lfortran_*) fc=lfortran; fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
-         //' */flang-new-18_*) fc=flang-new-18; fcheck="-std=f2018";;' &
-         //' */flang-new-20_*) fc=flang-new-20; fcheck="-std=f2018";; */flang-20_*) fc=flang-20; fcheck="-std=f2018";;' &
-         //' esac' &
+         //' && tag=$(basename "$dir"); tag=${tag%%_*}; fc=$tag;' &
+         //' fcheck="-fcheck=all"; mflag=-J;' &
+         //' case "$tag" in' &
+         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' flang*) fcheck="-std=f2018"; mflag=-module-dir;' &
+         //' command -v "$fc" >/dev/null 2>&1 || fc=flang-new-18;;' &
+         //' gfortran*) ;;' &
+         //' *) fc=$(basename "${FPM_FC:-${FC:-gfortran}}");' &
+         //' case "$fc" in' &
+         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' flang*) fcheck="-std=f2018"; mflag=-module-dir;;' &
+         //' *) fc=gfortran;; esac;; esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
          //' then san="-fsanitize=address,undefined"; fi' &
          //' && cov=; if nm -A "$lib" 2>/dev/null | grep -q " __gcov_init"; then cov=--coverage; fi' &
-         //' && "$fc" $san $cov $fcheck -J '//tmp//'/mods -I "$dir" -c src/capnp_text.f90 -o ' &
+         //' && "$fc" $san $cov $fcheck $mflag '//tmp//'/mods -I "$dir" -c src/capnp_text.f90 -o ' &
          //tmp//'/text_check.o' &
          //' && cat > '//tmp//'/ubounds.f90 <<''EOF'' &&'//achar(10)// &
          'program u'//achar(10)// &
@@ -1933,23 +1940,29 @@ contains
    subroutine run_json_unloaded(error)
       type(error_type), allocatable, intent(out) :: error
       if (.not. sh('mkdir -p '//tmp//'/mods' &
-         //' && moddir=$(awk "/\"-J\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" build/compile_commands.json || true)' &
+         //' && moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" build/compile_commands.json || true)' &
          //' && mod="$moddir/capnp_json.mod"' &
          //' && if [ ! -f "$mod" ]; then mod=$(find build -name capnp_json.mod | xargs ls -t | head -1); fi' &
          //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
          //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && test -n "$mod" && test -n "$lib"' &
          //' && dir=$(dirname "$mod")' &
-         //' && fc=gfortran; fcheck="-fcheck=all";' &
-         //' case "$dir" in' &
-         //' */lfortran_*) fc=lfortran; fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
-         //' */flang-new-18_*) fc=flang-new-18; fcheck="-std=f2018";;' &
-         //' */flang-new-20_*) fc=flang-new-20; fcheck="-std=f2018";; */flang-20_*) fc=flang-20; fcheck="-std=f2018";;' &
-         //' esac' &
+         //' && tag=$(basename "$dir"); tag=${tag%%_*}; fc=$tag;' &
+         //' fcheck="-fcheck=all"; mflag=-J;' &
+         //' case "$tag" in' &
+         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' flang*) fcheck="-std=f2018"; mflag=-module-dir;' &
+         //' command -v "$fc" >/dev/null 2>&1 || fc=flang-new-18;;' &
+         //' gfortran*) ;;' &
+         //' *) fc=$(basename "${FPM_FC:-${FC:-gfortran}}");' &
+         //' case "$fc" in' &
+         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' flang*) fcheck="-std=f2018"; mflag=-module-dir;;' &
+         //' *) fc=gfortran;; esac;; esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
          //' then san="-fsanitize=address,undefined"; fi' &
          //' && cov=; if nm -A "$lib" 2>/dev/null | grep -q " __gcov_init"; then cov=--coverage; fi' &
-         //' && "$fc" $san $cov $fcheck -J '//tmp//'/mods -I "$dir" -c src/capnp_json.f90 -o ' &
+         //' && "$fc" $san $cov $fcheck $mflag '//tmp//'/mods -I "$dir" -c src/capnp_json.f90 -o ' &
          //tmp//'/json_check.o' &
          //' && cat > '//tmp//'/jbounds.f90 <<''EOF'' &&'//achar(10)// &
          'program u'//achar(10)// &
@@ -1981,7 +1994,7 @@ contains
       if (allocated(error)) return
       ! ASan replaces malloc, so the preload hook cannot see the byte buffer.
       if (.not. sh('test -z "${ASAN_OPTIONS:-}"')) return
-      if (.not. sh('moddir=$(awk "/\"-J\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}"' &
+      if (.not. sh('moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}"' &
          //' build/compile_commands.json || true)' &
          //' && lib="$moddir/capnp/libcapnp.a"' &
          //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
@@ -2051,18 +2064,24 @@ contains
          '  if (err /= capnp_ok .or. .not. allocated(bytes)) stop 3'//achar(10)// &
          'end program'//achar(10)// &
          'EOF'//achar(10)// &
-         'moddir=$(awk "/\"-J\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" build/compile_commands.json || true)' &
+         'moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" build/compile_commands.json || true)' &
          //' && mod="$moddir/capnp_canonical.mod"' &
          //' && if [ ! -f "$mod" ]; then mod=$(find build -name capnp_canonical.mod | xargs ls -t | head -1); fi' &
          //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
          //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && dir=$(dirname "$mod")' &
-         //' && fc=gfortran; fcheck="-fcheck=all";' &
-         //' case "$dir" in' &
-         //' */lfortran_*) fc=lfortran; fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
-         //' */flang-new-18_*) fc=flang-new-18; fcheck="-std=f2018";;' &
-         //' */flang-new-20_*) fc=flang-new-20; fcheck="-std=f2018";; */flang-20_*) fc=flang-20; fcheck="-std=f2018";;' &
-         //' esac' &
+         //' && tag=$(basename "$dir"); tag=${tag%%_*}; fc=$tag;' &
+         //' fcheck="-fcheck=all"; mflag=-J;' &
+         //' case "$tag" in' &
+         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' flang*) fcheck="-std=f2018"; mflag=-module-dir;' &
+         //' command -v "$fc" >/dev/null 2>&1 || fc=flang-new-18;;' &
+         //' gfortran*) ;;' &
+         //' *) fc=$(basename "${FPM_FC:-${FC:-gfortran}}");' &
+         //' case "$fc" in' &
+         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' flang*) fcheck="-std=f2018"; mflag=-module-dir;;' &
+         //' *) fc=gfortran;; esac;; esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
          //' then san="-fsanitize=address,undefined"; fi' &
          //' && cov=; if nm -A "$lib" 2>/dev/null | grep -q " __gcov_init"; then cov=--coverage; fi' &

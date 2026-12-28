@@ -3,6 +3,9 @@
 # gfortran -std=f2018 with no extensions. Syntax-only; no objects.
 set -euo pipefail
 
+# shellcheck source=fortran-modflag.sh
+. "$(dirname "$0")/fortran-modflag.sh"
+
 FC=${FC:-gfortran}
 OUT=build/stdcheck
 mkdir -p "$OUT"
@@ -63,7 +66,8 @@ SOURCES=(
 # in dependency order, but discard objects.
 status=0
 for f in "${SOURCES[@]}"; do
-  if ! "$FC" -std=f2018 -Wall -Wextra -fmax-errors=5 -J "$OUT" \
+  modflag=$(fortran_modflag "$FC")
+  if ! "$FC" -std=f2018 -Wall -Wextra -fmax-errors=5 "$modflag" "$OUT" \
        -c "$f" -o "$OUT/stdcheck.o" 2> "$OUT/err.txt"; then
     echo "== $f"
     cat "$OUT/err.txt"

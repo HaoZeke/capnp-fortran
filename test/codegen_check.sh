@@ -35,23 +35,40 @@ fi
 fc=gfortran
 fstd="-std=f2018 -ffree-line-length-none"
 fsyntax="-fsyntax-only"
-case "$moddir" in
-  */lfortran_*)
-    fc=lfortran
+mflag=-J
+tag=$(basename "$moddir")
+tag=${tag%%_*}
+case "$tag" in
+  lfortran*)
+    fc=$tag
     fstd="--separate-compilation --cpp --realloc-lhs-arrays"
     fsyntax="-c"
     ;;
-  */flang-new-18_*)
-    fc=flang-new-18
+  flang*)
+    fc=$tag
     fstd="-std=f2018"
+    mflag=-module-dir
+    if ! command -v "$fc" >/dev/null 2>&1 && command -v flang-new-18 >/dev/null 2>&1; then
+      fc=flang-new-18
+    fi
     ;;
-  */flang-new-20_*)
-    fc=flang-new-20
-    fstd="-std=f2018"
+  gfortran*)
+    fc=$tag
     ;;
-  */flang-20_*)
-    fc=flang-20
-    fstd="-std=f2018"
+  *)
+    if [ -n "${FPM_FC:-${FC:-}}" ]; then
+      fc=$(basename "${FPM_FC:-$FC}")
+    fi
+    case "$fc" in
+      lfortran*)
+        fstd="--separate-compilation --cpp --realloc-lhs-arrays"
+        fsyntax="-c"
+        ;;
+      flang*)
+        fstd="-std=f2018"
+        mflag=-module-dir
+        ;;
+    esac
     ;;
 esac
 out=$(mktemp -d)
@@ -144,7 +161,7 @@ program drv
 end program drv
 EOF
   "$fc" $san $cov $fstd \
-    -J"$out/rt-$stem" -I"$out/rt-$stem" -I"$moddir" \
+    "$mflag" "$out/rt-$stem" -I"$out/rt-$stem" -I"$moddir" \
     "$gen" "$out/rt-$stem/drv.f90" "$lib" -o "$out/rt-$stem/roundtrip"
   "$out/rt-$stem/roundtrip"
 }
@@ -177,7 +194,7 @@ run_codegen_drv() {
   test -n "$mod"
   mkdir -p "$out/rt-$stem"
   "$fc" $san $cov $fstd \
-    -J"$out/rt-$stem" -I"$out/rt-$stem" -I"$moddir" \
+    "$mflag" "$out/rt-$stem" -I"$out/rt-$stem" -I"$moddir" \
     "$gen" "$out/rt-$stem/drv.f90" "$lib" -o "$out/rt-$stem/roundtrip"
   "$out/rt-$stem/roundtrip"
 }
@@ -268,7 +285,7 @@ program drv
    if (x /= 0) stop 1
 end program
 EOF
-  "$fc" $fstd $fsyntax -I"$moddir" -J"$out" \
+  "$fc" $fstd $fsyntax -I"$moddir" "$mflag" "$out" \
     "$out/schema/voidconst_capnp.f90" "$out/drv.f90"
   ;;
 implicit-golden)
@@ -387,7 +404,7 @@ implicit-roundtrip)
   load_runtime
   mkdir -p "$out/rt"
   cp "$root/test/fixtures/implicit_driver.f90.in" "$out/rt/implicit_driver.f90"
-  "$fc" $san $cov $fstd -J"$out/rt" -I"$out/rt" -I"$moddir" \
+  "$fc" $san $cov $fstd "$mflag" "$out/rt" -I"$out/rt" -I"$moddir" \
     "$gen" "$out/rt/implicit_driver.f90" "$lib" -o "$out/rt/roundtrip"
   "$out/rt/roundtrip"
   ;;
@@ -674,7 +691,7 @@ EOF
   test "$(grep -c 'type :: foo_client_t$' "$side")" -eq 1
   test "$(grep -c 'type(foo_client_iface_t)' "$side_use")" -ge 1
   "$fc" $san $cov $fstd \
-    -J"$out/rt-rpc_side" -I"$out/rt-rpc_side" -I"$moddir" \
+    "$mflag" "$out/rt-rpc_side" -I"$out/rt-rpc_side" -I"$moddir" \
     "$side" "$side_use" "$out/rt-rpc_side/drv.f90" "$lib" -o "$out/rt-rpc_side/roundtrip"
   "$out/rt-rpc_side/roundtrip"
   ;;

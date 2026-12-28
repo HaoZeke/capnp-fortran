@@ -2483,6 +2483,9 @@ contains
    subroutine capnp_seg_live(p, err)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(out) :: err
+      integer :: oseg
+      integer(int64) :: obase, onbytes
+      logical :: ok
       if (.not. associated(p%msg)) then
          err = CAPNP_ERR_ARG
          return
@@ -2490,6 +2493,13 @@ contains
       if (p%seg < 1 .or. p%seg > p%msg%nsegs) then
          err = CAPNP_ERR_BOUNDS
          return
+      end if
+      call locate_handle(p, oseg, obase, onbytes, ok)
+      if (ok) then
+         if (oseg /= p%seg .or. .not. span_ok(p%msg, oseg, obase, onbytes)) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
       end if
       err = CAPNP_OK
    end subroutine capnp_seg_live
@@ -5498,6 +5508,8 @@ contains
          err = CAPNP_ERR_KIND
          return
       end select
+      call capnp_seg_live(host, err)
+      if (err /= CAPNP_OK) return
       if (prefer_seg) then
          ! Reinit drops this segment and keeps the handle. A scalar store
          ! reports bounds for that id, not a far-pointer segment error.
@@ -5609,6 +5621,8 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
+      call capnp_seg_live(host, err)
+      if (err /= CAPNP_OK) return
       q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, n, err, zero=.false.)
       if (err /= CAPNP_OK) return
       if (n > 0_int64) then
@@ -7139,6 +7153,12 @@ contains
       end if
       seg = 1
       if (present(from_seg)) seg = from_seg
+      q = capnp_ptr_t()
+      if ((src%kind == CAPNP_PK_STRUCT .or. src%kind == CAPNP_PK_LIST) .and. &
+          associated(src%msg)) then
+         call capnp_seg_live(src, err)
+         if (err /= CAPNP_OK) return
+      end if
       ! A scalar list, or a composite list with no pointer section, is one
       ! byte span. capnp_copy receives that list already in hand.
       ! The walk starts at the pointer's own depth, so a child meets the
@@ -7194,6 +7214,10 @@ contains
       integer(int64) :: nb, stride, i
       err = CAPNP_OK
       q = capnp_ptr_t()
+      if (associated(src%msg)) then
+         call capnp_seg_live(src, err)
+         if (err /= CAPNP_OK) return
+      end if
       if (src%esize == CAPNP_SZ_COMPOSITE) then
          nb = min(int(src%dwords, int64)*8_int64, (data_bits(src) + 7_int64)/8_int64)
          stride = int(src%dwords + src%pwords, int64)*8_int64
@@ -8812,6 +8836,8 @@ contains
       type(capnp_ptr_t), intent(in) :: host, obj
       integer, intent(in) :: slot
       integer, intent(out) :: err
+      integer :: seg
+      integer(int64) :: off
       err = CAPNP_OK
       if (slot >= 0) then
          if (.not. associated(host%msg)) then
@@ -8822,16 +8848,14 @@ contains
             err = CAPNP_ERR_SEGMENT
             return
          end if
+         call upgrade_slot_at(host, slot, seg, off)
+         if (.not. span_ok(host%msg, seg, off, 8_int64)) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
       end if
       if (obj%kind == CAPNP_PK_NULL) return
-      if (.not. associated(obj%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (obj%seg < 1 .or. obj%seg > obj%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(obj, err)
    end subroutine upgrade_reject
 
    subroutine upgrade_struct(host, slot, obj, dwords, pwords, err)
@@ -8862,11 +8886,11 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
+      call upgrade_reject(host, slot, obj, err)
+      if (err /= CAPNP_OK) return
       if (obj%dwords >= dwords .and. obj%pwords >= pwords) return
       nd = max(obj%dwords, dwords)
       npw = max(obj%pwords, pwords)
-      call upgrade_reject(host, slot, obj, err)
-      if (err /= CAPNP_OK) return
       seg = upgrade_seg(host, slot)
       old = obj
       dst = capnp_new_struct(msg, nd, npw, err, from_seg=seg)

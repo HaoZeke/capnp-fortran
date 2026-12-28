@@ -205,7 +205,7 @@ contains
                end if
             end if
             take_next = .false.
-         else if (index(line, '"-J"') > 0) then
+         else if (index(line, '"-J"') > 0 .or. index(line, '"-module-dir"') > 0) then
             take_next = .true.
          end if
       end do
