@@ -177,6 +177,8 @@ Pre-1.0 minor releases may include breaking API changes.
   A null object returns before the segment read.
 - The builder rejects a handle before allocating when its object lies outside the live bytes of its segment.
   `capnp_copy` rejects a dropped or truncated source before allocating.
+- An old handle is rejected after reinit, rewind, free, deserialize, or assignment.
+  A later allocation that reuses the old offset leaves that handle rejected.
 - The call returns the default or `CAPNP_ERR_BOUNDS` for a field load, a field store, a pointer store, or a copy
   through a handle whose segment is past the message's segment count.
   A handle into segment 2 no longer faults after its message is started again as a default builder.
