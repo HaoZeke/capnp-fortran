@@ -44,7 +44,7 @@ On a little-endian host, the slice procedures for =i8=, =i16=, =i32=,
 =i64=, =f32=, and =f64= call =capnp_memcpy= when the element stride
 equals the width of that kind and the array is contiguous.
 =capnp_list_get_slice_bool= and =capnp_list_set_slice_bool= walk the bit
-list after that single bounds check. This page states no timings.
+list after that single bounds check. The bulk copy states no timings.
 
 * Run the 4-element copy
 
