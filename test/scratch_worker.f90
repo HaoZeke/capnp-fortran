@@ -1,30 +1,38 @@
-!> Workers for the non-OpenMP compact encode race.
-module scratch_threads_mod
+!> Interface only. The module imports no Cap'n Proto module.
+module scratch_worker_if
+   use, intrinsic :: iso_c_binding, only: c_ptr
+   implicit none
+   interface
+      function scratch_worker(arg) bind(C) result(r)
+         import :: c_ptr
+         type(c_ptr), value :: arg
+         type(c_ptr) :: r
+      end function scratch_worker
+   end interface
+end module scratch_worker_if
+
+!> External worker. Cap'n Proto is used here, not in a module that
+!> another unit reads, so Enc_flags_t is not copied into a new module file.
+function scratch_worker(arg) bind(C) result(r)
    use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_f_pointer
    use capnp
    use capnp_dynamic
    use capnp_text
    use capnp_json
+   use scratch_state
    implicit none
-   integer, parameter :: nthread = 4, rounds = 40
-   character(len=:), allocatable :: json_a, json_b, text_a, text_b
-   integer(int8), allocatable :: schema_bytes(:), msg_a(:), msg_b(:)
-   integer :: nbad(nthread) = 0
+   type(c_ptr), value :: arg
+   type(c_ptr) :: r
+   integer, pointer :: slot
+   integer :: i, which
+   r = c_null_ptr
+   call c_f_pointer(arg, slot)
+   which = slot
+   nbad(which) = 0
+   do i = 1, rounds
+      if (.not. one_encode(which)) nbad(which) = nbad(which) + 1
+   end do
 contains
-   function scratch_worker(arg) bind(C) result(r)
-      type(c_ptr), value :: arg
-      type(c_ptr) :: r
-      integer, pointer :: slot
-      integer :: i, which
-      r = c_null_ptr
-      call c_f_pointer(arg, slot)
-      which = slot
-      nbad(which) = 0
-      do i = 1, rounds
-         if (.not. one_encode(which)) nbad(which) = nbad(which) + 1
-      end do
-   end function scratch_worker
-
    function one_encode(which) result(ok)
       integer, intent(in) :: which
       logical :: ok
@@ -63,4 +71,4 @@ contains
       call capnp_message_free(msg)
       call capnp_dyn_free(schema)
    end function one_encode
-end module scratch_threads_mod
+end function scratch_worker

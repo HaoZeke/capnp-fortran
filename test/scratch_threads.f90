@@ -7,7 +7,8 @@ program scratch_threads
    use capnp_dynamic
    use capnp_text
    use capnp_json
-   use scratch_threads_mod
+   use scratch_state
+   use scratch_worker_if
    implicit none
    interface
       function pthread_create(thread, attr, start, arg) bind(C) result(rc)
