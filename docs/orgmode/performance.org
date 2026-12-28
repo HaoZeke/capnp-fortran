@@ -96,28 +96,28 @@ Every c-capnproto encode wrote the full message.
 
 | Row | N | develop | capnp-fortran | c-capnproto |
 |-----+---+---------+---------------+-------------|
-| text decode | 4 | 11641 | 520 | 1632 |
-| text decode | 256 | 123479 | 2023 | 25288 |
-| text decode | 4096 | 1999283 | 24794 | 375430 |
-| JSON decode | 4 | 11430 | 529 | 2266 |
-| JSON decode | 256 | 59084 | 2073 | 30814 |
-| JSON decode | 4096 | 822481 | 27027 | 467001 |
-| text encode | 4 | 8297 | 404 | 823 |
-| text encode | 256 | 40423 | 1922 | 12931 |
-| text encode | 4096 | 530149 | 34345 | 197989 |
-| JSON encode | 4 | 15033 | 578 | 1266 |
-| JSON encode | 256 | 48108 | 2099 | 15274 |
-| JSON encode | 4096 | 592764 | 34002 | 226491 |
+| text decode | 4 | 11576 | 573 | 1665 |
+| text decode | 256 | 123888 | 2033 | 25456 |
+| text decode | 4096 | 2008119 | 25160 | 379418 |
+| JSON decode | 4 | 11365 | 586 | 2190 |
+| JSON decode | 256 | 59480 | 2084 | 31029 |
+| JSON decode | 4096 | 822734 | 26611 | 470260 |
+| text encode | 4 | 8273 | 418 | 823 |
+| text encode | 256 | 39609 | 1970 | 12902 |
+| text encode | 4096 | 513965 | 34447 | 199330 |
+| JSON encode | 4 | 15071 | 539 | 1253 |
+| JSON encode | 256 | 46104 | 2019 | 15382 |
+| JSON encode | 4096 | 582748 | 33886 | 231070 |
 
-Decode of 4096 text elements takes 24794 ns, which is 0.066 of
-c-capnproto and 0.012 of develop.
-JSON decode at 4096 elements takes 27027 ns, 0.058 of c-capnproto,
-0.033 of develop.
-Encoding 4096 text elements takes 34345 ns, 0.173 of c-capnproto,
-0.065 of develop.
-The 4096 JSON encode takes 34002 ns, 0.150 of c-capnproto, 0.057 of
+Decode of 4096 text elements takes 25160 ns, which is 0.066 of
+c-capnproto and 0.013 of develop.
+JSON decode at 4096 elements takes 26611 ns, 0.057 of c-capnproto,
+0.032 of develop.
+Encoding 4096 text elements takes 34447 ns, 0.173 of c-capnproto,
+0.067 of develop.
+The 4096 JSON encode takes 33886 ns, 0.147 of c-capnproto, 0.058 of
 develop.
-The 4-element rows are 520 ns, 529 ns, 404 ns, and 578 ns.
+The 4-element rows are 573 ns, 586 ns, 418 ns, and 539 ns.
 Each is below the c-capnproto time.
 
 #+include: "../../example/bulk_list/bulk_list.f90" src fortran
