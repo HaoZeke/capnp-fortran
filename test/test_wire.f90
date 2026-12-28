@@ -4244,7 +4244,7 @@ contains
    subroutine test_reinit_reuse_offset(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
-      type(capnp_ptr_t) :: old, fresh, copied
+      type(capnp_ptr_t) :: old, fresh, copied, unread
       integer(int8) :: raw(1)
       integer(int64) :: bump, old_off
       integer :: err, nsegs
@@ -4286,6 +4286,22 @@ contains
       if (allocated(error)) return
       call capnp_set_root(msg, old, err)
       call hold_store(error, err, msg, nsegs, bump, 'reuse: old set root')
+      if (allocated(error)) return
+      unread = capnp_ptr_t()
+      unread%msg => msg
+      unread%live_gen = old%live_gen
+      unread%seg = old%seg
+      unread%off = old%off
+      unread%esize = -2
+      call capnp_set_i32(unread, 0_int64, 1_int32, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: unread set')
+      if (allocated(error)) return
+      unread%seg = nsegs + 1
+      copied = capnp_ptr_t()
+      copied%msg => msg
+      call capnp_upgrade(unread, 0, copied, 1, 0, err)
+      call check(error, err == CAPNP_ERR_SEGMENT .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, 'reuse: unread dropped upgrade')
       if (allocated(error)) return
       call capnp_seg_live(fresh, err)
       call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
