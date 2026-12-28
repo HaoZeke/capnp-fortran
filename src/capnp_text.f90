@@ -886,7 +886,7 @@ contains
          fn = i - a
          if (fn < 1 .or. fn > len(ftok)) return
          ! parse_text_f32 and capnp_parse_f64 take this local buffer.
-         ! The token is copied here so each parser gets one contiguous character variable of that length.
+         ! Each consumes the whole argument, so the argument length is the token.
          ftok = ' '
          ftok(1:fn) = text(a:a + fn - 1)
          if (fn >= 20) then

@@ -6284,7 +6284,7 @@ contains
          fn = i - a
          if (fn < 1 .or. fn > len(tok)) return
          ! capnp_parse_f64 takes this local buffer.
-         ! The token is copied here so the parser gets one contiguous character variable of that length.
+         ! It consumes the whole argument, so the argument length is the token.
          tok = ' '
          tok(1:fn) = text(a:a + fn - 1)
          call capnp_parse_f64(tok(1:fn), fv, err)
