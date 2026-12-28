@@ -2430,6 +2430,26 @@ contains
       y = .true.
    end function plan_show
 
+   !> True when enc_from_plan would encode this group. A nonempty brand,
+   !> a missing plan, or a node that stays unfilled stays on enc_struct.
+   logical function group_sink_ok(schema, env, idx, err) result(y)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_brand_env_t), intent(in) :: env
+      integer, intent(in) :: idx
+      integer, intent(out) :: err
+      y = .false.
+      err = CAPNP_OK
+      if (allocated(env%scopes)) then
+         if (size(env%scopes) > 0) return
+      end if
+      if (.not. associated(schema%field_plan)) return
+      call capnp_plan_prepare(schema, idx, err)
+      if (err /= CAPNP_OK) return
+      if (.not. allocated(schema%field_plan%nodes)) return
+      if (idx < 1 .or. idx > size(schema%field_plan%nodes)) return
+      y = schema%field_plan%nodes(idx)%state == CAPNP_PLAN_FILLED
+   end function group_sink_ok
+
    !> Group frames live on the heap. A repeated group returns CAPNP_ERR_DEPTH.
    !> A chain of groups does not add one call frame per group.
    subroutine enc_group_sink(flags, schema, idx, p, env, depth, gdepth, err)
@@ -2845,10 +2865,11 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         if (direct) then
+         if (direct .and. group_sink_ok(schema, env, idx, err)) then
             call enc_group_sink(flags, schema, idx, p, env, depth, gdepth + 1, err)
-         else
-            call enc_struct(flags, schema, idx, p, env, indent, mode, depth, gdepth + 1, out, err)
+         else if (err == CAPNP_OK) then
+            call enc_struct(flags, schema, idx, p, env, indent, mode, depth, &
+                            gdepth + 1, out, err)
          end if
          return
       end if

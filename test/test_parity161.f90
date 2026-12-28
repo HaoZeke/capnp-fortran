@@ -2,7 +2,8 @@
 module test_parity161
    use testdrive, only: unittest_type, error_type, check, test_failed
    use, intrinsic :: iso_fortran_env, only: int8, int32, int64
-   use, intrinsic :: iso_c_binding, only: c_int, c_long, c_funptr, c_size_t, c_funloc
+   use, intrinsic :: iso_c_binding, only: c_char, c_int, c_long, c_funptr, &
+      c_null_char, c_size_t, c_funloc
    use capnp
    use capnp_schema
    use capnp_dynamic
@@ -380,9 +381,26 @@ contains
       call restore_address_cap(as_old_cur, as_old_max)
    end subroutine run_schema
 
+   !> Linux sysname from uname. Other hosts do not use resource 9.
+   logical function host_is_linux() result(y)
+      character(kind=c_char) :: buf(512)
+      interface
+         function c_uname(buf) bind(c, name='uname') result(rc)
+            import :: c_char, c_int
+            character(kind=c_char), intent(out) :: buf(*)
+            integer(c_int) :: rc
+         end function c_uname
+      end interface
+      y = .false.
+      buf = c_null_char
+      if (c_uname(buf) /= 0) return
+      y = buf(1) == 'L' .and. buf(2) == 'i' .and. buf(3) == 'n' .and. &
+          buf(4) == 'u' .and. buf(5) == 'x' .and. buf(6) == c_null_char
+   end function host_is_linux
+
    !> Linux RLIMIT_AS is 9. 1 GiB stops a group cycle from growing the
    !> stack until the machine is out of memory. A finite hard limit below
-   !> 1 GiB is already a cap.
+   !> 1 GiB is already a cap. A host that is not Linux skips the cap.
    subroutine install_address_cap(old_cur, old_max, capped)
       integer(c_long), intent(out) :: old_cur, old_max
       logical, intent(out) :: capped
@@ -411,6 +429,10 @@ contains
       capped = .false.
       old_cur = 0_c_long
       old_max = 0_c_long
+      if (.not. host_is_linux()) then
+         capped = .true.
+         return
+      end if
       rc = c_getrlimit(rlimit_as, old)
       if (rc /= 0) return
       old_cur = old%rlim_cur
@@ -451,6 +473,7 @@ contains
       type(rlimit_t) :: lim
       integer(c_int), parameter :: rlimit_as = 9_c_int
       integer(c_int) :: rc
+      if (.not. host_is_linux()) return
       lim%rlim_cur = old_cur
       lim%rlim_max = old_max
       rc = c_setrlimit(rlimit_as, lim)
