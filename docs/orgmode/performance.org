@@ -84,34 +84,36 @@ The table is the median of 5 interleaved rounds on one machine.
 The compiler is gfortran 13.3.0 with the release profile,
 =-O3 -march=native=, and the process is pinned to 1 core.
 develop, capnp-fortran, and c-capnproto ran in the same rounds.
+The c-capnproto bench sets =traversal_used= and =decode_err= to 0
+before each text encode and each JSON encode.
 Every c-capnproto encode wrote the full message.
 Text sizes were 68, 1228, and 23525 bytes.
 JSON sizes were 63, 971, and 19428 bytes.
 
 | Row | N | develop | capnp-fortran | c-capnproto |
 |-----+---+---------+---------------+-------------|
-| text decode | 4 | 8669 | 540 | 1713 |
-| text decode | 256 | 42269 | 2343 | 26641 |
-| text decode | 4096 | 608122 | 30683 | 560682 |
-| JSON decode | 4 | 13329 | 535 | 2763 |
-| JSON decode | 256 | 61035 | 2048 | 32472 |
-| JSON decode | 4096 | 853017 | 29979 | 528338 |
-| text encode | 4 | 8708 | 386 | 915 |
-| text encode | 256 | 44656 | 1953 | 14913 |
-| text encode | 4096 | 636917 | 35121 | 213281 |
-| JSON encode | 4 | 15301 | 603 | 1412 |
-| JSON encode | 256 | 47307 | 2172 | 17378 |
-| JSON encode | 4096 | 599665 | 35768 | 237806 |
+| text decode | 4 | 11942 | 522 | 1694 |
+| text decode | 256 | 124589 | 1964 | 25681 |
+| text decode | 4096 | 1996536 | 25273 | 402667 |
+| JSON decode | 4 | 11550 | 587 | 2281 |
+| JSON decode | 256 | 60143 | 2088 | 31381 |
+| JSON decode | 4096 | 816626 | 26993 | 485291 |
+| text encode | 4 | 8260 | 402 | 853 |
+| text encode | 256 | 39563 | 1971 | 15876 |
+| text encode | 4096 | 510413 | 35084 | 243215 |
+| JSON encode | 4 | 15298 | 553 | 1264 |
+| JSON encode | 256 | 46294 | 2119 | 21390 |
+| JSON encode | 4096 | 585670 | 34940 | 268462 |
 
-30683 ns decodes 4096 text elements. 30683 ns is 0.055 of the
-c-capnproto row and 0.050 of develop.
-29979 ns decodes 4096 JSON elements. 29979 ns is 0.057 of the
-c-capnproto row and 0.035 of develop.
-35121 ns encodes 4096 text elements. 35121 ns is 0.165 of the
-c-capnproto row and 0.055 of develop.
-35768 ns encodes 4096 JSON elements. 35768 ns is 0.150 of the
+25273 ns decodes 4096 text elements. 25273 ns is 0.063 of the
+c-capnproto row and 0.013 of develop.
+26993 ns decodes 4096 JSON elements. 26993 ns is 0.056 of the
+c-capnproto row and 0.033 of develop.
+35084 ns encodes 4096 text elements. 35084 ns is 0.144 of the
+c-capnproto row and 0.069 of develop.
+34940 ns encodes 4096 JSON elements. 34940 ns is 0.130 of the
 c-capnproto row and 0.060 of develop.
-The 4-element rows are 540 ns, 535 ns, 386 ns, and 603 ns.
+The 4-element rows are 522 ns, 587 ns, 402 ns, and 553 ns.
 Each is below the c-capnproto time.
 
 #+include: "../../example/bulk_list/bulk_list.f90" src fortran
