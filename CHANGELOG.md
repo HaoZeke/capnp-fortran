@@ -194,13 +194,13 @@ Pre-1.0 minor releases may include breaking API changes.
   `dyn_copy_default` and `dyn_copy_member` do the same before they allocate.
   `capnp_set` and `capnp_list_set` do the same before they write.
   `capnp_set_which` and `capnp_set_root` do the same before they write.
-  `prefix_bool` and `prefix_i64` compare the field end with the struct span.
+  `prefix_bool` and `prefix_i64` compare the field end with the data section.
   `prefix_f64` and `prefix_f32` do the same.
-  `prefix_root` and `prefix_put_int` do the same.
-  `prefix_text` and `prefix_i32_list` do the same.
+  `prefix_put_int` does the same.
+  `prefix_root` requires its 8-byte word inside the live length.
+  `prefix_text` and `prefix_i32_list` require the pointer word to end inside the struct.
   The compare is inlined in each of those routines.
-  That compare requires the struct to end inside the live length.
-  `prefix_root` also requires its 8-byte word inside that length.
+  Each compare requires the struct to end inside the live length.
   The compare returns `CAPNP_ERR_BOUNDS` before the call writes.
   A rejected call leaves the bump length and the arena bytes unchanged.
   A field that fits still stores.
