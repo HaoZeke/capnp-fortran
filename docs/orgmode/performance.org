@@ -145,6 +145,7 @@ A zero-size =prefix_struct= keeps its offset inside the live length.
 The bump length stays the same on that zero-size call.
 A zero-length =prefix_i32_list= keeps its landing inside the live length.
 The bump length stays the same on that zero-length call.
+A cursor length of 24 with a live length of 16 does the same.
 A live handle on those calls still returns =CAPNP_OK=.
 
 #+include: "../../example/bulk_list/bulk_list.f90" src fortran

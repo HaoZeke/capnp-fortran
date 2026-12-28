@@ -212,6 +212,7 @@ Pre-1.0 minor releases may include breaking API changes.
   The bump length stays the same on that zero-size call.
   A zero-length `prefix_i32_list` keeps its landing inside the live length.
   The bump length stays the same on that zero-length call.
+  A cursor length of 24 with a live length of 16 does the same.
   A live handle on those calls still returns `CAPNP_OK`.
 - The call returns the default or `CAPNP_ERR_BOUNDS` for a field load or a field store.
   A pointer store or a copy through that handle does the same.

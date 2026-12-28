@@ -4837,13 +4837,13 @@ contains
    subroutine test_prefix_field_span(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
-      type(capnp_ptr_t) :: root
+      type(capnp_ptr_t) :: root, extra, got
       type(prefix_t) :: cur
       type(capnp_plan_field_t) :: pf
       integer(int8) :: snap(0:127), wide(0:255)
       integer(int32), target :: vals(0:0)
-      integer(int64) :: bump
-      integer :: err
+      integer(int64) :: bump, stale
+      integer :: err, gerr
       call capnp_message_init_builder(msg, err)
       call check(error, err == CAPNP_OK .and. size(msg%arena_a) >= 128, 'field: init')
       if (allocated(error)) return
@@ -4995,6 +4995,28 @@ contains
       call check(error, err == CAPNP_ERR_KIND .and. msg%bump_len == bump .and. &
                  msg%fix_a(1)%len == bump .and. all(msg%arena_a(0:127) == snap), &
                  'field: list host rejected')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 0, 1, err)
+      call check(error, err == CAPNP_OK .and. root%off == 8_int64 .and. &
+                 msg%bump_len == 16_int64, 'field: list host before stale cursor')
+      if (allocated(error)) return
+      call prefix_struct(msg, cur, extra, 0, 1, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == 24_int64 .and. &
+                 cur%len == 24_int64, 'field: cursor past the shortened end')
+      if (allocated(error)) return
+      msg%bump_len = 16_int64
+      msg%fix_a(1)%len = 16_int64
+      stale = cur%len
+      vals(0) = 0_int32
+      call prefix_i32_list(msg, cur, root, 0, 0_int64, vals, err)
+      got = capnp_getp(root, 0, gerr)
+      call check(error, err == CAPNP_OK .and. gerr == CAPNP_OK .and. &
+                 msg%bump_len == 16_int64 .and. msg%fix_a(1)%len == 16_int64 .and. &
+                 got%off <= msg%bump_len .and. got%off /= stale, &
+                 'field: stale zero-length list')
       call capnp_message_free(msg)
    end subroutine test_prefix_field_span
 
