@@ -1687,7 +1687,9 @@ contains
       if (allocated(parent_env%scopes)) then
          nsc = size(parent_env%scopes)
          allocate (child_env%scopes(nsc))
-         child_env%scopes = parent_env%scopes
+         do i = 1, nsc
+            call copy_brand_scope(child_env%scopes(i), parent_env%scopes(i))
+         end do
       else
          allocate (child_env%scopes(0))
       end if
@@ -1720,16 +1722,33 @@ contains
             end if
          end do
          if (pos > 0) then
-            child_env%scopes(pos) = entry
+            call copy_brand_scope(child_env%scopes(pos), entry)
          else
             nsc = size(child_env%scopes)
             allocate (grown(nsc + 1))
-            if (nsc > 0) grown(1:nsc) = child_env%scopes
-            grown(nsc + 1) = entry
+            do k = 1, nsc
+               call copy_brand_scope(grown(k), child_env%scopes(k))
+            end do
+            call copy_brand_scope(grown(nsc + 1), entry)
             call move_alloc(grown, child_env%scopes)
          end if
       end do
    end subroutine capnp_brand_enter
+
+   !> Copy one scope without intrinsic assignment. flang 18 follows the
+   !> message pointer inside a nested handle and assigns that message again.
+   subroutine copy_brand_scope(dst, src)
+      type(brand_scope_t), intent(out) :: dst
+      type(brand_scope_t), intent(in) :: src
+      integer :: j
+      dst%id = src%id
+      if (.not. allocated(src%params)) return
+      allocate (dst%params(size(src%params)))
+      do j = 1, size(src%params)
+         dst%params(j)%bound = src%params(j)%bound
+         dst%params(j)%typ = src%params(j)%typ
+      end do
+   end subroutine copy_brand_scope
 
    function capnp_def_bool(dv) result(d)
       type(capnp_ptr_t), intent(in) :: dv
