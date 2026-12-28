@@ -96,28 +96,28 @@ Every c-capnproto encode wrote the full message.
 
 | Row | N | develop | capnp-fortran | c-capnproto |
 |-----+---+---------+---------------+-------------|
-| text decode | 4 | 11576 | 573 | 1665 |
-| text decode | 256 | 123888 | 2033 | 25456 |
-| text decode | 4096 | 2008119 | 25160 | 379418 |
-| JSON decode | 4 | 11365 | 586 | 2190 |
-| JSON decode | 256 | 59480 | 2084 | 31029 |
-| JSON decode | 4096 | 822734 | 26611 | 470260 |
-| text encode | 4 | 8273 | 418 | 823 |
-| text encode | 256 | 39609 | 1970 | 12902 |
-| text encode | 4096 | 513965 | 34447 | 199330 |
-| JSON encode | 4 | 15071 | 539 | 1253 |
-| JSON encode | 256 | 46104 | 2019 | 15382 |
-| JSON encode | 4096 | 582748 | 33886 | 231070 |
+| text decode | 4 | 11597 | 559 | 1667 |
+| text decode | 256 | 123740 | 2187 | 25611 |
+| text decode | 4096 | 2004448 | 26459 | 379982 |
+| JSON decode | 4 | 11516 | 589 | 2191 |
+| JSON decode | 256 | 59556 | 2081 | 30989 |
+| JSON decode | 4096 | 824644 | 27057 | 474216 |
+| text encode | 4 | 8186 | 422 | 827 |
+| text encode | 256 | 39547 | 1918 | 13026 |
+| text encode | 4096 | 511243 | 34302 | 199750 |
+| JSON encode | 4 | 15178 | 533 | 1251 |
+| JSON encode | 256 | 46232 | 1999 | 15340 |
+| JSON encode | 4096 | 581964 | 33949 | 232245 |
 
-Decode of 4096 text elements takes 25160 ns, which is 0.066 of
+Decode of 4096 text elements takes 26459 ns, which is 0.070 of
 c-capnproto and 0.013 of develop.
-JSON decode at 4096 elements takes 26611 ns, 0.057 of c-capnproto,
-0.032 of develop.
-Encoding 4096 text elements takes 34447 ns, 0.173 of c-capnproto,
+JSON decode at 4096 elements takes 27057 ns, 0.057 of c-capnproto,
+0.033 of develop.
+Encoding 4096 text elements takes 34302 ns, 0.172 of c-capnproto,
 0.067 of develop.
-The 4096 JSON encode takes 33886 ns, 0.147 of c-capnproto, 0.058 of
+The 4096 JSON encode takes 33949 ns, 0.146 of c-capnproto, 0.058 of
 develop.
-The 4-element rows are 573 ns, 586 ns, 418 ns, and 539 ns.
+The 4-element rows are 559 ns, 589 ns, 422 ns, and 533 ns.
 Each is below the c-capnproto time.
 
 #+include: "../../example/bulk_list/bulk_list.f90" src fortran
