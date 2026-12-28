@@ -23,6 +23,7 @@ module capnp_message
    public :: capnp_ptr_t
    public :: capnp_root, capnp_root_why, capnp_root_struct_why, capnp_root_list_why
    public :: capnp_set_root, capnp_getp, capnp_getp_why
+   public :: capnp_clear_slot
    public :: capnp_getp_struct_why, capnp_getp_list_why, capnp_hasp, capnp_setp
    public :: capnp_new_struct, capnp_new_list, capnp_new_composite_list
    public :: capnp_place_struct, capnp_place_list
@@ -3225,6 +3226,16 @@ contains
 
    !> Zero the object currently addressed by a slot, unless `q` is that
    !> object (or lives inside it). layout.c++ allocate() line 485.
+   !> Zero the object a live pointer word addresses. A null word is left alone.
+   subroutine capnp_clear_slot(msg, seg, slot)
+      type(capnp_message_t), intent(inout), target :: msg
+      integer, intent(in) :: seg
+      integer(int64), intent(in) :: slot
+      type(capnp_ptr_t) :: keep
+      keep%msg => null()
+      call zero_slot_target(msg, seg, slot, keep)
+   end subroutine capnp_clear_slot
+
    subroutine zero_slot_target(msg, seg, slot, q)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg

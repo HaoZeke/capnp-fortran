@@ -847,9 +847,11 @@ contains
          call capnp_set_bool(root, bit_off, v, err, default=def)
          return
       end if
+      byte = root%off + bit_off/8_int64
       if (v .neqv. def) then
-         byte = root%off + bit_off/8_int64
          msg%arena_a(byte) = ibset(msg%arena_a(byte), int(mod(bit_off, 8_int64)))
+      else
+         msg%arena_a(byte) = ibclr(msg%arena_a(byte), int(mod(bit_off, 8_int64)))
       end if
       err = CAPNP_OK
    end subroutine prefix_bool
@@ -984,6 +986,8 @@ contains
       if (need > n) &
          call capnp_memset(c_loc(msg%arena_a(off + n)), 0_c_int, int(need - n, c_size_t))
       at = root%off + int(root%dwords, int64)*8_int64 + int(slot, int64)*8_int64
+      ! A second write replaces a live pointer. Zero that object first.
+      call capnp_clear_slot(msg, 1, at)
       rel = int(off/8_int64 - (at/8_int64 + 1_int64), int32)
       call cp_put_i64(msg%arena_a, at, wp_make_list(rel, int(CAPNP_SZ_BYTE, int32), &
                                                     n + 1_int64))
@@ -1046,6 +1050,7 @@ contains
          return
       end if
       at = root%off + int(root%dwords, int64)*8_int64 + int(slot, int64)*8_int64
+      call capnp_clear_slot(msg, 1, at)
       rel = int(off/8_int64 - (at/8_int64 + 1_int64), int32)
       call cp_put_i64(msg%arena_a, at, &
                       wp_make_list(rel, int(CAPNP_SZ_FOUR, int32), count))

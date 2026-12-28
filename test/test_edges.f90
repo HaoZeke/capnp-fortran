@@ -6,6 +6,7 @@ module test_edges
    use, intrinsic :: iso_c_binding, only: c_int
    use capnp
    use capnp_dynamic
+   use capnp_text
    use cli_path, only: capnpf_setup, have_capnp, schema_skip
    implicit none
    private
@@ -29,7 +30,7 @@ contains
       tmp = '/tmp/capnpf-edges-'//trim(buf)
       ! One assignment per case. An array constructor of these values
       ! leaves the case-name temporaries allocated on gfortran.
-      allocate (testsuite(11))
+      allocate (testsuite(12))
       testsuite(1) = new_unittest("cpp-match", run_cpp_match)
       testsuite(11) = new_unittest("bare-exponent", run_bare_exponent)
       testsuite(2) = new_unittest("text-layout", run_text_layout)
@@ -41,6 +42,7 @@ contains
       testsuite(8) = new_unittest("far-landing-pad", run_far_pad)
       testsuite(9) = new_unittest("huge-list", run_huge_list)
       testsuite(10) = new_unittest("oversize-flat", run_oversize_flat)
+      testsuite(12) = new_unittest("prefix-overwrite", run_prefix_overwrite)
    end subroutine collect_edges
 
    subroutine release_edges_tmp()
@@ -1971,5 +1973,79 @@ contains
          //' && cmp -s '//tmp//'/over.ref '//tmp//'/over.ours'), &
          'edges: binary:binary past eight mebiwords')
    end subroutine run_oversize_flat
+
+   subroutine run_prefix_overwrite(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_dyn_schema_t), target :: schema
+      type(capnp_message_t), target :: msg
+      integer(int8), allocatable :: bytes(:), cgr(:)
+      integer(int8) :: abcd(4), oldlist(16)
+      integer :: err, idx, k
+      character(len=*), parameter :: sch = &
+         '@0x8f0c3d2b1a947e68;'//achar(10)// &
+         'struct Box { flag @0 :Bool; name @1 :Text; xs @2 :List(Int32); }'//achar(10)
+      character(len=*), parameter :: body = &
+         '(flag = true, flag = false, name = "abcd", name = "z", '// &
+         'xs = [1, 2, 3, 4], xs = [9])'
+      abcd = [iachar('a'), iachar('b'), iachar('c'), iachar('d')]
+      do k = 1, 4
+         oldlist(k*4 - 3) = int(k, int8)
+         oldlist(k*4 - 2) = 0_int8
+         oldlist(k*4 - 1) = 0_int8
+         oldlist(k*4) = 0_int8
+      end do
+      if (.not. capnp_bin()) then
+         call schema_skip(error)
+         return
+      end if
+      if (.not. sh('mkdir -p '//tmp)) then
+         call test_failed(error, 'prefix: mkdir')
+         return
+      end if
+      call spit(tmp//'/pre.capnp', sch, err)
+      call check_(error, err == 0, 'prefix: schema')
+      call spit(tmp//'/pre.txt', body, err)
+      call check_(error, err == 0, 'prefix: text')
+      if (.not. sh('capnp compile -o- '//tmp//'/pre.capnp > '//tmp//'/pre.cgr')) then
+         call test_failed(error, 'prefix: compile')
+         return
+      end if
+      call capnp_read_file(tmp//'/pre.cgr', cgr, err)
+      call capnp_dyn_load(schema, cgr, err)
+      idx = capnp_dyn_find(schema, 'Box', err)
+      call capnp_message_init_builder(msg, err)
+      call capnp_text_decode(schema, idx, body, msg, err)
+      call check_(error, err == CAPNP_OK, 'prefix: decode')
+      call capnp_serialize_bytes(msg, bytes, err)
+      call capnp_write_file(tmp//'/pre.ours', bytes, err)
+      call capnp_message_free(msg)
+      call capnp_dyn_free(schema)
+      call check_(error, err == 0, 'prefix: wrote')
+      call check_(error, .not. has_bytes(bytes, abcd) .and. &
+                  .not. has_bytes(bytes, oldlist), &
+                  'prefix: replaced text and list are zero')
+      call check_(error, sh(capnpf_setup() &
+         //' && capnp convert text:binary '//tmp//'/pre.capnp Box < ' &
+         //tmp//'/pre.txt > '//tmp//'/pre.ref' &
+         //' && capnp convert binary:binary '//tmp//'/pre.capnp Box < ' &
+         //tmp//'/pre.ours > '//tmp//'/pre.copy' &
+         //' && cmp -s '//tmp//'/pre.ref '//tmp//'/pre.copy'), &
+         'prefix: reachable message matches capnp 1.4.0')
+   end subroutine run_prefix_overwrite
+
+   logical function has_bytes(buf, needle) result(yes)
+      integer(int8), intent(in) :: buf(:), needle(:)
+      integer(int64) :: i, n, m
+      yes = .false.
+      n = size(buf, kind=int64)
+      m = size(needle, kind=int64)
+      if (m < 1_int64 .or. n < m) return
+      do i = 1_int64, n - m + 1_int64
+         if (all(buf(i:i + m - 1_int64) == needle)) then
+            yes = .true.
+            return
+         end if
+      end do
+   end function has_bytes
 
 end module test_edges
