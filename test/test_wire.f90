@@ -16,7 +16,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(71))
+      allocate (testsuite(72))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -159,6 +159,8 @@ contains
       testsuite(70)%test => test_reinit_trunc_segment
       testsuite(71)%name = "reinit-reuse-offset"
       testsuite(71)%test => test_reinit_reuse_offset
+      testsuite(72)%name = "replace-live-gen"
+      testsuite(72)%test => test_replace_live_gen
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -4283,6 +4285,77 @@ contains
                  'reuse: new handle stores')
       call capnp_message_free(msg)
    end subroutine test_reinit_reuse_offset
+
+   !> Rewind, free plus deserialize, and assignment each replace the bytes.
+   !> The old handle is rejected before the builder grows. A new handle works.
+   subroutine test_replace_live_gen(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg, src
+      type(capnp_ptr_t) :: old, fresh, root
+      integer(int8) :: raw(1)
+      integer(int8), allocatable :: bytes(:)
+      integer(int64) :: bump, old_off
+      integer :: err, nsegs
+      logical :: bit
+      raw(1) = iachar('Z', int8)
+      call capnp_message_init_builder(msg, err)
+      old = capnp_new_struct(msg, 1, 1, err)
+      call check(error, err == CAPNP_OK, 'replace rewind: setup')
+      if (allocated(error)) return
+      old_off = old%off
+      call check(error, capnp_builder_rewind(msg), 'replace rewind: rewind')
+      if (allocated(error)) return
+      fresh = capnp_new_struct(msg, 1, 1, err)
+      call check(error, err == CAPNP_OK .and. fresh%off == old_off, &
+                 'replace rewind: offset reused')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call capnp_seg_live(old, err)
+      call hold_store(error, err, msg, nsegs, bump, 'replace rewind: old live')
+      if (allocated(error)) return
+      call capnp_set_data(old, 0, raw, err)
+      call hold_store(error, err, msg, nsegs, bump, 'replace rewind: old data')
+      if (allocated(error)) return
+      call capnp_set_bool(fresh, 0_int64, .true., err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'replace rewind: fresh store')
+      if (allocated(error)) return
+      call capnp_set_root(msg, fresh, err)
+      call capnp_serialize_bytes(msg, bytes, err)
+      call check(error, err == CAPNP_OK .and. allocated(bytes), 'replace free: bytes')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      call capnp_deserialize_bytes(bytes, msg, err)
+      call check(error, err == CAPNP_OK, 'replace free: deserialize')
+      if (allocated(error)) return
+      call capnp_seg_live(old, err)
+      call check(error, err /= CAPNP_OK, 'replace free: old handle')
+      if (allocated(error)) return
+      root = capnp_root(msg, err)
+      bit = capnp_get_bool(root, 0_int64)
+      call check(error, err == CAPNP_OK .and. bit, 'replace free: fresh read')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      old = capnp_new_struct(msg, 1, 1, err)
+      call capnp_set_bool(old, 0_int64, .true., err)
+      call capnp_message_init_builder(src, err)
+      fresh = capnp_new_struct(src, 1, 0, err)
+      call capnp_set_bool(fresh, 0_int64, .false., err)
+      call capnp_set_root(src, fresh, err)
+      msg = src
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call capnp_set_data(old, 0, raw, err)
+      call hold_store(error, err, msg, nsegs, bump, 'replace assign: old data')
+      if (allocated(error)) return
+      fresh = capnp_new_struct(msg, 1, 0, err)
+      call capnp_set_bool(fresh, 0_int64, .true., err)
+      call check(error, err == CAPNP_OK, 'replace assign: fresh store')
+      call capnp_message_free(msg)
+      call capnp_message_free(src)
+   end subroutine test_replace_live_gen
 
    subroutine hold_store(error, err, msg, nsegs, bump, tag)
       type(error_type), allocatable, intent(inout) :: error

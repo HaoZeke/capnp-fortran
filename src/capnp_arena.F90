@@ -442,6 +442,7 @@ contains
          msg%bump_cap = msg%fix_a(1)%cap
          msg%bump_len = CAPNP_WORD_BYTES
          call note_bump(msg)
+         call advance_live_gen(msg)
          ok = .true.
          return
       end if
@@ -484,6 +485,7 @@ contains
          msg%bump_len = -1_int64
          msg%bump_gen = 0_int64
       end if
+      call advance_live_gen(msg)
       ok = .true.
    end function capnp_builder_rewind
 
@@ -730,7 +732,9 @@ contains
       type(capnp_message_t), target :: tmp
       integer :: stat
       integer(c_intptr_t) :: kept_id
+      integer :: kept_gen
       kept_id = dst%assign_id
+      kept_gen = dst%live_gen
       if (c_associated(c_loc(dst), c_loc(src))) return
       ! gfortran 13 passes a shallow temporary for dst = dst.
       ! fix_a is a component, so that temporary has a different address.
@@ -773,6 +777,8 @@ contains
       call capnp_desc_move(c_loc(dst), c_loc(tmp), int(storage_size(dst)/8, c_int64_t))
       call capnp_message_free(tmp)
       dst%assign_id = kept_id
+      dst%live_gen = kept_gen
+      call advance_live_gen(dst)
       if (dst%assign_id == 0_c_intptr_t) call stamp_assign_id(dst)
    end subroutine capnp_message_assign
 
@@ -789,7 +795,6 @@ contains
       dst%segment_words = src%segment_words
       dst%next_words = src%next_words
       dst%npad = src%npad
-      dst%live_gen = src%live_gen
       call copy_live_fields(dst, src, stat)
       if (stat /= 0) return
       ! The field copy still holds the source's unpooled C addresses.
@@ -1039,6 +1044,7 @@ contains
          msg%alloc_strategy = CAPNP_ALLOC_GROW_HEURISTICALLY
          msg%segment_words = DEFAULT_FIRST_WORDS
          msg%next_words = DEFAULT_FIRST_WORDS
+         call advance_live_gen(msg)
          return
       end if
       call capnp_message_table(msg, capnp__s1)
@@ -1073,6 +1079,7 @@ contains
       if (allocated(msg%pad_seg)) deallocate (msg%pad_seg)
       if (allocated(msg%pad_word)) deallocate (msg%pad_word)
       msg%npad = 0
+      call advance_live_gen(msg)
    end subroutine release_message
 
    ! Zero nbytes at byte_off when the segment is a pooled arena run.
