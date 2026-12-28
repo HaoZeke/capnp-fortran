@@ -83,7 +83,9 @@ The times are nanoseconds. Each round reports the median of 31 samples.
 The table is the median of 5 interleaved rounds on one machine.
 The compiler is gfortran 13.3.0 with the release profile,
 =-O3 -march=native=, and the process is pinned to 1 core.
-develop, capnp-fortran, and c-capnproto ran in the same rounds.
+develop, before, previous, capnp-fortran, and c-capnproto ran in the same rounds.
+Round 0 ran capnp-fortran, then previous, before, develop, and c-capnproto.
+Each later round rotated that order left.
 The c-capnproto bench sets =traversal_used= and =decode_err= to 0
 before each text encode and each JSON encode.
 Every c-capnproto encode wrote the full message.
@@ -94,30 +96,30 @@ Every c-capnproto encode wrote the full message.
 971 bytes hold 256 JSON elements.
 19428 bytes hold 4096 JSON elements.
 
-| Row | N | develop | capnp-fortran | c-capnproto |
-|-----+---+---------+---------------+-------------|
-| text decode | 4 | 11712 | 539 | 1643 |
-| text decode | 256 | 128110 | 2039 | 25448 |
-| text decode | 4096 | 2063833 | 25720 | 381749 |
-| JSON decode | 4 | 11422 | 551 | 2213 |
-| JSON decode | 256 | 58845 | 1995 | 31101 |
-| JSON decode | 4096 | 813917 | 26404 | 473206 |
-| text encode | 4 | 8260 | 409 | 815 |
-| text encode | 256 | 39810 | 2042 | 13054 |
-| text encode | 4096 | 554572 | 34205 | 199418 |
-| JSON encode | 4 | 15029 | 550 | 1246 |
-| JSON encode | 256 | 45908 | 2170 | 15569 |
-| JSON encode | 4096 | 595219 | 33550 | 235493 |
+| Row | N | develop 4abe2163 | before aeda8a47 | previous 79b03d73 | capnp-fortran | c-capnproto 61a98ec5 |
+|-----+---+------------------+-----------------+-------------------+---------------+----------------------|
+| text decode | 4 | 11606 | 526 | 536 | 540 | 1634 |
+| text decode | 256 | 123395 | 1903 | 1987 | 1993 | 25375 |
+| text decode | 4096 | 1994321 | 24496 | 24657 | 25028 | 380331 |
+| JSON decode | 4 | 11418 | 535 | 553 | 556 | 2294 |
+| JSON decode | 256 | 58686 | 2046 | 2055 | 2049 | 31077 |
+| JSON decode | 4096 | 810112 | 27295 | 26950 | 27122 | 478654 |
+| text encode | 4 | 8278 | 403 | 419 | 419 | 821 |
+| text encode | 256 | 39475 | 1950 | 1985 | 1968 | 12893 |
+| text encode | 4096 | 514418 | 34459 | 34487 | 34484 | 198512 |
+| JSON encode | 4 | 15073 | 549 | 541 | 542 | 1252 |
+| JSON encode | 256 | 46040 | 2036 | 2045 | 2096 | 15518 |
+| JSON encode | 4096 | 584611 | 33908 | 33959 | 33929 | 235098 |
 
-Decode of 4096 text elements takes 25720 ns, which is 0.067 of
-c-capnproto and 0.012 of develop.
-JSON decode at 4096 elements takes 26404 ns, 0.056 of c-capnproto,
-0.032 of develop.
-Encoding 4096 text elements takes 34205 ns, 0.172 of c-capnproto,
-0.062 of develop.
-The 4096 JSON encode takes 33550 ns, 0.142 of c-capnproto, 0.056 of
+Decode of 4096 text elements takes 25028 ns, which is 0.066 of
+c-capnproto and 0.013 of develop.
+JSON decode at 4096 elements takes 27122 ns, 0.057 of c-capnproto,
+0.033 of develop.
+Encoding 4096 text elements takes 34484 ns, 0.174 of c-capnproto,
+0.067 of develop.
+The 4096 JSON encode takes 33929 ns, 0.144 of c-capnproto, 0.058 of
 develop.
-The 4-element rows are 539 ns, 551 ns, 409 ns, and 550 ns.
+The 4-element rows are 540 ns, 556 ns, 419 ns, and 542 ns.
 Each is below the c-capnproto time.
 
 The table includes these 0.5.0 checks.
@@ -147,6 +149,16 @@ A zero-length =prefix_i32_list= keeps its landing inside the live length.
 The bump length stays the same on that zero-length call.
 A cursor length of 24 with a live length of 16 does the same.
 A live handle on those calls still returns =CAPNP_OK=.
+A live struct on segment 1 uses the fast path.
+The bump generation must still name that segment.
+Every other call uses the ordinary setter.
+=prefix_fit= still reads the bump length on that fast path.
+A cold =prefix_i32_list= calls =capnp_seg_live= before =capnp_place_list=.
+A composite list host returns =CAPNP_ERR_KIND= before any write.
+A message with 0 segments returns =CAPNP_ERR_BOUNDS= before a prefix store writes.
+A public segment view shorter than the field returns =CAPNP_ERR_BOUNDS= before a write.
+=capnp_arena_alloc_in= on segment 1 drops the prefix.
+The next store uses the ordinary setter.
 
 #+include: "../../example/bulk_list/bulk_list.f90" src fortran
 
