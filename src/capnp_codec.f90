@@ -18,6 +18,9 @@ module capnp_codec
 
    public :: capnp_fmt_f64, capnp_fmt_f32
    public :: capnp_fmt_i64, capnp_fmt_u64
+   public :: capnp_put_i64, capnp_put_u64, capnp_put_f64, capnp_put_f32
+   public :: capnp_append_i32
+   public :: capnp_plain_int_list, capnp_bracket_i32
    public :: capnp_parse_f64, capnp_parse_f32, capnp_parse_i64, capnp_parse_u64
    public :: capnp_cescape_text, capnp_cescape_data, capnp_cunescape
    public :: capnp_as_i8, capnp_as_i16, capnp_as_i32u
@@ -32,6 +35,11 @@ module capnp_codec
    public :: capnp_def_u8, capnp_def_u16, capnp_def_u32, capnp_def_f32, capnp_def_f64
    public :: capnp_put_signed, capnp_put_unsigned
    public :: capnp_brand_env_t, capnp_brand_enter, capnp_brand_resolve
+
+   character(len=*), parameter :: dig2s = &
+      '00010203040506070809101112131415161718192021222324252627282930313233343536373839' // &
+      '40414243444546474849505152535455565758596061626364656667686970717273747576777879' // &
+      '8081828384858687888990919293949596979899'
 
    type :: brand_param_t
       logical :: bound = .false.
@@ -61,9 +69,7 @@ module capnp_codec
    end type float_fmt_t
    type(float_fmt_t), parameter :: FMT64 = float_fmt_t(53, -1022, 1023, 52)
    type(float_fmt_t), parameter :: FMT32 = float_fmt_t(24, -126, 127, 23)
-   !> glibc LC_NUMERIC_MASK. Decimal text is converted in the C locale so a
-   !> comma radix in the process locale cannot change the parse, and so a
-   !> huge exponent never reaches a list-directed read.
+   !> glibc LC_NUMERIC_MASK. Decimal text is converted in the C locale.
    integer(c_int), parameter :: LC_NUMERIC_MASK = 2_c_int
    type(c_ptr), save :: c_num_locale = c_null_ptr
    logical, save :: c_num_locale_ready = .false.
@@ -92,6 +98,12 @@ module capnp_codec
       end function c_strtof_l
    end interface
 
+   integer, parameter :: SIG_LIMB = 36
+   integer, parameter :: SIG_PMAX = 360
+   integer(int64), parameter :: SIG_MASK = 4294967295_int64
+   integer(int64), save :: sig_pow5(SIG_LIMB, 0:SIG_PMAX)
+   logical, save :: sig_pow5_ready = .false.
+
 contains
 
    function capnp_quiet_nan() result(x)
@@ -102,51 +114,84 @@ contains
    subroutine capnp_fmt_f64(x, s)
       real(real64), intent(in) :: x
       character(len=:), allocatable, intent(out) :: s
-      real(real64) :: y
-      integer :: err
-      if (ieee_is_nan(x)) then
-         s = 'nan'
-         return
-      end if
-      if (.not. ieee_is_finite(x)) then
-         if (neg_bit64(x)) then
-            s = '-inf'
-         else
-            s = 'inf'
-         end if
-         return
-      end if
-      call fmt_g(x, 15, s)
-      call capnp_parse_f64(s, y, err)
-      if (err /= CAPNP_OK .or. .not. f64_same(y, x)) &
-         call fmt_g(x, 17, s)
+      character(len=48) :: buf
+      integer :: n
+      call capnp_put_f64(x, buf, n)
+      s = buf(1:n)
    end subroutine capnp_fmt_f64
 
    subroutine capnp_fmt_f32(x, s)
       real(real32), intent(in) :: x
       character(len=:), allocatable, intent(out) :: s
+      character(len=48) :: buf
+      integer :: n
+      call capnp_put_f32(x, buf, n)
+      s = buf(1:n)
+   end subroutine capnp_fmt_f32
+
+   subroutine capnp_put_f64(x, dst, n)
+      real(real64), intent(in) :: x
+      character(len=*), intent(out) :: dst
+      integer, intent(out) :: n
+      character(len=48) :: buf
+      real(real64) :: y
+      integer :: err
+      n = 0
+      if (len(dst) < 32) return
+      if (ieee_is_nan(x)) then
+         dst(1:3) = 'nan'
+         n = 3
+         return
+      end if
+      if (.not. ieee_is_finite(x)) then
+         if (neg_bit64(x)) then
+            dst(1:4) = '-inf'
+            n = 4
+         else
+            dst(1:3) = 'inf'
+            n = 3
+         end if
+         return
+      end if
+      call fmt_g_buf(x, 15, buf, n)
+      call capnp_parse_f64(buf(1:n), y, err)
+      if (err /= CAPNP_OK .or. .not. f64_same(y, x)) call fmt_g_buf(x, 17, buf, n)
+      dst(1:n) = buf(1:n)
+   end subroutine capnp_put_f64
+
+   subroutine capnp_put_f32(x, dst, n)
+      real(real32), intent(in) :: x
+      character(len=*), intent(out) :: dst
+      integer, intent(out) :: n
+      character(len=48) :: buf
       real(real32) :: y
       integer :: err
+      n = 0
+      if (len(dst) < 32) return
       if (ieee_is_nan(x)) then
-         s = 'nan'
+         dst(1:3) = 'nan'
+         n = 3
          return
       end if
       if (.not. ieee_is_finite(x)) then
          if (neg_bit32(x)) then
-            s = '-inf'
+            dst(1:4) = '-inf'
+            n = 4
          else
-            s = 'inf'
+            dst(1:3) = 'inf'
+            n = 3
          end if
          return
       end if
-      call fmt_g(real(x, real64), 6, s)
-      call capnp_parse_f32(s, y, err)
+      call fmt_g_buf(real(x, real64), 6, buf, n)
+      call capnp_parse_f32(buf(1:n), y, err)
       ! glibc strtof sets ERANGE for every subnormal, so the C++ printer
       ! rejects the six-digit form and reprints with eight digits. A libc
       ! that does not set ERANGE can keep the shorter text.
       if (err /= CAPNP_OK .or. .not. f32_same(y, x) .or. f32_subnormal(x)) &
-         call fmt_g(real(x, real64), 8, s)
-   end subroutine capnp_fmt_f32
+         call fmt_g_buf(real(x, real64), 8, buf, n)
+      dst(1:n) = buf(1:n)
+   end subroutine capnp_put_f32
 
    subroutine capnp_fmt_i64(v, s)
       integer(int64), intent(in) :: v
@@ -169,26 +214,194 @@ contains
    subroutine capnp_fmt_u64(bits, s)
       integer(int64), intent(in) :: bits
       character(len=:), allocatable, intent(out) :: s
-      character(len=20) :: rev
+      character(len=20) :: buf
       integer(int64) :: x, q
-      integer :: d, n
+      integer :: n, r
       if (bits == 0_int64) then
          s = '0'
          return
       end if
       x = bits
-      n = 0
-      do while (x /= 0_int64)
-         call u64_divmod10(x, q, d)
-         n = n + 1
-         rev(n:n) = achar(iachar('0') + d)
+      n = 20
+      do
+         call u64_divmod100(x, q, r)
+         buf(n - 1:n) = dig2s(r*2 + 1:r*2 + 2)
+         n = n - 2
          x = q
+         if (x == 0_int64) exit
       end do
-      allocate (character(len=n) :: s)
-      do d = 1, n
-         s(d:d) = rev(n - d + 1:n - d + 1)
-      end do
+      if (buf(n + 1:n + 1) == '0') n = n + 1
+      s = buf(n + 1:20)
    end subroutine capnp_fmt_u64
+
+   subroutine append_i32(buf, pos, v)
+      character(len=*), intent(inout) :: buf
+      integer, intent(inout) :: pos
+      integer(int32), intent(in) :: v
+      integer(int64) :: mag
+      character(len=16) :: tmp
+      integer :: k, d, nch
+      if (v < 0_int32) then
+         buf(pos:pos) = '-'
+         pos = pos + 1
+         mag = -int(v, int64)
+      else
+         mag = int(v, int64)
+      end if
+      if (mag < 10_int64) then
+         buf(pos:pos) = achar(iachar('0') + int(mag))
+         pos = pos + 1
+         return
+      end if
+      k = 16
+      do while (mag >= 100_int64)
+         d = int(mod(mag, 100_int64))
+         tmp(k - 1:k) = dig2s(2*d + 1:2*d + 2)
+         k = k - 2
+         mag = mag/100_int64
+      end do
+      if (mag >= 10_int64) then
+         tmp(k - 1:k) = dig2s(2*int(mag) + 1:2*int(mag) + 2)
+         k = k - 2
+      else
+         tmp(k:k) = achar(iachar('0') + int(mag))
+         k = k - 1
+      end if
+      nch = 16 - k
+      buf(pos:pos + nch - 1) = tmp(k + 1:16)
+      pos = pos + nch
+   end subroutine append_i32
+
+   !> Join n int32 values inside brackets. sep sits between elements.
+   subroutine capnp_bracket_i32(vals, n, sep, out, err)
+      integer(int32), intent(in) :: vals(0:)
+      integer, intent(in) :: n
+      character(len=*), intent(in) :: sep
+      character(len=:), allocatable, intent(out) :: out
+      integer, intent(out) :: err
+      character(len=:), allocatable :: buf
+      integer :: i, pos, cap, stat, seplen
+      integer(int64) :: need
+      err = CAPNP_OK
+      out = ''
+      if (n < 0) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (n == 0) then
+         out = '[]'
+         return
+      end if
+      seplen = len(sep)
+      need = int(n, int64)*(11_int64 + int(seplen, int64)) + 2_int64
+      if (need > int(huge(cap), int64)) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      cap = int(need)
+      allocate (character(len=cap) :: buf, stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      buf(1:1) = '['
+      pos = 2
+      call append_i32(buf, pos, vals(0))
+      do i = 1, n - 1
+         buf(pos:pos + seplen - 1) = sep
+         pos = pos + seplen
+         call append_i32(buf, pos, vals(i))
+      end do
+      buf(pos:pos) = ']'
+      out = buf(1:pos)
+   end subroutine capnp_bracket_i32
+
+   subroutine capnp_append_i32(buf, pos, v)
+      character(len=*), intent(inout) :: buf
+      integer, intent(inout) :: pos
+      integer(int32), intent(in) :: v
+      call append_i32(buf, pos, v)
+   end subroutine capnp_append_i32
+
+   subroutine capnp_put_i64(v, dst, n)
+      integer(int64), intent(in) :: v
+      character(len=*), intent(out) :: dst
+      integer, intent(out) :: n
+      character(len=20) :: body
+      integer :: nb
+      if (v == int(z'8000000000000000', int64)) then
+         dst(1:20) = '-9223372036854775808'
+         n = 20
+         return
+      end if
+      if (v < 0_int64) then
+         call capnp_put_u64(-v, body, nb)
+         dst(1:1) = '-'
+         dst(2:nb + 1) = body(1:nb)
+         n = nb + 1
+      else
+         call capnp_put_u64(v, dst, n)
+      end if
+   end subroutine capnp_put_i64
+
+   subroutine capnp_put_u64(bits, dst, n)
+      integer(int64), intent(in) :: bits
+      character(len=*), intent(out) :: dst
+      integer, intent(out) :: n
+      character(len=20) :: rev
+      integer(int64) :: x, q
+      integer :: r, k
+      if (bits == 0_int64) then
+         dst(1:1) = '0'
+         n = 1
+         return
+      end if
+      x = bits
+      k = 0
+      if (iand(bits, int(z'8000000000000000', int64)) == 0_int64) then
+         do while (x >= 100_int64)
+            r = int(mod(x, 100_int64))
+            x = x/100_int64
+            k = k + 2
+            rev(k - 1:k - 1) = dig2s(r*2 + 2:r*2 + 2)
+            rev(k:k) = dig2s(r*2 + 1:r*2 + 1)
+         end do
+         if (x >= 10_int64) then
+            r = int(x)
+            k = k + 2
+            rev(k - 1:k - 1) = dig2s(r*2 + 2:r*2 + 2)
+            rev(k:k) = dig2s(r*2 + 1:r*2 + 1)
+         else
+            k = k + 1
+            rev(k:k) = achar(iachar('0') + int(x))
+         end if
+      else
+         do
+            call u64_divmod100(x, q, r)
+            k = k + 2
+            rev(k - 1:k - 1) = dig2s(r*2 + 2:r*2 + 2)
+            rev(k:k) = dig2s(r*2 + 1:r*2 + 1)
+            x = q
+            if (iand(x, int(z'8000000000000000', int64)) == 0_int64) then
+               if (x < 100_int64) exit
+            end if
+         end do
+         if (x >= 10_int64) then
+            r = int(x)
+            k = k + 2
+            rev(k - 1:k - 1) = dig2s(r*2 + 2:r*2 + 2)
+            rev(k:k) = dig2s(r*2 + 1:r*2 + 1)
+         else if (x > 0_int64) then
+            k = k + 1
+            rev(k:k) = achar(iachar('0') + int(x))
+         end if
+      end if
+      do r = 1, k
+         dst(r:r) = rev(k - r + 1:k - r + 1)
+      end do
+      n = k
+   end subroutine capnp_put_u64
+
 
    !> The C numeric locale, created once. A null result means newlocale failed.
    function c_numeric_locale() result(loc)
@@ -200,63 +413,226 @@ contains
       loc = c_num_locale
    end function c_numeric_locale
 
-   !> Decimal text as strtod_l in the C locale. The whole slice must be consumed.
+   !> True when tok is an integer in [-2^53, 2^53]. -0 keeps its sign bit.
+   function dec_i53(tok, x) result(ok)
+      character(len=*), intent(in) :: tok
+      real(real64), intent(out) :: x
+      logical :: ok
+      integer :: i, n, nd, dig
+      logical :: neg
+      integer(int64) :: mag
+      integer(int64), parameter :: lim = 9007199254740992_int64
+      ok = .false.
+      x = 0.0_real64
+      n = len(tok)
+      if (n < 1) return
+      i = 1
+      neg = .false.
+      if (tok(1:1) == '+') then
+         i = 2
+      else if (tok(1:1) == '-') then
+         neg = .true.
+         i = 2
+      end if
+      if (i > n) return
+      mag = 0_int64
+      nd = 0
+      do while (i <= n)
+         if (tok(i:i) < '0' .or. tok(i:i) > '9') return
+         dig = iachar(tok(i:i)) - iachar('0')
+         if (mag > lim/10_int64) return
+         mag = mag*10_int64 + int(dig, int64)
+         if (mag > lim) return
+         nd = nd + 1
+         i = i + 1
+      end do
+      if (nd < 1) return
+      if (mag == 0_int64 .and. neg) then
+         x = transfer(ibset(0_int64, 63), x)
+      else if (neg) then
+         x = -real(mag, real64)
+      else
+         x = real(mag, real64)
+      end if
+      ok = .true.
+   end function dec_i53
+
+   !> One IEEE operation when the significand is at most 2^53 and the power
+   !> of ten is from 10^-15 to 10^15. A longer decimal returns false.
+   function clinger_f64(tok, x) result(ok)
+      character(len=*), intent(in) :: tok
+      real(real64), intent(out) :: x
+      logical :: ok
+      integer :: i, n, dig, exp, exp_sign, nd, frac
+      logical :: neg, saw_dot
+      integer(int64) :: mag
+      integer(int64), parameter :: lim = 9007199254740992_int64
+      integer(int64), parameter :: ten_i(0:15) = [ &
+         1_int64, 10_int64, 100_int64, 1000_int64, 10000_int64, 100000_int64, &
+         1000000_int64, 10000000_int64, 100000000_int64, 1000000000_int64, &
+         10000000000_int64, 100000000000_int64, 1000000000000_int64, &
+         10000000000000_int64, 100000000000000_int64, 1000000000000000_int64]
+      real(real64) :: scale
+      ok = .false.
+      x = 0.0_real64
+      n = len(tok)
+      if (n < 1) return
+      i = 1
+      neg = .false.
+      if (tok(1:1) == '+') then
+         i = 2
+      else if (tok(1:1) == '-') then
+         neg = .true.
+         i = 2
+      end if
+      if (i > n) return
+      mag = 0_int64
+      nd = 0
+      frac = 0
+      saw_dot = .false.
+      do while (i <= n)
+         if (tok(i:i) == '.') then
+            if (saw_dot) return
+            saw_dot = .true.
+            i = i + 1
+            cycle
+         end if
+         if (tok(i:i) < '0' .or. tok(i:i) > '9') exit
+         dig = iachar(tok(i:i)) - iachar('0')
+         if (mag > lim/10_int64) return
+         mag = mag*10_int64 + int(dig, int64)
+         if (mag > lim) return
+         nd = nd + 1
+         if (saw_dot) frac = frac + 1
+         i = i + 1
+      end do
+      if (nd < 1) return
+      exp = 0
+      if (i <= n) then
+         if (tok(i:i) /= 'e' .and. tok(i:i) /= 'E') return
+         i = i + 1
+         if (i > n) return
+         exp_sign = 1
+         if (tok(i:i) == '+') then
+            i = i + 1
+         else if (tok(i:i) == '-') then
+            exp_sign = -1
+            i = i + 1
+         end if
+         if (i > n) return
+         if (tok(i:i) < '0' .or. tok(i:i) > '9') return
+         do while (i <= n)
+            if (tok(i:i) < '0' .or. tok(i:i) > '9') return
+            dig = iachar(tok(i:i)) - iachar('0')
+            if (exp > 100000) return
+            exp = exp*10 + dig
+            i = i + 1
+         end do
+         if (exp_sign < 0) exp = -exp
+      else if (.not. saw_dot) then
+         return
+      end if
+      exp = exp - frac
+      if (exp > 15 .or. exp < -15) return
+      scale = real(ten_i(abs(exp)), real64)
+      if (exp >= 0) then
+         x = real(mag, real64)*scale
+      else
+         x = real(mag, real64)/scale
+      end if
+      if (mag == 0_int64 .and. neg) then
+         x = transfer(ibset(0_int64, 63), x)
+      else if (neg) then
+         x = -x
+      end if
+      ok = .true.
+   end function clinger_f64
+
+   !> Decimal text as strtod_l in the C locale. The whole slice is consumed.
    subroutine read_c_f64(tok, x, err)
       character(len=*), intent(in) :: tok
       real(real64), intent(out) :: x
       integer, intent(out) :: err
-      character(kind=c_char), allocatable, target :: cs(:)
+      character(kind=c_char), target :: stack(128)
+      character(kind=c_char), allocatable, target :: big(:)
       type(c_ptr) :: endp, loc
       real(c_double) :: v
-      integer :: n, i
+      integer :: n, i, ios
       err = CAPNP_OK
       x = 0.0_real64
       loc = c_numeric_locale()
       if (.not. c_associated(loc)) then
-         err = CAPNP_ERR_ARG
+         read (tok, *, iostat=ios) x
+         if (ios /= 0) then
+            x = 0.0_real64
+            err = CAPNP_ERR_ARG
+         end if
          return
       end if
       n = len(tok)
-      allocate (cs(n + 1))
-      do i = 1, n
-         cs(i) = tok(i:i)
-      end do
-      cs(n + 1) = c_null_char
-      v = c_strtod_l(cs, endp, loc)
-      if (.not. c_associated(endp, c_loc(cs(n + 1)))) then
+      if (n < 128) then
+         do i = 1, n
+            stack(i) = tok(i:i)
+         end do
+         stack(n + 1) = c_null_char
+         v = c_strtod_l(stack, endp, loc)
+         if (.not. c_associated(endp, c_loc(stack(n + 1)))) err = CAPNP_ERR_ARG
+      else
+         allocate (big(n + 1))
+         do i = 1, n
+            big(i) = tok(i:i)
+         end do
+         big(n + 1) = c_null_char
+         v = c_strtod_l(big, endp, loc)
+         if (.not. c_associated(endp, c_loc(big(n + 1)))) err = CAPNP_ERR_ARG
+      end if
+      if (err /= CAPNP_OK) then
          x = 0.0_real64
-         err = CAPNP_ERR_ARG
          return
       end if
       x = real(v, real64)
    end subroutine read_c_f64
 
-   !> Decimal text as strtof_l in the C locale. The whole slice must be consumed.
+   !> Decimal text as strtof_l in the C locale. The whole slice is consumed.
    subroutine read_c_f32(tok, x, err)
       character(len=*), intent(in) :: tok
       real(real32), intent(out) :: x
       integer, intent(out) :: err
-      character(kind=c_char), allocatable, target :: cs(:)
+      character(kind=c_char), target :: stack(128)
+      character(kind=c_char), allocatable, target :: big(:)
       type(c_ptr) :: endp, loc
       real(c_float) :: v
-      integer :: n, i
+      integer :: n, i, ios
       err = CAPNP_OK
       x = 0.0_real32
       loc = c_numeric_locale()
       if (.not. c_associated(loc)) then
-         err = CAPNP_ERR_ARG
+         read (tok, *, iostat=ios) x
+         if (ios /= 0) then
+            x = 0.0_real32
+            err = CAPNP_ERR_ARG
+         end if
          return
       end if
       n = len(tok)
-      allocate (cs(n + 1))
-      do i = 1, n
-         cs(i) = tok(i:i)
-      end do
-      cs(n + 1) = c_null_char
-      v = c_strtof_l(cs, endp, loc)
-      if (.not. c_associated(endp, c_loc(cs(n + 1)))) then
+      if (n < 128) then
+         do i = 1, n
+            stack(i) = tok(i:i)
+         end do
+         stack(n + 1) = c_null_char
+         v = c_strtof_l(stack, endp, loc)
+         if (.not. c_associated(endp, c_loc(stack(n + 1)))) err = CAPNP_ERR_ARG
+      else
+         allocate (big(n + 1))
+         do i = 1, n
+            big(i) = tok(i:i)
+         end do
+         big(n + 1) = c_null_char
+         v = c_strtof_l(big, endp, loc)
+         if (.not. c_associated(endp, c_loc(big(n + 1)))) err = CAPNP_ERR_ARG
+      end if
+      if (err /= CAPNP_OK) then
          x = 0.0_real32
-         err = CAPNP_ERR_ARG
          return
       end if
       x = real(v, real32)
@@ -264,9 +640,8 @@ contains
 
    !> The whole token as C-locale strtod reads it, which is what KJ's
    !> NoLocaleStrtod gives: the radix is '.' whatever the process locale.
-   !> A decimal goes through strtod_l or strtof_l in the C locale, so a
-   !> huge exponent stays inside the C library and rounds to signed
-   !> infinity, as strtod does.
+   !> An integer from -2^53 to 2^53 is converted directly. A short decimal uses
+   !> one IEEE operation. Any other decimal goes through strtod_l.
    subroutine capnp_parse_f64(tok, x, err)
       character(len=*), intent(in) :: tok
       real(real64), intent(out) :: x
@@ -279,6 +654,8 @@ contains
       call scan_c_float(tok, form, neg, a, c)
       select case (form)
       case (FLT_DEC)
+         if (dec_i53(tok(a:), x)) return
+         if (clinger_f64(tok(a:), x)) return
          call read_c_f64(tok(a:), x, err)
          return
       case (FLT_HEX)
@@ -635,12 +1012,232 @@ contains
       if (neg .and. v /= 0_int64) err = CAPNP_ERR_ARG
    end subroutine capnp_parse_u64
 
+   logical function capnp_plain_int_list(et, lst, sep, quote64, out, err) result(done)
+      type(capnp_ptr_t), intent(in) :: et, lst
+      character(len=*), intent(in) :: sep
+      logical, intent(in) :: quote64
+      character(len=:), allocatable, intent(out) :: out
+      integer, intent(out) :: err
+      integer :: tw, dmax, n, m, nd, stat, qextra, seplen, i
+      integer(int64) :: nlen, need
+      logical :: quoted
+      character(len=:), allocatable :: buf
+      character(len=20) :: tmp
+      integer(int8), allocatable :: a8(:)
+      integer(int16), allocatable :: a16(:)
+      integer(int32), allocatable :: a32(:)
+      integer(int64), allocatable :: a64(:)
+      done = .false.
+      err = CAPNP_OK
+      out = ''
+      tw = type_which(et)
+      select case (tw)
+      case (TYPE_INT8); dmax = 4
+      case (TYPE_INT16); dmax = 6
+      case (TYPE_INT32); dmax = 11
+      case (TYPE_INT64); dmax = 20
+      case (TYPE_UINT8); dmax = 3
+      case (TYPE_UINT16); dmax = 5
+      case (TYPE_UINT32); dmax = 10
+      case (TYPE_UINT64); dmax = 20
+      case default
+         return
+      end select
+      nlen = capnp_list_len(lst)
+      if (nlen < 0_int64 .or. nlen > int(huge(n), int64)) return
+      n = int(nlen)
+      if (n == 0) then
+         out = '[]'
+         done = .true.
+         return
+      end if
+      quoted = quote64 .and. (tw == TYPE_INT64 .or. tw == TYPE_UINT64)
+      qextra = 0
+      if (quoted) qextra = 2
+      seplen = len(sep)
+      need = 2_int64 + int(n, int64)*int(dmax + qextra, int64)
+      if (n > 1) need = need + int(n - 1, int64)*int(seplen, int64)
+      if (need > int(huge(n), int64)) return
+      allocate (character(len=int(need)) :: buf, stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         done = .true.
+         return
+      end if
+      buf(1:1) = '['
+      m = 1
+      select case (tw)
+      case (TYPE_INT8, TYPE_UINT8)
+         allocate (a8(0:n - 1), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            done = .true.
+            return
+         end if
+         call capnp_list_get_items_i8(lst, a8, err)
+         if (err /= CAPNP_OK) then
+            err = CAPNP_OK
+            return
+         end if
+         do i = 0, n - 1
+            call app_sep(i)
+            if (tw == TYPE_UINT8) then
+               call app_u(int(capnp_u_of_i8(a8(i)), int64))
+            else
+               call app_s(int(a8(i), int64))
+            end if
+            if (err /= CAPNP_OK) then
+               done = .true.
+               return
+            end if
+         end do
+      case (TYPE_INT16, TYPE_UINT16)
+         allocate (a16(0:n - 1), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            done = .true.
+            return
+         end if
+         call capnp_list_get_items_i16(lst, a16, err)
+         if (err /= CAPNP_OK) then
+            err = CAPNP_OK
+            return
+         end if
+         do i = 0, n - 1
+            call app_sep(i)
+            if (tw == TYPE_UINT16) then
+               call app_u(int(capnp_u_of_i16(a16(i)), int64))
+            else
+               call app_s(int(a16(i), int64))
+            end if
+            if (err /= CAPNP_OK) then
+               done = .true.
+               return
+            end if
+         end do
+      case (TYPE_INT32, TYPE_UINT32)
+         allocate (a32(0:n - 1), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            done = .true.
+            return
+         end if
+         call capnp_list_get_items_i32(lst, a32, err)
+         if (err /= CAPNP_OK) then
+            err = CAPNP_OK
+            return
+         end if
+         do i = 0, n - 1
+            call app_sep(i)
+            if (tw == TYPE_UINT32) then
+               call app_u(capnp_u_of_i32(a32(i)))
+            else
+               call app_s(int(a32(i), int64))
+            end if
+            if (err /= CAPNP_OK) then
+               done = .true.
+               return
+            end if
+         end do
+      case (TYPE_INT64, TYPE_UINT64)
+         allocate (a64(0:n - 1), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            done = .true.
+            return
+         end if
+         call capnp_list_get_items_i64(lst, a64, err)
+         if (err /= CAPNP_OK) then
+            err = CAPNP_OK
+            return
+         end if
+         do i = 0, n - 1
+            call app_sep(i)
+            if (tw == TYPE_UINT64) then
+               call app_u(a64(i))
+            else
+               call app_s(a64(i))
+            end if
+            if (err /= CAPNP_OK) then
+               done = .true.
+               return
+            end if
+         end do
+      end select
+      if (m >= len(buf)) then
+         err = CAPNP_ERR_ALLOC
+         done = .true.
+         return
+      end if
+      m = m + 1
+      buf(m:m) = ']'
+      out = buf(1:m)
+      done = .true.
+   contains
+      subroutine app_sep(k)
+         integer, intent(in) :: k
+         if (k == 0 .or. err /= CAPNP_OK) return
+         if (int(m, int64) + int(seplen, int64) > int(len(buf), int64)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         buf(m + 1:m + seplen) = sep
+         m = m + seplen
+      end subroutine app_sep
+
+      subroutine app_u(bits)
+         integer(int64), intent(in) :: bits
+         integer :: extra
+         if (err /= CAPNP_OK) return
+         extra = 0
+         if (quoted) extra = 2
+         call capnp_put_u64(bits, tmp, nd)
+         if (int(m, int64) + int(nd + extra, int64) > int(len(buf), int64)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         if (quoted) then
+            m = m + 1
+            buf(m:m) = '"'
+         end if
+         buf(m + 1:m + nd) = tmp(1:nd)
+         m = m + nd
+         if (quoted) then
+            m = m + 1
+            buf(m:m) = '"'
+         end if
+      end subroutine app_u
+
+      subroutine app_s(v)
+         integer(int64), intent(in) :: v
+         integer :: extra
+         if (err /= CAPNP_OK) return
+         extra = 0
+         if (quoted) extra = 2
+         call capnp_put_i64(v, tmp, nd)
+         if (int(m, int64) + int(nd + extra, int64) > int(len(buf), int64)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         if (quoted) then
+            m = m + 1
+            buf(m:m) = '"'
+         end if
+         buf(m + 1:m + nd) = tmp(1:nd)
+         m = m + nd
+         if (quoted) then
+            m = m + 1
+            buf(m:m) = '"'
+         end if
+      end subroutine app_s
+   end function capnp_plain_int_list
+
    subroutine capnp_cescape_text(str, out, err)
       character(len=*), intent(in) :: str
       character(len=:), allocatable, intent(out) :: out
       integer, intent(out), optional :: err
       character(len=:), allocatable :: buf
-      integer :: i, m, stat, local
+      integer :: m, stat, local
       local = CAPNP_OK
       out = ''
       if (len(str) == 0) then
@@ -659,9 +1256,7 @@ contains
          return
       end if
       m = 0
-      do i = 1, len(str)
-         call escape_byte(iachar(str(i:i)), .false., buf, m)
-      end do
+      call escape_span(str, .false., buf, m)
       if (m == 0) then
          out = ''
       else
@@ -675,7 +1270,7 @@ contains
       character(len=:), allocatable, intent(out) :: out
       integer, intent(out), optional :: err
       character(len=:), allocatable :: buf
-      integer :: i, n, m, lb, stat, local
+      integer :: n, m, lb, stat, local
       local = CAPNP_OK
       out = ''
       n = size(bytes)
@@ -696,9 +1291,7 @@ contains
       end if
       m = 0
       lb = lbound(bytes, 1)
-      do i = 0, n - 1
-         call escape_byte(capnp_u_of_i8(bytes(lb + i)), .true., buf, m)
-      end do
+      call escape_bytes(bytes, lb, n, buf, m)
       if (m == 0) then
          out = ''
       else
@@ -1082,9 +1675,7 @@ contains
       if (allocated(parent_env%scopes)) then
          nsc = size(parent_env%scopes)
          allocate (child_env%scopes(nsc))
-         do i = 1, nsc
-            child_env%scopes(i) = parent_env%scopes(i)
-         end do
+         child_env%scopes = parent_env%scopes
       else
          allocate (child_env%scopes(0))
       end if
@@ -1121,9 +1712,7 @@ contains
          else
             nsc = size(child_env%scopes)
             allocate (grown(nsc + 1))
-            do k = 1, nsc
-               grown(k) = child_env%scopes(k)
-            end do
+            if (nsc > 0) grown(1:nsc) = child_env%scopes
             grown(nsc + 1) = entry
             call move_alloc(grown, child_env%scopes)
          end if
@@ -1274,10 +1863,11 @@ contains
       err = CAPNP_OK
       stored = uv
       clamped = .false.
+      ! uv is a uint64 bit pattern. The sign bit means at least 2^63.
       select case (tw)
       case (TYPE_UINT8)
          if (uv < 0_int64) then
-            stored = 0_int64
+            stored = 255_int64
             clamped = .true.
          else if (uv > 255_int64) then
             stored = 255_int64
@@ -1290,7 +1880,7 @@ contains
          end if
       case (TYPE_UINT16)
          if (uv < 0_int64) then
-            stored = 0_int64
+            stored = 65535_int64
             clamped = .true.
          else if (uv > 65535_int64) then
             stored = 65535_int64
@@ -1303,7 +1893,7 @@ contains
          end if
       case (TYPE_UINT32)
          if (uv < 0_int64) then
-            stored = 0_int64
+            stored = 4294967295_int64
             clamped = .true.
          else if (uv > 4294967295_int64) then
             stored = 4294967295_int64
@@ -1438,70 +2028,427 @@ contains
       end if
    end subroutine capnp_f64_to_i64
 
-   subroutine fmt_g(val, prec, s)
+
+   subroutine sig_pow5_init()
+      integer :: k, i
+      integer(int64) :: acc, carry
+      if (sig_pow5_ready) return
+      sig_pow5 = 0_int64
+      sig_pow5(1, 0) = 1_int64
+      do k = 1, SIG_PMAX
+         carry = 0_int64
+         do i = 1, SIG_LIMB
+            acc = sig_pow5(i, k - 1)*5_int64 + carry
+            sig_pow5(i, k) = iand(acc, SIG_MASK)
+            carry = shiftr(acc, 32)
+         end do
+      end do
+      sig_pow5_ready = .true.
+   end subroutine sig_pow5_init
+
+   subroutine sig_shl(a, bits)
+      integer(int64), intent(inout) :: a(SIG_LIMB)
+      integer, intent(in) :: bits
+      integer :: words, b, i
+      integer(int64) :: carry, cur
+      if (bits <= 0) return
+      words = bits/32
+      b = mod(bits, 32)
+      if (words > 0) then
+         if (words >= SIG_LIMB) then
+            a = 0_int64
+            return
+         end if
+         do i = SIG_LIMB, words + 1, -1
+            a(i) = a(i - words)
+         end do
+         do i = 1, words
+            a(i) = 0_int64
+         end do
+      end if
+      if (b == 0) return
+      carry = 0_int64
+      do i = 1, SIG_LIMB
+         cur = a(i)
+         a(i) = ior(iand(shiftl(cur, b), SIG_MASK), carry)
+         carry = shiftr(cur, 32 - b)
+      end do
+   end subroutine sig_shl
+
+   subroutine sig_shift_copy(src, bits, dst, lost)
+      integer(int64), intent(in) :: src(SIG_LIMB)
+      integer, intent(in) :: bits
+      integer(int64), intent(out) :: dst(SIG_LIMB)
+      logical, intent(out) :: lost
+      integer :: i, words, b
+      integer(int64) :: carry, cur
+      dst = src
+      lost = .false.
+      if (bits <= 0) return
+      words = bits/32
+      b = mod(bits, 32)
+      if (words > 0) then
+         if (words >= SIG_LIMB) then
+            lost = any(src /= 0_int64)
+            dst = 0_int64
+            return
+         end if
+         do i = SIG_LIMB, SIG_LIMB - words + 1, -1
+            if (src(i) /= 0_int64) lost = .true.
+         end do
+         do i = SIG_LIMB, words + 1, -1
+            dst(i) = src(i - words)
+         end do
+         do i = 1, words
+            dst(i) = 0_int64
+         end do
+      end if
+      if (b == 0) return
+      carry = 0_int64
+      do i = 1, SIG_LIMB
+         cur = dst(i)
+         dst(i) = ior(iand(shiftl(cur, b), SIG_MASK), carry)
+         carry = shiftr(cur, 32 - b)
+      end do
+      if (carry /= 0_int64) lost = .true.
+   end subroutine sig_shift_copy
+
+   function sig_ge(a, b) result(y)
+      integer(int64), intent(in) :: a(SIG_LIMB), b(SIG_LIMB)
+      logical :: y
+      integer :: i
+      y = .true.
+      do i = SIG_LIMB, 1, -1
+         if (a(i) /= b(i)) then
+            y = a(i) > b(i)
+            return
+         end if
+      end do
+   end function sig_ge
+
+   function sig_eq(a, b) result(y)
+      integer(int64), intent(in) :: a(SIG_LIMB), b(SIG_LIMB)
+      logical :: y
+      y = all(a == b)
+   end function sig_eq
+
+   subroutine sig_sub(a, b)
+      integer(int64), intent(inout) :: a(SIG_LIMB)
+      integer(int64), intent(in) :: b(SIG_LIMB)
+      integer(int64) :: d, borrow
+      integer :: i
+      borrow = 0_int64
+      do i = 1, SIG_LIMB
+         d = a(i) - b(i) - borrow
+         if (d < 0_int64) then
+            d = d + 4294967296_int64
+            borrow = 1_int64
+         else
+            borrow = 0_int64
+         end if
+         a(i) = d
+      end do
+   end subroutine sig_sub
+
+   subroutine sig_mul_mant(mant, k, out)
+      integer(int64), intent(in) :: mant
+      integer, intent(in) :: k
+      integer(int64), intent(out) :: out(SIG_LIMB)
+      integer(int64) :: lo, hi, acc, carry
+      integer :: i
+      lo = iand(mant, SIG_MASK)
+      hi = shiftr(mant, 32)
+      carry = 0_int64
+      do i = 1, SIG_LIMB
+         acc = sig_pow5(i, k)*lo + carry
+         out(i) = iand(acc, SIG_MASK)
+         carry = shiftr(acc, 32)
+      end do
+      if (hi == 0_int64) return
+      carry = 0_int64
+      do i = 1, SIG_LIMB - 1
+         acc = out(i + 1) + sig_pow5(i, k)*hi + carry
+         out(i + 1) = iand(acc, SIG_MASK)
+         carry = shiftr(acc, 32)
+      end do
+   end subroutine sig_mul_mant
+
+   function sig_u64_ndig(v) result(n)
+      integer(int64), intent(in) :: v
+      integer :: n
+      integer(int64) :: x
+      x = v
+      n = 1
+      do while (x >= 10_int64)
+         x = x/10_int64
+         n = n + 1
+      end do
+   end function sig_u64_ndig
+
+   subroutine sig_u64_digits(v, buf, n)
+      integer(int64), intent(in) :: v
+      character(len=*), intent(out) :: buf
+      integer, intent(out) :: n
+      integer(int64) :: x
+      character(len=24) :: rev
+      integer :: i
+      x = v
+      n = 0
+      do
+         n = n + 1
+         rev(n:n) = achar(iachar('0') + int(mod(x, 10_int64)))
+         x = x/10_int64
+         if (x == 0_int64) exit
+      end do
+      do i = 1, n
+         buf(i:i) = rev(n - i + 1:n - i + 1)
+      end do
+   end subroutine sig_u64_digits
+
+   subroutine sig_div_round(num, den, q, ok)
+      integer(int64), intent(in) :: num(SIG_LIMB), den(SIG_LIMB)
+      integer(int64), intent(out) :: q
+      logical, intent(out) :: ok
+      integer(int64) :: rem(SIG_LIMB), sh(SIG_LIMB), twice(SIG_LIMB)
+      integer :: bit
+      logical :: lost
+      q = 0_int64
+      ok = .true.
+      if (all(den == 0_int64)) then
+         ok = .false.
+         return
+      end if
+      rem = num
+      do bit = 60, 0, -1
+         call sig_shift_copy(den, bit, sh, lost)
+         if (lost) cycle
+         if (sig_ge(rem, sh)) then
+            call sig_sub(rem, sh)
+            q = ior(q, shiftl(1_int64, bit))
+         end if
+      end do
+      call sig_shift_copy(rem, 1, twice, lost)
+      if (lost) then
+         q = q + 1_int64
+      else if (sig_eq(twice, den)) then
+         if (iand(q, 1_int64) == 1_int64) q = q + 1_int64
+      else if (sig_ge(twice, den)) then
+         q = q + 1_int64
+      end if
+   end subroutine sig_div_round
+
+   subroutine sig_scaled(mant, e2, prec, est, iv, ok)
+      integer(int64), intent(in) :: mant
+      integer, intent(in) :: e2, prec, est
+      integer(int64), intent(out) :: iv
+      logical, intent(out) :: ok
+      integer(int64) :: num(SIG_LIMB), den(SIG_LIMB)
+      integer :: k, sh, ke
+      iv = 0_int64
+      ok = .false.
+      call sig_pow5_init()
+      k = prec - 1 - est
+      if (k > SIG_PMAX .or. k < -SIG_PMAX) return
+      if (k >= 0) then
+         call sig_mul_mant(mant, k, num)
+         sh = e2 + k
+         if (sh >= 0) then
+            if (sh >= SIG_LIMB*32) return
+            call sig_shl(num, sh)
+            if (any(num(3:) /= 0_int64)) return
+            iv = ior(num(1), shiftl(num(2), 32))
+            if (iv < 0_int64) return
+            ok = .true.
+            return
+         end if
+         if (-sh >= SIG_LIMB*32) return
+         den = 0_int64
+         den(1) = 1_int64
+         call sig_shl(den, -sh)
+         call sig_div_round(num, den, iv, ok)
+         return
+      end if
+      ke = -k
+      den = sig_pow5(:, ke)
+      num = 0_int64
+      num(1) = iand(mant, SIG_MASK)
+      num(2) = shiftr(mant, 32)
+      sh = e2 + k
+      if (sh >= 0) then
+         if (sh >= SIG_LIMB*32) return
+         call sig_shl(num, sh)
+      else
+         if (-sh >= SIG_LIMB*32) return
+         call sig_shl(den, -sh)
+      end if
+      call sig_div_round(num, den, iv, ok)
+   end subroutine sig_scaled
+
+   subroutine sig_digits(val, prec, digits, m, exp10)
       real(real64), intent(in) :: val
       integer, intent(in) :: prec
-      character(len=:), allocatable, intent(out) :: s
-      character(len=64) :: raw, fspec, digits, epart
-      character(len=:), allocatable :: sign_s
-      integer :: i, m, dot, ep, exp10, aexp, ios
-      if (neg_bit64(val)) then
-         sign_s = '-'
-      else
-         sign_s = ''
-      end if
-      if (iand(transfer(val, 0_int64), int(z'7fffffffffffffff', int64)) == 0_int64) then
-         s = sign_s//'0'
-         return
-      end if
-      write (fspec, '(a,i0,a)') '(RN, ES32.', prec - 1, 'E4)'
-      write (raw, fspec) abs(val)
-      raw = adjustl(raw)
-      ep = index(raw, 'E')
-      dot = index(raw, '.')
+      character(len=*), intent(out) :: digits
+      integer, intent(out) :: m, exp10
+      integer(int64) :: bits, mant, mm, iv, p5
+      integer :: expb, e2, ee, tz, ke, est, iter, i
+      real(real64) :: lg
+      logical :: ok
       m = 0
-      do i = 1, ep - 1
-         if (i == dot) cycle
-         m = m + 1
-         digits(m:m) = raw(i:i)
-      end do
       exp10 = 0
-      read (raw(ep + 1:), *, iostat=ios) exp10
-      if (ios /= 0) then
-         s = '0'
+      digits = ''
+      bits = iand(transfer(val, 0_int64), int(z'7fffffffffffffff', int64))
+      expb = int(iand(shiftr(bits, 52), 2047_int64))
+      mant = iand(bits, 4503599627370495_int64)
+      if (expb == 0) then
+         if (mant == 0_int64) return
+         e2 = -1074
+      else
+         mant = ior(mant, 4503599627370496_int64)
+         e2 = expb - 1075
+      end if
+      mm = mant
+      ee = e2
+      tz = trailz(mm)
+      mm = shiftr(mm, tz)
+      ee = ee + tz
+      if (ee >= 0 .and. ee < 62) then
+         if (shiftr(mm, 62 - ee) == 0_int64) then
+            iv = shiftl(mm, ee)
+            call sig_u64_digits(iv, digits, m)
+            if (m <= prec) then
+               exp10 = m - 1
+               return
+            end if
+         end if
+      else if (ee < 0 .and. ee >= -22) then
+         ke = -ee
+         p5 = 1_int64
+         do i = 1, ke
+            p5 = p5*5_int64
+         end do
+         if (p5 > 0_int64 .and. mm <= huge(mm)/p5) then
+            iv = mm*p5
+            call sig_u64_digits(iv, digits, m)
+            if (m <= prec) then
+               exp10 = m - 1 - ke
+               return
+            end if
+         end if
+      end if
+      lg = log10(val)
+      est = int(lg)
+      if (lg < 0.0_real64) then
+         if (real(est, real64) /= lg) est = est - 1
+      end if
+      do iter = 1, 6
+         call sig_scaled(mant, e2, prec, est, iv, ok)
+         if (.not. ok .or. iv <= 0_int64) then
+            est = est + 1
+            cycle
+         end if
+         m = sig_u64_ndig(iv)
+         if (m > prec) then
+            est = est + 1
+            cycle
+         end if
+         if (m < prec) then
+            est = est - 1
+            cycle
+         end if
+         call sig_u64_digits(iv, digits, m)
+         exp10 = est
+         return
+      end do
+      m = 0
+   end subroutine sig_digits
+
+   subroutine fmt_g_buf(val, prec, dst, n)
+      real(real64), intent(in) :: val
+      integer, intent(in) :: prec
+      character(len=*), intent(out) :: dst
+      integer, intent(out) :: n
+      character(len=64) :: digits, epart
+      integer :: m, exp10, aexp, p, ne, z
+      logical :: neg
+      n = 1
+      dst(1:1) = '0'
+      neg = neg_bit64(val)
+      if (iand(transfer(val, 0_int64), int(z'7fffffffffffffff', int64)) == 0_int64) then
+         if (neg) then
+            dst(1:2) = '-0'
+            n = 2
+         end if
          return
       end if
+      call sig_digits(abs(val), prec, digits, m, exp10)
+      if (m < 1) return
       do while (m > 1)
          if (digits(m:m) /= '0') exit
          m = m - 1
       end do
+      p = 1
+      if (neg) then
+         dst(1:1) = '-'
+         p = 2
+      end if
       if (exp10 >= -4 .and. exp10 < prec) then
          if (exp10 >= m - 1) then
-            s = sign_s//digits(1:m)//repeat('0', exp10 - (m - 1))
+            dst(p:p + m - 1) = digits(1:m)
+            p = p + m
+            z = exp10 - (m - 1)
+            do ne = 1, z
+               dst(p:p) = '0'
+               p = p + 1
+            end do
          else if (exp10 >= 0) then
-            s = sign_s//digits(1:exp10 + 1)//'.'//digits(exp10 + 2:m)
+            dst(p:p + exp10) = digits(1:exp10 + 1)
+            p = p + exp10 + 1
+            dst(p:p) = '.'
+            p = p + 1
+            z = m - exp10 - 1
+            dst(p:p + z - 1) = digits(exp10 + 2:m)
+            p = p + z
          else
-            s = sign_s//'0.'//repeat('0', -exp10 - 1)//digits(1:m)
+            dst(p:p + 1) = '0.'
+            p = p + 2
+            z = -exp10 - 1
+            do ne = 1, z
+               dst(p:p) = '0'
+               p = p + 1
+            end do
+            dst(p:p + m - 1) = digits(1:m)
+            p = p + m
          end if
       else
-         if (m == 1) then
-            s = sign_s//digits(1:1)
-         else
-            s = sign_s//digits(1:1)//'.'//digits(2:m)
+         dst(p:p) = digits(1:1)
+         p = p + 1
+         if (m > 1) then
+            dst(p:p) = '.'
+            p = p + 1
+            dst(p:p + m - 2) = digits(2:m)
+            p = p + m - 1
          end if
          aexp = abs(exp10)
+         if (exp10 < 0) then
+            dst(p:p + 1) = 'e-'
+            p = p + 2
+         else
+            dst(p:p) = 'e'
+            p = p + 1
+         end if
          if (aexp < 100) then
-            write (epart, '(i2.2)') aexp
+            dst(p:p) = achar(iachar('0') + aexp/10)
+            dst(p + 1:p + 1) = achar(iachar('0') + mod(aexp, 10))
+            p = p + 2
          else
             write (epart, '(i0)') aexp
-         end if
-         if (exp10 < 0) then
-            s = s//'e-'//trim(epart)
-         else
-            s = s//'e'//trim(epart)
+            ne = len_trim(epart)
+            dst(p:p + ne - 1) = epart(1:ne)
+            p = p + ne
          end if
       end if
-   end subroutine fmt_g
+      n = p - 1
+   end subroutine fmt_g_buf
 
    pure function neg_bit64(x) result(y)
       real(real64), intent(in) :: x
@@ -1550,6 +2497,107 @@ contains
              iand(bb, int(z'7fffffff', int32)) == 0_int32
       end if
    end function f32_same
+
+   subroutine u64_divmod100(bits, q, r)
+      integer(int64), intent(in) :: bits
+      integer(int64), intent(out) :: q
+      integer, intent(out) :: r
+      integer(int64) :: hi, lo, rest, hi_div, lo_div
+      hi = iand(shiftr(bits, 32), 4294967295_int64)
+      lo = iand(bits, 4294967295_int64)
+      hi_div = hi/100_int64
+      rest = mod(hi, 100_int64)*4294967296_int64 + lo
+      lo_div = rest/100_int64
+      r = int(mod(rest, 100_int64))
+      q = ior(shiftl(hi_div, 32), lo_div)
+   end subroutine u64_divmod100
+
+   function zero_byte(v) result(yes)
+      integer(int64), intent(in) :: v
+      integer(int64) :: x
+      logical :: yes
+      x = iand(iand(v - int(z'0101010101010101', int64), not(v)), &
+               int(z'8080808080808080', int64))
+      yes = x /= 0_int64
+   end function zero_byte
+
+   function word_needs_escape(w, binary) result(hit)
+      integer(int64), intent(in) :: w
+      logical, intent(in) :: binary
+      logical :: hit
+      integer(int64), parameter :: m_e0 = int(z'E0E0E0E0E0E0E0E0', int64)
+      integer(int64), parameter :: m_22 = int(z'2222222222222222', int64)
+      integer(int64), parameter :: m_27 = int(z'2727272727272727', int64)
+      integer(int64), parameter :: m_5c = int(z'5C5C5C5C5C5C5C5C', int64)
+      integer(int64), parameter :: m_7f = int(z'7F7F7F7F7F7F7F7F', int64)
+      integer(int64), parameter :: m_80 = int(z'8080808080808080', int64)
+      hit = zero_byte(iand(w, m_e0))
+      if (hit) return
+      hit = zero_byte(ieor(w, m_22))
+      if (hit) return
+      hit = zero_byte(ieor(w, m_5c))
+      if (hit) return
+      hit = zero_byte(ieor(w, m_27))
+      if (hit) return
+      hit = zero_byte(ieor(w, m_7f))
+      if (hit) return
+      if (binary) hit = iand(w, m_80) /= 0_int64
+   end function word_needs_escape
+
+   subroutine escape_span(str, binary, buf, m)
+      character(len=*), intent(in) :: str
+      logical, intent(in) :: binary
+      character(len=*), intent(inout) :: buf
+      integer, intent(inout) :: m
+      integer :: i, j, n
+      integer(int64) :: w
+      n = len(str)
+      i = 1
+      do while (i + 7 <= n)
+         w = transfer(str(i:i + 7), 0_int64)
+         if (.not. word_needs_escape(w, binary)) then
+            buf(m + 1:m + 8) = str(i:i + 7)
+            m = m + 8
+         else
+            do j = 0, 7
+               call escape_byte(iachar(str(i + j:i + j)), binary, buf, m)
+            end do
+         end if
+         i = i + 8
+      end do
+      do while (i <= n)
+         call escape_byte(iachar(str(i:i)), binary, buf, m)
+         i = i + 1
+      end do
+   end subroutine escape_span
+
+   subroutine escape_bytes(bytes, lb, n, buf, m)
+      integer(int8), intent(in) :: bytes(:)
+      integer, intent(in) :: lb, n
+      character(len=*), intent(inout) :: buf
+      integer, intent(inout) :: m
+      integer :: i, j
+      integer(int64) :: w
+      character(len=8) :: chunk
+      i = 0
+      do while (i + 7 < n)
+         chunk = transfer(bytes(lb + i:lb + i + 7), chunk)
+         w = transfer(chunk, 0_int64)
+         if (.not. word_needs_escape(w, .true.)) then
+            buf(m + 1:m + 8) = chunk
+            m = m + 8
+         else
+            do j = 0, 7
+               call escape_byte(capnp_u_of_i8(bytes(lb + i + j)), .true., buf, m)
+            end do
+         end if
+         i = i + 8
+      end do
+      do while (i < n)
+         call escape_byte(capnp_u_of_i8(bytes(lb + i)), .true., buf, m)
+         i = i + 1
+      end do
+   end subroutine escape_bytes
 
    subroutine u64_divmod10(bits, q, r)
       integer(int64), intent(in) :: bits

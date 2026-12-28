@@ -576,8 +576,9 @@ contains
       call capnp_dyn_free(schema)
    end subroutine run_json_edges
 
-   !> A quoted number that is empty, blank, or a bare sign. capnp 1.4.0
-   !> stores zero, prints the message, and exits 1.
+   !> A quoted number that is empty, blank, or a bare sign, and an
+   !> unquoted number whose exponent has no digits. capnp 1.4.0 stores
+   !> zero, prints the message, and exits 1.
    subroutine run_json_empty_numbers(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema
@@ -598,6 +599,11 @@ contains
       call json_soft_case(error, schema, idx, '{"ubig":"-"}', 'uint64 bare minus')
       call json_soft_case(error, schema, idx, '{"ubig":"+"}', 'uint64 bare plus')
       call json_soft_case(error, schema, idx, '{"ubig":" "}', 'uint64 blank')
+      call json_soft_case(error, schema, idx, '{"wide":1e}', 'incomplete exponent')
+      call json_soft_case(error, schema, idx, '{"wide":1e+}', 'incomplete exponent plus')
+      call json_soft_case(error, schema, idx, '{"wide":1.e}', 'incomplete dotted exponent')
+      call json_soft_case(error, schema, idx, '{"big":7,"wide":1e}', &
+                          'incomplete exponent keeps int64')
       call capnp_dyn_free(schema)
    end subroutine run_json_empty_numbers
 
@@ -660,7 +666,7 @@ contains
 
    subroutine json_soft_case(error, schema, idx, js, label)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       character(len=*), intent(in) :: js, label
       type(capnp_message_t), target :: decoded
@@ -884,7 +890,7 @@ contains
       prev = c_setlocale(GLIBC_LC_ALL, 'C'//c_null_char)
    contains
       subroutine locale_round_trip(schema, idx, js, txt, out_txt, out_json, err)
-         type(capnp_dyn_schema_t), intent(in) :: schema
+         type(capnp_dyn_schema_t), intent(inout) :: schema
          integer, intent(in) :: idx
          character(len=*), intent(in) :: js, txt
          character(len=:), allocatable, intent(out) :: out_txt, out_json
@@ -995,7 +1001,7 @@ contains
 
    subroutine verify_json_case(error, schema, tname, src_txt, label)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       character(len=*), intent(in) :: tname, src_txt, label
       type(capnp_message_t), target :: msg, decoded
       type(capnp_ptr_t) :: root

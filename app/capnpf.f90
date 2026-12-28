@@ -1667,6 +1667,7 @@ contains
       integer, intent(out) :: rc
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
+      type(capnp_dyn_schema_t) :: live
       integer :: beg, topos, from, count, err, frame
       logical :: soft, number_failed
       rc = 0
@@ -1701,7 +1702,8 @@ contains
             call fail('json decode failed', rc)
             return
          end if
-         call capnp_json_decode(sch, idx, text(beg:topos), msg, err, brand_env=benv, &
+         live = sch
+         call capnp_json_decode(live, idx, text(beg:topos), msg, err, brand_env=benv, &
                                 number_failed=number_failed)
          if (err /= CAPNP_OK) then
             if (number_failed) then
@@ -2073,6 +2075,7 @@ contains
       integer, intent(out) :: rc
       character(len=:), allocatable :: text
       integer(int8), allocatable :: outb(:)
+      type(capnp_dyn_schema_t) :: live
       integer :: err, caps
       logical :: saw_cap
       rc = 0
@@ -2103,7 +2106,8 @@ contains
             return
          end if
       else if (to == 'json') then
-         call capnp_json_encode(sch, idx, root, text, err, pretty=pretty, brand_env=env, &
+         live = sch
+         call capnp_json_encode(live, idx, root, text, err, pretty=pretty, brand_env=env, &
                                 traversal_words=huge(0_int64))
          if (err == CAPNP_ERR_KIND .and. len(text) > 0) then
             call write_fd_line(1, text, err)
@@ -2929,6 +2933,7 @@ contains
       integer, intent(out) :: rc
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
+      type(capnp_dyn_schema_t) :: live
       character(len=:), allocatable :: text
       integer(int64) :: need
       integer :: err
@@ -2945,7 +2950,8 @@ contains
          return
       end if
       if (fmt == 'json') then
-         call capnp_json_encode(sch, idx, obj, text, err, pretty=pretty, brand_env=env, &
+         live = sch
+         call capnp_json_encode(live, idx, obj, text, err, pretty=pretty, brand_env=env, &
                                 traversal_words=huge(0_int64))
          if (err /= CAPNP_OK) then
             call fail('json encode failed', rc)

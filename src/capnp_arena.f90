@@ -56,6 +56,7 @@ module capnp_arena
 
    public :: capnp_segment_t, capnp_message_t
    public :: capnp_message_init_builder, capnp_message_free
+   public :: capnp_builder_rewind
    public :: capnp_arena_alloc, capnp_arena_alloc_in
    public :: capnp_arena_take_pad
    public :: capnp_segment_view
@@ -358,6 +359,39 @@ contains
       end if
       call stamp_assign_id(msg)
    end subroutine capnp_message_init_builder
+
+   !> Empty one fast-path builder and keep its first segment.
+   !> False when the caller should init a new builder.
+   !> A second segment, a landing pad, or a block outside the prefix
+   !> arena is left for that init. The used prefix is zeroed.
+   logical function capnp_builder_rewind(msg) result(ok)
+      type(capnp_message_t), intent(inout) :: msg
+      integer(int64) :: used
+      ok = .false.
+      if (.not. msg%is_builder) return
+      if (msg%nsegs /= 1 .or. msg%npad /= 0) return
+      if (.not. bump_fast(msg) .or. .not. bump_live(msg)) return
+      used = msg%bump_len
+      if (used < CAPNP_WORD_BYTES .or. used > msg%bump_cap) return
+      msg%arena_a(0_int64:used - 1_int64) = 0_int8
+      msg%bump_len = CAPNP_WORD_BYTES
+      if (msg%table_slot == 3) then
+         msg%fix_a(1)%len = CAPNP_WORD_BYTES
+         msg%fix_a(1)%far_pad = .false.
+      else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+         if (size(msg%slot_a) < 1) return
+         msg%slot_a(1)%len = CAPNP_WORD_BYTES
+         msg%slot_a(1)%far_pad = .false.
+      else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+         if (size(msg%slot_b) < 1) return
+         msg%slot_b(1)%len = CAPNP_WORD_BYTES
+         msg%slot_b(1)%far_pad = .false.
+      else
+         return
+      end if
+      msg%depth_limit = huge(0)
+      ok = .true.
+   end function capnp_builder_rewind
 
    ! capnp_segment_view has no message argument.
    ! This stores 0 in bump_at and leaves bump_gen alone.

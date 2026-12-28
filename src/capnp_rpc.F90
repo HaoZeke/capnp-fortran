@@ -878,7 +878,7 @@ contains
       if (present(out_redir)) policy%out_redir_fp = c_funloc(out_redir)
    end subroutine rpc_policy_bind
 
-   subroutine held_dispatch(h, ctx, err)
+   recursive subroutine held_dispatch(h, ctx, err)
       type(rpc_held_t), intent(in) :: h
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
