@@ -26,6 +26,17 @@ module capnp_text
    logical, save :: last_cap = .false.
    !$omp threadprivate(last_hard, last_cap)
 
+   interface
+      module function plain_u64_big(text, n, i, iv, d) result(ok)
+         character(len=*), intent(in) :: text
+         integer, intent(in) :: n
+         integer, intent(inout) :: i
+         integer(int64), intent(inout) :: iv
+         integer(int64), intent(in) :: d
+         logical :: ok
+      end function plain_u64_big
+   end interface
+
    !> Flags one encode raises while it walks the message.
    type :: enc_flags_t
       !> A pointer has the wrong kind for its schema type.
@@ -946,7 +957,7 @@ contains
       integer, intent(in) :: n
       integer, intent(inout) :: i
       integer(int64), intent(out) :: iv
-      integer(int64) :: d, lo, hi
+      integer(int64) :: d
       integer :: c
       ok = .false.
       iv = 0_int64
@@ -962,25 +973,18 @@ contains
          if (c < ichar('0') .or. c > ichar('9')) exit
          d = int(c - ichar('0'), int64)
          i = i + 1
-         if (iv <= 922337203685477579_int64) then
-            iv = iv*10_int64 + d
-            cycle
+         ! 922337203685477579*10+9 stays inside int64. A wider value
+         ! is the rare tail, kept out of this loop so the common multiply
+         ! stays defined and the loop can inline.
+         if (iv > 922337203685477579_int64) then
+            ok = plain_u64_big(text, n, i, iv, d)
+            return
          end if
-         ! The product can pass 2^63, and a signed overflow is undefined.
-         ! The caller tests iv < 0, so the halves are multiplied apart.
-         if (iv > 1844674407370955161_int64) return
-         if (iv == 1844674407370955161_int64 .and. d > 5_int64) return
-         lo = iand(iv, 4294967295_int64)*10_int64 + d
-         hi = ishft(iv, -32)*10_int64 + ishft(lo, -32)
-         iv = ior(ishft(hi, 32), iand(lo, 4294967295_int64))
-         if (i <= n) then
-            c = iachar(text(i:i))
-            if (c >= ichar('0') .and. c <= ichar('9')) return
-         end if
-         exit
+         iv = iv*10_int64 + d
       end do
       ok = .true.
    end function plain_u64
+
 
    logical function plain_fits(tw, iv) result(ok)
       integer, intent(in) :: tw
@@ -1143,7 +1147,35 @@ contains
          if (stat /= 0) return
          do
             call plain_skip(text, n, i)
-            if (.not. plain_u64(text, n, i, iv)) return
+            block
+               integer :: c
+               integer(int64) :: d
+               logical :: big
+               iv = 0_int64
+               big = .false.
+               d = 0_int64
+               if (i > n) return
+               c = iachar(text(i:i))
+               if (c < ichar('0') .or. c > ichar('9')) return
+               if (c == ichar('0') .and. i < n) then
+                  if (iachar(text(i + 1:i + 1)) >= ichar('0') .and. &
+                      iachar(text(i + 1:i + 1)) <= ichar('9')) return
+               end if
+               do while (i <= n)
+                  c = iachar(text(i:i))
+                  if (c < ichar('0') .or. c > ichar('9')) exit
+                  d = int(c - ichar('0'), int64)
+                  i = i + 1
+                  if (iv > 922337203685477579_int64) then
+                     big = .true.
+                     exit
+                  end if
+                  iv = iv*10_int64 + d
+               end do
+               if (big) then
+                  if (.not. plain_u64_big(text, n, i, iv, d)) return
+               end if
+            end block
             if (iv < 0_int64) return
             if (iv > 2147483647_int64) return
             if (count >= cap) return
@@ -11071,3 +11103,29 @@ contains
    end subroutine capnp_text_depth_ok
 
 end module capnp_text
+
+submodule (capnp_text) capnp_text_u64
+   implicit none
+contains
+   module function plain_u64_big(text, n, i, iv, d) result(ok)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: n
+      integer, intent(inout) :: i
+      integer(int64), intent(inout) :: iv
+      integer(int64), intent(in) :: d
+      integer(int64) :: lo, hi
+      integer :: c
+      logical :: ok
+      ok = .false.
+      if (iv > 1844674407370955161_int64) return
+      if (iv == 1844674407370955161_int64 .and. d > 5_int64) return
+      lo = iand(iv, 4294967295_int64)*10_int64 + d
+      hi = ishft(iv, -32)*10_int64 + ishft(lo, -32)
+      iv = ior(ishft(hi, 32), iand(lo, 4294967295_int64))
+      if (i <= n) then
+         c = iachar(text(i:i))
+         if (c >= ichar('0') .and. c <= ichar('9')) return
+      end if
+      ok = .true.
+   end function plain_u64_big
+end submodule capnp_text_u64

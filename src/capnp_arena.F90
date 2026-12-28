@@ -241,7 +241,13 @@ contains
       integer(int64) :: nbytes
       integer :: stat
       err = CAPNP_OK
-      call capnp_message_free(msg)
+      ! A fresh message has nothing to release. Freeing it stamps assign_id
+      ! and then runs the noinline release before this builder exists.
+      if (.not. (msg%assign_id == 0_c_intptr_t .and. msg%nsegs == 0 .and. &
+                 .not. msg%is_builder .and. .not. allocated(msg%arena_a) .and. &
+                 .not. allocated(msg%arena_b) .and. .not. allocated(msg%slot_a) .and. &
+                 .not. allocated(msg%slot_b) .and. .not. allocated(msg%overflow_spare))) &
+         call capnp_message_free(msg)
       msg%is_builder = .true.
       msg%depth_limit = huge(0)
       msg%alloc_strategy = CAPNP_ALLOC_GROW_HEURISTICALLY
@@ -270,7 +276,8 @@ contains
       msg%bump_cap = nbytes
       msg%bump_len = CAPNP_WORD_BYTES
       call note_bump(msg)
-      msg%arena_a(0_int64:CAPNP_WORD_BYTES - 1_int64) = 0_int8
+      call capnp_memset(c_loc(msg%arena_a(0_int64)), 0_c_int, &
+                        int(CAPNP_WORD_BYTES, c_size_t))
       call stamp_assign_id(msg)
    end subroutine init_default_builder
 
@@ -382,6 +389,42 @@ contains
       integer :: i, k
       ok = .false.
       if (.not. msg%is_builder .or. msg%nsegs < 1) return
+      ! table_slot 3 keeps segment 1 in arena_a. Word 0 is cleared in one
+      ! move, and a second inline segment is released without a view.
+      if (msg%table_slot == 3 .and. msg%nsegs <= 2 .and. &
+          msg%fix_a(1)%owned .and. msg%fix_a(1)%cap >= CAPNP_WORD_BYTES .and. &
+          msg%arena_slot == 1 .and. allocated(msg%arena_a) .and. &
+          msg%fix_a(1)%pool_chunk == 0 .and. msg%fix_a(1)%pool_at == 0_int64) then
+         if (msg%nsegs == 2) then
+            if (allocated(msg%fix_a(2)%loose)) deallocate (msg%fix_a(2)%loose)
+            if (msg%fix_a(2)%owned .and. msg%fix_a(2)%pool_at < 0_int64 .and. &
+                msg%fix_a(2)%pool_chunk == 0 .and. c_associated(msg%fix_a(2)%raw)) &
+               call capnp_bytes_free(msg%fix_a(2)%raw)
+            msg%fix_a(2)%raw = c_null_ptr
+            msg%fix_a(2)%len = 0_int64
+            msg%fix_a(2)%cap = 0_int64
+            msg%fix_a(2)%owned = .false.
+            msg%fix_a(2)%far_pad = .false.
+            msg%fix_a(2)%pool_at = -1_int64
+            msg%fix_a(2)%pool_chunk = 0
+            msg%fix_a(2)%bump_at = 0_int64
+         end if
+         msg%nsegs = 1
+         msg%next_words = msg%fix_a(1)%cap/CAPNP_WORD_BYTES
+         msg%fix_a(1)%len = CAPNP_WORD_BYTES
+         msg%fix_a(1)%far_pad = .false.
+         call capnp_memset(c_loc(msg%arena_a(0_int64)), 0_c_int, &
+                           int(CAPNP_WORD_BYTES, c_size_t))
+         msg%npad = 0
+         if (allocated(msg%pad_seg)) deallocate (msg%pad_seg)
+         if (allocated(msg%pad_word)) deallocate (msg%pad_word)
+         msg%depth_limit = huge(0)
+         msg%bump_cap = msg%fix_a(1)%cap
+         msg%bump_len = CAPNP_WORD_BYTES
+         call note_bump(msg)
+         ok = .true.
+         return
+      end if
       call capnp_message_table(msg, segs)
       if (.not. associated(segs)) return
       if (msg%nsegs > size(segs)) return
@@ -402,6 +445,7 @@ contains
          segs(i)%bump_at = 0_int64
       end do
       msg%nsegs = 1
+      msg%next_words = segs(1)%cap/CAPNP_WORD_BYTES
       call capnp_seg_view(segs(1), bytes, msg)
       if (.not. associated(bytes)) return
       if (size(bytes, kind=int64) < CAPNP_WORD_BYTES) return
@@ -1083,7 +1127,7 @@ contains
       integer, intent(in), optional :: from_seg
       logical, intent(in), optional :: zero
       integer(int64) :: need, cap, used, max_bytes
-      logical :: force_new, do_zero
+      logical :: force_new, do_zero, near_prefix
       err = CAPNP_OK
       seg_idx = 0
       byte_off = 0_int64
@@ -1096,30 +1140,36 @@ contains
       end if
       need = nwords*CAPNP_WORD_BYTES
       max_bytes = MAX_SEGMENT_WORDS*CAPNP_WORD_BYTES
-      if (bump_fast(msg)) then
-         if (.not. present(from_seg) .and. msg%nsegs == 1 .and. &
-             msg%bump_len >= 0_int64 .and. msg%bump_len <= msg%bump_cap) then
-            if (msg%bump_len <= max_bytes .and. &
-                need <= max_bytes - msg%bump_len .and. &
-                need <= msg%bump_cap - msg%bump_len) then
-               if (do_zero .and. need > 0_int64) &
-                  call memset_arr(msg%arena_a, msg%bump_len, need)
-               byte_off = msg%bump_len
-               msg%bump_len = msg%bump_len + need
-               if (msg%table_slot == 3) then
-                  msg%fix_a(1)%len = msg%bump_len
-               else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
-                  msg%slot_a(1)%len = msg%bump_len
-               else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
-                  msg%slot_b(1)%len = msg%bump_len
-               end if
-               seg_idx = 1
-               return
-            end if
+      ! from_seg 1 is this prefix. Both sides of .and. are evaluated,
+      ! so an absent from_seg must not be read. A miss leaves the
+      ! prefix in place when the object goes to a later segment.
+      near_prefix = .false.
+      if (bump_fast(msg) .and. msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
+         if (present(from_seg)) then
+            near_prefix = from_seg == 1
+         else
+            near_prefix = msg%nsegs == 1
          end if
-         msg%bump_cap = -1_int64
-         msg%bump_len = -1_int64
-         msg%bump_gen = 0_int64
+      end if
+      if (near_prefix .and. msg%bump_len >= 0_int64 .and. &
+          msg%bump_len <= msg%bump_cap) then
+         if (msg%bump_len <= max_bytes .and. &
+             need <= max_bytes - msg%bump_len .and. &
+             need <= msg%bump_cap - msg%bump_len) then
+            if (do_zero .and. need > 0_int64) &
+               call memset_arr(msg%arena_a, msg%bump_len, need)
+            byte_off = msg%bump_len
+            msg%bump_len = msg%bump_len + need
+            if (msg%table_slot == 3) then
+               msg%fix_a(1)%len = msg%bump_len
+            else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+               msg%slot_a(1)%len = msg%bump_len
+            else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+               msg%slot_b(1)%len = msg%bump_len
+            end if
+            seg_idx = 1
+            return
+         end if
       end if
       if (present(from_seg)) then
          if (from_seg < 1 .or. from_seg > msg%nsegs) then
@@ -1507,9 +1557,33 @@ contains
       integer(int64) :: need, cap, used, max_bytes
       ok = .false.
       byte_off = 0_int64
-      msg%bump_cap = -1_int64
-      msg%bump_len = -1_int64
-      msg%bump_gen = 0_int64
+      ! A miss must leave segment 1's prefix alone. The caller then
+      ! opens another segment, and the first segment's bytes do not move.
+      if (seg_idx == 1 .and. bump_fast(msg) .and. msg%arena_slot == 1 .and. &
+          allocated(msg%arena_a) .and. nwords >= 0_int64 .and. &
+          nwords <= MAX_SEGMENT_WORDS) then
+         need = nwords*CAPNP_WORD_BYTES
+         max_bytes = MAX_SEGMENT_WORDS*CAPNP_WORD_BYTES
+         if (msg%bump_len >= 0_int64 .and. msg%bump_len <= msg%bump_cap .and. &
+             msg%bump_len <= max_bytes .and. &
+             (need == 0_int64 .or. &
+              (need <= max_bytes - msg%bump_len .and. &
+               need <= msg%bump_cap - msg%bump_len))) then
+            if (zero .and. need > 0_int64) &
+               call memset_arr(msg%arena_a, msg%bump_len, need)
+            byte_off = msg%bump_len
+            msg%bump_len = msg%bump_len + need
+            if (msg%table_slot == 3) then
+               msg%fix_a(1)%len = msg%bump_len
+            else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+               msg%slot_a(1)%len = msg%bump_len
+            else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+               msg%slot_b(1)%len = msg%bump_len
+            end if
+            ok = .true.
+            return
+         end if
+      end if
       call capnp_message_table(msg, segs)
       if (.not. associated(segs)) return
       if (seg_idx < 1 .or. seg_idx > size(segs)) return
@@ -1531,6 +1605,7 @@ contains
       if (zero .and. need > 0_int64) &
          call capnp_memset(c_loc(capnp__sb1(used)), 0_c_int, int(need, c_size_t))
       segs(seg_idx)%len = used + need
+      if (seg_idx == 1 .and. bump_fast(msg)) msg%bump_len = segs(seg_idx)%len
       ok = .true.
    end function seg_try
 
@@ -2191,7 +2266,8 @@ contains
          err = CAPNP_ERR_ALLOC
          return
       end if
-      msg%overflow_spare = 0_int8
+      call capnp_memset(c_loc(msg%overflow_spare(0_int64)), 0_c_int, &
+                        int(8_int64*nw, c_size_t))
       copy_n = 0_int64
       if (seg%owned .and. seg%pool_at >= 0_int64) then
          copy_n = min(seg%cap, 8_int64*nw)

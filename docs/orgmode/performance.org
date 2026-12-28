@@ -72,6 +72,47 @@ The program prints:
 11
 #+end_src
 
+* Compact text and JSON
+
+=capnp_text_encode= and =capnp_json_encode= with ~pretty=.false.~ write
+one line. =capnp_text_decode= and =capnp_json_decode= read that line.
+The record has =id= 42, =score= 1.5, =flag= true, =name= =ada=, and
+=xs= holding 4, 256, or 4096 =int32= values.
+
+The times are nanoseconds. Each cell is the median of 31 samples.
+The table is the median of 5 interleaved rounds on one machine.
+The compiler is gfortran 13.3.0 with the release profile,
+=-O3 -march=native=, and the process is pinned to 1 core.
+develop and c-capnproto ran in the same rounds.
+Every c-capnproto 4096 encode wrote the full message, 23525 text bytes
+or 19428 JSON bytes.
+
+| Row | N | develop | capnp-fortran | c-capnproto |
+|-----+---+---------+---------------+-------------|
+| text decode | 4 | 15378 | 1576 | 3114 |
+| text decode | 256 | 82827 | 5999 | 48311 |
+| text decode | 4096 | 1155048 | 78414 | 699949 |
+| JSON decode | 4 | 19764 | 1554 | 4376 |
+| JSON decode | 256 | 113053 | 6056 | 56255 |
+| JSON decode | 4096 | 1677299 | 77179 | 801512 |
+| text encode | 4 | 14622 | 1132 | 1747 |
+| text encode | 256 | 80085 | 4661 | 26687 |
+| text encode | 4096 | 1049098 | 58729 | 441664 |
+| JSON encode | 4 | 26295 | 1666 | 2527 |
+| JSON encode | 256 | 86022 | 4807 | 32804 |
+| JSON encode | 4096 | 1131194 | 62761 | 482719 |
+
+78414 ns decodes 4096 text elements. 78414 ns is 0.112 of the
+c-capnproto row and 0.068 of develop.
+77179 ns decodes 4096 JSON elements. 77179 ns is 0.096 of the
+c-capnproto row and 0.046 of develop.
+58729 ns encodes 4096 text elements. 58729 ns is 0.133 of the
+c-capnproto row and 0.056 of develop.
+62761 ns encodes 4096 JSON elements. 62761 ns is 0.130 of the
+c-capnproto row and 0.055 of develop.
+The 4-element rows are 1576 ns, 1554 ns, 1132 ns, and 1666 ns.
+Each is below the c-capnproto time.
+
 #+include: "../../example/bulk_list/bulk_list.f90" src fortran
 
 #+begin_export rst
