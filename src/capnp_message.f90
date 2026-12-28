@@ -1821,6 +1821,10 @@ contains
             err = CAPNP_ERR_BOUNDS
             return
          end if
+         if (associated(q%msg)) then
+            call store_live(q, err)
+            if (err /= CAPNP_OK) return
+         end if
       end if
       if (q%esize == unread_esize) then
          call open_pending(q, r, err)
@@ -2549,6 +2553,55 @@ contains
       end if
       err = CAPNP_OK
    end subroutine capnp_seg_live
+
+   !> A primitive list element is a one-word view with a shorter dbits
+   !> limit, so the check uses that byte count.
+   subroutine store_live(p, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(out) :: err
+      integer :: oseg
+      integer(int64) :: obase, onbytes, nlen
+      logical :: ok
+      if (.not. associated(p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      call locate_handle(p, oseg, obase, onbytes, ok)
+      if (p%kind == CAPNP_PK_STRUCT .and. p%dbits >= 0_int64) then
+         obase = p%off
+         onbytes = (p%dbits + 7_int64)/8_int64
+         ok = .true.
+      end if
+      if (.not. ok) then
+         err = CAPNP_OK
+         return
+      end if
+      if (oseg /= p%seg) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
+          p%msg%bump_gen /= 0_int64 .and. p%msg%bump_len >= 0_int64 .and. &
+          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+         nlen = p%msg%bump_len
+      else
+         nlen = capnp_seg_len(p%msg, p%seg)
+      end if
+      if (obase < 0_int64 .or. onbytes < 0_int64 .or. obase > nlen .or. &
+          onbytes > nlen - obase) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      err = CAPNP_OK
+   end subroutine store_live
 
    subroutine zero_bytes(msg, seg, base, nbytes)
       type(capnp_segment_t), pointer :: capnp__s1(:)
@@ -3790,6 +3843,8 @@ contains
          return
       end if
       capnp__w = ieor(v, d)
+      call store_live(p, err)
+      if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -3852,6 +3907,8 @@ contains
          return
       end if
       base = list_elem_base(p, i, 8, err)
+      if (err /= CAPNP_OK) return
+      call store_live(p, err)
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
@@ -4096,6 +4153,8 @@ contains
          return
       end if
       capnp__w = ieor(v, d)
+      call store_live(p, err)
+      if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -4158,6 +4217,8 @@ contains
          return
       end if
       base = list_elem_base(p, i, 16, err)
+      if (err /= CAPNP_OK) return
+      call store_live(p, err)
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
@@ -4394,6 +4455,8 @@ contains
          return
       end if
       capnp__w = ieor(v, d)
+      call store_live(p, err)
+      if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -4456,6 +4519,8 @@ contains
          return
       end if
       base = list_elem_base(p, i, 32, err)
+      if (err /= CAPNP_OK) return
+      call store_live(p, err)
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
@@ -4682,6 +4747,8 @@ contains
          return
       end if
       capnp__w = ieor(v, d)
+      call store_live(p, err)
+      if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -4744,6 +4811,8 @@ contains
          return
       end if
       base = list_elem_base(p, i, 64, err)
+      if (err /= CAPNP_OK) return
+      call store_live(p, err)
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
@@ -4978,6 +5047,8 @@ contains
       u = int(x, int64)
       if (u > 127_int64) u = u - 256_int64
       capnp__w = int(u, int8)
+      call store_live(p, err)
+      if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -5075,6 +5146,8 @@ contains
       u = int(x, int64)
       if (u > 32767_int64) u = u - 65536_int64
       capnp__w = int(u, int16)
+      call store_live(p, err)
+      if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -5172,6 +5245,8 @@ contains
       u = int(x, int64)
       if (u > 2147483647_int64) u = u - 4294967296_int64
       capnp__w = int(u, int32)
+      call store_live(p, err)
+      if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -5265,6 +5340,8 @@ contains
          return
       end if
       capnp__w = ieor(cp_f32_bits(x), d)
+      call store_live(p, err)
+      if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -5374,6 +5451,8 @@ contains
          return
       end if
       capnp__w = ieor(cp_f64_bits(x), d)
+      call store_live(p, err)
+      if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -5473,6 +5552,8 @@ contains
       byte = p%off + bit_off/8_int64
       bit = int(mod(bit_off, 8_int64))
       w = v .neqv. d
+      call store_live(p, err)
+      if (err /= CAPNP_OK) return
       call capnp_message_table(p%msg, capnp__s1)
       if (.not. associated(capnp__s1)) then
          err = CAPNP_ERR_BOUNDS
@@ -5565,6 +5646,8 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
+      call store_live(p, err)
+      if (err /= CAPNP_OK) return
       byte = p%off + i/8_int64
       call capnp_message_table(p%msg, capnp__s1)
       if (.not. associated(capnp__s1)) then

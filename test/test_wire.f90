@@ -12,6 +12,8 @@ module test_wire
                         payload_t, payload_new, payload_content_set, &
                         exception_t, exception_new, exception_reason_set
    use capnp_schema, only: type_list_element
+   use capnp_text, only: prefix_t, prefix_bind, prefix_struct, prefix_i64
+   use capnp_union, only: capnp_set_which
    implicit none
    private
 
@@ -23,7 +25,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(73))
+      allocate (testsuite(74))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -170,6 +172,8 @@ contains
       testsuite(72)%test => test_replace_live_gen
       testsuite(73)%name = "seg1-dead-span"
       testsuite(73)%test => test_seg1_dead_span
+      testsuite(74)%name = "short-live-store"
+      testsuite(74)%test => test_short_live_store
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -4754,6 +4758,65 @@ contains
       call capnp_message_free(msg)
       call capnp_message_free(src)
    end subroutine test_seg1_dead_span
+
+   subroutine test_short_live_store(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: host, ilist, root
+      type(prefix_t) :: cur
+      integer(int8) :: snap(0:31)
+      integer(int64) :: wide, bump
+      integer :: err
+      call capnp_message_init_builder(msg, err)
+      host = capnp_new_struct(msg, 1, 1, err)
+      ilist = capnp_new_list(msg, CAPNP_SZ_FOUR, 4_int64, err)
+      call check(error, err == CAPNP_OK .and. host%seg == 1 .and. ilist%seg == 1 .and. &
+                 msg%bump_len > 8_int64, 'short: setup')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      call prefix_bind(msg, cur)
+      msg%bump_len = 8_int64
+      msg%fix_a(1)%len = 8_int64
+      bump = msg%bump_len
+      snap = msg%arena_a(0:31)
+      call capnp_set_i32(host, 0_int64, 7_int32, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:31) == snap), 'short: set i32')
+      if (allocated(error)) return
+      call capnp_list_set_i32(ilist, 0_int64, 7_int32, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:31) == snap), 'short: list i32')
+      if (allocated(error)) return
+      call capnp_set_which(host, 0, 1, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:31) == snap), 'short: which')
+      if (allocated(error)) return
+      call capnp_set_root(msg, host, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:31) == snap), 'short: root')
+      if (allocated(error)) return
+      call prefix_i64(msg, cur, host, 0_int64, 9_int64, 0_int64, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:31) == snap), 'short: prefix i64')
+      if (allocated(error)) return
+      msg%bump_len = wide
+      msg%fix_a(1)%len = wide
+      call capnp_set_i32(host, 0_int64, 7_int32, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == wide, 'short: live set i32')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 2, 1, err)
+      call check(error, err == CAPNP_OK, 'short: prefix struct')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      bump = msg%bump_len
+      call prefix_struct(msg, cur, root, 0, 0, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump .and. root%off == bump, &
+                 'short: empty prefix struct')
+      call capnp_message_free(msg)
+   end subroutine test_short_live_store
 
    subroutine hold_store(error, err, msg, nsegs, bump, tag)
       type(error_type), allocatable, intent(inout) :: error

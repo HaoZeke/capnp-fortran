@@ -778,6 +778,13 @@ contains
       cur%cap = msg%bump_cap
    end subroutine prefix_bind
 
+   logical function prefix_synced(msg, cur) result(ok)
+      type(capnp_message_t), intent(in) :: msg
+      type(prefix_t), intent(in) :: cur
+      ok = msg%table_slot == 3 .and. msg%nsegs >= 1 .and. &
+           msg%bump_len == cur%len .and. msg%fix_a(1)%len == cur%len
+   end function prefix_synced
+
    logical function prefix_take(msg, cur, nbytes, off, do_zero) result(ok)
       type(capnp_message_t), intent(inout), target :: msg
       type(prefix_t), intent(inout) :: cur
@@ -787,6 +794,10 @@ contains
       ok = .false.
       off = 0_int64
       if (.not. cur%live .or. nbytes < 0_int64) return
+      if (.not. prefix_synced(msg, cur)) then
+         cur%live = .false.
+         return
+      end if
       if (iand(cur%len, 7_int64) /= 0_int64) return
       if (cur%len > cur%cap .or. nbytes > cur%cap - cur%len) return
       off = cur%len
@@ -814,11 +825,13 @@ contains
       hit = .false.
       off = 0_int64
       if (cur%live) then
-         need = int(dw + pw, int64)*8_int64
-         if (dw == 0 .and. pw == 0) then
+         if (.not. prefix_synced(msg, cur)) then
+            cur%live = .false.
+         else if (dw == 0 .and. pw == 0) then
             off = cur%len
             hit = .true.
          else
+            need = int(dw + pw, int64)*8_int64
             hit = prefix_take(msg, cur, need, off, .true.)
          end if
       end if
@@ -848,6 +861,8 @@ contains
          call capnp_set_root(msg, root, err)
          return
       end if
+      call capnp_seg_live(root, err)
+      if (err /= CAPNP_OK) return
       if (cp_get_i64(msg%arena_a, 0_int64) /= 0_int64) then
          call capnp_set_root(msg, root, err)
          return
@@ -874,6 +889,8 @@ contains
          call capnp_set_bool(root, bit_off, v, err, default=def)
          return
       end if
+      call capnp_seg_live(root, err)
+      if (err /= CAPNP_OK) return
       byte = root%off + bit_off/8_int64
       if (v .neqv. def) then
          msg%arena_a(byte) = ibset(msg%arena_a(byte), int(mod(bit_off, 8_int64)))
@@ -893,6 +910,8 @@ contains
          call capnp_set_i64(root, off, iv, err, default=def)
          return
       end if
+      call capnp_seg_live(root, err)
+      if (err /= CAPNP_OK) return
       call cp_put_i64(msg%arena_a, root%off + off, ieor(iv, def))
       err = CAPNP_OK
    end subroutine prefix_i64
@@ -909,6 +928,8 @@ contains
          call capnp_set_f64(root, off, fv, err, default=def)
          return
       end if
+      call capnp_seg_live(root, err)
+      if (err /= CAPNP_OK) return
       bits = ieor(cp_f64_bits(fv), cp_f64_bits(def))
       call cp_put_i64(msg%arena_a, root%off + off, bits)
       err = CAPNP_OK
@@ -926,6 +947,8 @@ contains
          call capnp_set_f32(root, off, fv, err, default=def)
          return
       end if
+      call capnp_seg_live(root, err)
+      if (err /= CAPNP_OK) return
       bits = ieor(cp_f32_bits(fv), cp_f32_bits(def))
       call cp_put_i32(msg%arena_a, root%off + off, bits)
       err = CAPNP_OK
@@ -946,6 +969,8 @@ contains
          call plain_put_int(root, pf, iv, err)
          return
       end if
+      call capnp_seg_live(root, err)
+      if (err /= CAPNP_OK) return
       err = CAPNP_OK
       select case (pf%tw)
       case (TYPE_INT8)
@@ -1001,6 +1026,8 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
+      call capnp_seg_live(root, err)
+      if (err /= CAPNP_OK) return
       nwords = (8_int64*(n + 1_int64) + 63_int64)/64_int64
       need = nwords*8_int64
       if (.not. prefix_take(msg, cur, need, off, .false.)) then
@@ -1039,13 +1066,19 @@ contains
       off = 0_int64
       if (cur%live .and. root%seg == 1 .and. count >= 0_int64 .and. &
           count < 536870912_int64 .and. slot >= 0 .and. slot < root%pwords) then
-         nwords = (32_int64*count + 63_int64)/64_int64
-         need = nwords*8_int64
-         if (count == 0_int64) then
-            off = cur%len
-            hit = .true.
+         call capnp_seg_live(root, err)
+         if (err /= CAPNP_OK) return
+         if (.not. prefix_synced(msg, cur)) then
+            cur%live = .false.
          else
-            hit = prefix_take(msg, cur, need, off, .false.)
+            nwords = (32_int64*count + 63_int64)/64_int64
+            need = nwords*8_int64
+            if (count == 0_int64) then
+               off = cur%len
+               hit = .true.
+            else
+               hit = prefix_take(msg, cur, need, off, .false.)
+            end if
          end if
          if (hit .and. count > 0_int64) then
             elem = count*4_int64
