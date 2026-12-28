@@ -4847,6 +4847,7 @@ contains
       if (p%msg%bump_gen == 0_int64) return
       if (p%msg%fix_a(1)%bump_at /= p%msg%bump_gen) return
       if (p%msg%arena_slot /= 1 .or. .not. allocated(p%msg%arena_a)) return
+      if (i < 0 .or. i >= p%pwords) return
       at = p%off + int(p%dwords, int64)*8_int64 + int(i, int64)*8_int64
       if (at < 0_int64 .or. at + 8_int64 > p%msg%bump_len) return
       w = cp_get_i64(p%msg%arena_a, at)
@@ -4854,8 +4855,10 @@ contains
          k = wp_kind(w)
          if (k /= CAPNP_WK_STRUCT .and. k /= CAPNP_WK_LIST) return
          if (k == CAPNP_WK_LIST .and. wp_list_esize(w) == CAPNP_SZ_COMPOSITE) return
+         if (.not. json_inside(p%msg%bump_len, at, w)) return
       end if
       yes = .true.
+      slot%frozen = p%frozen
       if (w == 0_int64) return
       base = at + 8_int64 + int(wp_offset(w), int64)*8_int64
       slot%msg => p%msg
@@ -4873,11 +4876,48 @@ contains
       end if
    end function json_prefix_word
 
+   logical function json_inside(len, at, w) result(yes)
+      integer(int64), intent(in) :: len, at, w
+      integer(int64) :: base, need, cnt
+      integer :: es
+      yes = .false.
+      base = at + 8_int64 + int(wp_offset(w), int64)*8_int64
+      if (base < 0_int64 .or. base > len) return
+      if (wp_kind(w) == CAPNP_WK_STRUCT) then
+         need = int(wp_struct_dwords(w) + wp_struct_pwords(w), int64)*8_int64
+      else
+         es = wp_list_esize(w)
+         cnt = wp_list_count(w)
+         select case (es)
+         case (CAPNP_SZ_VOID)
+            need = 0_int64
+         case (CAPNP_SZ_BIT)
+            need = (cnt + 7_int64)/8_int64
+         case (CAPNP_SZ_BYTE)
+            need = cnt
+         case (CAPNP_SZ_TWO)
+            need = cnt*2_int64
+         case (CAPNP_SZ_FOUR)
+            need = cnt*4_int64
+         case (CAPNP_SZ_EIGHT, CAPNP_SZ_PTR)
+            need = cnt*8_int64
+         case default
+            return
+         end select
+      end if
+      if (need < 0_int64 .or. need > len - base) return
+      yes = .true.
+   end function json_inside
+
    subroutine json_quote_arena(bytes, off, nelem, err)
-      integer(int8), intent(in) :: bytes(0:)
+      integer(int8), intent(in), target :: bytes(0:)
       integer(int64), intent(in) :: off, nelem
       integer, intent(out) :: err
+      integer(int8), pointer :: view(:)
       integer(int64) :: n, i, last
+      integer :: c, stat
+      character(len=:), allocatable :: raw, quoted
+      logical :: special
       err = CAPNP_OK
       if (nelem < 1_int64) then
          err = CAPNP_ERR_KIND
@@ -4893,12 +4933,35 @@ contains
          return
       end if
       n = nelem - 1_int64
+      special = .false.
+      do i = 0_int64, n - 1_int64
+         c = iand(int(bytes(off + i)), 255)
+         if (c < 32 .or. c == 34 .or. c == 92) then
+            special = .true.
+            exit
+         end if
+      end do
+      if (special) then
+         allocate (character(len=int(n)) :: raw, stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         do i = 1_int64, n
+            raw(int(i):int(i)) = achar(iand(int(bytes(off + i - 1_int64)), 255))
+         end do
+         call json_quote(raw, quoted, err)
+         if (err /= CAPNP_OK) return
+         call buf_add(json_scratch, quoted, err)
+         return
+      end if
       call buf_add(json_scratch, '"', err)
       if (err /= CAPNP_OK) return
-      do i = 0_int64, n - 1_int64
-         call buf_add(json_scratch, achar(iand(int(bytes(off + i)), 255)), err)
+      if (n > 0_int64) then
+         view(0_int64:n - 1_int64) => bytes(off:off + n - 1_int64)
+         call json_add_view(view, err)
          if (err /= CAPNP_OK) return
-      end do
+      end if
       call buf_add(json_scratch, '"', err)
    end subroutine json_quote_arena
 
@@ -5153,7 +5216,7 @@ contains
       type(capnp_ptr_t) :: q
       if (json_prefix_word(p, int(off), q)) then
          if (q%kind == CAPNP_PK_LIST .and. q%esize == CAPNP_SZ_FOUR .and. q%seg == 1) then
-            if (associated(q%msg)) then
+            if (associated(q%msg) .and. q%nelem <= 16_int64) then
                if (allocated(q%msg%arena_a)) then
                   call json_i32_arena(q%msg%arena_a, q%off, q%nelem, err)
                   return

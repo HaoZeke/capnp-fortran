@@ -2359,6 +2359,7 @@ contains
       if (p%msg%bump_gen == 0_int64) return
       if (p%msg%fix_a(1)%bump_at /= p%msg%bump_gen) return
       if (p%msg%arena_slot /= 1 .or. .not. allocated(p%msg%arena_a)) return
+      if (i < 0 .or. i >= p%pwords) return
       at = p%off + int(p%dwords, int64)*8_int64 + int(i, int64)*8_int64
       if (at < 0_int64 .or. at + 8_int64 > p%msg%bump_len) return
       w = cp_get_i64(p%msg%arena_a, at)
@@ -2366,8 +2367,10 @@ contains
          k = wp_kind(w)
          if (k /= CAPNP_WK_STRUCT .and. k /= CAPNP_WK_LIST) return
          if (k == CAPNP_WK_LIST .and. wp_list_esize(w) == CAPNP_SZ_COMPOSITE) return
+         if (.not. prefix_inside(p%msg%bump_len, at, w)) return
       end if
       yes = .true.
+      slot%frozen = p%frozen
       if (w == 0_int64) return
       base = at + 8_int64 + int(wp_offset(w), int64)*8_int64
       slot%msg => p%msg
@@ -2384,6 +2387,41 @@ contains
          slot%nelem = wp_list_count(w)
       end if
    end function prefix_ptr_word
+
+   !> True when the near object described by w, whose pointer sits at at,
+   !> fits in a segment of len bytes.
+   logical function prefix_inside(len, at, w) result(yes)
+      integer(int64), intent(in) :: len, at, w
+      integer(int64) :: base, need, cnt
+      integer :: es
+      yes = .false.
+      base = at + 8_int64 + int(wp_offset(w), int64)*8_int64
+      if (base < 0_int64 .or. base > len) return
+      if (wp_kind(w) == CAPNP_WK_STRUCT) then
+         need = int(wp_struct_dwords(w) + wp_struct_pwords(w), int64)*8_int64
+      else
+         es = wp_list_esize(w)
+         cnt = wp_list_count(w)
+         select case (es)
+         case (CAPNP_SZ_VOID)
+            need = 0_int64
+         case (CAPNP_SZ_BIT)
+            need = (cnt + 7_int64)/8_int64
+         case (CAPNP_SZ_BYTE)
+            need = cnt
+         case (CAPNP_SZ_TWO)
+            need = cnt*2_int64
+         case (CAPNP_SZ_FOUR)
+            need = cnt*4_int64
+         case (CAPNP_SZ_EIGHT, CAPNP_SZ_PTR)
+            need = cnt*8_int64
+         case default
+            return
+         end select
+      end if
+      if (need < 0_int64 .or. need > len - base) return
+      yes = .true.
+   end function prefix_inside
 
    function plan_show(pf, p, active, slot, have_slot, err) result(y)
       type(capnp_plan_field_t), intent(in) :: pf
@@ -5510,6 +5548,10 @@ contains
          call sink_wrap(buf, '', err)
          return
       end if
+      if (q%kind /= CAPNP_PK_LIST .or. q%esize /= CAPNP_SZ_BYTE .or. q%nelem < 1_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
       if (q%seg == 1 .and. associated(q%msg)) then
          if (q%msg%table_slot == 3 .and. q%msg%bump_gen /= 0_int64 .and. &
              q%msg%fix_a(1)%bump_at == q%msg%bump_gen .and. &
@@ -5517,10 +5559,6 @@ contains
             call sink_quote_arena(buf, q%msg%arena_a, q%off, q%nelem, err)
             return
          end if
-      end if
-      if (q%kind /= CAPNP_PK_LIST .or. q%esize /= CAPNP_SZ_BYTE .or. q%nelem < 1_int64) then
-         err = CAPNP_ERR_KIND
-         return
       end if
       if (.not. associated(q%msg)) then
          err = CAPNP_ERR_KIND
@@ -5797,7 +5835,7 @@ contains
       err = CAPNP_OK
       if (lst%kind /= CAPNP_PK_LIST) return
       if (.not. capnp_list_fits(lst, CAPNP_SZ_FOUR)) return
-      if (lst%seg == 1 .and. associated(lst%msg)) then
+      if (lst%nelem <= 16_int64 .and. lst%seg == 1 .and. associated(lst%msg)) then
          if (lst%msg%table_slot == 3 .and. lst%msg%bump_gen /= 0_int64 .and. &
              lst%msg%fix_a(1)%bump_at == lst%msg%bump_gen .and. &
              allocated(lst%msg%arena_a)) then
