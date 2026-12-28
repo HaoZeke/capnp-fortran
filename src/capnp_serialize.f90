@@ -26,6 +26,12 @@ module capnp_serialize
          import :: c_int
          integer(c_int) :: n
       end function capnp_empty_count
+
+      subroutine capnp_unit_lock() bind(c, name="capnp_unit_lock")
+      end subroutine capnp_unit_lock
+
+      subroutine capnp_unit_unlock() bind(c, name="capnp_unit_unlock")
+      end subroutine capnp_unit_unlock
    end interface
 
    public :: capnp_serialize_bytes, capnp_deserialize_bytes
@@ -338,14 +344,17 @@ contains
       integer, intent(out) :: err
       integer :: unit, ios
       err = CAPNP_OK
+      call capnp_unit_lock()
       open (newunit=unit, file=path, access='stream', form='unformatted', &
             status='replace', action='write', iostat=ios)
       if (ios /= 0) then
          err = CAPNP_ERR_IO
+         call capnp_unit_unlock()
          return
       end if
       write (unit, iostat=ios) bytes
       close (unit)
+      call capnp_unit_unlock()
       if (ios /= 0) err = CAPNP_ERR_IO
    end subroutine capnp_write_file
 
@@ -357,26 +366,31 @@ contains
       integer(int64) :: sz
       integer :: stat
       err = CAPNP_OK
+      call capnp_unit_lock()
       open (newunit=unit, file=path, access='stream', form='unformatted', &
             status='old', action='read', iostat=ios)
       if (ios /= 0) then
          err = CAPNP_ERR_IO
+         call capnp_unit_unlock()
          return
       end if
       inquire (unit=unit, size=sz, iostat=ios)
       if (ios /= 0 .or. sz < 0_int64) then
          close (unit)
          err = CAPNP_ERR_IO
+         call capnp_unit_unlock()
          return
       end if
       allocate (bytes(0:max(sz, 0_int64) - 1), stat=stat)
       if (stat /= 0) then
          close (unit)
          err = CAPNP_ERR_ALLOC
+         call capnp_unit_unlock()
          return
       end if
       if (sz > 0_int64) read (unit, iostat=ios) bytes(0:sz - 1)
       close (unit)
+      call capnp_unit_unlock()
       if (ios /= 0) then
          deallocate (bytes)
          err = CAPNP_ERR_IO

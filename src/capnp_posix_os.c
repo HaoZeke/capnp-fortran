@@ -167,6 +167,7 @@ int capnp_seed_slot(void *slot, int64_t slot_n)
 static atomic_int capnp_json_pool_gate;
 static atomic_int capnp_json_scratch_gate;
 static atomic_int capnp_text_scratch_gate;
+static atomic_int capnp_unit_gate;
 
 void capnp_json_pool_lock(void)
 {
@@ -199,6 +200,17 @@ void capnp_text_scratch_lock(void)
 void capnp_text_scratch_unlock(void)
 {
     atomic_store_explicit(&capnp_text_scratch_gate, 0, memory_order_release);
+}
+
+void capnp_unit_lock(void)
+{
+    while (atomic_exchange_explicit(&capnp_unit_gate, 1, memory_order_acquire)) {
+    }
+}
+
+void capnp_unit_unlock(void)
+{
+    atomic_store_explicit(&capnp_unit_gate, 0, memory_order_release);
 }
 
 void capnp_desc_move(void *dst, void *src, int64_t n)
