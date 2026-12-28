@@ -63,6 +63,10 @@ module capnp_json
       end subroutine capnp_json_pool_lock
       subroutine capnp_json_pool_unlock() bind(c)
       end subroutine capnp_json_pool_unlock
+      subroutine capnp_json_scratch_lock() bind(c)
+      end subroutine capnp_json_scratch_lock
+      subroutine capnp_json_scratch_unlock() bind(c)
+      end subroutine capnp_json_scratch_unlock
    end interface
    integer, parameter :: JN_TAG = 1, JN_VALUE = 2, JN_NORMAL = 3
    integer, parameter :: JN_FLAT = 4, JN_FLAT_U = 5
@@ -78,8 +82,9 @@ module capnp_json
       character(len=:), allocatable :: s
       integer :: n = 0
    end type buf_t
-   type(buf_t), save :: json_scratch
-   !$omp threadprivate(json_scratch)
+   type(buf_t), save, target :: json_scratch
+   logical, save :: json_scratch_live = .false.
+   !$omp threadprivate(json_scratch, json_scratch_live)
 
    type :: jname_t
       character(len=:), allocatable :: key
@@ -4740,29 +4745,47 @@ contains
       type(capnp_ptr_t), intent(in) :: p
       character(len=:), allocatable, intent(out) :: text
       integer, intent(out) :: err
-      logical :: kind_bad
+      logical :: kind_bad, hold
+      type(buf_t), target :: local
+      type(buf_t), pointer :: buf
       err = CAPNP_OK
       kind_bad = .false.
-      json_scratch%n = 0
-      if (schema%field_plan%nodes(idx)%json_plain) then
-         call json_plain_object(schema, idx, p, kind_bad, err)
+      text = ''
+      call capnp_json_scratch_lock()
+      if (.not. json_scratch_live) then
+         json_scratch_live = .true.
+         hold = .true.
+         buf => json_scratch
       else
-         call json_object(schema, idx, p, 0, kind_bad, err)
+         hold = .false.
+         buf => local
       end if
-      if (err /= CAPNP_OK) return
-      call buf_take(json_scratch, text)
+      call capnp_json_scratch_unlock()
+      buf%n = 0
+      if (schema%field_plan%nodes(idx)%json_plain) then
+         call json_plain_object(schema, idx, p, kind_bad, buf, err)
+      else
+         call json_object(schema, idx, p, 0, kind_bad, buf, err)
+      end if
+      if (err == CAPNP_OK) call buf_take(buf, text)
       if (kind_bad) err = CAPNP_ERR_KIND
+      if (hold) then
+         call capnp_json_scratch_lock()
+         json_scratch_live = .false.
+         call capnp_json_scratch_unlock()
+      end if
    end subroutine json_from_plan
 
-   subroutine json_plain_object(schema, idx, p, kind_bad, err)
+   subroutine json_plain_object(schema, idx, p, kind_bad, buf, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p
       logical, intent(inout) :: kind_bad
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       integer :: i, nshow, at, nn
       err = CAPNP_OK
-      call buf_add(json_scratch, '{', err)
+      call buf_add(buf, '{', err)
       if (err /= CAPNP_OK) return
       nshow = 0
       do i = 1, schema%field_plan%nodes(idx)%nf
@@ -4772,32 +4795,33 @@ contains
             cycle
          end if
          if (nshow > 0) then
-            call buf_add(json_scratch, ',', err)
+            call buf_add(buf, ',', err)
             if (err /= CAPNP_OK) return
          end if
          at = pf%name_at
          nn = pf%name_n
-         call buf_add(json_scratch, '"', err)
+         call buf_add(buf, '"', err)
          if (err /= CAPNP_OK) return
          if (nn > 0) then
-            call buf_add(json_scratch, schema%field_plan%nodes(idx)%names(at:at + nn - 1), err)
+            call buf_add(buf, schema%field_plan%nodes(idx)%names(at:at + nn - 1), err)
             if (err /= CAPNP_OK) return
          end if
-         call buf_add(json_scratch, '":', err)
+         call buf_add(buf, '":', err)
          if (err /= CAPNP_OK) return
-         call json_emit(schema, pf, p, 0, kind_bad, err)
+         call json_emit(schema, pf, p, 0, kind_bad, buf, err)
          if (err /= CAPNP_OK) return
          nshow = nshow + 1
          end associate
       end do
-      call buf_add(json_scratch, '}', err)
+      call buf_add(buf, '}', err)
    end subroutine json_plain_object
 
-   recursive subroutine json_object(schema, idx, p, depth, kind_bad, err)
+   recursive subroutine json_object(schema, idx, p, depth, kind_bad, buf, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx, depth
       type(capnp_ptr_t), intent(in) :: p
       logical, intent(inout) :: kind_bad
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       integer :: i, nshow, at, nn
       err = CAPNP_OK
@@ -4807,7 +4831,7 @@ contains
       end if
       call capnp_plan_prepare(schema, idx, err)
       if (err /= CAPNP_OK) return
-      call buf_add(json_scratch, '{', err)
+      call buf_add(buf, '{', err)
       if (err /= CAPNP_OK) return
       nshow = 0
       do i = 1, schema%field_plan%nodes(idx)%nf
@@ -4817,25 +4841,25 @@ contains
             cycle
          end if
          if (nshow > 0) then
-            call buf_add(json_scratch, ',', err)
+            call buf_add(buf, ',', err)
             if (err /= CAPNP_OK) return
          end if
          at = pf%name_at
          nn = pf%name_n
-         call buf_add(json_scratch, '"', err)
+         call buf_add(buf, '"', err)
          if (err /= CAPNP_OK) return
          if (nn > 0) then
-            call buf_add(json_scratch, schema%field_plan%nodes(idx)%names(at:at + nn - 1), err)
+            call buf_add(buf, schema%field_plan%nodes(idx)%names(at:at + nn - 1), err)
             if (err /= CAPNP_OK) return
          end if
-         call buf_add(json_scratch, '":', err)
+         call buf_add(buf, '":', err)
          if (err /= CAPNP_OK) return
-         call json_emit(schema, pf, p, depth, kind_bad, err)
+         call json_emit(schema, pf, p, depth, kind_bad, buf, err)
          if (err /= CAPNP_OK) return
          nshow = nshow + 1
          end associate
       end do
-      call buf_add(json_scratch, '}', err)
+      call buf_add(buf, '}', err)
    end subroutine json_object
 
    subroutine json_blank(q)
@@ -4931,9 +4955,10 @@ contains
       yes = .true.
    end function json_inside
 
-   subroutine json_quote_arena(bytes, off, nelem, err)
+   subroutine json_quote_arena(bytes, off, nelem, buf, err)
       integer(int8), intent(in), target :: bytes(0:)
       integer(int64), intent(in) :: off, nelem
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       integer(int8), pointer :: view(:)
       integer(int64) :: n, i, last
@@ -4974,33 +4999,34 @@ contains
          end do
          call json_quote(raw, quoted, err)
          if (err /= CAPNP_OK) return
-         call buf_add(json_scratch, quoted, err)
+         call buf_add(buf, quoted, err)
          return
       end if
-      call buf_add(json_scratch, '"', err)
+      call buf_add(buf, '"', err)
       if (err /= CAPNP_OK) return
       if (n > 0_int64) then
          view(0_int64:n - 1_int64) => bytes(off:off + n - 1_int64)
-         call json_add_view(view, err)
+         call json_add_view(view, buf, err)
          if (err /= CAPNP_OK) return
       end if
-      call buf_add(json_scratch, '"', err)
+      call buf_add(buf, '"', err)
    end subroutine json_quote_arena
 
-   subroutine json_quote_view(view, err)
+   subroutine json_quote_view(view, buf, err)
       integer(int8), pointer, intent(in) :: view(:)
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       integer :: n, lb, i, c, stat
       character(len=:), allocatable :: raw, quoted
       logical :: special
       err = CAPNP_OK
       if (.not. associated(view)) then
-         call buf_add(json_scratch, '""', err)
+         call buf_add(buf, '""', err)
          return
       end if
       n = size(view)
       if (n <= 0) then
-         call buf_add(json_scratch, '""', err)
+         call buf_add(buf, '""', err)
          return
       end if
       lb = lbound(view, 1)
@@ -5013,11 +5039,11 @@ contains
          end if
       end do
       if (.not. special) then
-         call buf_add(json_scratch, '"', err)
+         call buf_add(buf, '"', err)
          if (err /= CAPNP_OK) return
-         call json_add_view(view, err)
+         call json_add_view(view, buf, err)
          if (err /= CAPNP_OK) return
-         call buf_add(json_scratch, '"', err)
+         call buf_add(buf, '"', err)
          return
       end if
       allocate (character(len=n) :: raw, stat=stat)
@@ -5030,18 +5056,19 @@ contains
       end do
       call json_quote(raw, quoted, err)
       if (err /= CAPNP_OK) return
-      call buf_add(json_scratch, quoted, err)
+      call buf_add(buf, quoted, err)
    end subroutine json_quote_view
 
-   subroutine json_i32_arena(bytes, off, nelem, err)
+   subroutine json_i32_arena(bytes, off, nelem, buf, err)
       integer(int8), intent(in) :: bytes(0:)
       integer(int64), intent(in) :: off, nelem
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       integer :: n, i, pos, need
       integer(int32) :: one
       err = CAPNP_OK
       if (nelem <= 0_int64) then
-         call buf_add(json_scratch, '[]', err)
+         call buf_add(buf, '[]', err)
          return
       end if
       if (nelem > int(huge(n), int64)) then
@@ -5058,25 +5085,25 @@ contains
          return
       end if
       need = 2 + n*12
-      if (json_scratch%n > huge(need) - need) then
+      if (buf%n > huge(need) - need) then
          err = CAPNP_ERR_ALLOC
          return
       end if
-      call buf_fit(json_scratch, json_scratch%n + need, err)
+      call buf_fit(buf, buf%n + need, err)
       if (err /= CAPNP_OK) return
-      pos = json_scratch%n + 1
-      json_scratch%s(pos:pos) = '['
+      pos = buf%n + 1
+      buf%s(pos:pos) = '['
       pos = pos + 1
       do i = 0, n - 1
          if (i > 0) then
-            json_scratch%s(pos:pos) = ','
+            buf%s(pos:pos) = ','
             pos = pos + 1
          end if
          one = cp_get_i32(bytes, off + int(i, int64)*4_int64)
-         call capnp_append_i32(json_scratch%s, pos, one)
+         call capnp_append_i32(buf%s, pos, one)
       end do
-      json_scratch%s(pos:pos) = ']'
-      json_scratch%n = pos
+      buf%s(pos:pos) = ']'
+      buf%n = pos
    end subroutine json_i32_arena
 
    function json_show(pf, p, err) result(y)
@@ -5099,12 +5126,13 @@ contains
       y = q%kind /= CAPNP_PK_NULL
    end function json_show
 
-   subroutine json_emit(schema, pf, p, depth, kind_bad, err)
+   subroutine json_emit(schema, pf, p, depth, kind_bad, buf, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_plan_field_t), intent(in) :: pf
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: depth
       logical, intent(inout) :: kind_bad
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       character(len=24) :: tmp
       character(len=:), allocatable :: text
@@ -5116,9 +5144,9 @@ contains
       err = CAPNP_OK
       if (pf%tw == TYPE_BOOL) then
          if (capnp_get_bool(p, pf%off, default=pf%def_bool)) then
-            call buf_add(json_scratch, 'true', err)
+            call buf_add(buf, 'true', err)
          else
-            call buf_add(json_scratch, 'false', err)
+            call buf_add(buf, 'false', err)
          end if
          return
       end if
@@ -5129,17 +5157,17 @@ contains
             fv = capnp_get_f64(p, pf%off*8_int64, default=pf%def_f64)
          end if
          if (ieee_is_nan(fv)) then
-            call buf_add(json_scratch, '"NaN"', err)
+            call buf_add(buf, '"NaN"', err)
          else if (.not. ieee_is_finite(fv)) then
             bits = transfer(fv, 0_int64)
             if (iand(bits, int(z'8000000000000000', int64)) /= 0_int64) then
-               call buf_add(json_scratch, '"-Infinity"', err)
+               call buf_add(buf, '"-Infinity"', err)
             else
-               call buf_add(json_scratch, '"Infinity"', err)
+               call buf_add(buf, '"Infinity"', err)
             end if
          else
             call capnp_fmt_f64(fv, text)
-            call buf_add(json_scratch, text, err)
+            call buf_add(buf, text, err)
          end if
          return
       end if
@@ -5151,11 +5179,11 @@ contains
             call capnp_put_u64(capnp_get_i64(p, pf%off*8_int64, default=pf%def_i64), &
                                tmp, nch)
          end if
-         call buf_add(json_scratch, '"', err)
+         call buf_add(buf, '"', err)
          if (err /= CAPNP_OK) return
-         call buf_add(json_scratch, tmp(1:nch), err)
+         call buf_add(buf, tmp(1:nch), err)
          if (err /= CAPNP_OK) return
-         call buf_add(json_scratch, '"', err)
+         call buf_add(buf, '"', err)
          return
       end if
       if (pf%json_num) then
@@ -5177,24 +5205,24 @@ contains
          else
             call capnp_put_u64(capnp_get_u32(p, pf%off*4_int64, default=pf%def_u32), tmp, nch)
          end if
-         call buf_add(json_scratch, tmp(1:nch), err)
+         call buf_add(buf, tmp(1:nch), err)
          return
       end if
       if (pf%tw == TYPE_TEXT) then
          view => null()
          if (json_prefix_word(p, int(pf%off), q)) then
             if (q%kind == CAPNP_PK_NULL) then
-               call buf_add(json_scratch, '""', err)
+               call buf_add(buf, '""', err)
                return
             end if
             if (q%kind == CAPNP_PK_LIST .and. q%esize == CAPNP_SZ_BYTE .and. q%seg == 1) then
                if (associated(q%msg)) then
                   if (allocated(q%msg%arena_a)) then
-                     call json_quote_arena(q%msg%arena_a, q%off, q%nelem, err)
+                     call json_quote_arena(q%msg%arena_a, q%off, q%nelem, buf, err)
                      if (err == CAPNP_ERR_KIND) then
                         kind_bad = .true.
                         err = CAPNP_OK
-                        call buf_add(json_scratch, '""', err)
+                        call buf_add(buf, '""', err)
                      end if
                      return
                   end if
@@ -5205,19 +5233,19 @@ contains
          if (err == CAPNP_ERR_KIND) then
             kind_bad = .true.
             err = CAPNP_OK
-            call buf_add(json_scratch, '""', err)
+            call buf_add(buf, '""', err)
             return
          end if
          if (err /= CAPNP_OK) return
-         call json_quote_view(view, err)
+         call json_quote_view(view, buf, err)
          return
       end if
       if (pf%tw == TYPE_VOID) then
-         call buf_add(json_scratch, 'null', err)
+         call buf_add(buf, 'null', err)
          return
       end if
       if (pf%tw == TYPE_LIST .and. pf%etw == TYPE_INT32) then
-         call json_emit_i32(p, pf%off, kind_bad, err)
+         call json_emit_i32(p, pf%off, kind_bad, buf, err)
          return
       end if
       if (pf%tw == TYPE_LIST) then
@@ -5225,15 +5253,15 @@ contains
             if (.not. json_prefix_word(p, int(pf%off), q)) &
                call capnp_read_ptr(p, int(pf%off), q, err)
             if (err /= CAPNP_OK) return
-            call json_list(schema, pf, q, depth + 1, kind_bad, err)
+            call json_list(schema, pf, q, depth + 1, kind_bad, buf, err)
          else
-            call json_jval_field(schema, pf, p, kind_bad, err)
+            call json_jval_field(schema, pf, p, kind_bad, buf, err)
          end if
          return
       end if
       if (pf%tw == TYPE_STRUCT) then
          if (pf%branded) then
-            call json_branded_field(schema, pf, p, depth, kind_bad, err)
+            call json_branded_field(schema, pf, p, depth, kind_bad, buf, err)
             return
          end if
          if (.not. json_prefix_word(p, int(pf%off), q)) &
@@ -5243,20 +5271,21 @@ contains
             kind_bad = .true.
             call json_blank(q)
          end if
-         call json_nested(schema, pf%node_idx, q, depth + 1, kind_bad, err)
+         call json_nested(schema, pf%node_idx, q, depth + 1, kind_bad, buf, err)
          return
       end if
-      call json_jval_field(schema, pf, p, kind_bad, err)
+      call json_jval_field(schema, pf, p, kind_bad, buf, err)
    end subroutine json_emit
 
    !> Compact JSON of a branded struct field. The plan path has no brand
    !> environment, so the field type's own brand is entered here.
-   subroutine json_branded_field(schema, pf, p, depth, kind_bad, err)
+   subroutine json_branded_field(schema, pf, p, depth, kind_bad, buf, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_plan_field_t), intent(in) :: pf
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: depth
       logical, intent(inout) :: kind_bad
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       type(json_enc_t) :: cx
       type(jval) :: jv
@@ -5265,12 +5294,13 @@ contains
       cx%compact = .true.
       call build_field_value(cx, schema, pf%field, p, env, depth, 0, jv, err)
       if (err /= CAPNP_OK) return
-      call write_jval(jv, json_scratch, 0, .false., .false., err)
+      call write_jval(jv, buf, 0, .false., .false., err)
       if (cx%kind_bad) kind_bad = .true.
    end subroutine json_branded_field
 
-   subroutine json_add_view(view, err)
+   subroutine json_add_view(view, buf, err)
       integer(int8), pointer, intent(in) :: view(:)
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       integer(int8) :: tmp(8)
       character(len=8) :: chunk
@@ -5279,41 +5309,42 @@ contains
       if (.not. associated(view)) return
       n = size(view)
       if (n <= 0) return
-      if (json_scratch%n > huge(n) - n) then
+      if (buf%n > huge(n) - n) then
          err = CAPNP_ERR_ALLOC
          return
       end if
-      call buf_fit(json_scratch, json_scratch%n + n, err)
+      call buf_fit(buf, buf%n + n, err)
       if (err /= CAPNP_OK) return
       lb = lbound(view, 1)
-      base = json_scratch%n
+      base = buf%n
       n8 = n/8
       do i = 0, n8 - 1
          tmp = view(lb + i*8:lb + i*8 + 7)
          chunk = transfer(tmp, chunk)
-         json_scratch%s(base + i*8 + 1:base + i*8 + 8) = chunk
+         buf%s(base + i*8 + 1:base + i*8 + 8) = chunk
       end do
       tail = n - n8*8
       if (tail > 0) then
          do i = 0, tail - 1
-            json_scratch%s(base + n8*8 + 1 + i:base + n8*8 + 1 + i) = &
+            buf%s(base + n8*8 + 1 + i:base + n8*8 + 1 + i) = &
                achar(iand(int(view(lb + n8*8 + i)), 255))
          end do
       end if
-      json_scratch%n = base + n
+      buf%n = base + n
    end subroutine json_add_view
 
-   subroutine json_emit_i32(p, off, kind_bad, err)
+   subroutine json_emit_i32(p, off, kind_bad, buf, err)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: off
       logical, intent(inout) :: kind_bad
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       if (json_prefix_word(p, int(off), q)) then
          if (q%kind == CAPNP_PK_LIST .and. q%esize == CAPNP_SZ_FOUR .and. q%seg == 1) then
             if (associated(q%msg) .and. q%nelem <= 16_int64) then
                if (allocated(q%msg%arena_a)) then
-                  call json_i32_arena(q%msg%arena_a, q%off, q%nelem, err)
+                  call json_i32_arena(q%msg%arena_a, q%off, q%nelem, buf, err)
                   return
                end if
             end if
@@ -5324,14 +5355,15 @@ contains
       if (err /= CAPNP_OK) return
       if (.not. (q%kind == CAPNP_PK_LIST .and. capnp_list_fits(q, CAPNP_SZ_FOUR))) then
          kind_bad = .true.
-         call buf_add(json_scratch, '[]', err)
+         call buf_add(buf, '[]', err)
          return
       end if
-      call json_i32_list(q, err)
+      call json_i32_list(q, buf, err)
    end subroutine json_emit_i32
 
-   subroutine json_i32_list(lst, err)
+   subroutine json_i32_list(lst, buf, err)
       type(capnp_ptr_t), intent(in) :: lst
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       integer(int32), allocatable :: vals(:)
       integer(int32) :: one
@@ -5339,12 +5371,12 @@ contains
       integer :: n, i, pos, need, stat
       err = CAPNP_OK
       if (lst%kind /= CAPNP_PK_LIST) then
-         call buf_add(json_scratch, '[]', err)
+         call buf_add(buf, '[]', err)
          return
       end if
       nlen = capnp_list_len(lst)
       if (nlen <= 0_int64) then
-         call buf_add(json_scratch, '[]', err)
+         call buf_add(buf, '[]', err)
          return
       end if
       if (nlen > int(huge(n), int64)) then
@@ -5357,7 +5389,7 @@ contains
          return
       end if
       need = 2 + n*12
-      if (json_scratch%n > huge(need) - need) then
+      if (buf%n > huge(need) - need) then
          err = CAPNP_ERR_ALLOC
          return
       end if
@@ -5370,33 +5402,34 @@ contains
          call capnp_list_get_items_i32(lst, vals, err)
          if (err /= CAPNP_OK) return
       end if
-      call buf_fit(json_scratch, json_scratch%n + need, err)
+      call buf_fit(buf, buf%n + need, err)
       if (err /= CAPNP_OK) return
-      pos = json_scratch%n + 1
-      json_scratch%s(pos:pos) = '['
+      pos = buf%n + 1
+      buf%s(pos:pos) = '['
       pos = pos + 1
       do i = 0, n - 1
          if (i > 0) then
-            json_scratch%s(pos:pos) = ','
+            buf%s(pos:pos) = ','
             pos = pos + 1
          end if
          if (n > 16) then
-            call capnp_append_i32(json_scratch%s, pos, vals(i))
+            call capnp_append_i32(buf%s, pos, vals(i))
          else
             one = capnp_list_get_i32(lst, int(i, int64), err)
             if (err /= CAPNP_OK) return
-            call capnp_append_i32(json_scratch%s, pos, one)
+            call capnp_append_i32(buf%s, pos, one)
          end if
       end do
-      json_scratch%s(pos:pos) = ']'
-      json_scratch%n = pos
+      buf%s(pos:pos) = ']'
+      buf%n = pos
    end subroutine json_i32_list
 
-   recursive subroutine json_nested(schema, idx, p, depth, kind_bad, err)
+   recursive subroutine json_nested(schema, idx, p, depth, kind_bad, buf, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx, depth
       type(capnp_ptr_t), intent(in) :: p
       logical, intent(inout) :: kind_bad
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       type(json_enc_t) :: cx
       type(jval) :: jv
@@ -5411,21 +5444,22 @@ contains
       if (err /= CAPNP_OK) return
       if (schema%field_plan%nodes(idx)%state == CAPNP_PLAN_FILLED .and. &
           schema%field_plan%nodes(idx)%json_walk) then
-         call json_object(schema, idx, p, depth, kind_bad, err)
+         call json_object(schema, idx, p, depth, kind_bad, buf, err)
          return
       end if
       cx%compact = .true.
       call build_struct(cx, schema, idx, p, env, no_disc, depth, 0, jv, err)
       if (err /= CAPNP_OK) return
-      call write_jval(jv, json_scratch, 0, .false., .false., err)
+      call write_jval(jv, buf, 0, .false., .false., err)
       if (cx%kind_bad) kind_bad = .true.
    end subroutine json_nested
 
-   subroutine json_jval_field(schema, pf, p, kind_bad, err)
+   subroutine json_jval_field(schema, pf, p, kind_bad, buf, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_plan_field_t), intent(in) :: pf
       type(capnp_ptr_t), intent(in) :: p
       logical, intent(inout) :: kind_bad
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       type(json_enc_t) :: cx
       type(jval) :: jv
@@ -5434,16 +5468,17 @@ contains
       cx%compact = .true.
       call build_field_value(cx, schema, pf%field, p, env, 0, 0, jv, err)
       if (err /= CAPNP_OK) return
-      call write_jval(jv, json_scratch, 0, .false., .false., err)
+      call write_jval(jv, buf, 0, .false., .false., err)
       if (cx%kind_bad) kind_bad = .true.
    end subroutine json_jval_field
 
-   recursive subroutine json_list(schema, pf, lst, depth, kind_bad, err)
+   recursive subroutine json_list(schema, pf, lst, depth, kind_bad, buf, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_plan_field_t), intent(in) :: pf
       type(capnp_ptr_t), intent(in) :: lst
       integer, intent(in) :: depth
       logical, intent(inout) :: kind_bad
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       type(capnp_ptr_t) :: el
       integer(int64) :: i, nlen, bits
@@ -5464,48 +5499,48 @@ contains
       end if
       if (pf%etw == TYPE_INT32) then
          if (lst%kind == CAPNP_PK_LIST .and. capnp_list_fits(lst, CAPNP_SZ_FOUR)) then
-            call json_i32_list(lst, err)
+            call json_i32_list(lst, buf, err)
          else
             kind_bad = .true.
-            call buf_add(json_scratch, '[]', err)
+            call buf_add(buf, '[]', err)
          end if
          return
       end if
       if (lst%kind /= CAPNP_PK_LIST) then
          kind_bad = .true.
-         call buf_add(json_scratch, '[]', err)
+         call buf_add(buf, '[]', err)
          return
       end if
       expect = capnp_codec_elem_esize(pf%etw)
       if (expect < 0) then
          kind_bad = .true.
-         call buf_add(json_scratch, '[]', err)
+         call buf_add(buf, '[]', err)
          return
       end if
       if (.not. capnp_list_fits(lst, expect)) then
          kind_bad = .true.
-         call buf_add(json_scratch, '[]', err)
+         call buf_add(buf, '[]', err)
          return
       end if
       nlen = capnp_list_len(lst)
-      call buf_add(json_scratch, '[', err)
+      call buf_add(buf, '[', err)
       if (err /= CAPNP_OK) return
       if (pf%etw == TYPE_VOID) then
          if (nlen > 0_int64) then
-            call buf_add(json_scratch, 'null', err)
+            call buf_add(buf, 'null', err)
             if (err /= CAPNP_OK) return
             do i = 2_int64, nlen
-               call buf_add(json_scratch, ',null', err)
+               call buf_add(buf, ',null', err)
                if (err /= CAPNP_OK) return
             end do
          end if
-         call buf_add(json_scratch, ']', err)
+         call buf_add(buf, ']', err)
          return
       end if
       nshow = 0
       do i = 0_int64, nlen - 1_int64
          if (nshow > 0) then
-            call buf_add(json_scratch, ',', err)
+            call buf_add(buf, ',', err)
             if (err /= CAPNP_OK) return
          end if
          select case (pf%etw)
@@ -5513,78 +5548,78 @@ contains
             bv = capnp_list_get_bool(lst, i, err)
             if (err /= CAPNP_OK) return
             if (bv) then
-               call buf_add(json_scratch, 'true', err)
+               call buf_add(buf, 'true', err)
             else
-               call buf_add(json_scratch, 'false', err)
+               call buf_add(buf, 'false', err)
             end if
          case (TYPE_INT8)
             i8 = capnp_list_get_i8(lst, i, err)
             if (err /= CAPNP_OK) return
             call capnp_put_i64(int(i8, int64), tmp, nch)
-            call buf_add(json_scratch, tmp(1:nch), err)
+            call buf_add(buf, tmp(1:nch), err)
          case (TYPE_INT16)
             i16 = capnp_list_get_i16(lst, i, err)
             if (err /= CAPNP_OK) return
             call capnp_put_i64(int(i16, int64), tmp, nch)
-            call buf_add(json_scratch, tmp(1:nch), err)
+            call buf_add(buf, tmp(1:nch), err)
          case (TYPE_INT64)
             bits = capnp_list_get_i64(lst, i, err)
             if (err /= CAPNP_OK) return
             call capnp_put_i64(bits, tmp, nch)
-            call buf_add(json_scratch, '"', err)
+            call buf_add(buf, '"', err)
             if (err /= CAPNP_OK) return
-            call buf_add(json_scratch, tmp(1:nch), err)
+            call buf_add(buf, tmp(1:nch), err)
             if (err /= CAPNP_OK) return
-            call buf_add(json_scratch, '"', err)
+            call buf_add(buf, '"', err)
          case (TYPE_UINT8)
             i8 = capnp_list_get_i8(lst, i, err)
             if (err /= CAPNP_OK) return
             call capnp_put_u64(int(capnp_u_of_i8(i8), int64), tmp, nch)
-            call buf_add(json_scratch, tmp(1:nch), err)
+            call buf_add(buf, tmp(1:nch), err)
          case (TYPE_UINT16)
             i16 = capnp_list_get_i16(lst, i, err)
             if (err /= CAPNP_OK) return
             call capnp_put_u64(int(capnp_u_of_i16(i16), int64), tmp, nch)
-            call buf_add(json_scratch, tmp(1:nch), err)
+            call buf_add(buf, tmp(1:nch), err)
          case (TYPE_UINT32)
             i32 = capnp_list_get_i32(lst, i, err)
             if (err /= CAPNP_OK) return
             call capnp_put_u64(capnp_u_of_i32(i32), tmp, nch)
-            call buf_add(json_scratch, tmp(1:nch), err)
+            call buf_add(buf, tmp(1:nch), err)
          case (TYPE_UINT64)
             bits = capnp_list_get_i64(lst, i, err)
             if (err /= CAPNP_OK) return
             call capnp_put_u64(bits, tmp, nch)
-            call buf_add(json_scratch, '"', err)
+            call buf_add(buf, '"', err)
             if (err /= CAPNP_OK) return
-            call buf_add(json_scratch, tmp(1:nch), err)
+            call buf_add(buf, tmp(1:nch), err)
             if (err /= CAPNP_OK) return
-            call buf_add(json_scratch, '"', err)
+            call buf_add(buf, '"', err)
          case (TYPE_FLOAT32)
             f32 = capnp_list_get_f32(lst, i, err)
             if (err /= CAPNP_OK) return
-            call json_f64(real(f32, real64), err)
+            call json_f64(real(f32, real64), buf, err)
          case (TYPE_FLOAT64)
             f64 = capnp_list_get_f64(lst, i, err)
             if (err /= CAPNP_OK) return
-            call json_f64(f64, err)
+            call json_f64(f64, buf, err)
          case (TYPE_TEXT)
             call capnp_list_get_text(lst, int(i), text, err)
             if (err /= CAPNP_OK) return
             call json_quote(text, quoted, err)
             if (err /= CAPNP_OK) return
-            call buf_add(json_scratch, quoted, err)
+            call buf_add(buf, quoted, err)
          case (TYPE_STRUCT)
             el = capnp_list_get_struct(lst, int(i), err)
             if (err /= CAPNP_OK) return
-            call json_nested(schema, pf%node_idx, el, depth + 1, kind_bad, err)
+            call json_nested(schema, pf%node_idx, el, depth + 1, kind_bad, buf, err)
          case default
             err = CAPNP_ERR_KIND
          end select
          if (err /= CAPNP_OK) return
          nshow = nshow + 1
       end do
-      call buf_add(json_scratch, ']', err)
+      call buf_add(buf, ']', err)
    end subroutine json_list
 
    logical function json_list_direct(etw) result(y)
@@ -5599,24 +5634,25 @@ contains
       end select
    end function json_list_direct
 
-   subroutine json_f64(fv, err)
+   subroutine json_f64(fv, buf, err)
       real(real64), intent(in) :: fv
+      type(buf_t), intent(inout) :: buf
       integer, intent(out) :: err
       character(len=:), allocatable :: text
       integer(int64) :: bits
       err = CAPNP_OK
       if (ieee_is_nan(fv)) then
-         call buf_add(json_scratch, '"NaN"', err)
+         call buf_add(buf, '"NaN"', err)
       else if (.not. ieee_is_finite(fv)) then
          bits = transfer(fv, 0_int64)
          if (iand(bits, int(z'8000000000000000', int64)) /= 0_int64) then
-            call buf_add(json_scratch, '"-Infinity"', err)
+            call buf_add(buf, '"-Infinity"', err)
          else
-            call buf_add(json_scratch, '"Infinity"', err)
+            call buf_add(buf, '"Infinity"', err)
          end if
       else
          call capnp_fmt_f64(fv, text)
-         call buf_add(json_scratch, text, err)
+         call buf_add(buf, text, err)
       end if
    end subroutine json_f64
 

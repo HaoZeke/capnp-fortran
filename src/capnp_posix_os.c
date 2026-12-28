@@ -165,6 +165,8 @@ int capnp_seed_slot(void *slot, int64_t slot_n)
 /* One shared JSON pool, claimed by a single decode. Other decodes use
    their own pool. OpenMP builds already keep a pool per thread. */
 static atomic_int capnp_json_pool_gate;
+static atomic_int capnp_json_scratch_gate;
+static atomic_int capnp_text_scratch_gate;
 
 void capnp_json_pool_lock(void)
 {
@@ -175,6 +177,28 @@ void capnp_json_pool_lock(void)
 void capnp_json_pool_unlock(void)
 {
     atomic_store_explicit(&capnp_json_pool_gate, 0, memory_order_release);
+}
+
+void capnp_json_scratch_lock(void)
+{
+    while (atomic_exchange_explicit(&capnp_json_scratch_gate, 1, memory_order_acquire)) {
+    }
+}
+
+void capnp_json_scratch_unlock(void)
+{
+    atomic_store_explicit(&capnp_json_scratch_gate, 0, memory_order_release);
+}
+
+void capnp_text_scratch_lock(void)
+{
+    while (atomic_exchange_explicit(&capnp_text_scratch_gate, 1, memory_order_acquire)) {
+    }
+}
+
+void capnp_text_scratch_unlock(void)
+{
+    atomic_store_explicit(&capnp_text_scratch_gate, 0, memory_order_release);
 }
 
 void capnp_desc_move(void *dst, void *src, int64_t n)

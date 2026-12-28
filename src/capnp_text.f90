@@ -37,6 +37,10 @@ module capnp_text
          integer(int64), intent(in) :: d
          logical :: ok
       end function plain_u64_big
+      subroutine capnp_text_scratch_lock() bind(c)
+      end subroutine capnp_text_scratch_lock
+      subroutine capnp_text_scratch_unlock() bind(c)
+      end subroutine capnp_text_scratch_unlock
       subroutine capnp_memset(dst, c, n) bind(c, name="memset")
          import c_ptr, c_int, c_size_t
          type(c_ptr), value :: dst
@@ -80,7 +84,8 @@ module capnp_text
       integer :: n = 0
    end type buf_t
    type(buf_t), save, target :: enc_scratch
-   !$omp threadprivate(enc_scratch)
+   logical, save :: enc_scratch_live = .false.
+   !$omp threadprivate(enc_scratch, enc_scratch_live)
 
    type :: scan_t
       character(len=:), pointer :: s => null()
@@ -161,15 +166,35 @@ contains
       end if
       if (present(brand_env)) env = brand_env
       if (ind == 0) then
-         enc_scratch%n = 0
-         flags%sink => enc_scratch
-         call enc_struct(flags, schema, idx, p, env, ind, MODE_BARE, 0, 0, text, err)
-         if (err == CAPNP_OK) then
-            call buf_take(enc_scratch, text)
-         else
-            text = ''
-         end if
-         flags%sink => null()
+         block
+            type(buf_t), target :: local
+            type(buf_t), pointer :: sink
+            logical :: hold
+            call capnp_text_scratch_lock()
+            if (.not. enc_scratch_live) then
+               enc_scratch_live = .true.
+               hold = .true.
+               sink => enc_scratch
+            else
+               hold = .false.
+               sink => local
+            end if
+            call capnp_text_scratch_unlock()
+            sink%n = 0
+            flags%sink => sink
+            call enc_struct(flags, schema, idx, p, env, ind, MODE_BARE, 0, 0, text, err)
+            if (err == CAPNP_OK) then
+               call buf_take(sink, text)
+            else
+               text = ''
+            end if
+            flags%sink => null()
+            if (hold) then
+               call capnp_text_scratch_lock()
+               enc_scratch_live = .false.
+               call capnp_text_scratch_unlock()
+            end if
+         end block
       else
          call enc_struct(flags, schema, idx, p, env, ind, MODE_BARE, 0, 0, text, err)
       end if
