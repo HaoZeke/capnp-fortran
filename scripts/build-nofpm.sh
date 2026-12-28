@@ -286,10 +286,17 @@ for f in "${TEST_MODULES[@]}"; do
   compile_unit "$f" "$o"
   TEST_OBJS+=("$o")
 done
-# fpm links every C file under test/ into each test program; rpc_frame_io.c defines rpc_frame_* and needs pthread.
-echo "compile: test/rpc_frame_io.c"
-with_retries "$CC" -O0 -g -c test/rpc_frame_io.c -o "$OUT/rpc_frame_io.o"
-TEST_OBJS+=("$OUT/rpc_frame_io.o")
+# fpm links every C file under test/ into each test program.
+# rpc_frame_io.c defines rpc_frame_* and needs pthread.
+# fresh_stack.c defines capnp_test_call_on_stack for parity161.
+TEST_C_OBJS=()
+for c in test/*.c; do
+  echo "compile: $c"
+  o="$OUT/$(basename "${c%.c}").o"
+  with_retries "$CC" -O0 -g -c "$c" -o "$o"
+  TEST_C_OBJS+=("$o")
+done
+TEST_OBJS+=("${TEST_C_OBJS[@]}")
 link_exe "$OUT/test/tester" test/tester.f90 "${TEST_OBJS[@]}" "${LIB_OBJS[@]}" -lpthread
 
 status=0
@@ -305,7 +312,7 @@ for prog in "${TEST_PROGRAMS[@]}"; do
   name=$(basename "$prog")
   name="${name%.f90}"
   name="${name%.F90}"
-  link_exe "$OUT/test/$name" "$prog" "$OUT/rpc_frame_io.o" "${LIB_OBJS[@]}" -lpthread
+  link_exe "$OUT/test/$name" "$prog" "${TEST_C_OBJS[@]}" "${LIB_OBJS[@]}" -lpthread
   echo "== $name"
   if ! "$OUT/test/$name"; then
     echo "test program failed: $name" >&2
