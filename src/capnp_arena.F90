@@ -1391,8 +1391,12 @@ contains
    subroutine memset_arr(arr, off, nbytes)
       integer(int8), intent(inout), target :: arr(:)
       integer(int64), intent(in) :: off, nbytes
+      integer(int64) :: at
       if (nbytes <= 0_int64) return
-      call capnp_memset(c_loc(arr(off)), 0_c_int, int(nbytes, c_size_t))
+      ! off is a byte offset from the first element. An assumed-shape
+      ! dummy does not keep a 0 lower bound, so arr(off) is the previous byte.
+      at = int(lbound(arr, 1), int64) + off
+      call capnp_memset(c_loc(arr(at)), 0_c_int, int(nbytes, c_size_t))
    end subroutine memset_arr
 
    subroutine zero_indexed(msg, seg_idx, off, nbytes)
