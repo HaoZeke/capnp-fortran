@@ -79,13 +79,14 @@ one line. =capnp_text_decode= and =capnp_json_decode= read that line.
 The record has =id= 42, =score= 1.5, =flag= true, =name= =ada=, and
 =xs= holding 4, 256, or 4096 =int32= values.
 
-The times are nanoseconds. Each cell is the median of 31 samples.
+The times are nanoseconds. Each round reports the median of 31 samples.
 The table is the median of 5 interleaved rounds on one machine.
 The compiler is gfortran 13.3.0 with the release profile,
 =-O3 -march=native=, and the process is pinned to 1 core.
-develop and c-capnproto ran in the same rounds.
-Every c-capnproto encode wrote the full message, 1228 or 23525 text
-bytes, or 971 or 19428 JSON bytes.
+develop, capnp-fortran, and c-capnproto ran in the same rounds.
+Every c-capnproto encode wrote the full message.
+Text sizes were 68, 1228, and 23525 bytes.
+JSON sizes were 63, 971, and 19428 bytes.
 
 | Row | N | develop | capnp-fortran | c-capnproto |
 |-----+---+---------+---------------+-------------|
