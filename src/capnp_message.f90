@@ -998,15 +998,17 @@ contains
    end function depth_exhausted
 
    !> A near pointer stored in the arena prefix. Far pointers and composite
-   !> lists return false so the general resolver handles them.
+   !> lists return false so the general resolver handles them. A want_kind
+   !> other than the wire kind does too, before the body is charged.
    logical function prefix_near(msg, seg, byte_off, depth, p, err, do_charge, &
-                                do_budget, no_nest) result(done)
+                                do_budget, no_nest, want_kind) result(done)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: seg, depth
       integer(int64), intent(in) :: byte_off
       type(capnp_ptr_t), intent(inout) :: p
       integer, intent(inout) :: err
       logical, intent(in) :: do_charge, do_budget, no_nest
+      integer, intent(in), optional :: want_kind
       integer(int64) :: w, base, len, need, cnt
       integer :: k, es, sb
       done = .false.
@@ -1035,6 +1037,11 @@ contains
             done = .true.
             return
          end if
+      end if
+      ! Mismatch: resolve_at applies the typed kind check. The handle stays
+      ! null and the body is not charged.
+      if (present(want_kind)) then
+         if (want_kind /= k) return
       end if
       if (k == CAPNP_WK_STRUCT) then
          need = int(wp_struct_dwords(w) + wp_struct_pwords(w), int64)*8_int64
@@ -1147,7 +1154,7 @@ contains
       do_size = bop == bop_size
       ! A near pointer in the arena prefix does not build a segment view.
       if (prefix_near(msg, seg, byte_off, depth, p, err, do_charge, do_budget, &
-                      no_nest)) return
+                      no_nest, want_kind)) return
 
       if (seg < 1 .or. seg > msg%nsegs) then
          err = CAPNP_ERR_SEGMENT
@@ -5477,6 +5484,12 @@ contains
          return
       end select
       if (prefer_seg) then
+         ! Reinit drops this segment and keeps the handle. A scalar store
+         ! reports bounds for that id, not a far-pointer segment error.
+         if (p%seg < 1 .or. p%seg > p%msg%nsegs) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
          q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, n + 1_int64, err, p%seg, &
                             zero=.false.)
       else
