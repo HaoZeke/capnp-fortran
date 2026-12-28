@@ -4112,6 +4112,8 @@ contains
       case (TYPE_BOOL)
          call read_ident(sc, tok, err)
          if (err /= CAPNP_OK) then
+            ! `1` is not a bool. The finished number still adopts the struct.
+            if (bool_number(sc)) sc%shaped = .true.
             call miss_other(sc, parens)
             return
          end if
@@ -10095,6 +10097,38 @@ contains
    end subroutine miss_name
 
    !> A value of the wrong shape. The next field stays unless the token is hard.
+   !> True when a bool value is a finished number. The cursor stays put.
+   function bool_number(sc) result(y)
+      type(scan_t), intent(inout) :: sc
+      logical :: y, was
+      integer :: mark, err
+      character(len=1) :: c
+      character(len=:), allocatable :: tok
+      y = .false.
+      if (sc%hard) return
+      mark = sc%i
+      was = sc%hard
+      c = peek(sc)
+      if (c == '+' .or. c == '-') then
+         sc%i = sc%i + 1
+         call skip_ws(sc)
+         c = peek(sc)
+      end if
+      if (capnp_dec_digit(c) < 0) then
+         sc%i = mark
+         sc%hard = was
+         return
+      end if
+      call read_numeric(sc, tok, err)
+      if (err == CAPNP_OK .and. .not. sc%hard) then
+         call skip_ws(sc)
+         c = peek(sc)
+         y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
+      end if
+      sc%i = mark
+      sc%hard = was
+   end function bool_number
+
    subroutine miss_other(sc, parens)
       type(scan_t), intent(inout) :: sc
       integer, intent(in) :: parens
