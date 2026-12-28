@@ -16,17 +16,17 @@ then copy.
 | =capnp_list_get_all_<U>= | allocates =arr=, then reads 1 element at a time |
 
 =<T>= is =i8=, =i16=, =i32=, =i64=, =f32=, =f64=, or =bool=.
-=<U>= is =i8=, =i16=, =i32=, =i64=, or =bool=. There is no
-=capnp_list_get_all_f32= and no =capnp_list_get_all_f64=. Use
-=capnp_list_get_items_f32= or =capnp_list_get_items_f64= for those.
+=<U>= is =i8=, =i16=, =i32=, =i64=, or =bool=. =f32= and =f64= use
+=capnp_list_get_items_f32= or =capnp_list_get_items_f64=.
 
 For =set_items=, =get_items=, and =set_all=, =size(arr)= equals
 =capnp_list_len=. For a slice, =size(arr)= is at least =count=. The
 dummy array is declared =arr(0:)=. You can pass a 1-based array. The
 procedure uses =size(arr)=, not the lower bound you declared.
 
-A length of 0 returns before the element-kind check. A negative slice
-count returns =CAPNP_ERR_ARG=. A slice outside the list returns
+That dummy array slice returns before the element-kind check.
+The length is 0. A negative slice count returns =CAPNP_ERR_ARG=.
+A slice outside the list returns
 =CAPNP_ERR_BOUNDS=. The wrong element kind returns =CAPNP_ERR_KIND=.
 A frozen handle returns =CAPNP_ERR_ARG= on a write.
 
@@ -41,8 +41,8 @@ You allocate a primitive list with =capnp_new_list(msg, esize, count, err)=.
 | =logical= | =CAPNP_SZ_BIT= |
 
 On a little-endian host, the slice procedures for =i8=, =i16=, =i32=,
-=i64=, =f32=, and =f64= call =capnp_memcpy= when the element stride
-equals the width of that kind and the array is contiguous.
+=i64=, =f32=, and =f64= call =capnp_memcpy=.
+That call runs when the stride equals the kind width and the array is contiguous.
 =capnp_list_get_slice_bool= and =capnp_list_set_slice_bool= walk the bit
 list after that single bounds check. The bulk copy states no timings.
 
@@ -87,33 +87,37 @@ develop, capnp-fortran, and c-capnproto ran in the same rounds.
 The c-capnproto bench sets =traversal_used= and =decode_err= to 0
 before each text encode and each JSON encode.
 Every c-capnproto encode wrote the full message.
-Text sizes were 68, 1228, and 23525 bytes.
-JSON sizes were 63, 971, and 19428 bytes.
+4 text elements occupy 68 bytes.
+1228 bytes hold 256 text elements.
+23525 bytes hold 4096 text elements.
+4 JSON elements occupy 63 bytes.
+971 bytes hold 256 JSON elements.
+19428 bytes hold 4096 JSON elements.
 
 | Row | N | develop | capnp-fortran | c-capnproto |
 |-----+---+---------+---------------+-------------|
-| text decode | 4 | 11942 | 522 | 1694 |
-| text decode | 256 | 124589 | 1964 | 25681 |
-| text decode | 4096 | 1996536 | 25273 | 402667 |
-| JSON decode | 4 | 11550 | 587 | 2281 |
-| JSON decode | 256 | 60143 | 2088 | 31381 |
-| JSON decode | 4096 | 816626 | 26993 | 485291 |
-| text encode | 4 | 8260 | 402 | 853 |
-| text encode | 256 | 39563 | 1971 | 15876 |
-| text encode | 4096 | 510413 | 35084 | 243215 |
-| JSON encode | 4 | 15298 | 553 | 1264 |
-| JSON encode | 256 | 46294 | 2119 | 21390 |
-| JSON encode | 4096 | 585670 | 34940 | 268462 |
+| text decode | 4 | 11641 | 520 | 1632 |
+| text decode | 256 | 123479 | 2023 | 25288 |
+| text decode | 4096 | 1999283 | 24794 | 375430 |
+| JSON decode | 4 | 11430 | 529 | 2266 |
+| JSON decode | 256 | 59084 | 2073 | 30814 |
+| JSON decode | 4096 | 822481 | 27027 | 467001 |
+| text encode | 4 | 8297 | 404 | 823 |
+| text encode | 256 | 40423 | 1922 | 12931 |
+| text encode | 4096 | 530149 | 34345 | 197989 |
+| JSON encode | 4 | 15033 | 578 | 1266 |
+| JSON encode | 256 | 48108 | 2099 | 15274 |
+| JSON encode | 4096 | 592764 | 34002 | 226491 |
 
-25273 ns decodes 4096 text elements. 25273 ns is 0.063 of the
-c-capnproto row and 0.013 of develop.
-26993 ns decodes 4096 JSON elements. 26993 ns is 0.056 of the
-c-capnproto row and 0.033 of develop.
-35084 ns encodes 4096 text elements. 35084 ns is 0.144 of the
-c-capnproto row and 0.069 of develop.
-34940 ns encodes 4096 JSON elements. 34940 ns is 0.130 of the
-c-capnproto row and 0.060 of develop.
-The 4-element rows are 522 ns, 587 ns, 402 ns, and 553 ns.
+Decode of 4096 text elements takes 24794 ns, which is 0.066 of
+c-capnproto and 0.012 of develop.
+JSON decode at 4096 elements takes 27027 ns, 0.058 of c-capnproto,
+0.033 of develop.
+Encoding 4096 text elements takes 34345 ns, 0.173 of c-capnproto,
+0.065 of develop.
+The 4096 JSON encode takes 34002 ns, 0.150 of c-capnproto, 0.057 of
+develop.
+The 4-element rows are 520 ns, 529 ns, 404 ns, and 578 ns.
 Each is below the c-capnproto time.
 
 #+include: "../../example/bulk_list/bulk_list.f90" src fortran
