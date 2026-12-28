@@ -1893,13 +1893,27 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       if (allocated(error)) return
       if (.not. sh('mkdir -p '//tmp//'/mods' &
-         //' && moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" '// &
-         'build/compile_commands.json || true)' &
-         //' && mod="$moddir/capnp_text.mod"' &
-         //' && cand=$(find build -name capnp_text.mod | xargs ls -t | head -1)' &
-         //' && if [ -n "$cand" ] && { [ ! -f "$mod" ] || [ "$cand" -nt "$mod" ]; };' &
-         //' then mod=$cand; fi' &
+         //' && fcnow=$(basename "${FPM_FC:-${FC:-}}")' &
+         //' && if [ -z "$fcnow" ]; then pid=$PPID; i=0;' &
+         //' while [ "$i" -lt 8 ]; do i=$((i+1));' &
+         //' exe=$(readlink -f /proc/$pid/exe 2>/dev/null || true);' &
+         //' case "$exe" in */test/tester)' &
+         //' prof=$(basename "$(dirname "$(dirname "$exe")")");' &
+         //' fcnow=${prof%%_*}; break;; esac;' &
+         //' pid=$(sed -n "s/^PPid:[[:space:]]*//p" /proc/$pid/status);' &
+         //' [ -n "$pid" ] && [ "$pid" != 0 ] || break; done; fi' &
+         //' && if [ -z "$fcnow" ]; then fcnow=gfortran; fi' &
+         //' && ccdir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}"' &
+         //' build/compile_commands.json 2>/dev/null || true)' &
+         //' && ccmod=; if [ -n "$ccdir" ] && [ -f "$ccdir/capnp_text.mod" ];' &
+         //' then ccmod=$ccdir/capnp_text.mod; fi' &
+         //' && newest=; for m in $(find build -name capnp_text.mod); do' &
+         //' d=$(basename "$(dirname "$m")"); case $d in ${fcnow}*|nofpm) ;; *) continue;; esac;' &
+         //' if [ -z "$newest" ] || [ "$newest" -ot "$m" ]; then newest=$m; fi; done' &
+         //' && mod=$newest; if [ -n "$ccmod" ] && { [ -z "$mod" ] || [ ! "$ccmod" -ot "$mod" ]; };' &
+         //' then mod=$ccmod; fi' &
          //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
+         //' && if [ ! -f "$lib" ]; then lib=$(dirname "$mod")/libcapnp.a; fi' &
          //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && test -n "$mod" && test -n "$lib"' &
          //' && dir=$(dirname "$mod")' &
@@ -1944,13 +1958,27 @@ contains
    subroutine run_json_unloaded(error)
       type(error_type), allocatable, intent(out) :: error
       if (.not. sh('mkdir -p '//tmp//'/mods' &
-         //' && moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" '// &
-         'build/compile_commands.json || true)' &
-         //' && mod="$moddir/capnp_json.mod"' &
-         //' && cand=$(find build -name capnp_json.mod | xargs ls -t | head -1)' &
-         //' && if [ -n "$cand" ] && { [ ! -f "$mod" ] || [ "$cand" -nt "$mod" ]; };' &
-         //' then mod=$cand; fi' &
+         //' && fcnow=$(basename "${FPM_FC:-${FC:-}}")' &
+         //' && if [ -z "$fcnow" ]; then pid=$PPID; i=0;' &
+         //' while [ "$i" -lt 8 ]; do i=$((i+1));' &
+         //' exe=$(readlink -f /proc/$pid/exe 2>/dev/null || true);' &
+         //' case "$exe" in */test/tester)' &
+         //' prof=$(basename "$(dirname "$(dirname "$exe")")");' &
+         //' fcnow=${prof%%_*}; break;; esac;' &
+         //' pid=$(sed -n "s/^PPid:[[:space:]]*//p" /proc/$pid/status);' &
+         //' [ -n "$pid" ] && [ "$pid" != 0 ] || break; done; fi' &
+         //' && if [ -z "$fcnow" ]; then fcnow=gfortran; fi' &
+         //' && ccdir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}"' &
+         //' build/compile_commands.json 2>/dev/null || true)' &
+         //' && ccmod=; if [ -n "$ccdir" ] && [ -f "$ccdir/capnp_json.mod" ];' &
+         //' then ccmod=$ccdir/capnp_json.mod; fi' &
+         //' && newest=; for m in $(find build -name capnp_json.mod); do' &
+         //' d=$(basename "$(dirname "$m")"); case $d in ${fcnow}*|nofpm) ;; *) continue;; esac;' &
+         //' if [ -z "$newest" ] || [ "$newest" -ot "$m" ]; then newest=$m; fi; done' &
+         //' && mod=$newest; if [ -n "$ccmod" ] && { [ -z "$mod" ] || [ ! "$ccmod" -ot "$mod" ]; };' &
+         //' then mod=$ccmod; fi' &
          //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
+         //' && if [ ! -f "$lib" ]; then lib=$(dirname "$mod")/libcapnp.a; fi' &
          //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && test -n "$mod" && test -n "$lib"' &
          //' && dir=$(dirname "$mod")' &
@@ -2001,12 +2029,28 @@ contains
       if (allocated(error)) return
       ! ASan replaces malloc, so the preload hook cannot see the byte buffer.
       if (.not. sh('test -z "${ASAN_OPTIONS:-}"')) return
-      if (.not. sh('moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}"' &
-         //' build/compile_commands.json || true)' &
-         //' && lib="$moddir/capnp/libcapnp.a"' &
-         //' && cand=$(find build -name libcapnp.a | xargs ls -t | head -1)' &
-         //' && if [ -n "$cand" ] && { [ ! -f "$lib" ] || [ "$cand" -nt "$lib" ]; };' &
-         //' then lib=$cand; fi' &
+      if (.not. sh('fcnow=$(basename "${FPM_FC:-${FC:-}}")' &
+         //' && if [ -z "$fcnow" ]; then pid=$PPID; i=0;' &
+         //' while [ "$i" -lt 8 ]; do i=$((i+1));' &
+         //' exe=$(readlink -f /proc/$pid/exe 2>/dev/null || true);' &
+         //' case "$exe" in */test/tester)' &
+         //' prof=$(basename "$(dirname "$(dirname "$exe")")");' &
+         //' fcnow=${prof%%_*}; break;; esac;' &
+         //' pid=$(sed -n "s/^PPid:[[:space:]]*//p" /proc/$pid/status);' &
+         //' [ -n "$pid" ] && [ "$pid" != 0 ] || break; done; fi' &
+         //' && if [ -z "$fcnow" ]; then fcnow=gfortran; fi' &
+         //' && ccdir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}"' &
+         //' build/compile_commands.json 2>/dev/null || true)' &
+         //' && ccmod=; if [ -n "$ccdir" ] && [ -f "$ccdir/capnp_canonical.mod" ];' &
+         //' then ccmod=$ccdir/capnp_canonical.mod; fi' &
+         //' && newest=; for m in $(find build -name capnp_canonical.mod); do' &
+         //' d=$(basename "$(dirname "$m")"); case $d in ${fcnow}*|nofpm) ;; *) continue;; esac;' &
+         //' if [ -z "$newest" ] || [ "$newest" -ot "$m" ]; then newest=$m; fi; done' &
+         //' && mod=$newest; if [ -n "$ccmod" ] && { [ -z "$mod" ] || [ ! "$ccmod" -ot "$mod" ]; };' &
+         //' then mod=$ccmod; fi' &
+         //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
+         //' && if [ ! -f "$lib" ]; then lib=$(dirname "$mod")/libcapnp.a; fi' &
+         //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && test -n "$lib" && ! nm -A "$lib" 2>/dev/null | grep -q " __asan"')) return
       if (.not. sh('mkdir -p '//tmp &
          //' && cat > '//tmp//'/faili.c <<''EOF'' &&'//achar(10)// &
@@ -2073,13 +2117,27 @@ contains
          '  if (err /= capnp_ok .or. .not. allocated(bytes)) stop 3'//achar(10)// &
          'end program'//achar(10)// &
          'EOF'//achar(10)// &
-         'moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" '// &
-         'build/compile_commands.json || true)' &
-         //' && mod="$moddir/capnp_canonical.mod"' &
-         //' && cand=$(find build -name capnp_canonical.mod | xargs ls -t | head -1)' &
-         //' && if [ -n "$cand" ] && { [ ! -f "$mod" ] || [ "$cand" -nt "$mod" ]; };' &
-         //' then mod=$cand; fi' &
+         'fcnow=$(basename "${FPM_FC:-${FC:-}}")' &
+         //' && if [ -z "$fcnow" ]; then pid=$PPID; i=0;' &
+         //' while [ "$i" -lt 8 ]; do i=$((i+1));' &
+         //' exe=$(readlink -f /proc/$pid/exe 2>/dev/null || true);' &
+         //' case "$exe" in */test/tester)' &
+         //' prof=$(basename "$(dirname "$(dirname "$exe")")");' &
+         //' fcnow=${prof%%_*}; break;; esac;' &
+         //' pid=$(sed -n "s/^PPid:[[:space:]]*//p" /proc/$pid/status);' &
+         //' [ -n "$pid" ] && [ "$pid" != 0 ] || break; done; fi' &
+         //' && if [ -z "$fcnow" ]; then fcnow=gfortran; fi' &
+         //' && ccdir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}"' &
+         //' build/compile_commands.json 2>/dev/null || true)' &
+         //' && ccmod=; if [ -n "$ccdir" ] && [ -f "$ccdir/capnp_canonical.mod" ];' &
+         //' then ccmod=$ccdir/capnp_canonical.mod; fi' &
+         //' && newest=; for m in $(find build -name capnp_canonical.mod); do' &
+         //' d=$(basename "$(dirname "$m")"); case $d in ${fcnow}*|nofpm) ;; *) continue;; esac;' &
+         //' if [ -z "$newest" ] || [ "$newest" -ot "$m" ]; then newest=$m; fi; done' &
+         //' && mod=$newest; if [ -n "$ccmod" ] && { [ -z "$mod" ] || [ ! "$ccmod" -ot "$mod" ]; };' &
+         //' then mod=$ccmod; fi' &
          //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
+         //' && if [ ! -f "$lib" ]; then lib=$(dirname "$mod")/libcapnp.a; fi' &
          //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && dir=$(dirname "$mod")' &
          //' && tag=$(basename "$dir"); tag=${tag%%_*}; fc=$tag;' &
