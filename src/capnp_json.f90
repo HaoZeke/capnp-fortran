@@ -6099,7 +6099,6 @@ contains
       type(capnp_brand_env_t), intent(in) :: env
       integer, intent(out) :: err
       type(capnp_ptr_t) :: root
-      type(capnp_plan_field_t) :: pf
       integer :: i, n, a, b, fi, nf, dw, pw, list_fi, list_n
       integer :: ta(256), tb(256)
       integer(int32) :: smallv(0:31)
@@ -6133,7 +6132,7 @@ contains
       end if
       dw = node_struct_data_words(schema%nodes(idx))
       pw = node_struct_pointer_count(schema%nodes(idx))
-      root = capnp_new_struct(msg, dw, pw, err)
+      call capnp_place_struct(root, msg, dw, pw, err)
       if (err /= CAPNP_OK) return
       call capnp_set_root(msg, root, err)
       if (err /= CAPNP_OK) return
@@ -6162,9 +6161,10 @@ contains
             if (bad) return
             fi = span_find(schema, idx, text, a, b)
             if (fi < 1) return
-            pf = schema%field_plan%nodes(idx)%fields(fi)
-            if (.not. span_store(text, n, i, root, pf, fi, ta, tb, tseen, &
-                                  list_fi, list_n, smallv, bigv, use_big, err)) return
+            associate (pf => schema%field_plan%nodes(idx)%fields(fi))
+               if (.not. span_store(text, n, i, root, pf, fi, ta, tb, tseen, &
+                                     list_fi, list_n, smallv, bigv, use_big, err)) return
+            end associate
             if (err /= CAPNP_OK) return
             call span_ws(text, n, i, bad)
             if (bad .or. i > n) return
@@ -6377,12 +6377,11 @@ contains
       integer(int32), intent(in) :: smallv(0:31)
       integer(int32), allocatable, intent(in) :: bigv(:)
       integer, intent(out) :: err
-      type(capnp_plan_field_t) :: pf
       type(capnp_ptr_t) :: lst
       integer :: k
       err = CAPNP_OK
       do k = 1, nf
-         pf = schema%field_plan%nodes(idx)%fields(k)
+         associate (pf => schema%field_plan%nodes(idx)%fields(k))
          if (pf%tw == TYPE_TEXT .and. tseen(k)) then
             if (tb(k) < ta(k)) then
                call capnp_set_text(root, int(pf%off), '', err)
@@ -6391,7 +6390,8 @@ contains
             end if
             if (err /= CAPNP_OK) return
          else if (pf%tw == TYPE_LIST .and. k == list_fi) then
-            lst = capnp_new_list(root%msg, CAPNP_SZ_FOUR, int(list_n, int64), err, root%seg)
+            call capnp_place_list(lst, root%msg, CAPNP_SZ_FOUR, int(list_n, int64), &
+                                  err, root%seg, zero=.false.)
             if (err /= CAPNP_OK) return
             call capnp_setp(root, int(pf%off), lst, err)
             if (err /= CAPNP_OK) return
@@ -6404,6 +6404,7 @@ contains
             end if
             if (err /= CAPNP_OK) return
          end if
+         end associate
       end do
    end subroutine span_emit
 

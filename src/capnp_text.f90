@@ -712,7 +712,6 @@ contains
       type(capnp_brand_env_t), intent(in), optional :: brand_env
       integer, intent(out) :: err
       type(capnp_ptr_t) :: root
-      type(capnp_plan_field_t) :: pf
       integer :: i, n, a, b, fi, dw, pw
       err = CAPNP_OK
       ok = .false.
@@ -745,7 +744,7 @@ contains
       end if
       dw = node_struct_data_words(schema%nodes(idx))
       pw = node_struct_pointer_count(schema%nodes(idx))
-      root = capnp_new_struct(msg, dw, pw, err)
+      call capnp_place_struct(root, msg, dw, pw, err)
       if (err /= CAPNP_OK) then
          err = CAPNP_OK
          return
@@ -770,8 +769,9 @@ contains
          call plain_skip(text, n, i)
          fi = plain_find(schema, idx, text, a, b)
          if (fi < 1) return
-         pf = schema%field_plan%nodes(idx)%fields(fi)
-         if (.not. plain_value(msg, root, pf, text, n, i, err)) return
+         associate (pf => schema%field_plan%nodes(idx)%fields(fi))
+            if (.not. plain_value(msg, root, pf, text, n, i, err)) return
+         end associate
          if (err /= CAPNP_OK) then
             err = CAPNP_OK
             return
@@ -1133,7 +1133,7 @@ contains
       if (i <= n) then
          if (iachar(text(i:i)) == ichar(']')) then
             i = i + 1
-            lst = capnp_new_list(msg, CAPNP_SZ_FOUR, 0_int64, err)
+            call capnp_place_list(lst, msg, CAPNP_SZ_FOUR, 0_int64, err, zero=.false.)
             if (err /= CAPNP_OK) return
             call capnp_setp(root, int(pf%off), lst, err)
             ok = err == CAPNP_OK
@@ -1194,7 +1194,8 @@ contains
             return
          end do
          if (count < 1) return
-         lst = capnp_new_list(msg, CAPNP_SZ_FOUR, int(count, int64), err)
+         call capnp_place_list(lst, msg, CAPNP_SZ_FOUR, int(count, int64), err, &
+                               zero=.false.)
          if (err /= CAPNP_OK) return
          call capnp_setp(root, int(pf%off), lst, err)
          if (err /= CAPNP_OK) return
@@ -1233,7 +1234,8 @@ contains
          end do
          if (iachar(text(i:i)) == ichar(']')) i = i + 1
       end if
-      lst = capnp_new_list(msg, CAPNP_SZ_FOUR, int(count, int64), err)
+      call capnp_place_list(lst, msg, CAPNP_SZ_FOUR, int(count, int64), err, &
+                            zero=.false.)
       if (err /= CAPNP_OK) return
       call capnp_setp(root, int(pf%off), lst, err)
       if (err /= CAPNP_OK) return

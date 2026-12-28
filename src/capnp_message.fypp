@@ -28,6 +28,7 @@ module capnp_message
    public :: capnp_set_root, capnp_getp, capnp_getp_why
    public :: capnp_getp_struct_why, capnp_getp_list_why, capnp_hasp, capnp_setp
    public :: capnp_new_struct, capnp_new_list, capnp_new_composite_list
+   public :: capnp_place_struct, capnp_place_list
    public :: capnp_list_len, capnp_count_fits, capnp_list_getp, capnp_list_get_struct
    public :: capnp_get_text, capnp_set_text, capnp_get_data, capnp_set_data
    public :: capnp_get_bool, capnp_set_bool
@@ -1993,22 +1994,45 @@ contains
       integer, intent(out) :: err
       integer, intent(in), optional :: from_seg
       type(capnp_ptr_t) :: p
+      call capnp_place_struct(p, msg, dwords, pwords, err, from_seg)
+   end function capnp_new_struct
+
+   !> Fill dst from a new struct. The plain decode uses this so the handle
+   !> is not assigned once inside the allocator and again at the caller.
+   subroutine capnp_place_struct(dst, msg, dwords, pwords, err, from_seg)
+      type(capnp_ptr_t), intent(inout) :: dst
+      type(capnp_message_t), intent(inout), target :: msg
+      integer, intent(in) :: dwords, pwords
+      integer, intent(out) :: err
+      integer, intent(in), optional :: from_seg
       integer :: seg
       integer(int64) :: off
-      p = capnp_ptr_t()
+      dst%kind = CAPNP_PK_NULL
+      dst%seg = 0
+      dst%off = 0_int64
+      dst%dwords = 0
+      dst%pwords = 0
+      dst%esize = -1
+      dst%nelem = 0_int64
+      dst%capidx = 0_int64
+      dst%schema_id = 0_int64
+      dst%dbits = -1_int64
+      dst%depth = 0
+      dst%frozen = .false.
+      dst%msg => null()
       if (dwords < 0 .or. pwords < 0 .or. dwords > 65535 .or. pwords > 65535) then
          err = CAPNP_ERR_ARG
          return
       end if
       call capnp_arena_alloc(msg, int(dwords + pwords, int64), seg, off, err, from_seg)
       if (err /= CAPNP_OK) return
-      p%msg => msg
-      p%kind = CAPNP_PK_STRUCT
-      p%seg = seg
-      p%off = off
-      p%dwords = dwords
-      p%pwords = pwords
-   end function capnp_new_struct
+      dst%msg => msg
+      dst%kind = CAPNP_PK_STRUCT
+      dst%seg = seg
+      dst%off = off
+      dst%dwords = dwords
+      dst%pwords = pwords
+   end subroutine capnp_place_struct
 
    !> New list of a primitive/pointer element size (not composite).
    !> List(Text)/List(Data)/List(AnyPointer) use esize=CAPNP_SZ_PTR (wire C=6),
@@ -2023,10 +2047,34 @@ contains
       !> False when the caller overwrites every byte before the list is read.
       logical, intent(in), optional :: zero
       type(capnp_ptr_t) :: p
+      call capnp_place_list(p, msg, esize, count, err, from_seg, zero)
+   end function capnp_new_list
+
+   !> Fill dst from a new list. See capnp_place_struct.
+   subroutine capnp_place_list(dst, msg, esize, count, err, from_seg, zero)
+      type(capnp_ptr_t), intent(inout) :: dst
+      type(capnp_message_t), intent(inout), target :: msg
+      integer, intent(in) :: esize
+      integer(int64), intent(in) :: count
+      integer, intent(out) :: err
+      integer, intent(in), optional :: from_seg
+      logical, intent(in), optional :: zero
       integer :: seg, sb
-      integer(int64) :: off, nwords
+      integer(int64) :: off, nwords, elem, pad
       logical :: do_zero
-      p = capnp_ptr_t()
+      dst%kind = CAPNP_PK_NULL
+      dst%seg = 0
+      dst%off = 0_int64
+      dst%dwords = 0
+      dst%pwords = 0
+      dst%esize = -1
+      dst%nelem = 0_int64
+      dst%capidx = 0_int64
+      dst%schema_id = 0_int64
+      dst%dbits = -1_int64
+      dst%depth = 0
+      dst%frozen = .false.
+      dst%msg => null()
       sb = capnp_list_step_bits(esize)
       ! layout.c++ initListPointer rejects elementCount >= 1<<29.
       if (sb < 0 .or. count < 0_int64 .or. count >= 536870912_int64) then
@@ -2038,13 +2086,18 @@ contains
       if (present(zero)) do_zero = zero
       call capnp_arena_alloc(msg, nwords, seg, off, err, from_seg, zero=do_zero)
       if (err /= CAPNP_OK) return
-      p%msg => msg
-      p%kind = CAPNP_PK_LIST
-      p%seg = seg
-      p%off = off
-      p%esize = esize
-      p%nelem = count
-   end function capnp_new_list
+      if (.not. do_zero .and. count > 0_int64) then
+         elem = (int(sb, int64)*count + 7_int64)/8_int64
+         pad = nwords*CAPNP_WORD_BYTES - elem
+         if (pad > 0_int64) call zero_span(msg, seg, off + elem, pad)
+      end if
+      dst%msg => msg
+      dst%kind = CAPNP_PK_LIST
+      dst%seg = seg
+      dst%off = off
+      dst%esize = esize
+      dst%nelem = count
+   end subroutine capnp_place_list
 
    !> New list of structs (always encoded composite, tag word included).
    function capnp_new_composite_list(msg, count, dwords, pwords, err, from_seg) result(p)
@@ -2178,11 +2231,13 @@ contains
       integer, intent(in) :: seg
       integer(int64), intent(in) :: base, nbytes
       logical :: ok
+      integer(int64) :: nlen
       ok = .false.
       if (seg < 1 .or. seg > msg%nsegs) return
       if (base < 0_int64 .or. nbytes < 0_int64) return
-      if (base > capnp_seg_len(msg, seg)) return
-      if (nbytes > capnp_seg_len(msg, seg) - base) return
+      nlen = capnp_seg_len(msg, seg)
+      if (base > nlen) return
+      if (nbytes > nlen - base) return
       ok = .true.
    end function span_ok
 
@@ -2881,6 +2936,25 @@ contains
    end function slice_in_range
 
    !> True when the list body can be addressed in its segment.
+   ! Segment bytes for a bulk copy. Segment 1's plain prefix is arena_a.
+   function slice_bytes(p) result(bytes)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int8), pointer :: bytes(:)
+      type(capnp_segment_t), pointer :: segs(:)
+      bytes => null()
+      if (.not. associated(p%msg)) return
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs) return
+      if (p%seg == 1 .and. bump_fast(p%msg) .and. p%msg%arena_slot == 1 .and. &
+          allocated(p%msg%arena_a)) then
+         bytes => p%msg%arena_a
+         return
+      end if
+      call capnp_message_table(p%msg, segs)
+      if (.not. associated(segs)) return
+      if (p%seg > size(segs)) return
+      call capnp_seg_view(segs(p%seg), bytes, p%msg)
+   end function slice_bytes
+
    function list_seg_ok(p) result(ok)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:)
@@ -2888,10 +2962,23 @@ contains
       logical :: ok
       ok = associated(p%msg)
       if (.not. ok) return
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs) then
+         ok = .false.
+         return
+      end if
+      ! The prefix is arena_a. The association test does not build a view.
+      if (p%seg == 1 .and. bump_fast(p%msg) .and. p%msg%arena_slot == 1 .and. &
+          allocated(p%msg%arena_a)) then
+         ok = .true.
+         return
+      end if
       call capnp_message_table(p%msg, capnp__s1)
-      ok = associated(capnp__s1) .and. p%seg >= 1 .and. p%seg <= p%msg%nsegs
+      ok = associated(capnp__s1)
       if (.not. ok) return
-      call capnp_message_table(p%msg, capnp__s1)
+      if (p%seg > size(capnp__s1)) then
+         ok = .false.
+         return
+      end if
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       ok = associated(capnp__sb1)
    end function list_seg_ok
@@ -3490,7 +3577,6 @@ contains
 
    !> Text bytes include a trailing NUL. A missing NUL is malformed.
    function text_has_nul(q) result(ok)
-      type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: q
       logical :: ok
@@ -3499,8 +3585,8 @@ contains
       if (.not. associated(q%msg)) return
       if (q%nelem < 1_int64) return
       last = q%off + q%nelem - 1_int64
-      call capnp_message_table(q%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(q%seg), capnp__sb1, q%msg)
+      capnp__sb1 => slice_bytes(q)
+      if (.not. associated(capnp__sb1)) return
       ok = cp_u8(capnp__sb1(last)) == 0
    end function text_has_nul
 
@@ -3508,14 +3594,13 @@ contains
    !> err = CAPNP_OK, matching default-text-is-empty semantics.
    !> A byte list whose last byte is not NUL is malformed text.
    subroutine capnp_get_text(p, i, str, err)
-      type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
-      character(len=:), allocatable, intent(out) :: str
+      character(len=:), allocatable, target, intent(out) :: str
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
-      integer(int64) :: n, j
+      integer(int64) :: n
       integer :: stat
       allocate (character(len=0) :: str, stat=stat)
       if (stat /= 0 .or. .not. allocated(str)) then
@@ -3544,15 +3629,15 @@ contains
          err = CAPNP_ERR_ALLOC
          return
       end if
-      do j = 0_int64, n - 1_int64
-         call capnp_message_table(q%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(q%seg), capnp__sb1, q%msg)
-         str(j + 1:j + 1) = char(cp_u8(capnp__sb1(q%off + j)))
-      end do
+      capnp__sb1 => slice_bytes(q)
+      if (.not. associated(capnp__sb1)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      call capnp_memcpy(c_loc(str), c_loc(capnp__sb1(q%off)), int(n, c_size_t))
    end subroutine capnp_get_text
 
    subroutine capnp_set_text(p, i, str, err)
-      type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
@@ -3613,8 +3698,11 @@ contains
       end if
       if (err /= CAPNP_OK) return
       if (n > 0_int64) then
-         call capnp_message_table(q%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(q%seg), capnp__sb1, q%msg)
+         capnp__sb1 => slice_bytes(q)
+         if (.not. associated(capnp__sb1)) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
          call capnp_memcpy(c_loc(capnp__sb1(q%off)), c_loc(str), &
                            int(n, c_size_t))
       end if
@@ -3918,9 +4006,9 @@ contains
          return
       end if
       n = q%nelem
-      call capnp_message_table(q%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(q%seg), bytes, q%msg)
-      if (n > 0_int64) view(0:n - 1) => bytes(q%off:q%off + n - 1)
+      bytes => slice_bytes(q)
+      if (n > 0_int64 .and. associated(bytes)) &
+         view(0:n - 1) => bytes(q%off:q%off + n - 1)
    end subroutine capnp_get_data_view
 
    !> Zero-copy view of a Text field's characters, trailing NUL excluded.
@@ -3946,9 +4034,9 @@ contains
          return
       end if
       n = max(0_int64, q%nelem - 1_int64)
-      call capnp_message_table(q%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(q%seg), bytes, q%msg)
-      if (n > 0_int64) view(0:n - 1) => bytes(q%off:q%off + n - 1)
+      bytes => slice_bytes(q)
+      if (n > 0_int64 .and. associated(bytes)) &
+         view(0:n - 1) => bytes(q%off:q%off + n - 1)
    end subroutine capnp_get_text_view
 
    !> Length of a Text field in characters (NUL excluded), without copying.
@@ -7065,6 +7153,11 @@ contains
       type(capnp_segment_t), pointer :: segs(:)
       bytes => null()
       if (idx < 1 .or. idx > msg%nsegs) return
+      if (idx == 1 .and. bump_fast(msg) .and. msg%arena_slot == 1 .and. &
+          allocated(msg%arena_a)) then
+         bytes => msg%arena_a
+         return
+      end if
       call capnp_message_table(msg, segs)
       if (.not. associated(segs)) return
       if (idx > size(segs)) return
@@ -8333,12 +8426,11 @@ contains
          return
       end if
       if (count == 0_int64) return
-      if (.not. list_seg_ok(p)) then
+      bytes => slice_bytes(p)
+      if (.not. associated(bytes)) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), bytes, p%msg)
       base = p%off + offset*step
       le = host_little()
       if (le .and. step == ${NB}$_int64 .and. is_contiguous(arr)) then
@@ -8387,7 +8479,7 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
       integer(int8), pointer :: bytes(:)
-      integer(int64) :: step, base, i
+      integer(int64) :: step, base, i, nbytes, pad
       logical :: le
       if (p%esize == unread_esize) then
          r = opened(p)
@@ -8418,17 +8510,25 @@ contains
          return
       end if
       if (count == 0_int64) return
-      if (.not. list_seg_ok(p)) then
+      bytes => slice_bytes(p)
+      if (.not. associated(bytes)) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), bytes, p%msg)
       base = p%off + offset*step
       le = host_little()
       if (le .and. step == ${NB}$_int64 .and. is_contiguous(arr)) then
+         nbytes = count*step
          call capnp_memcpy(c_loc(bytes(base)), c_loc(arr(0)), &
-                           int(count*${NB}$_int64, c_size_t))
+                           int(nbytes, c_size_t))
+         ! A full overwrite of a list allocated with zero false. The body
+         ! is the caller's bytes. Only the word tail still has to be clear.
+         if (offset == 0_int64 .and. count == p%nelem) then
+            pad = iand(8_int64 - iand(nbytes, 7_int64), 7_int64)
+            if (pad > 0_int64) &
+               call capnp_memset(c_loc(bytes(base + nbytes)), 0_c_int, &
+                                 int(pad, c_size_t))
+         end if
       else if (le .and. mod(step, ${NB}$_int64) == 0_int64) then
          block
             integer(int${W}$), pointer :: view(:)
@@ -8555,12 +8655,11 @@ contains
          return
       end if
       if (count == 0_int64) return
-      if (.not. list_seg_ok(p)) then
+      bytes => slice_bytes(p)
+      if (.not. associated(bytes)) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), bytes, p%msg)
       base = p%off + offset*step
       le = host_little()
       if (le .and. step == ${NB}$_int64 .and. is_contiguous(arr)) then
@@ -8640,12 +8739,11 @@ contains
          return
       end if
       if (count == 0_int64) return
-      if (.not. list_seg_ok(p)) then
+      bytes => slice_bytes(p)
+      if (.not. associated(bytes)) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), bytes, p%msg)
       base = p%off + offset*step
       le = host_little()
       if (le .and. step == ${NB}$_int64 .and. is_contiguous(arr)) then
@@ -8774,12 +8872,11 @@ contains
          return
       end if
       if (count == 0_int64) return
-      if (.not. list_seg_ok(p)) then
+      bytes => slice_bytes(p)
+      if (.not. associated(bytes)) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), bytes, p%msg)
       do i = 0_int64, count - 1_int64
          idx = offset + i
          byte = p%off + idx/8_int64
@@ -8829,12 +8926,11 @@ contains
          return
       end if
       if (count == 0_int64) return
-      if (.not. list_seg_ok(p)) then
+      bytes => slice_bytes(p)
+      if (.not. associated(bytes)) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_message_table(p%msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(p%seg), bytes, p%msg)
       do i = 0_int64, count - 1_int64
          idx = offset + i
          byte = p%off + idx/8_int64

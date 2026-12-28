@@ -112,8 +112,8 @@ module capnp_arena
       !> A positive value marks an overflow segment whose bytes live in loose.
       integer :: pool_chunk = 0
       ! Generation recorded for the arena prefix.
-      ! A view or an unpooled reserve that replaces storage stores 0 here.
-      ! A pooled reserve leaves this value and stores 0 in bump_gen.
+      ! A view or a reserve that moves segment 1 stores 0 in bump_gen.
+      ! A reserve that leaves segment 1 at byte 0 keeps this value.
       ! A parent assignment copies this integer with the segment.
       integer(int64) :: bump_at = 0_int64
       !> Unpooled owned bytes. A parent assignment does not call the module
@@ -379,6 +379,34 @@ contains
       call stamp_assign_id(msg)
    end subroutine capnp_message_init_builder
 
+   !> Keep an owned segment's bytes and drop it from the live message.
+   !> A view is released. The next append can use the stored capacity.
+   subroutine park_segment(seg)
+      type(capnp_segment_t), intent(inout) :: seg
+      if (seg%owned .and. allocated(seg%loose)) then
+         seg%len = 0_int64
+         seg%far_pad = .false.
+         seg%bump_at = 0_int64
+         return
+      end if
+      call release_segment(seg)
+   end subroutine park_segment
+
+   subroutine release_segment(seg)
+      type(capnp_segment_t), intent(inout) :: seg
+      if (allocated(seg%loose)) deallocate (seg%loose)
+      if (seg%owned .and. seg%pool_at < 0_int64 .and. seg%pool_chunk == 0 .and. &
+          c_associated(seg%raw)) call capnp_bytes_free(seg%raw)
+      seg%raw = c_null_ptr
+      seg%len = 0_int64
+      seg%cap = 0_int64
+      seg%owned = .false.
+      seg%far_pad = .false.
+      seg%pool_at = -1_int64
+      seg%pool_chunk = 0
+      seg%bump_at = 0_int64
+   end subroutine release_segment
+
    !> Empty an owned builder and keep its first segment.
    !> Segments after the first are released. Their bytes are not a view
    !> of a pool this function frees. False asks for a new builder.
@@ -395,20 +423,7 @@ contains
           msg%fix_a(1)%owned .and. msg%fix_a(1)%cap >= CAPNP_WORD_BYTES .and. &
           msg%arena_slot == 1 .and. allocated(msg%arena_a) .and. &
           msg%fix_a(1)%pool_chunk == 0 .and. msg%fix_a(1)%pool_at == 0_int64) then
-         if (msg%nsegs == 2) then
-            if (allocated(msg%fix_a(2)%loose)) deallocate (msg%fix_a(2)%loose)
-            if (msg%fix_a(2)%owned .and. msg%fix_a(2)%pool_at < 0_int64 .and. &
-                msg%fix_a(2)%pool_chunk == 0 .and. c_associated(msg%fix_a(2)%raw)) &
-               call capnp_bytes_free(msg%fix_a(2)%raw)
-            msg%fix_a(2)%raw = c_null_ptr
-            msg%fix_a(2)%len = 0_int64
-            msg%fix_a(2)%cap = 0_int64
-            msg%fix_a(2)%owned = .false.
-            msg%fix_a(2)%far_pad = .false.
-            msg%fix_a(2)%pool_at = -1_int64
-            msg%fix_a(2)%pool_chunk = 0
-            msg%fix_a(2)%bump_at = 0_int64
-         end if
+         if (msg%nsegs == 2) call park_segment(msg%fix_a(2))
          msg%nsegs = 1
          msg%next_words = msg%fix_a(1)%cap/CAPNP_WORD_BYTES
          msg%fix_a(1)%len = CAPNP_WORD_BYTES
@@ -431,18 +446,11 @@ contains
       if (.not. segs(1)%owned) return
       if (segs(1)%cap < CAPNP_WORD_BYTES) return
       do i = 2, msg%nsegs
-         if (allocated(segs(i)%loose)) deallocate (segs(i)%loose)
-         if (segs(i)%owned .and. segs(i)%pool_at < 0_int64 .and. &
-             segs(i)%pool_chunk == 0 .and. c_associated(segs(i)%raw)) &
-            call capnp_bytes_free(segs(i)%raw)
-         segs(i)%raw = c_null_ptr
-         segs(i)%len = 0_int64
-         segs(i)%cap = 0_int64
-         segs(i)%owned = .false.
-         segs(i)%far_pad = .false.
-         segs(i)%pool_at = -1_int64
-         segs(i)%pool_chunk = 0
-         segs(i)%bump_at = 0_int64
+         if (i == 2) then
+            call park_segment(segs(i))
+         else
+            call release_segment(segs(i))
+         end if
       end do
       msg%nsegs = 1
       msg%next_words = segs(1)%cap/CAPNP_WORD_BYTES
@@ -1127,7 +1135,7 @@ contains
       integer, intent(in), optional :: from_seg
       logical, intent(in), optional :: zero
       integer(int64) :: need, cap, used, max_bytes
-      logical :: force_new, do_zero, near_prefix
+      logical :: force_new, do_zero, near_prefix, reused
       err = CAPNP_OK
       seg_idx = 0
       byte_off = 0_int64
@@ -1239,7 +1247,7 @@ contains
          return
       end if
       cap = next_segment_bytes(msg, need + CAPNP_WORD_BYTES)
-      call msg_append_segment(msg, cap, err)
+      call msg_append_segment(msg, cap, err, reused)
       if (err /= CAPNP_OK) return
       if (msg%alloc_strategy /= CAPNP_ALLOC_FIXED_SIZE) then
          call bump_next_words(msg, cap/CAPNP_WORD_BYTES)
@@ -1260,18 +1268,17 @@ contains
          return
       end if
       byte_off = CAPNP_WORD_BYTES
-      call capnp_message_table(msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(seg_idx), capnp__sb2, msg)
-      if (do_zero) then
-         call capnp_memset(c_loc(capnp__sb2(0_int64)), 0_c_int, &
-                            int(need + CAPNP_WORD_BYTES, c_size_t))
-      else
-         call capnp_memset(c_loc(capnp__sb2(0_int64)), 0_c_int, &
-                            int(CAPNP_WORD_BYTES, c_size_t))
+      ! A fresh overflow block is already cleared. A parked segment is not.
+      if (reused) then
+         if (do_zero) then
+            call capnp_memset(c_loc(capnp__sb2(0_int64)), 0_c_int, &
+                               int(need + CAPNP_WORD_BYTES, c_size_t))
+         else
+            call capnp_memset(c_loc(capnp__sb2(0_int64)), 0_c_int, &
+                               int(CAPNP_WORD_BYTES, c_size_t))
+         end if
       end if
-      call capnp_message_table(msg, capnp__s1)
       capnp__s1(seg_idx)%len = need + CAPNP_WORD_BYTES
-      call capnp_message_table(msg, capnp__s1)
       capnp__s1(seg_idx)%far_pad = .true.
    end subroutine capnp_arena_alloc
 
@@ -1289,9 +1296,8 @@ contains
       integer(int64) :: need, used
       err = CAPNP_OK
       byte_off = 0_int64
-      msg%bump_cap = -1_int64
-      msg%bump_len = -1_int64
-      msg%bump_gen = 0_int64
+      ! Growing a later segment does not move segment 1.
+      if (seg_idx == 1) call drop_prefix(msg)
       if (.not. msg%is_builder .or. seg_idx < 1 .or. seg_idx > msg%nsegs) then
          err = CAPNP_ERR_ARG
          return
@@ -1407,25 +1413,44 @@ contains
       call capnp_memset(c_loc(bytes(off)), 0_c_int, int(nbytes, c_size_t))
    end subroutine zero_indexed
 
-   subroutine msg_append_segment(msg, cap_bytes, err)
+   subroutine msg_append_segment(msg, cap_bytes, err, reused)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_message_t), intent(inout) :: msg
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
+      logical, intent(out), optional :: reused
       integer :: stat
+      logical :: kept
       err = CAPNP_OK
+      kept = .false.
       call capnp_message_table(msg, capnp__s1)
+      if (.not. associated(capnp__s1)) then
+         err = CAPNP_ERR_ALLOC
+         if (present(reused)) reused = .false.
+         return
+      end if
+      if (msg%nsegs < size(capnp__s1)) then
+         associate (nxt => capnp__s1(msg%nsegs + 1))
+            kept = nxt%owned .and. allocated(nxt%loose) .and. nxt%cap >= cap_bytes
+         end associate
+      end if
       if (msg%nsegs == size(capnp__s1)) then
          call table_grow(msg, stat)
          if (stat /= 0) then
             err = CAPNP_ERR_ALLOC
+            if (present(reused)) reused = .false.
             return
          end if
+         kept = .false.
       end if
       msg%nsegs = msg%nsegs + 1
       call capnp_message_table(msg, capnp__s1)
       call seg_reserve(capnp__s1(msg%nsegs), cap_bytes, err, msg)
-      if (err /= CAPNP_OK) msg%nsegs = msg%nsegs - 1
+      if (err /= CAPNP_OK) then
+         msg%nsegs = msg%nsegs - 1
+         kept = .false.
+      end if
+      if (present(reused)) reused = kept
    end subroutine msg_append_segment
 
    !> Bytes for a segment that does not fit in the previous one.
@@ -2276,6 +2301,13 @@ contains
       else if (seg%owned .and. seg%pool_at < 0_int64 .and. allocated(seg%loose)) then
          copy_n = min(size(seg%loose, kind=int64), 8_int64*nw)
          if (seg%cap >= 0_int64) copy_n = min(copy_n, seg%cap)
+         ! A parked segment has len 0. Copying its old capacity would
+         ! put those bytes back on top of the cleared block.
+         if (seg%len > 0_int64) then
+            copy_n = min(copy_n, seg%len)
+         else
+            copy_n = 0_int64
+         end if
       else if (seg%owned .and. c_associated(seg%raw)) then
          copy_n = min(seg%cap, 8_int64*nw)
       end if
@@ -2417,9 +2449,6 @@ contains
       type(c_ptr) :: grown
 
       err = CAPNP_OK
-      msg%bump_cap = -1_int64
-      msg%bump_len = -1_int64
-      msg%bump_gen = 0_int64
       if (cap_bytes < 1_int64) then
          err = CAPNP_ERR_ARG
          return
@@ -2463,11 +2492,13 @@ contains
          seg%owned = .true.
          msg%arena_end = need
          msg%arena_slot = 1
+         call drop_prefix(msg)
          return
       end if
 
       if (c_associated(old_base)) then
          if (.not. (seg%owned .and. seg%pool_at >= 0_int64 .and. seg%pool_chunk == 0)) then
+            if (reserves_seg1(msg, seg)) call drop_prefix(msg)
             call overflow_place(msg, seg, cap_bytes, need, view, view_len, err)
             return
          end if
@@ -2490,11 +2521,14 @@ contains
          if (last .and. nbytes >= seg%pool_at + need) then
             if (seg%cap < cap_bytes) seg%cap = cap_bytes
             msg%arena_end = seg%pool_at + need
+            if (reserves_seg1(msg, seg) .and. seg%pool_at == 0_int64 .and. &
+                msg%bump_gen /= 0_int64) msg%bump_cap = seg%cap
             return
          end if
       end if
 
       if (c_associated(old_base)) then
+         if (reserves_seg1(msg, seg)) call drop_prefix(msg)
          call overflow_place(msg, seg, cap_bytes, need, view, view_len, err)
          return
       end if
@@ -2613,6 +2647,34 @@ contains
       end if
       if (allocated(seg%loose)) deallocate (seg%loose)
       if (c_associated(grown)) call capnp_bytes_free(grown)
+      if (reserves_seg1(msg, seg)) then
+         if (seg%pool_at == 0_int64 .and. seg%pool_chunk == 0 .and. &
+             msg%bump_gen /= 0_int64) then
+            msg%bump_cap = seg%cap
+            if (msg%bump_len > seg%cap) msg%bump_len = seg%len
+         else
+            call drop_prefix(msg)
+         end if
+      end if
    end subroutine arena_reserve
+
+   subroutine drop_prefix(msg)
+      type(capnp_message_t), intent(inout) :: msg
+      msg%bump_cap = -1_int64
+      msg%bump_len = -1_int64
+      msg%bump_gen = 0_int64
+   end subroutine drop_prefix
+
+   logical function reserves_seg1(msg, seg) result(yes)
+      type(capnp_segment_t), pointer :: segs(:)
+      type(capnp_message_t), intent(in) :: msg
+      type(capnp_segment_t), intent(in), target :: seg
+      yes = .false.
+      if (msg%nsegs < 1) return
+      call capnp_message_table(msg, segs)
+      if (.not. associated(segs)) return
+      if (size(segs) < 1) return
+      yes = same_segment(segs(1), seg)
+   end function reserves_seg1
 
 end module capnp_arena
