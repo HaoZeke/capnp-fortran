@@ -65,7 +65,7 @@ module capnp_text
    public :: prefix_bool, prefix_i64, prefix_f64, prefix_f32, prefix_put_int
    public :: prefix_text, prefix_i32_list
 
-   !> Included into each prefix store as one span check.
+   !> Included on the prefix fast path as one span check.
    !> FIT_LIVE checks the struct against the bump length.
    !> FIT_FIELD also requires the written bytes in the data section.
    !> FIT_ROOT also requires the 8-byte root word inside that length.
@@ -864,8 +864,9 @@ contains
       integer, intent(out) :: err
       integer(int32) :: rel
       integer(int64) :: w
-      if (.not. (cur%live .and. root%seg == 1 .and. &
-                 root%kind == CAPNP_PK_STRUCT)) then
+      logical :: pfx_fast
+      include 'prefix_fast.inc'
+      if (.not. pfx_fast) then
          call capnp_set_root(msg, root, err)
          return
       end if
@@ -901,7 +902,9 @@ contains
       logical, intent(in) :: v, def
       integer, intent(out) :: err
       integer(int64) :: byte
-      if (.not. (cur%live .and. root%seg == 1)) then
+      logical :: pfx_fast
+      include 'prefix_fast.inc'
+      if (.not. pfx_fast) then
          call capnp_set_bool(root, bit_off, v, err, default=def)
          return
       end if
@@ -934,7 +937,9 @@ contains
       type(capnp_ptr_t), intent(in) :: root
       integer(int64), intent(in) :: off, iv, def
       integer, intent(out) :: err
-      if (.not. (cur%live .and. root%seg == 1)) then
+      logical :: pfx_fast
+      include 'prefix_fast.inc'
+      if (.not. pfx_fast) then
          call capnp_set_i64(root, off, iv, err, default=def)
          return
       end if
@@ -960,7 +965,9 @@ contains
       real(real64), intent(in) :: fv, def
       integer, intent(out) :: err
       integer(int64) :: bits
-      if (.not. (cur%live .and. root%seg == 1)) then
+      logical :: pfx_fast
+      include 'prefix_fast.inc'
+      if (.not. pfx_fast) then
          call capnp_set_f64(root, off, fv, err, default=def)
          return
       end if
@@ -987,7 +994,9 @@ contains
       real(real32), intent(in) :: fv, def
       integer, intent(out) :: err
       integer(int32) :: bits
-      if (.not. (cur%live .and. root%seg == 1)) then
+      logical :: pfx_fast
+      include 'prefix_fast.inc'
+      if (.not. pfx_fast) then
          call capnp_set_f32(root, off, fv, err, default=def)
          return
       end if
@@ -1017,7 +1026,9 @@ contains
       integer(int32) :: x32
       integer(int16) :: x16
       integer(int8) :: b
-      if (.not. (cur%live .and. root%seg == 1)) then
+      logical :: pfx_fast
+      include 'prefix_fast.inc'
+      if (.not. pfx_fast) then
          call plain_put_int(root, pf, iv, err)
          return
       end if
@@ -1037,16 +1048,6 @@ contains
          at = root%off + pf%off*8_int64
          u = 8_int64
       case default
-         block
-            integer :: pfit_mode
-            integer(int64) :: pfit_byte, pfit_nbytes
-            integer(int64) :: span, nlen, nbits, dend, send
-            pfit_mode = FIT_LIVE
-            pfit_byte = 0_int64
-            pfit_nbytes = 0_int64
-            include 'prefix_fit.inc'
-         end block
-         if (err /= CAPNP_OK) return
          err = CAPNP_ERR_KIND
          return
       end select
@@ -1099,8 +1100,10 @@ contains
       integer, intent(out) :: err
       integer(int64) :: n, nwords, need, off, at, oldw
       integer(int32) :: rel
+      logical :: pfx_fast
       n = len(str, kind=int64)
-      if (.not. (cur%live .and. root%seg == 1) .or. n >= 536870911_int64) then
+      include 'prefix_fast.inc'
+      if (.not. pfx_fast .or. n >= 536870911_int64) then
          call capnp_set_text(root, slot, str, err)
          call prefix_bind(msg, cur)
          return
@@ -1151,12 +1154,13 @@ contains
       type(capnp_ptr_t) :: lst
       integer(int64) :: nwords, need, elem, off, at, i, oldw
       integer(int32) :: rel
-      logical :: hit
+      logical :: hit, pfx_fast
       err = CAPNP_OK
       hit = .false.
       off = 0_int64
-      if (cur%live .and. root%seg == 1 .and. count >= 0_int64 .and. &
-          count < 536870912_int64 .and. slot >= 0 .and. slot < root%pwords) then
+      include 'prefix_fast.inc'
+      if (pfx_fast .and. count >= 0_int64 .and. count < 536870912_int64 .and. &
+          slot >= 0 .and. slot < root%pwords) then
          block
             integer :: pfit_mode
             integer(int64) :: pfit_byte, pfit_nbytes
@@ -1195,21 +1199,33 @@ contains
          end if
       end if
       if (.not. hit) then
+         ! Same rejection order as capnp_setp, before any list allocation.
+         ! esize -2 is opened inside that setter, so it is not judged here.
+         if (associated(root%msg)) then
+            if (root%live_gen /= root%msg%live_gen) then
+               err = CAPNP_ERR_BOUNDS
+               return
+            end if
+         end if
+         if (root%frozen) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
          if (.not. associated(root%msg)) then
             err = CAPNP_ERR_ARG
             return
          end if
-         if (root%seg < 1 .or. root%seg > root%msg%nsegs) then
-            err = CAPNP_ERR_BOUNDS
-            return
-         end if
-         if (root%kind /= CAPNP_PK_STRUCT) then
-            err = CAPNP_ERR_KIND
-            return
-         end if
-         if (slot < 0 .or. slot >= root%pwords) then
-            err = CAPNP_ERR_BOUNDS
-            return
+         if (root%esize /= -2) then
+            if (root%kind /= CAPNP_PK_STRUCT) then
+               err = CAPNP_ERR_KIND
+               return
+            end if
+            if (slot < 0 .or. slot >= root%pwords) then
+               err = CAPNP_ERR_BOUNDS
+               return
+            end if
+            call capnp_seg_live(root, err)
+            if (err /= CAPNP_OK) return
          end if
          if (present(from_seg)) then
             call capnp_place_list(lst, msg, CAPNP_SZ_FOUR, count, err, from_seg, &
