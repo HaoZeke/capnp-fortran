@@ -18,30 +18,68 @@ if [[ -n "$BUILD_DIR" && "$BUILD_DIR" != /* ]]; then
   BUILD_DIR=$START/$BUILD_DIR
 fi
 
-FC=${FC:-gfortran}
 CXX=${CXX:-g++}
 
-# The suite does not pass its compiler through the environment. fpm puts
-# the compiler name in the profile directory of the test binary, and
-# FPM_FC selects the compiler when the test was started that way.
+# fpm test --compiler NAME does not export FPM_FC or FC. The profile
+# directory of the tester is that compiler. A nested fpm build would
+# otherwise call gfortran, and the generated sources would not be
+# compiled with flang-new or with a versioned gfortran.
 lfortran_profile=0
-case "${FPM_FC:-}" in
-  lfortran | */lfortran) lfortran_profile=1 ;;
-esac
-if [[ $lfortran_profile -eq 0 ]]; then
-  # The script is started by a shell, so the test binary is an ancestor.
+nested_fc=
+resolve_tester_fc() {
+  local pid exe prof ppid
+  if [[ -n ${FPM_FC:-} ]]; then
+    printf '%s\n' "$(basename "$FPM_FC")"
+    return 0
+  fi
   pid=$PPID
   for _ in 1 2 3 4 5 6 7 8; do
-    [[ -r "/proc/$pid/cmdline" ]] || break
-    ancestor_cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" || true)
-    case "$ancestor_cmd" in
-      */lfortran_*) lfortran_profile=1; break ;;
+    [[ -r "/proc/$pid/exe" || -r "/proc/$pid/cmdline" ]] || break
+    exe=$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)
+    case "$exe" in
+      */test/tester)
+        prof=$(basename "$(dirname "$(dirname "$exe")")")
+        prof=${prof%%_*}
+        case "$prof" in
+          lfortran*|flang*|gfortran*)
+            printf '%s\n' "$prof"
+            return 0
+            ;;
+        esac
+        ;;
     esac
     ppid=$(awk '/^PPid:/{print $2}' "/proc/$pid/status" 2>/dev/null || true)
     [[ -n "$ppid" && "$ppid" != 0 && "$ppid" != "$pid" ]] || break
     pid=$ppid
   done
+  return 1
+}
+if tester_fc=$(resolve_tester_fc); then
+  case "$tester_fc" in
+    lfortran*)
+      lfortran_profile=1
+      nested_fc=lfortran
+      ;;
+    flang*|gfortran-*)
+      nested_fc=$tester_fc
+      ;;
+  esac
 fi
+if [[ -z ${FC:-} && -n $nested_fc ]]; then
+  FC=$nested_fc
+fi
+FC=${FC:-gfortran}
+case "$(basename "$FC")" in
+  flang*)
+    if ! command -v "$FC" >/dev/null 2>&1 \
+      && command -v flang-new-18 >/dev/null 2>&1; then
+      FC=flang-new-18
+      if [[ $nested_fc == flang-new ]]; then
+        nested_fc=flang-new-18
+      fi
+    fi
+    ;;
+esac
 
 die() {
   echo "codegen parity: $*" >&2
@@ -238,11 +276,13 @@ build_private() {
   log=$(mktemp "${TMPDIR:-/tmp}/codegen-parity-fpm.XXXXXX")
   for attempt in 1 2; do
     # git exports GIT_DIR to rebase exec lines; fpm clones dependencies with git.
-    # A nested fpm build inherits FPM_FC but not the command-line flags.
-    # LFortran 0.71.0 needs --separate-compilation --cpp --realloc-lhs-arrays.
+    # --compiler on the parent fpm test is not exported. Pass the tester's
+    # compiler again. LFortran 0.71.0 also needs its three flags.
     local -a fpm_args=(build --no-prune --build-dir "$PRIVATE_BUILD_NAME")
     if [[ $lfortran_profile -eq 1 ]]; then
       fpm_args+=(--compiler lfortran --flag "--separate-compilation --cpp --realloc-lhs-arrays")
+    elif [[ -n $nested_fc ]]; then
+      fpm_args+=(--compiler "$nested_fc")
     fi
     env -u GIT_DIR -u GIT_WORK_TREE fpm "${fpm_args[@]}" \
       > "$log" 2>&1 || {
