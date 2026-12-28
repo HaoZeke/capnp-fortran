@@ -174,7 +174,7 @@ does.
 | =capnp_root_list_why= | =(msg, expect, err, why) result(p)= | root read the way =readListPointer= does. =expect= below zero is =AnyList= and skips the element-size check |
 | =capnp_set_root= | =(msg, q, err)= | write the root pointer. The value argument is =q= |
 | =capnp_new_struct= | =(msg, dwords, pwords, err [, from_seg]) result(p)= | =dwords= and =pwords= are default integers, 0 through 65535 |
-| =capnp_new_list= | =(msg, esize, count, err [, from_seg, zero]) result(p)= | primitive or pointer lists. =count= is =integer(int64)=. =zero= defaults to true. False skips the zero fill of the object. The landing pad is still zeroed. |
+| =capnp_new_list= | =(msg, esize, count, err [, from_seg, zero]) result(p)= | =count= is =integer(int64)= |
 | =capnp_new_composite_list= | =(msg, count, dwords, pwords, err [, from_seg]) result(p)= | writes the tag word |
 | =capnp_getp= | =(p, i, err) result(q)= | read pointer slot =i=; downgrades composite lists when asked for pointers |
 | =capnp_getp_why= | =(p, i, err, why) result(q)= | =getPointerType=: a far pad is followed before nesting; =why= receives the 1.4.0 text |
@@ -195,6 +195,11 @@ does.
 | =capnp_disown= | =(p, i, err) result(q)= | orphan: zero the slot, return the object; re-link with =capnp_setp= |
 | =capnp_total_size= | =(p, err [, why, budget]) result(int64)= | words reachable from =p= (C++ =totalSize()=); nesting is checked before the pointer kind; a successful struct or list size gives those words back to the traversal budget (=layout.c++= 2986 and 3234); ~budget=.false.~ leaves the read limit alone. A pending later slot, including a list slot or a far pointer, grows the frame stack, including on a builder with the default budget |
 | =capnp_target_size= | =(msg, err [, why]) result(int64)= | =getRoot= then =totalSize= of the root word. When a level remains, a near void list adds no words and charges zero words. A single-far void list charges the one-word landing pad, and a double-far void list charges the two-word landing pad. The returned count is zero, so those pad words stay spent (=layout.c++= 586 and 816). The root pointer's counted words stay spent (=layout.c++= 2758) |
+
+=capnp_new_list= builds a primitive list or a pointer list.
+=zero= defaults to true.
+False skips the zero fill of the object.
+The landing pad is still zeroed.
 
 =capnp_copy= optional arguments:
 
