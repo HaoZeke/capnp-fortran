@@ -89,29 +89,31 @@ or 19428 JSON bytes.
 
 | Row | N | develop | capnp-fortran | c-capnproto |
 |-----+---+---------+---------------+-------------|
-| text decode | 4 | 15378 | 1576 | 3114 |
-| text decode | 256 | 82827 | 5999 | 48311 |
-| text decode | 4096 | 1155048 | 78414 | 699949 |
-| JSON decode | 4 | 19764 | 1554 | 4376 |
-| JSON decode | 256 | 113053 | 6056 | 56255 |
-| JSON decode | 4096 | 1677299 | 77179 | 801512 |
-| text encode | 4 | 14622 | 1132 | 1747 |
-| text encode | 256 | 80085 | 4661 | 26687 |
-| text encode | 4096 | 1049098 | 58729 | 441664 |
-| JSON encode | 4 | 26295 | 1666 | 2527 |
-| JSON encode | 256 | 86022 | 4807 | 32804 |
-| JSON encode | 4096 | 1131194 | 62761 | 482719 |
+| text decode | 4 | 7896 | 509 | 1644 |
+| text decode | 256 | 42101 | 3092 | 25486 |
+| text decode | 4096 | 602429 | 39760 | 379333 |
+| JSON decode | 4 | 11479 | 507 | 2302 |
+| JSON decode | 256 | 59399 | 2705 | 31652 |
+| JSON decode | 4096 | 815516 | 38411 | 488990 |
+| text encode | 4 | 8219 | 407 | 855 |
+| text encode | 256 | 41856 | 1978 | 14906 |
+| text encode | 4096 | 520702 | 34682 | 278239 |
+| JSON encode | 4 | 15294 | 568 | 1300 |
+| JSON encode | 256 | 48041 | 2107 | 15886 |
+| JSON encode | 4096 | 596297 | 34671 | 257680 |
 
-78414 ns decodes 4096 text elements. 78414 ns is 0.112 of the
-c-capnproto row and 0.068 of develop.
-77179 ns decodes 4096 JSON elements. 77179 ns is 0.096 of the
-c-capnproto row and 0.046 of develop.
-58729 ns encodes 4096 text elements. 58729 ns is 0.133 of the
-c-capnproto row and 0.056 of develop.
-62761 ns encodes 4096 JSON elements. 62761 ns is 0.130 of the
-c-capnproto row and 0.055 of develop.
-The 4-element rows are 1576 ns, 1554 ns, 1132 ns, and 1666 ns.
+39760 ns decodes 4096 text elements. 39760 ns is 0.105 of the
+c-capnproto row and 0.066 of develop.
+38411 ns decodes 4096 JSON elements. 38411 ns is 0.079 of the
+c-capnproto row and 0.047 of develop.
+34682 ns encodes 4096 text elements. 34682 ns is 0.125 of the
+c-capnproto row and 0.067 of develop.
+34671 ns encodes 4096 JSON elements. 34671 ns is 0.135 of the
+c-capnproto row and 0.058 of develop.
+The 4-element rows are 509 ns, 507 ns, 407 ns, and 568 ns.
 Each is below the c-capnproto time.
+A c-capnproto encode round is kept only when it wrote the full
+message, 1228 or 23525 text bytes, or 971 or 19428 JSON bytes.
 
 #+include: "../../example/bulk_list/bulk_list.f90" src fortran
 
