@@ -73,9 +73,6 @@ module capnp_json
    end type buf_t
    type(buf_t), save :: json_scratch
    !$omp threadprivate(json_scratch)
-   !> Reused across decodes on this thread. A larger list grows it.
-   integer(int32), allocatable, save :: span_i32_hold(:)
-   !$omp threadprivate(span_i32_hold)
 
    type :: jname_t
       character(len=:), allocatable :: key
@@ -6332,6 +6329,7 @@ contains
       integer :: i, n, a, b, fi, nf, dw, pw, list_fi, list_n
       integer :: ta(256), tb(256)
       integer(int32) :: smallv(0:31)
+      integer(int32), allocatable :: bigv(:)
       logical :: tseen(256), bad, use_big
       err = CAPNP_OK
       ok = .false.
@@ -6394,8 +6392,8 @@ contains
             ! Copying the field record measured about 14 ns against 2 ns here.
             associate (pf => schema%field_plan%nodes(idx)%fields(fi))
                if (.not. span_store(msg, cur, text, n, i, root, pf, fi, ta, tb, &
-                                     tseen, list_fi, list_n, smallv, span_i32_hold, &
-                                     use_big, err)) return
+                                     tseen, list_fi, list_n, smallv, bigv, use_big, &
+                                     err)) return
             end associate
             if (err /= CAPNP_OK) return
             call span_ws(text, n, i, bad)
@@ -6415,7 +6413,7 @@ contains
          end do
       end if
       call span_emit(msg, cur, schema, idx, text, root, nf, tseen, ta, tb, &
-                     list_fi, list_n, smallv, span_i32_hold, use_big, err)
+                     list_fi, list_n, smallv, bigv, use_big, err)
       if (err /= CAPNP_OK) return
       call span_ws(text, n, i, bad)
       if (bad .or. i <= n) return

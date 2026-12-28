@@ -87,6 +87,7 @@ set(CAPNP_FORTRAN_SOURCES
   src/capnp_dynamic.f90
   src/capnp_codec.f90
   src/capnp_text.f90
+  src/capnp_json_i32.f90
   src/capnp_json.f90
   src/stream_capnp.f90
 )
