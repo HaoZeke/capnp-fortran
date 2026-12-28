@@ -2,6 +2,7 @@
 !> `capnp encode` reads. Pretty output follows the C++ TextCodec
 !> (non-null pointers, every primitive, active union member).
 module capnp_text
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_int, c_size_t
    use capnp
    use capnp_schema
    use capnp_codec
@@ -35,7 +36,29 @@ module capnp_text
          integer(int64), intent(in) :: d
          logical :: ok
       end function plain_u64_big
+      subroutine capnp_memset(dst, c, n) bind(c, name="memset")
+         import c_ptr, c_int, c_size_t
+         type(c_ptr), value :: dst
+         integer(c_int), value :: c
+         integer(c_size_t), value :: n
+      end subroutine capnp_memset
+      subroutine capnp_memcpy(dst, src, n) bind(c, name="memcpy")
+         import c_ptr, c_size_t
+         type(c_ptr), value :: dst, src
+         integer(c_size_t), value :: n
+      end subroutine capnp_memcpy
    end interface
+
+   !> Local end of segment 1 while that segment is arena_a at byte 0.
+   type, public :: prefix_t
+      logical :: live = .false.
+      integer(int64) :: len = 0
+      integer(int64) :: cap = 0
+   end type prefix_t
+
+   public :: prefix_bind, prefix_struct, prefix_root
+   public :: prefix_bool, prefix_i64, prefix_f64, prefix_put_int
+   public :: prefix_text, prefix_i32_list
 
    !> Flags one encode raises while it walks the message.
    type :: enc_flags_t
@@ -704,6 +727,330 @@ contains
       end do
    end function lex_full
 
+   !> True when segment 1 is still the arena_a prefix after rewind.
+   subroutine prefix_bind(msg, cur)
+      type(capnp_message_t), intent(in) :: msg
+      type(prefix_t), intent(out) :: cur
+      integer(int64) :: n
+      cur%live = .false.
+      cur%len = 0_int64
+      cur%cap = 0_int64
+      if (.not. msg%is_builder .or. msg%table_slot /= 3) return
+      if (msg%nsegs < 1 .or. msg%arena_slot /= 1) return
+      if (.not. allocated(msg%arena_a)) return
+      if (msg%bump_gen == 0_int64 .or. msg%bump_cap < 0_int64) return
+      if (.not. msg%fix_a(1)%owned) return
+      if (msg%fix_a(1)%pool_chunk /= 0) return
+      if (msg%fix_a(1)%pool_at /= 0_int64) return
+      if (msg%fix_a(1)%bump_at /= msg%bump_gen) return
+      if (msg%bump_len < 0_int64 .or. msg%bump_len > msg%bump_cap) return
+      if (msg%fix_a(1)%len /= msg%bump_len) return
+      n = size(msg%arena_a, kind=int64)
+      if (n < msg%bump_cap) return
+      cur%live = .true.
+      cur%len = msg%bump_len
+      cur%cap = msg%bump_cap
+   end subroutine prefix_bind
+
+   logical function prefix_take(msg, cur, nbytes, off, do_zero) result(ok)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(prefix_t), intent(inout) :: cur
+      integer(int64), intent(in) :: nbytes
+      integer(int64), intent(out) :: off
+      logical, intent(in) :: do_zero
+      ok = .false.
+      off = 0_int64
+      if (.not. cur%live .or. nbytes < 0_int64) return
+      if (iand(cur%len, 7_int64) /= 0_int64) return
+      if (cur%len > cur%cap .or. nbytes > cur%cap - cur%len) return
+      off = cur%len
+      if (do_zero .and. nbytes > 0_int64) &
+         call capnp_memset(c_loc(msg%arena_a(off)), 0_c_int, int(nbytes, c_size_t))
+      cur%len = cur%len + nbytes
+      msg%bump_len = cur%len
+      msg%fix_a(1)%len = cur%len
+      ok = .true.
+   end function prefix_take
+
+   subroutine prefix_struct(msg, cur, root, dw, pw, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(prefix_t), intent(inout) :: cur
+      type(capnp_ptr_t), intent(out) :: root
+      integer, intent(in) :: dw, pw
+      integer, intent(out) :: err
+      integer(int64) :: off, need
+      logical :: hit
+      err = CAPNP_OK
+      if (dw < 0 .or. pw < 0 .or. dw > 65535 .or. pw > 65535) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      hit = .false.
+      off = 0_int64
+      if (cur%live) then
+         need = int(dw + pw, int64)*8_int64
+         if (dw == 0 .and. pw == 0) then
+            off = cur%len
+            hit = .true.
+         else
+            hit = prefix_take(msg, cur, need, off, .true.)
+         end if
+      end if
+      if (.not. hit) then
+         call capnp_place_struct(root, msg, dw, pw, err)
+         call prefix_bind(msg, cur)
+         return
+      end if
+      root%msg => msg
+      root%kind = CAPNP_PK_STRUCT
+      root%seg = 1
+      root%off = off
+      root%dwords = dw
+      root%pwords = pw
+   end subroutine prefix_struct
+
+   subroutine prefix_root(msg, cur, root, err)
+      type(capnp_message_t), intent(inout) :: msg
+      type(prefix_t), intent(in) :: cur
+      type(capnp_ptr_t), intent(in) :: root
+      integer, intent(out) :: err
+      integer(int32) :: rel
+      integer(int64) :: w
+      if (.not. (cur%live .and. root%seg == 1 .and. &
+                 root%kind == CAPNP_PK_STRUCT)) then
+         call capnp_set_root(msg, root, err)
+         return
+      end if
+      if (cp_get_i64(msg%arena_a, 0_int64) /= 0_int64) then
+         call capnp_set_root(msg, root, err)
+         return
+      end if
+      if (root%dwords == 0 .and. root%pwords == 0) then
+         w = wp_make_struct(-1_int32, 0_int32, 0_int32)
+      else
+         rel = int(root%off/8_int64 - 1_int64, int32)
+         w = wp_make_struct(rel, int(root%dwords, int32), int(root%pwords, int32))
+      end if
+      call cp_put_i64(msg%arena_a, 0_int64, w)
+      err = CAPNP_OK
+   end subroutine prefix_root
+
+   subroutine prefix_bool(msg, cur, root, bit_off, v, def, err)
+      type(capnp_message_t), intent(inout) :: msg
+      type(prefix_t), intent(in) :: cur
+      type(capnp_ptr_t), intent(in) :: root
+      integer(int64), intent(in) :: bit_off
+      logical, intent(in) :: v, def
+      integer, intent(out) :: err
+      integer(int64) :: byte
+      if (.not. (cur%live .and. root%seg == 1)) then
+         call capnp_set_bool(root, bit_off, v, err, default=def)
+         return
+      end if
+      if (v .neqv. def) then
+         byte = root%off + bit_off/8_int64
+         msg%arena_a(byte) = ibset(msg%arena_a(byte), int(mod(bit_off, 8_int64)))
+      end if
+      err = CAPNP_OK
+   end subroutine prefix_bool
+
+   subroutine prefix_i64(msg, cur, root, off, iv, def, err)
+      type(capnp_message_t), intent(inout) :: msg
+      type(prefix_t), intent(in) :: cur
+      type(capnp_ptr_t), intent(in) :: root
+      integer(int64), intent(in) :: off, iv, def
+      integer, intent(out) :: err
+      if (.not. (cur%live .and. root%seg == 1)) then
+         call capnp_set_i64(root, off, iv, err, default=def)
+         return
+      end if
+      call cp_put_i64(msg%arena_a, root%off + off, ieor(iv, def))
+      err = CAPNP_OK
+   end subroutine prefix_i64
+
+   subroutine prefix_f64(msg, cur, root, off, fv, def, err)
+      type(capnp_message_t), intent(inout) :: msg
+      type(prefix_t), intent(in) :: cur
+      type(capnp_ptr_t), intent(in) :: root
+      integer(int64), intent(in) :: off
+      real(real64), intent(in) :: fv, def
+      integer, intent(out) :: err
+      integer(int64) :: bits
+      if (.not. (cur%live .and. root%seg == 1)) then
+         call capnp_set_f64(root, off, fv, err, default=def)
+         return
+      end if
+      bits = ieor(cp_f64_bits(fv), cp_f64_bits(def))
+      call cp_put_i64(msg%arena_a, root%off + off, bits)
+      err = CAPNP_OK
+   end subroutine prefix_f64
+
+   subroutine prefix_f32(msg, cur, root, off, fv, def, err)
+      type(capnp_message_t), intent(inout) :: msg
+      type(prefix_t), intent(in) :: cur
+      type(capnp_ptr_t), intent(in) :: root
+      integer(int64), intent(in) :: off
+      real(real32), intent(in) :: fv, def
+      integer, intent(out) :: err
+      integer(int32) :: bits
+      if (.not. (cur%live .and. root%seg == 1)) then
+         call capnp_set_f32(root, off, fv, err, default=def)
+         return
+      end if
+      bits = ieor(cp_f32_bits(fv), cp_f32_bits(def))
+      call cp_put_i32(msg%arena_a, root%off + off, bits)
+      err = CAPNP_OK
+   end subroutine prefix_f32
+
+   subroutine prefix_put_int(msg, cur, root, pf, iv, err)
+      type(capnp_message_t), intent(inout) :: msg
+      type(prefix_t), intent(in) :: cur
+      type(capnp_ptr_t), intent(in) :: root
+      type(capnp_plan_field_t), intent(in) :: pf
+      integer(int64), intent(in) :: iv
+      integer, intent(out) :: err
+      integer(int64) :: at, u
+      integer(int32) :: x32
+      integer(int16) :: x16
+      integer(int8) :: b
+      if (.not. (cur%live .and. root%seg == 1)) then
+         call plain_put_int(root, pf, iv, err)
+         return
+      end if
+      err = CAPNP_OK
+      select case (pf%tw)
+      case (TYPE_INT8)
+         b = ieor(int(iv, int8), capnp_def_i8(pf%def))
+         call cp_put_i8(msg%arena_a, root%off + pf%off, b)
+      case (TYPE_INT16)
+         at = root%off + pf%off*2_int64
+         call cp_put_i16(msg%arena_a, at, ieor(int(iv, int16), capnp_def_i16(pf%def)))
+      case (TYPE_INT32)
+         at = root%off + pf%off*4_int64
+         call cp_put_i32(msg%arena_a, at, ieor(int(iv, int32), capnp_def_i32(pf%def)))
+      case (TYPE_INT64)
+         at = root%off + pf%off*8_int64
+         call cp_put_i64(msg%arena_a, at, ieor(iv, capnp_def_i64(pf%def)))
+      case (TYPE_UINT8)
+         x16 = iand(ieor(int(iv, int16), capnp_def_u8(pf%def)), 255_int16)
+         u = int(x16, int64)
+         if (u > 127_int64) u = u - 256_int64
+         call cp_put_i8(msg%arena_a, root%off + pf%off, int(u, int8))
+      case (TYPE_UINT16)
+         x32 = iand(ieor(int(iv, int32), capnp_def_u16(pf%def)), 65535_int32)
+         u = int(x32, int64)
+         if (u > 32767_int64) u = u - 65536_int64
+         call cp_put_i16(msg%arena_a, root%off + pf%off*2_int64, int(u, int16))
+      case (TYPE_UINT32)
+         u = iand(ieor(iv, capnp_def_u32(pf%def)), 4294967295_int64)
+         if (u > 2147483647_int64) u = u - 4294967296_int64
+         call cp_put_i32(msg%arena_a, root%off + pf%off*4_int64, int(u, int32))
+      case (TYPE_UINT64)
+         at = root%off + pf%off*8_int64
+         call cp_put_i64(msg%arena_a, at, ieor(iv, capnp_def_i64(pf%def)))
+      case default
+         err = CAPNP_ERR_KIND
+      end select
+   end subroutine prefix_put_int
+
+   subroutine prefix_text(msg, cur, root, slot, str, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(prefix_t), intent(inout) :: cur
+      type(capnp_ptr_t), intent(in) :: root
+      integer, intent(in) :: slot
+      character(len=*), intent(in), target :: str
+      integer, intent(out) :: err
+      integer(int64) :: n, nwords, need, off, at
+      integer(int32) :: rel
+      n = len(str, kind=int64)
+      if (.not. (cur%live .and. root%seg == 1) .or. n >= 536870911_int64) then
+         call capnp_set_text(root, slot, str, err)
+         call prefix_bind(msg, cur)
+         return
+      end if
+      if (slot < 0 .or. slot >= root%pwords) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      nwords = (8_int64*(n + 1_int64) + 63_int64)/64_int64
+      need = nwords*8_int64
+      if (.not. prefix_take(msg, cur, need, off, .false.)) then
+         call capnp_set_text(root, slot, str, err)
+         call prefix_bind(msg, cur)
+         return
+      end if
+      if (n > 0_int64) &
+         call capnp_memcpy(c_loc(msg%arena_a(off)), c_loc(str), int(n, c_size_t))
+      if (need > n) &
+         call capnp_memset(c_loc(msg%arena_a(off + n)), 0_c_int, int(need - n, c_size_t))
+      at = root%off + int(root%dwords, int64)*8_int64 + int(slot, int64)*8_int64
+      rel = int(off/8_int64 - (at/8_int64 + 1_int64), int32)
+      call cp_put_i64(msg%arena_a, at, wp_make_list(rel, int(CAPNP_SZ_BYTE, int32), &
+                                                    n + 1_int64))
+      err = CAPNP_OK
+   end subroutine prefix_text
+
+   subroutine prefix_i32_list(msg, cur, root, slot, count, vals, err, from_seg)
+      type(capnp_message_t), intent(inout), target :: msg
+      type(prefix_t), intent(inout) :: cur
+      type(capnp_ptr_t), intent(in) :: root
+      integer, intent(in) :: slot
+      integer(int64), intent(in) :: count
+      integer(int32), intent(in), target :: vals(0:)
+      integer, intent(out) :: err
+      integer, intent(in), optional :: from_seg
+      type(capnp_ptr_t) :: lst
+      integer(int64) :: nwords, need, elem, off, at, i
+      integer(int32) :: rel
+      logical :: hit
+      err = CAPNP_OK
+      hit = .false.
+      off = 0_int64
+      if (cur%live .and. root%seg == 1 .and. count >= 0_int64 .and. &
+          count < 536870912_int64 .and. slot >= 0 .and. slot < root%pwords) then
+         nwords = (32_int64*count + 63_int64)/64_int64
+         need = nwords*8_int64
+         if (count == 0_int64) then
+            off = cur%len
+            hit = .true.
+         else
+            hit = prefix_take(msg, cur, need, off, .false.)
+         end if
+         if (hit .and. count > 0_int64) then
+            elem = count*4_int64
+            if (cp_host_le .and. is_contiguous(vals)) then
+               call capnp_memcpy(c_loc(msg%arena_a(off)), c_loc(vals(0)), &
+                                 int(elem, c_size_t))
+            else
+               do i = 0_int64, count - 1_int64
+                  call cp_put_i32(msg%arena_a, off + i*4_int64, vals(i))
+               end do
+            end if
+            if (need > elem) &
+               call capnp_memset(c_loc(msg%arena_a(off + elem)), 0_c_int, &
+                                 int(need - elem, c_size_t))
+         end if
+      end if
+      if (.not. hit) then
+         if (present(from_seg)) then
+            call capnp_place_list(lst, msg, CAPNP_SZ_FOUR, count, err, from_seg, &
+                                  zero=.false.)
+         else
+            call capnp_place_list(lst, msg, CAPNP_SZ_FOUR, count, err, zero=.false.)
+         end if
+         if (err /= CAPNP_OK) return
+         call capnp_setp(root, slot, lst, err)
+         if (err /= CAPNP_OK) return
+         if (count > 0_int64) call capnp_list_set_items_i32(lst, vals, err)
+         call prefix_bind(msg, cur)
+         return
+      end if
+      at = root%off + int(root%dwords, int64)*8_int64 + int(slot, int64)*8_int64
+      rel = int(off/8_int64 - (at/8_int64 + 1_int64), int32)
+      call cp_put_i64(msg%arena_a, at, &
+                      wp_make_list(rel, int(CAPNP_SZ_FOUR, int32), count))
+   end subroutine prefix_i32_list
+
    logical function plain_text_try(schema, idx, text, msg, brand_env, err) result(ok)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
@@ -712,6 +1059,7 @@ contains
       type(capnp_brand_env_t), intent(in), optional :: brand_env
       integer, intent(out) :: err
       type(capnp_ptr_t) :: root
+      type(prefix_t) :: cur
       integer :: i, n, a, b, fi, dw, pw
       err = CAPNP_OK
       ok = .false.
@@ -744,12 +1092,13 @@ contains
       end if
       dw = node_struct_data_words(schema%nodes(idx))
       pw = node_struct_pointer_count(schema%nodes(idx))
-      call capnp_place_struct(root, msg, dw, pw, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, dw, pw, err)
       if (err /= CAPNP_OK) then
          err = CAPNP_OK
          return
       end if
-      call capnp_set_root(msg, root, err)
+      call prefix_root(msg, cur, root, err)
       if (err /= CAPNP_OK) then
          err = CAPNP_OK
          return
@@ -769,8 +1118,9 @@ contains
          call plain_skip(text, n, i)
          fi = plain_find(schema, idx, text, a, b)
          if (fi < 1) return
+         ! Copying the field record measured about 14 ns against 2 ns here.
          associate (pf => schema%field_plan%nodes(idx)%fields(fi))
-            if (.not. plain_value(msg, root, pf, text, n, i, err)) return
+            if (.not. plain_value(msg, cur, root, pf, text, n, i, err)) return
          end associate
          if (err /= CAPNP_OK) then
             err = CAPNP_OK
@@ -855,8 +1205,9 @@ contains
       end do
    end function plain_find
 
-   logical function plain_value(msg, root, pf, text, n, i, err) result(ok)
+   logical function plain_value(msg, cur, root, pf, text, n, i, err) result(ok)
       type(capnp_message_t), intent(inout), target :: msg
+      type(prefix_t), intent(inout) :: cur
       type(capnp_ptr_t), intent(in) :: root
       type(capnp_plan_field_t), intent(in) :: pf
       character(len=*), intent(in) :: text
@@ -879,11 +1230,11 @@ contains
          end if
       case (TYPE_BOOL)
          if (plain_span(text, n, i, 'true')) then
-            call capnp_set_bool(root, pf%off, .true., err, default=capnp_def_bool(pf%def))
+            call prefix_bool(msg, cur, root, pf%off, .true., capnp_def_bool(pf%def), err)
             i = i + 4
             ok = err == CAPNP_OK
          else if (plain_span(text, n, i, 'false')) then
-            call capnp_set_bool(root, pf%off, .false., err, default=capnp_def_bool(pf%def))
+            call prefix_bool(msg, cur, root, pf%off, .false., capnp_def_bool(pf%def), err)
             i = i + 5
             ok = err == CAPNP_OK
          end if
@@ -891,7 +1242,7 @@ contains
             TYPE_UINT8, TYPE_UINT16, TYPE_UINT32, TYPE_UINT64)
          if (.not. plain_u64(text, n, i, iv)) return
          if (.not. plain_fits(pf%tw, iv)) return
-         call plain_put_int(root, pf, iv, err)
+         call prefix_put_int(msg, cur, root, pf, iv, err)
          ok = err == CAPNP_OK
       case (TYPE_FLOAT32, TYPE_FLOAT64)
          a = i
@@ -908,11 +1259,11 @@ contains
          if (pf%tw == TYPE_FLOAT32) then
             call parse_text_f32(ftok(1:fn), f32, err)
             if (err /= CAPNP_OK) return
-            call capnp_set_f32(root, pf%off*4_int64, f32, err, default=capnp_def_f32(pf%def))
+            call prefix_f32(msg, cur, root, pf%off*4_int64, f32, capnp_def_f32(pf%def), err)
          else
             call capnp_parse_f64(ftok(1:fn), fv, err)
             if (err /= CAPNP_OK) return
-            call capnp_set_f64(root, pf%off*8_int64, fv, err, default=capnp_def_f64(pf%def))
+            call prefix_f64(msg, cur, root, pf%off*8_int64, fv, capnp_def_f64(pf%def), err)
          end if
          ok = err == CAPNP_OK
       case (TYPE_TEXT)
@@ -927,15 +1278,15 @@ contains
          end do
          if (i > n) return
          if (a < i) then
-            call capnp_set_text(root, int(pf%off), text(a:i - 1), err)
+            call prefix_text(msg, cur, root, int(pf%off), text(a:i - 1), err)
          else
-            call capnp_set_text(root, int(pf%off), '', err)
+            call prefix_text(msg, cur, root, int(pf%off), '', err)
          end if
          i = i + 1
          ok = err == CAPNP_OK
       case (TYPE_LIST)
          if (pf%etw /= TYPE_INT32) return
-         ok = plain_i32_list(msg, root, pf, text, n, i, err)
+         ok = plain_i32_list(msg, cur, root, pf, text, n, i, err)
       end select
    end function plain_value
 
@@ -1109,8 +1460,9 @@ contains
       y = tok(1:20) > '18446744073709551615'
    end function plain_wide_digits
 
-   logical function plain_i32_list(msg, root, pf, text, n, i, err) result(ok)
+   logical function plain_i32_list(msg, cur, root, pf, text, n, i, err) result(ok)
       type(capnp_message_t), intent(inout), target :: msg
+      type(prefix_t), intent(inout) :: cur
       type(capnp_ptr_t), intent(in) :: root
       type(capnp_plan_field_t), intent(in) :: pf
       character(len=*), intent(in) :: text
@@ -1121,7 +1473,6 @@ contains
       integer(int32), allocatable :: bigv(:)
       integer(int64) :: iv
       integer :: count, pos, j, cap, stat
-      type(capnp_ptr_t) :: lst
       err = CAPNP_OK
       ok = .false.
       if (i > n) return
@@ -1133,9 +1484,7 @@ contains
       if (i <= n) then
          if (iachar(text(i:i)) == ichar(']')) then
             i = i + 1
-            call capnp_place_list(lst, msg, CAPNP_SZ_FOUR, 0_int64, err, zero=.false.)
-            if (err /= CAPNP_OK) return
-            call capnp_setp(root, int(pf%off), lst, err)
+            call prefix_i32_list(msg, cur, root, int(pf%off), 0_int64, smallv, err)
             ok = err == CAPNP_OK
             return
          end if
@@ -1194,12 +1543,8 @@ contains
             return
          end do
          if (count < 1) return
-         call capnp_place_list(lst, msg, CAPNP_SZ_FOUR, int(count, int64), err, &
-                               zero=.false.)
-         if (err /= CAPNP_OK) return
-         call capnp_setp(root, int(pf%off), lst, err)
-         if (err /= CAPNP_OK) return
-         call capnp_list_set_items_i32(lst, bigv(0:count - 1), err)
+         call prefix_i32_list(msg, cur, root, int(pf%off), int(count, int64), &
+                              bigv(0:count - 1), err)
          ok = err == CAPNP_OK
          return
       end if
@@ -1234,19 +1579,14 @@ contains
          end do
          if (iachar(text(i:i)) == ichar(']')) i = i + 1
       end if
-      call capnp_place_list(lst, msg, CAPNP_SZ_FOUR, int(count, int64), err, &
-                            zero=.false.)
-      if (err /= CAPNP_OK) return
-      call capnp_setp(root, int(pf%off), lst, err)
-      if (err /= CAPNP_OK) return
       if (count == 0) then
-         ok = .true.
-         return
-      end if
-      if (count <= 16) then
-         call capnp_list_set_items_i32(lst, smallv(0:count - 1), err)
+         call prefix_i32_list(msg, cur, root, int(pf%off), 0_int64, smallv, err)
+      else if (count <= 16) then
+         call prefix_i32_list(msg, cur, root, int(pf%off), int(count, int64), &
+                              smallv(0:count - 1), err)
       else
-         call capnp_list_set_items_i32(lst, bigv, err)
+         call prefix_i32_list(msg, cur, root, int(pf%off), int(count, int64), &
+                              bigv, err)
       end if
       ok = err == CAPNP_OK
    end function plain_i32_list

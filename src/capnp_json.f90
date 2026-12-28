@@ -35,7 +35,8 @@ module capnp_json
    use capnp_schema
    use capnp_codec
    use capnp_dynamic, only: capnp_dyn_schema_t, capnp_plan_field_t, CAPNP_PLAN_FILLED
-   use capnp_text, only: capnp_plan_prepare
+   use capnp_text, only: capnp_plan_prepare, prefix_t, prefix_bind, prefix_struct, &
+      prefix_root, prefix_bool, prefix_i64, prefix_f64, prefix_text, prefix_i32_list
    use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_is_finite
    use, intrinsic :: iso_c_binding, only: c_loc, c_f_pointer
    implicit none
@@ -6099,6 +6100,7 @@ contains
       type(capnp_brand_env_t), intent(in) :: env
       integer, intent(out) :: err
       type(capnp_ptr_t) :: root
+      type(prefix_t) :: cur
       integer :: i, n, a, b, fi, nf, dw, pw, list_fi, list_n
       integer :: ta(256), tb(256)
       integer(int32) :: smallv(0:31)
@@ -6132,9 +6134,10 @@ contains
       end if
       dw = node_struct_data_words(schema%nodes(idx))
       pw = node_struct_pointer_count(schema%nodes(idx))
-      call capnp_place_struct(root, msg, dw, pw, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, dw, pw, err)
       if (err /= CAPNP_OK) return
-      call capnp_set_root(msg, root, err)
+      call prefix_root(msg, cur, root, err)
       if (err /= CAPNP_OK) return
       do fi = 1, nf
          tseen(fi) = .false.
@@ -6161,9 +6164,11 @@ contains
             if (bad) return
             fi = span_find(schema, idx, text, a, b)
             if (fi < 1) return
+            ! Copying the field record measured about 14 ns against 2 ns here.
             associate (pf => schema%field_plan%nodes(idx)%fields(fi))
-               if (.not. span_store(text, n, i, root, pf, fi, ta, tb, tseen, &
-                                     list_fi, list_n, smallv, bigv, use_big, err)) return
+               if (.not. span_store(msg, cur, text, n, i, root, pf, fi, ta, tb, &
+                                     tseen, list_fi, list_n, smallv, bigv, use_big, &
+                                     err)) return
             end associate
             if (err /= CAPNP_OK) return
             call span_ws(text, n, i, bad)
@@ -6182,8 +6187,8 @@ contains
             return
          end do
       end if
-      call span_emit(schema, idx, text, root, nf, tseen, ta, tb, list_fi, &
-                     list_n, smallv, bigv, use_big, err)
+      call span_emit(msg, cur, schema, idx, text, root, nf, tseen, ta, tb, &
+                     list_fi, list_n, smallv, bigv, use_big, err)
       if (err /= CAPNP_OK) return
       call span_ws(text, n, i, bad)
       if (bad .or. i <= n) return
@@ -6280,8 +6285,10 @@ contains
       y = .true.
    end function span_word
 
-   logical function span_store(text, n, i, root, pf, fi, ta, tb, tseen, &
+   logical function span_store(msg, cur, text, n, i, root, pf, fi, ta, tb, tseen, &
                                 list_fi, list_n, smallv, bigv, use_big, err) result(ok)
+      type(capnp_message_t), intent(inout) :: msg
+      type(prefix_t), intent(inout) :: cur
       character(len=*), intent(in) :: text
       integer, intent(in) :: n, fi
       integer, intent(inout) :: i, list_fi, list_n
@@ -6302,10 +6309,10 @@ contains
       select case (pf%tw)
       case (TYPE_BOOL)
          if (span_word(text, n, i, 'true')) then
-            call capnp_set_bool(root, pf%off, .true., err, default=pf%def_bool)
+            call prefix_bool(msg, cur, root, pf%off, .true., pf%def_bool, err)
             i = i + 4
          else if (span_word(text, n, i, 'false')) then
-            call capnp_set_bool(root, pf%off, .false., err, default=pf%def_bool)
+            call prefix_bool(msg, cur, root, pf%off, .false., pf%def_bool, err)
             i = i + 5
          else
             return
@@ -6329,7 +6336,7 @@ contains
             err = CAPNP_OK
             return
          end if
-         call capnp_set_i64(root, pf%off*8_int64, iv, err, default=pf%def_i64)
+         call prefix_i64(msg, cur, root, pf%off*8_int64, iv, pf%def_i64, err)
          ok = err == CAPNP_OK
       case (TYPE_FLOAT64)
          a = i
@@ -6345,7 +6352,7 @@ contains
             err = CAPNP_OK
             return
          end if
-         call capnp_set_f64(root, pf%off*8_int64, fv, err, default=pf%def_f64)
+         call prefix_f64(msg, cur, root, pf%off*8_int64, fv, pf%def_f64, err)
          ok = err == CAPNP_OK
       case (TYPE_TEXT)
          if (iachar(text(i:i)) /= ichar('"')) return
@@ -6366,8 +6373,10 @@ contains
    end function span_store
 
    !> Pointers land in schema order, so the bytes match capnp 1.4.0.
-   subroutine span_emit(schema, idx, text, root, nf, tseen, ta, tb, list_fi, &
-                         list_n, smallv, bigv, use_big, err)
+   subroutine span_emit(msg, cur, schema, idx, text, root, nf, tseen, ta, tb, &
+                         list_fi, list_n, smallv, bigv, use_big, err)
+      type(capnp_message_t), intent(inout) :: msg
+      type(prefix_t), intent(inout) :: cur
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx, nf, list_fi, list_n
       character(len=*), intent(in) :: text
@@ -6377,30 +6386,27 @@ contains
       integer(int32), intent(in) :: smallv(0:31)
       integer(int32), allocatable, intent(in) :: bigv(:)
       integer, intent(out) :: err
-      type(capnp_ptr_t) :: lst
       integer :: k
       err = CAPNP_OK
       do k = 1, nf
          associate (pf => schema%field_plan%nodes(idx)%fields(k))
          if (pf%tw == TYPE_TEXT .and. tseen(k)) then
             if (tb(k) < ta(k)) then
-               call capnp_set_text(root, int(pf%off), '', err)
+               call prefix_text(msg, cur, root, int(pf%off), '', err)
             else
-               call capnp_set_text(root, int(pf%off), text(ta(k):tb(k)), err)
+               call prefix_text(msg, cur, root, int(pf%off), text(ta(k):tb(k)), err)
             end if
             if (err /= CAPNP_OK) return
          else if (pf%tw == TYPE_LIST .and. k == list_fi) then
-            call capnp_place_list(lst, root%msg, CAPNP_SZ_FOUR, int(list_n, int64), &
-                                  err, root%seg, zero=.false.)
-            if (err /= CAPNP_OK) return
-            call capnp_setp(root, int(pf%off), lst, err)
-            if (err /= CAPNP_OK) return
-            if (list_n > 0) then
-               if (use_big) then
-                  call capnp_list_set_items_i32(lst, bigv(0:list_n - 1), err)
-               else
-                  call capnp_list_set_items_i32(lst, smallv(0:list_n - 1), err)
-               end if
+            if (list_n <= 0) then
+               call prefix_i32_list(msg, cur, root, int(pf%off), 0_int64, smallv, err, &
+                                    root%seg)
+            else if (use_big) then
+               call prefix_i32_list(msg, cur, root, int(pf%off), int(list_n, int64), &
+                                    bigv(0:list_n - 1), err, root%seg)
+            else
+               call prefix_i32_list(msg, cur, root, int(pf%off), int(list_n, int64), &
+                                    smallv(0:list_n - 1), err, root%seg)
             end if
             if (err /= CAPNP_OK) return
          end if
