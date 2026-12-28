@@ -1840,7 +1840,7 @@ contains
          ! capnp 1.4.0 counts parentheses and comments. A quote does not
          ! hide a parenthesis, so `)(` inside a string starts the next message.
          ! A `#` that hides the closer stays on the string-aware match.
-         call span_paren_cut(text, sc%i, to, cut)
+         call span_paren_cut(text, sc%i, to, cut, limit=.true.)
          if (cut) then
             call absorb_text_tail(text, to)
          else
@@ -1862,11 +1862,13 @@ contains
    !> True when a parenthesis count that ignores quotes finds a closer.
    !> Comments hide parentheses. The cut stops on that closer. The caller
    !> keeps the tail up to the next message.
-   subroutine span_paren_cut(text, beg, to, found)
+   subroutine span_paren_cut(text, beg, to, found, limit)
       character(len=*), intent(in) :: text
       integer, intent(in) :: beg
       integer, intent(out) :: to
       logical, intent(out) :: found
+      !> When set, a 65th parenthesis is not a finished group.
+      logical, intent(in), optional :: limit
       integer :: i, n, depth
       logical :: in_cmt
       character(len=1) :: c
@@ -1886,6 +1888,12 @@ contains
          if (c == '#') then
             in_cmt = .true.
          else if (c == '(') then
+            if (present(limit)) then
+               if (limit .and. depth >= MAX_DEPTH) then
+                  found = .false.
+                  return
+               end if
+            end if
             depth = depth + 1
          else if (c == ')') then
             if (depth > 0) then
@@ -6586,6 +6594,11 @@ contains
       character(len=1), allocatable :: grown(:)
       integer :: n, stat
       err = CAPNP_OK
+      ! The 1.6.1 lexer allows 64 parentheses and rejects the next opener.
+      if (depth >= MAX_DEPTH) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (.not. allocated(stk)) then
          allocate (stk(16), stat=stat)
          if (stat /= 0) then
