@@ -57,6 +57,13 @@ module capnp_json
    !> only. Pass number_failed to capnp_json_decode to stay reentrant.
    logical, save :: last_number_failed = .false.
    !$omp threadprivate(last_number_failed)
+
+   interface
+      subroutine capnp_json_pool_lock() bind(c)
+      end subroutine capnp_json_pool_lock
+      subroutine capnp_json_pool_unlock() bind(c)
+      end subroutine capnp_json_pool_unlock
+   end interface
    integer, parameter :: JN_TAG = 1, JN_VALUE = 2, JN_NORMAL = 3
    integer, parameter :: JN_FLAT = 4, JN_FLAT_U = 5
    integer, parameter :: JK_NULL = 0, JK_BOOL = 1, JK_NUM = 2, JK_STR = 3
@@ -318,21 +325,33 @@ contains
          return
       end if
       token_bad = sc%nbad > 0
-      call scan_unbind(hold_pool)
       if (.not. capnp_builder_rewind(msg)) then
          call capnp_message_free(msg)
          call capnp_message_init_builder(msg, err)
-         if (err /= CAPNP_OK) return
+         if (err /= CAPNP_OK) then
+            call scan_unbind(hold_pool)
+            return
+         end if
       end if
       dw = node_struct_data_words(schema%nodes(idx))
       pw = node_struct_pointer_count(schema%nodes(idx))
       obj = capnp_new_struct(msg, dw, pw, err)
-      if (err /= CAPNP_OK) return
+      if (err /= CAPNP_OK) then
+         call scan_unbind(hold_pool)
+         return
+      end if
       call capnp_set_root(msg, obj, err)
-      if (err /= CAPNP_OK) return
+      if (err /= CAPNP_OK) then
+         call scan_unbind(hold_pool)
+         return
+      end if
       call capnp_plan_prepare(schema, idx, err)
-      if (err /= CAPNP_OK) return
+      if (err /= CAPNP_OK) then
+         call scan_unbind(hold_pool)
+         return
+      end if
       call fill_struct(cx, schema, idx, obj, env, no_disc, root, 0, .false., err)
+      call scan_unbind(hold_pool)
       ! A later type error drops the recoverable number flag, so the
       ! caller prints nothing for this message.
       if (err /= CAPNP_OK) return
@@ -6307,6 +6326,7 @@ contains
       type(scan_t), intent(inout) :: sc
       type(jpool), intent(inout), target :: local
       logical, intent(out) :: hold
+      call capnp_json_pool_lock()
       if (.not. json_pool_live) then
          json_pool_live = .true.
          hold = .true.
@@ -6317,13 +6337,18 @@ contains
          hold = .false.
          local%n = 0
          local%an = 0
+         local%node => null()
          sc%pool => local
       end if
+      call capnp_json_pool_unlock()
    end subroutine scan_bind
 
    subroutine scan_unbind(hold)
       logical, intent(in) :: hold
-      if (hold) json_pool_live = .false.
+      if (.not. hold) return
+      call capnp_json_pool_lock()
+      json_pool_live = .false.
+      call capnp_json_pool_unlock()
    end subroutine scan_unbind
 
    logical function decode_plan_plain(schema, idx, parent_disc) result(y)

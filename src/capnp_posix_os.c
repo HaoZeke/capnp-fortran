@@ -8,6 +8,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <stdatomic.h>
 #include <sys/resource.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -161,6 +162,21 @@ int capnp_seed_slot(void *slot, int64_t slot_n)
    or a whole message. Allocatable components keep their heap blocks, so no
    bytes they own are copied. src receives the previous dst, and releasing
    src frees what dst held before. */
+/* One shared JSON pool, claimed by a single decode. Other decodes use
+   their own pool. OpenMP builds already keep a pool per thread. */
+static atomic_int capnp_json_pool_gate;
+
+void capnp_json_pool_lock(void)
+{
+    while (atomic_exchange_explicit(&capnp_json_pool_gate, 1, memory_order_acquire)) {
+    }
+}
+
+void capnp_json_pool_unlock(void)
+{
+    atomic_store_explicit(&capnp_json_pool_gate, 0, memory_order_release);
+}
+
 void capnp_desc_move(void *dst, void *src, int64_t n)
 {
     unsigned char *d = dst;
