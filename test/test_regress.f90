@@ -1892,7 +1892,8 @@ contains
       type(error_type), allocatable, intent(inout) :: error
       if (allocated(error)) return
       if (.not. sh('mkdir -p '//tmp//'/mods' &
-         //' && moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" build/compile_commands.json || true)' &
+         //' && moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" '// &
+         'build/compile_commands.json || true)' &
          //' && mod="$moddir/capnp_text.mod"' &
          //' && if [ ! -f "$mod" ]; then mod=$(find build -name capnp_text.mod | xargs ls -t | head -1); fi' &
          //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
@@ -1940,7 +1941,8 @@ contains
    subroutine run_json_unloaded(error)
       type(error_type), allocatable, intent(out) :: error
       if (.not. sh('mkdir -p '//tmp//'/mods' &
-         //' && moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" build/compile_commands.json || true)' &
+         //' && moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" '// &
+         'build/compile_commands.json || true)' &
          //' && mod="$moddir/capnp_json.mod"' &
          //' && if [ ! -f "$mod" ]; then mod=$(find build -name capnp_json.mod | xargs ls -t | head -1); fi' &
          //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
@@ -2064,7 +2066,8 @@ contains
          '  if (err /= capnp_ok .or. .not. allocated(bytes)) stop 3'//achar(10)// &
          'end program'//achar(10)// &
          'EOF'//achar(10)// &
-         'moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" build/compile_commands.json || true)' &
+         'moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" '// &
+         'build/compile_commands.json || true)' &
          //' && mod="$moddir/capnp_canonical.mod"' &
          //' && if [ ! -f "$mod" ]; then mod=$(find build -name capnp_canonical.mod | xargs ls -t | head -1); fi' &
          //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
