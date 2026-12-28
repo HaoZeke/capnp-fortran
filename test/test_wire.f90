@@ -15,7 +15,7 @@ module test_wire
    use capnp_schema, only: type_list_element, TYPE_INT64
    use capnp_text, only: prefix_t, prefix_bind, prefix_struct, prefix_i64, &
                          prefix_f64, prefix_f32, prefix_bool, prefix_root, &
-                         prefix_put_int, prefix_i32_list
+                         prefix_put_int, prefix_i32_list, prefix_text
    use capnp_union, only: capnp_set_which
    implicit none
    private
@@ -28,7 +28,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(75))
+      allocate (testsuite(76))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -179,6 +179,8 @@ contains
       testsuite(74)%test => test_short_live_store
       testsuite(75)%name = "prefix-field-span"
       testsuite(75)%test => test_prefix_field_span
+      testsuite(76)%name = "prefix-contract"
+      testsuite(76)%test => test_prefix_contract
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -5019,6 +5021,324 @@ contains
                  'field: stale zero-length list')
       call capnp_message_free(msg)
    end subroutine test_prefix_field_span
+
+   !> Each prefix store against the ordinary setter, live and cold.
+   subroutine test_prefix_contract(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: amsg, bmsg
+      type(capnp_ptr_t) :: aroot, broot, blst
+      type(prefix_t) :: acur, bcur
+      type(capnp_segment_t), pointer :: asegs(:), bsegs(:)
+      type(capnp_plan_field_t) :: pf
+      integer(int32), target :: vals(0:0)
+      integer(int8), target :: abuf(0:63), bbuf(0:63)
+      integer(int8), pointer :: aptr(:), bptr(:)
+      integer(int64) :: off
+      integer :: err, ea, eb
+      vals(0) = 7_int32
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. acur%live, 'contract: open')
+      if (allocated(error)) return
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live i64')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call prefix_i64(amsg, acur, aroot, 8_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 8_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: i64 past word')
+      if (allocated(error)) return
+      call prefix_f64(amsg, acur, aroot, 8_int64, 1.5_real64, 0.0_real64, ea)
+      call capnp_set_f64(broot, 8_int64, 1.5_real64, eb, default=0.0_real64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: f64 past word')
+      if (allocated(error)) return
+      call prefix_f32(amsg, acur, aroot, 8_int64, 1.5_real32, 0.0_real32, ea)
+      call capnp_set_f32(broot, 8_int64, 1.5_real32, eb, default=0.0_real32)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: f32 past word')
+      if (allocated(error)) return
+      call prefix_bool(amsg, acur, aroot, 64_int64, .true., .false., ea)
+      call capnp_set_bool(broot, 64_int64, .true., eb, default=.false.)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: bool past word')
+      if (allocated(error)) return
+      pf%tw = TYPE_INT64
+      pf%off = 1_int64
+      call prefix_put_int(amsg, acur, aroot, pf, 9_int64, ea)
+      call capnp_set_i64(broot, 8_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: put int64 past')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call prefix_f64(amsg, acur, aroot, 0_int64, 1.5_real64, 0.0_real64, ea)
+      call capnp_set_f64(broot, 0_int64, 1.5_real64, eb, default=0.0_real64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live f64')
+      if (allocated(error)) return
+      call prefix_f32(amsg, acur, aroot, 4_int64, 1.5_real32, 0.0_real32, ea)
+      call capnp_set_f32(broot, 4_int64, 1.5_real32, eb, default=0.0_real32)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live f32')
+      if (allocated(error)) return
+      call prefix_bool(amsg, acur, aroot, 0_int64, .true., .false., ea)
+      call capnp_set_bool(broot, 0_int64, .true., eb, default=.false.)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live bool')
+      if (allocated(error)) return
+      pf%off = 0_int64
+      call prefix_put_int(amsg, acur, aroot, pf, 4_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 4_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live put int64')
+      if (allocated(error)) return
+      call prefix_root(amsg, acur, aroot, ea)
+      call capnp_set_root(bmsg, broot, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live root')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 0, 1, err)
+      call check(error, err == CAPNP_OK, 'contract: text host')
+      if (allocated(error)) return
+      call prefix_text(amsg, acur, aroot, 0, 'Q', ea)
+      call capnp_set_text(broot, 0, 'Q', eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live text')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 0, 1, err)
+      vals(0) = 3_int32
+      call prefix_i32_list(amsg, acur, aroot, 0, 1_int64, vals, ea)
+      blst = capnp_new_list(bmsg, CAPNP_SZ_FOUR, 1_int64, eb, zero=.false.)
+      if (eb == CAPNP_OK) call capnp_setp(broot, 0, blst, eb)
+      if (eb == CAPNP_OK) call capnp_list_set_slice_i32(blst, 0_int64, 1_int64, vals, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live list')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call capnp_message_init_builder(amsg, err)
+      call capnp_message_init_builder(bmsg, err)
+      aroot = capnp_new_composite_list(amsg, 1_int64, 0, 1, err)
+      broot = capnp_new_composite_list(bmsg, 1_int64, 0, 1, err)
+      call check(error, err == CAPNP_OK .and. aroot%kind /= CAPNP_PK_STRUCT, &
+                 'contract: composite host')
+      if (allocated(error)) return
+      call prefix_bind(amsg, acur)
+      call prefix_bind(bmsg, bcur)
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: composite i64')
+      if (allocated(error)) return
+      call prefix_text(amsg, acur, aroot, 0, 'Q', ea)
+      call capnp_set_text(broot, 0, 'Q', eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: composite text')
+      if (allocated(error)) return
+      blst = capnp_ptr_t()
+      call prefix_i32_list(amsg, acur, aroot, 0, 1_int64, vals, ea)
+      call capnp_setp(broot, 0, blst, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: composite list')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 0, 1, err)
+      call capnp_message_init_builder(amsg, err)
+      call capnp_message_init_builder(bmsg, err)
+      acur = prefix_t()
+      bcur = prefix_t()
+      blst = capnp_ptr_t()
+      call prefix_i32_list(amsg, acur, aroot, 0, 1_int64, vals, ea)
+      call capnp_setp(broot, 0, blst, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: cold stale list')
+      if (allocated(error)) return
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: cold stale i64')
+      if (allocated(error)) return
+      call prefix_text(amsg, acur, aroot, 0, 'ab', ea)
+      call capnp_set_text(broot, 0, 'ab', eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: cold stale text')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 0, 2, err)
+      call check(error, err == CAPNP_OK .and. amsg%bump_len == 24_int64, &
+                 'contract: two pointers')
+      if (allocated(error)) return
+      amsg%bump_len = 16_int64
+      amsg%fix_a(1)%len = 16_int64
+      bmsg%bump_len = 16_int64
+      bmsg%fix_a(1)%len = 16_int64
+      acur = prefix_t()
+      ! Slot 0 still fits in 16 bytes, so capnp_setp accepts it. Placing the
+      ! list would grow 16 to 24. capnp_seg_live rejects the short struct
+      ! first, and the prefix list does too.
+      call capnp_seg_live(aroot, ea)
+      call prefix_i32_list(amsg, acur, aroot, 0, 1_int64, vals, eb)
+      call check(error, ea == CAPNP_ERR_BOUNDS .and. eb == ea .and. &
+                 amsg%bump_len == 16_int64 .and. amsg%fix_a(1)%len == 16_int64 .and. &
+                 bmsg%bump_len == 16_int64, 'contract: cold short list')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      amsg%nsegs = 0
+      bmsg%nsegs = 0
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: nsegs 0')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      amsg%fix_a(1)%bump_at = 0_int64
+      amsg%fix_a(1)%len = 8_int64
+      bmsg%fix_a(1)%bump_at = 0_int64
+      bmsg%fix_a(1)%len = 8_int64
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: cleared bump')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call capnp_arena_alloc_in(amsg, 1, 1_int64, off, ea)
+      call capnp_arena_alloc_in(bmsg, 1, 1_int64, off, eb)
+      call check(error, ea == CAPNP_OK .and. eb == CAPNP_OK, 'contract: alloc in seg 1')
+      if (allocated(error)) return
+      call prefix_i64(amsg, acur, aroot, 0_int64, 11_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 11_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: after alloc in')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call capnp_message_init_builder(amsg, err)
+      call capnp_message_init_builder(bmsg, err)
+      aroot = capnp_new_composite_list(amsg, 1_int64, 0, 1, err)
+      broot = capnp_new_composite_list(bmsg, 1_int64, 0, 1, err)
+      call capnp_message_init_builder(amsg, err)
+      call capnp_message_init_builder(bmsg, err)
+      acur = prefix_t()
+      blst = capnp_ptr_t()
+      call prefix_i32_list(amsg, acur, aroot, 0, 1_int64, vals, ea)
+      call capnp_setp(broot, 0, blst, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: stale composite')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 0, 1, err)
+      aroot%frozen = .true.
+      broot%frozen = .true.
+      blst = capnp_ptr_t()
+      call prefix_i32_list(amsg, acur, aroot, 0, 1_int64, vals, ea)
+      call capnp_setp(broot, 0, blst, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: frozen list')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call capnp_message_init_builder(amsg, err)
+      call capnp_message_init_builder(bmsg, err)
+      call prefix_bind(amsg, acur)
+      call prefix_struct(amsg, acur, aroot, 1, 0, ea)
+      call capnp_place_struct(broot, bmsg, 1, 0, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: struct vs place')
+      if (allocated(error)) return
+      call prefix_struct(amsg, acur, aroot, -1, 0, ea)
+      call capnp_place_struct(broot, bmsg, -1, 0, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: struct arg')
+      if (allocated(error)) return
+      acur = prefix_t()
+      call prefix_struct(amsg, acur, aroot, 1, 1, ea)
+      call capnp_place_struct(broot, bmsg, 1, 1, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: cold struct')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call capnp_message_table(amsg, asegs)
+      call capnp_message_table(bmsg, bsegs)
+      abuf = amsg%arena_a(0:63)
+      bbuf = bmsg%arena_a(0:63)
+      aptr => abuf
+      bptr => bbuf
+      call capnp_segment_view(asegs(1), aptr, 64_int64)
+      call capnp_segment_view(bsegs(1), bptr, 64_int64)
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call check(error, ea == eb .and. ea == CAPNP_OK .and. all(abuf == bbuf), &
+                 'contract: segment view')
+      if (allocated(error)) return
+      call prefix_bind(amsg, acur)
+      call check(error, .not. acur%live, 'contract: view is not a prefix')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call capnp_message_table(amsg, asegs)
+      call capnp_message_table(bmsg, bsegs)
+      abuf = amsg%arena_a(0:63)
+      bbuf = bmsg%arena_a(0:63)
+      aptr => abuf
+      bptr => bbuf
+      call capnp_segment_view(asegs(1), aptr, 8_int64)
+      call capnp_segment_view(bsegs(1), bptr, 8_int64)
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call check(error, ea == eb .and. ea == CAPNP_ERR_BOUNDS .and. all(abuf == bbuf), &
+                 'contract: short segment view')
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+   end subroutine test_prefix_contract
+
+   subroutine pair_open(amsg, bmsg, acur, bcur, aroot, broot, dw, pw, err)
+      type(capnp_message_t), intent(inout), target :: amsg, bmsg
+      type(prefix_t), intent(out) :: acur, bcur
+      type(capnp_ptr_t), intent(out) :: aroot, broot
+      integer, intent(in) :: dw, pw
+      integer, intent(out) :: err
+      integer :: eb
+      call capnp_message_init_builder(amsg, err)
+      if (err /= CAPNP_OK) return
+      call capnp_message_init_builder(bmsg, eb)
+      if (eb /= CAPNP_OK) then
+         err = eb
+         return
+      end if
+      call prefix_bind(amsg, acur)
+      call prefix_bind(bmsg, bcur)
+      call prefix_struct(amsg, acur, aroot, dw, pw, err)
+      if (err /= CAPNP_OK) return
+      call prefix_struct(bmsg, bcur, broot, dw, pw, eb)
+      err = eb
+   end subroutine pair_open
+
+   subroutine contract_same(error, ea, eb, amsg, bmsg, tag)
+      type(error_type), allocatable, intent(inout) :: error
+      integer, intent(in) :: ea, eb
+      type(capnp_message_t), intent(in) :: amsg, bmsg
+      character(len=*), intent(in) :: tag
+      if (allocated(error)) return
+      ! The used prefix is the wire image. Capacity past len is not.
+      call check(error, ea == eb .and. amsg%bump_len == bmsg%bump_len .and. &
+                 amsg%fix_a(1)%len == bmsg%fix_a(1)%len .and. &
+                 amsg%fix_a(1)%len >= 0_int64 .and. &
+                 amsg%fix_a(1)%len <= size(amsg%arena_a, kind=int64) .and. &
+                 bmsg%fix_a(1)%len <= size(bmsg%arena_a, kind=int64) .and. &
+                 (amsg%fix_a(1)%len == 0_int64 .or. &
+                  all(amsg%arena_a(0:amsg%fix_a(1)%len - 1) == &
+                      bmsg%arena_a(0:bmsg%fix_a(1)%len - 1))), tag)
+   end subroutine contract_same
 
    subroutine field_hold(error, err, msg, bump, snap, tag)
       type(error_type), allocatable, intent(inout) :: error
