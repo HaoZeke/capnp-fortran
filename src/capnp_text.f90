@@ -1203,6 +1203,14 @@ contains
             err = CAPNP_ERR_BOUNDS
             return
          end if
+         if (root%kind /= CAPNP_PK_STRUCT) then
+            err = CAPNP_ERR_KIND
+            return
+         end if
+         if (slot < 0 .or. slot >= root%pwords) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
          if (present(from_seg)) then
             call capnp_place_list(lst, msg, CAPNP_SZ_FOUR, count, err, from_seg, &
                                   zero=.false.)

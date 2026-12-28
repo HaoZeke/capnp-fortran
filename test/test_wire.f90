@@ -15,7 +15,7 @@ module test_wire
    use capnp_schema, only: type_list_element, TYPE_INT64
    use capnp_text, only: prefix_t, prefix_bind, prefix_struct, prefix_i64, &
                          prefix_f64, prefix_f32, prefix_bool, prefix_root, &
-                         prefix_put_int
+                         prefix_put_int, prefix_i32_list
    use capnp_union, only: capnp_set_which
    implicit none
    private
@@ -4840,7 +4840,8 @@ contains
       type(capnp_ptr_t) :: root
       type(prefix_t) :: cur
       type(capnp_plan_field_t) :: pf
-      integer(int8) :: snap(0:127)
+      integer(int8) :: snap(0:127), wide(0:255)
+      integer(int32), target :: vals(0:0)
       integer(int64) :: bump
       integer :: err
       call capnp_message_init_builder(msg, err)
@@ -4928,6 +4929,72 @@ contains
       snap = msg%arena_a(0:127)
       call prefix_i64(msg, cur, root, 0_int64, 9_int64, 0_int64, err)
       call field_hold(error, err, msg, bump, snap, 'field: stale prefix i64')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. size(msg%arena_a) >= 256, 'field: list init')
+      if (allocated(error)) return
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 0, 0, err)
+      call check(error, err == CAPNP_OK .and. root%off == 8_int64 .and. root%pwords == 0 .and. &
+                 msg%bump_len == 8_int64, 'field: zero-pointer struct')
+      if (allocated(error)) return
+      msg%arena_a(8:255) = int(z'5A', int8)
+      bump = msg%bump_len
+      wide = msg%arena_a(0:255)
+      vals(0) = 7_int32
+      call prefix_i32_list(msg, cur, root, 0, 1_int64, vals, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 msg%fix_a(1)%len == bump .and. all(msg%arena_a(0:255) == wide), &
+                 'field: list slot past zero pointers')
+      if (allocated(error)) return
+      cur = prefix_t()
+      call prefix_i32_list(msg, cur, root, 0, 1_int64, vals, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:255) == wide), 'field: cold list slot')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 0, 1, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == 16_int64, 'field: one pointer')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      snap = msg%arena_a(0:127)
+      call prefix_i32_list(msg, cur, root, -1, 1_int64, vals, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 msg%fix_a(1)%len == bump .and. all(msg%arena_a(0:127) == snap), &
+                 'field: negative list slot')
+      if (allocated(error)) return
+      call prefix_i32_list(msg, cur, root, 0, 1_int64, vals, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump + 8_int64, &
+                 'field: fitting list slot')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 0, 1, err)
+      cur = prefix_t()
+      bump = msg%bump_len
+      call prefix_i32_list(msg, cur, root, 0, 1_int64, vals, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump + 8_int64, &
+                 'field: cold fitting list slot')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      root = capnp_new_list(msg, CAPNP_SZ_FOUR, 1_int64, err)
+      call check(error, err == CAPNP_OK .and. root%kind /= CAPNP_PK_STRUCT, 'field: list host')
+      if (allocated(error)) return
+      call prefix_bind(msg, cur)
+      bump = msg%bump_len
+      snap = msg%arena_a(0:127)
+      call prefix_i32_list(msg, cur, root, 0, 1_int64, vals, err)
+      call check(error, err == CAPNP_ERR_KIND .and. msg%bump_len == bump .and. &
+                 msg%fix_a(1)%len == bump .and. all(msg%arena_a(0:127) == snap), &
+                 'field: list host rejected')
       call capnp_message_free(msg)
    end subroutine test_prefix_field_span
 

@@ -199,6 +199,9 @@ Pre-1.0 minor releases may include breaking API changes.
   `prefix_put_int` does the same.
   `prefix_root` requires its 8-byte word inside the live length.
   `prefix_text` and `prefix_i32_list` require the pointer word to end inside the struct.
+  `prefix_i32_list` checks the slot before `capnp_place_list`.
+  A slot outside the pointer section returns `CAPNP_ERR_BOUNDS` before that call.
+  A host whose kind differs from a struct returns `CAPNP_ERR_KIND` before that call.
   The compare is inlined in each of those routines.
   Each compare requires the struct to end inside the live length.
   The compare returns `CAPNP_ERR_BOUNDS` before the call writes.
