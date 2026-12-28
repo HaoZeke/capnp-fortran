@@ -197,14 +197,8 @@ contains
       type(nest_t), intent(in) :: h
       integer, intent(out) :: err
       type(box_any_t) :: o
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, BOX_ANY_DWORDS, BOX_ANY_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function nest_inner_init
@@ -214,14 +208,8 @@ contains
       type(box_any_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine nest_inner_set
@@ -256,14 +244,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, BOX_ANY_DWORDS, BOX_ANY_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 1, l, err)
    end function nest_boxes_init
@@ -314,14 +296,8 @@ contains
       type(box_use_t), intent(in) :: h
       integer, intent(out) :: err
       type(box_text_t) :: o
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, BOX_TEXT_DWORDS, BOX_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function box_use_text_box_init
@@ -331,14 +307,8 @@ contains
       type(box_text_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine box_use_text_box_set
@@ -362,14 +332,8 @@ contains
       type(box_use_t), intent(in) :: h
       integer, intent(out) :: err
       type(box_t) :: o
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, BOX_DWORDS, BOX_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 1, o%p, err)
    end function box_use_any_box_init
@@ -379,14 +343,8 @@ contains
       type(box_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 1, c, err)
    end subroutine box_use_any_box_set
@@ -421,14 +379,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, BOX_TEXT_DWORDS, BOX_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 2, l, err)
    end function box_use_boxes_init
@@ -452,14 +404,8 @@ contains
       type(box_use_t), intent(in) :: h
       integer, intent(out) :: err
       type(box_list_text_t) :: o
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, BOX_LIST_TEXT_DWORDS, BOX_LIST_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 3, o%p, err)
    end function box_use_list_box_init
@@ -469,14 +415,8 @@ contains
       type(box_list_text_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 3, c, err)
    end subroutine box_use_list_box_set
@@ -500,14 +440,8 @@ contains
       type(box_use_t), intent(in) :: h
       integer, intent(out) :: err
       type(nest_text_t) :: o
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, NEST_TEXT_DWORDS, NEST_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 4, o%p, err)
    end function box_use_nest_init
@@ -517,14 +451,8 @@ contains
       type(nest_text_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 4, c, err)
    end subroutine box_use_nest_set
@@ -642,14 +570,8 @@ contains
       type(q_use_t), intent(in) :: h
       integer, intent(out) :: err
       type(q_text_text_text_text_t) :: o
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, Q_TEXT_TEXT_TEXT_TEXT_DWORDS, Q_TEXT_TEXT_TEXT_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function q_use_q_init
@@ -659,14 +581,8 @@ contains
       type(q_text_text_text_text_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine q_use_q_set
@@ -757,14 +673,8 @@ contains
       type(bag_use_t), intent(in) :: h
       integer, intent(out) :: err
       type(box_list_item_t) :: o
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, BOX_LIST_ITEM_DWORDS, BOX_LIST_ITEM_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function bag_use_bag_init
@@ -774,14 +684,8 @@ contains
       type(box_list_item_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine bag_use_bag_set
@@ -961,14 +865,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_list(h%p%msg, 6, n, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function box_list_text_value_init
@@ -1031,14 +929,8 @@ contains
       type(nest_text_t), intent(in) :: h
       integer, intent(out) :: err
       type(box_text_t) :: o
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, BOX_TEXT_DWORDS, BOX_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function nest_text_inner_init
@@ -1048,14 +940,8 @@ contains
       type(box_text_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine nest_text_inner_set
@@ -1090,14 +976,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, BOX_TEXT_DWORDS, BOX_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 1, l, err)
    end function nest_text_boxes_init
@@ -1210,14 +1090,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
-      if (.not. associated(h%p%msg)) then
-         err = CAPNP_ERR_ARG
-         return
-      end if
-      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, ITEM_DWORDS, ITEM_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function box_list_item_value_init

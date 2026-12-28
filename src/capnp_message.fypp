@@ -47,6 +47,7 @@ module capnp_message
    public :: capnp_get_data_view, capnp_get_text_view, capnp_text_len
    public :: capnp_total_size, capnp_target_size
    public :: capnp_ptr_kind, capnp_ptr_is_null, capnp_ptr_list_len
+   public :: capnp_seg_live
 
    !> esize of a struct handle whose bytes are still the wire pointer.
    !> The next read follows that word. -2 is outside the element-size enum.
@@ -2370,6 +2371,20 @@ contains
       if (nbytes > nlen - base) return
       ok = .true.
    end function span_ok
+
+   subroutine capnp_seg_live(p, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(out) :: err
+      if (.not. associated(p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      err = CAPNP_OK
+   end subroutine capnp_seg_live
 
    subroutine zero_bytes(msg, seg, base, nbytes)
       type(capnp_segment_t), pointer :: capnp__s1(:)
@@ -7122,6 +7137,32 @@ contains
       dst%schema_id = obj%schema_id
    end subroutine upgrade_stamp
 
+   subroutine upgrade_reject(host, slot, obj, err)
+      type(capnp_ptr_t), intent(in) :: host, obj
+      integer, intent(in) :: slot
+      integer, intent(out) :: err
+      err = CAPNP_OK
+      if (slot >= 0) then
+         if (.not. associated(host%msg)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (host%seg < 1 .or. host%seg > host%msg%nsegs) then
+            err = CAPNP_ERR_SEGMENT
+            return
+         end if
+      end if
+      if (obj%kind == CAPNP_PK_NULL) return
+      if (.not. associated(obj%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (obj%seg < 1 .or. obj%seg > obj%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+   end subroutine upgrade_reject
+
    subroutine upgrade_struct(host, slot, obj, dwords, pwords, err)
       type(capnp_ptr_t), intent(in) :: host
       integer, intent(in) :: slot
@@ -7135,6 +7176,8 @@ contains
       err = CAPNP_OK
       msg => obj%msg
       if (obj%kind == CAPNP_PK_NULL) then
+         call upgrade_reject(host, slot, obj, err)
+         if (err /= CAPNP_OK) return
          seg = upgrade_seg(host, slot)
          dst = capnp_new_struct(msg, dwords, pwords, err, from_seg=seg)
          if (err /= CAPNP_OK) return
@@ -7151,6 +7194,8 @@ contains
       if (obj%dwords >= dwords .and. obj%pwords >= pwords) return
       nd = max(obj%dwords, dwords)
       npw = max(obj%pwords, pwords)
+      call upgrade_reject(host, slot, obj, err)
+      if (err /= CAPNP_OK) return
       seg = upgrade_seg(host, slot)
       old = obj
       dst = capnp_new_struct(msg, nd, npw, err, from_seg=seg)
@@ -7197,6 +7242,8 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
+      call upgrade_reject(host, slot, obj, err)
+      if (err /= CAPNP_OK) return
       seg = upgrade_seg(host, slot)
       if (obj%esize == CAPNP_SZ_COMPOSITE) then
          if (obj%off < 8_int64 .or. .not. span_ok(msg, obj%seg, obj%off - 8_int64, 8_int64)) then

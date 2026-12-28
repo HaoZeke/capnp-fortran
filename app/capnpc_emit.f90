@@ -2943,14 +2943,8 @@ contains
    subroutine emit_live_seg(gset)
       character(len=*), intent(in) :: gset
       if (len(gset) > 0) return
-      call w('      if (.not. associated(h%p%msg)) then')
-      call w('         err = CAPNP_ERR_ARG')
-      call w('         return')
-      call w('      end if')
-      call w('      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then')
-      call w('         err = CAPNP_ERR_BOUNDS')
-      call w('         return')
-      call w('      end if')
+      call w('      call capnp_seg_live(h%p, err)')
+      call w('      if (err /= CAPNP_OK) return')
    end subroutine emit_live_seg
 
    !> Inactive union arm. An empty check means the field is not a union member.

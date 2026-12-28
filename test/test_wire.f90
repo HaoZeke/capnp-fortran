@@ -4125,7 +4125,16 @@ contains
       obj = capnp_ptr_t()
       obj%msg => msg
       call capnp_upgrade(host, 0, obj, 1, 0, err)
-      call hold_store(error, err, msg, nsegs, bump, 'stale stores: upgrade')
+      call check(error, err == CAPNP_ERR_SEGMENT .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, 'stale stores: upgrade')
+      if (allocated(error)) return
+      call capnp_upgrade(host, -1, host, 2, 0, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, 'stale stores: upgrade struct -1')
+      if (allocated(error)) return
+      call capnp_upgrade(ilist, -1, ilist, 1, 0, err, as_list=.true.)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, 'stale stores: upgrade list -1')
       if (allocated(error)) return
       built = capnp_new_struct(msg, 1, 0, err)
       call capnp_set_bool(built, 0_int64, .true., err)
