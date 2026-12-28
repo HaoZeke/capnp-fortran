@@ -2941,6 +2941,8 @@ contains
       call w('      if (err /= CAPNP_OK) return')
    end subroutine emit_disc
 
+   !> Always emit the live check, including a union field.
+   !> Character length is at least 0, so execution falls through to the two emits.
    subroutine emit_live_seg(gset)
       character(len=*), intent(in) :: gset
       if (len(gset) < 0) return

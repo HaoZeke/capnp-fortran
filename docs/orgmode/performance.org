@@ -96,29 +96,53 @@ Every c-capnproto encode wrote the full message.
 
 | Row | N | develop | capnp-fortran | c-capnproto |
 |-----+---+---------+---------------+-------------|
-| text decode | 4 | 11597 | 559 | 1667 |
-| text decode | 256 | 123740 | 2187 | 25611 |
-| text decode | 4096 | 2004448 | 26459 | 379982 |
-| JSON decode | 4 | 11516 | 589 | 2191 |
+| text decode | 4 | 11597 | S1NS | 1667 |
+| text decode | 256 | 123740 | S1NS | 25611 |
+| text decode | 4096 | 2004448 | S1NS | 379982 |
+| JSON decode | 4 | 11516 | S1NS | 2191 |
 | JSON decode | 256 | 59556 | 2081 | 30989 |
 | JSON decode | 4096 | 824644 | 27057 | 474216 |
-| text encode | 4 | 8186 | 422 | 827 |
+| text encode | 4 | 8186 | S1NS | 827 |
 | text encode | 256 | 39547 | 1918 | 13026 |
 | text encode | 4096 | 511243 | 34302 | 199750 |
 | JSON encode | 4 | 15178 | 533 | 1251 |
 | JSON encode | 256 | 46232 | 1999 | 15340 |
 | JSON encode | 4096 | 581964 | 33949 | 232245 |
 
-Decode of 4096 text elements takes 26459 ns, which is 0.070 of
-c-capnproto and 0.013 of develop.
+Decode of 4096 text elements takes S1NS ns, which is S1RT of
+c-capnproto and S1RT of develop.
 JSON decode at 4096 elements takes 27057 ns, 0.057 of c-capnproto,
 0.033 of develop.
 Encoding 4096 text elements takes 34302 ns, 0.172 of c-capnproto,
 0.067 of develop.
 The 4096 JSON encode takes 33949 ns, 0.146 of c-capnproto, 0.058 of
 develop.
-The 4-element rows are 559 ns, 589 ns, 422 ns, and 533 ns.
+The 4-element rows are S1NS ns, S1NS ns, S1NS ns, and 533 ns.
 Each is below the c-capnproto time.
+
+The table includes these 0.5.0 checks.
+=capnp_codec_new_struct= and =capnp_codec_alloc_list= return =CAPNP_ERR_BOUNDS= before they allocate.
+=capnp_list_set_slice= returns that error before it writes.
+Union pointer init does the same before it allocates.
+=dyn_copy_default= and =dyn_copy_member= do the same before they allocate.
+=capnp_set= and =capnp_list_set= do the same before they write.
+=capnp_set_which= and =capnp_set_root= do the same before they write.
+=prefix_bool= and =prefix_i64= compare the field end with the struct span.
+=prefix_f64= and =prefix_f32= do the same.
+=prefix_root= and =prefix_put_int= do the same.
+=prefix_text= and =prefix_i32_list= do the same.
+The compare is inlined in each of those routines.
+That compare requires the struct to end inside the live length.
+=prefix_root= also requires its 8-byte word inside that length.
+The compare returns =CAPNP_ERR_BOUNDS= before the call writes.
+A rejected call leaves the bump length and the arena bytes unchanged.
+A field that fits still stores.
+A =prefix_struct= whose cursor length differs from the live length uses =capnp_place_struct=.
+A zero-size =prefix_struct= keeps its offset inside the live length.
+The bump length stays the same on that zero-size call.
+A zero-length =prefix_i32_list= keeps its landing inside the live length.
+The bump length stays the same on that zero-length call.
+A live handle on those calls still returns =CAPNP_OK=.
 
 #+include: "../../example/bulk_list/bulk_list.f90" src fortran
 
