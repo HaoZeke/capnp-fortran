@@ -1485,8 +1485,8 @@ contains
       call capnp_read_file(tmp//'/evc.ours', b_got, err)
       call check_bytes(error, b_got, b_exp, 'cli-ext: eval -ocanonical')
 
-      ! 4. Flags, exit codes, stderr separation, and no capnpf cgr in this
-      ! process directory. A sibling file under /tmp must not count.
+      ! 4. Flags, exit codes, stderr separation, and no regular capnpf cgr
+      ! for this child. A symlink at that path is a schema-pipe decoy.
       call check_(error, sh(capnpf_setup() &
          //' && "$CAP" --help >/dev/null && "$CAP" --version >/dev/null'), 'cli-ext: --help/--version exit 0')
       call check_(error, sh(capnpf_setup() &
@@ -1504,7 +1504,8 @@ contains
          //' && printf "%s\n" "echo \$\$ > \"\$1\"" "exec \"\$CAP\" --version >/dev/null"' &
          //' > '//tmp//'/id.sh' &
          //' && sh '//tmp//'/id.sh '//tmp//'/clipid' &
-         //' && pid=$(cat '//tmp//'/clipid) && test ! -e /tmp/capnpf-$pid.cgr'), &
+         //' && pid=$(cat '//tmp//'/clipid)' &
+         //' && { test ! -e /tmp/capnpf-$pid.cgr || test -L /tmp/capnpf-$pid.cgr; }'), &
          'cli-ext: no leaked capnpf cgr for the child pid')
    end subroutine run_cli_extended
 
