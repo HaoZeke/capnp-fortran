@@ -138,6 +138,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, DYNAMIC_DWORDS, &
          DYNAMIC_PWORDS, err)
    end function dynamic_read_root
@@ -350,6 +351,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, ANNOTATED_SERVICE_PING_PARAMS_DWORDS, &
          ANNOTATED_SERVICE_PING_PARAMS_PWORDS, err)
    end function annotated_service_ping_params_read_root
@@ -377,6 +379,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, ANNOTATED_SERVICE_PING_RESULTS_DWORDS, &
          ANNOTATED_SERVICE_PING_RESULTS_PWORDS, err)
    end function annotated_service_ping_results_read_root
@@ -464,6 +467,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, SHAPE_DWORDS, &
          SHAPE_PWORDS, err)
    end function shape_read_root
@@ -555,6 +559,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, SCALARS_DWORDS, &
          SCALARS_PWORDS, err)
    end function scalars_read_root
@@ -778,6 +783,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, DEEP_GROUPS_DWORDS, &
          DEEP_GROUPS_PWORDS, err)
    end function deep_groups_read_root
@@ -1060,6 +1066,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, NESTED_UNION_DWORDS, &
          NESTED_UNION_PWORDS, err)
    end function nested_union_read_root

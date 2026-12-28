@@ -909,6 +909,7 @@ contains
       type(capnp_ptr_t), intent(out) :: p
       p = capnp_ptr_t()
       p%msg => msg
+      p%live_gen = msg%live_gen
       p%seg = seg
       p%off = off
       p%depth = 0

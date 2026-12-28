@@ -260,6 +260,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, ITEM_DWORDS, &
          ITEM_PWORDS, err)
    end function item_read_root
@@ -320,6 +321,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_DWORDS, &
          BOX_PWORDS, err)
    end function box_read_root
@@ -367,6 +369,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, ROW_DWORDS, &
          ROW_PWORDS, err)
    end function row_read_root
@@ -414,6 +417,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, PICK_DWORDS, &
          PICK_PWORDS, err)
    end function pick_read_root
@@ -499,6 +503,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, PLAIN_DWORDS, &
          PLAIN_PWORDS, err)
    end function plain_read_root
@@ -562,6 +567,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, FACTORY_MAKE_PARAMS_DWORDS, &
          FACTORY_MAKE_PARAMS_PWORDS, err)
    end function factory_make_params_read_root
@@ -710,7 +716,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 0, q, err)
@@ -739,6 +748,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, FACTORY_MAKE_RESULTS_DWORDS, &
          FACTORY_MAKE_RESULTS_PWORDS, err)
    end function factory_make_results_read_root
@@ -900,7 +910,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 0, q, err)
@@ -929,6 +942,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, FACTORY_PAIR_PARAMS_DWORDS, &
          FACTORY_PAIR_PARAMS_PWORDS, err)
    end function factory_pair_params_read_root
@@ -1077,7 +1091,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 0, q, err)
@@ -1227,7 +1244,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 1, q, err)
@@ -1276,6 +1296,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, FACTORY_PAIR_RESULTS_DWORDS, &
          FACTORY_PAIR_RESULTS_PWORDS, err)
    end function factory_pair_results_read_root
@@ -1424,7 +1445,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 0, q, err)
@@ -1574,7 +1598,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 1, q, err)
@@ -1639,6 +1666,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, FACTORY_BOXY_PARAMS_DWORDS, &
          FACTORY_BOXY_PARAMS_PWORDS, err)
    end function factory_boxy_params_read_root
@@ -1722,6 +1750,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, FACTORY_BOXY_RESULTS_DWORDS, &
          FACTORY_BOXY_RESULTS_PWORDS, err)
    end function factory_boxy_results_read_root
@@ -1870,7 +1899,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 0, q, err)
@@ -1899,6 +1931,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, FACTORY_TALK_PARAMS_DWORDS, &
          FACTORY_TALK_PARAMS_PWORDS, err)
    end function factory_talk_params_read_root
@@ -2047,7 +2080,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 0, q, err)
@@ -2076,6 +2112,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, FACTORY_TALK_RESULTS_DWORDS, &
          FACTORY_TALK_RESULTS_PWORDS, err)
    end function factory_talk_results_read_root
@@ -2224,7 +2261,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 0, q, err)
@@ -2253,6 +2293,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, FACTORY_PICK_PARAMS_DWORDS, &
          FACTORY_PICK_PARAMS_PWORDS, err)
    end function factory_pick_params_read_root
@@ -2316,6 +2357,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, FACTORY_PICK_RESULTS_DWORDS, &
          FACTORY_PICK_RESULTS_PWORDS, err)
    end function factory_pick_results_read_root
@@ -2464,7 +2506,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 0, q, err)
@@ -2795,6 +2840,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, HOLDER_PUT_PARAMS_DWORDS, &
          HOLDER_PUT_PARAMS_PWORDS, err)
    end function holder_put_params_read_root
@@ -2963,7 +3009,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 1, q, err)
@@ -2992,6 +3041,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, HOLDER_PUT_RESULTS_DWORDS, &
          HOLDER_PUT_RESULTS_PWORDS, err)
    end function holder_put_results_read_root
@@ -3160,7 +3210,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 1, q, err)
@@ -3255,6 +3308,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_ANY_DWORDS, &
          BOX_ANY_PWORDS, err)
    end function box_any_read_root
@@ -3294,6 +3348,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, ROW_ANY_DWORDS, &
          ROW_ANY_PWORDS, err)
    end function row_any_read_root
@@ -3442,7 +3497,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 0, q, err)
@@ -3463,6 +3521,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_ANY_2_DWORDS, &
          BOX_ANY_2_PWORDS, err)
    end function box_any_2_read_root
@@ -3611,7 +3670,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 0, q, err)
@@ -3632,6 +3694,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, PICK_ANY_DWORDS, &
          PICK_ANY_PWORDS, err)
    end function pick_any_read_root
@@ -3822,7 +3885,10 @@ contains
       call capnp_set_u16(h%p, 0_int64, 0_int32, err)
       if (err /= CAPNP_OK) return
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%id
       call capnp_setp(h%p, 0, q, err)

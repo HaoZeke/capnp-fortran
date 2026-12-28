@@ -143,6 +143,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, SEED_DWORDS, &
          SEED_PWORDS, err)
    end function seed_read_root
@@ -196,6 +197,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, HOLD_DWORDS, &
          HOLD_PWORDS, err)
    end function hold_read_root
@@ -282,6 +284,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, HOLD_USE_DWORDS, &
          HOLD_USE_PWORDS, err)
    end function hold_use_read_root
@@ -345,6 +348,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, SUPERCALIFRAGIL_FAF729AD99D048C1_DWORDS, &
          SUPERCALIFRAGIL_FAF729AD99D048C1_PWORDS, err)
    end function supercalifragil_faf729ad99d048c1_read_root
@@ -372,6 +376,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, SUPERCALIFRAGIL_9F20DB466F6A5B57_DWORDS, &
          SUPERCALIFRAGIL_9F20DB466F6A5B57_PWORDS, err)
    end function supercalifragil_9f20db466f6a5b57_read_root
@@ -460,6 +465,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, OUTER_DWORDS, &
          OUTER_PWORDS, err)
    end function outer_read_root
@@ -514,6 +520,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, ABCDEFGHIJ_ABCD_9D82C251C9BCE896_DWORDS, &
          ABCDEFGHIJ_ABCD_9D82C251C9BCE896_PWORDS, err)
    end function abcdefghij_abcd_9d82c251c9bce896_read_root
@@ -546,6 +553,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, HOLD_DATA_DWORDS, &
          HOLD_DATA_PWORDS, err)
    end function hold_data_read_root

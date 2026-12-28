@@ -715,6 +715,7 @@ contains
       if (err == CAPNP_OK) then
          cap = capnp_ptr_t()
          cap%msg => msg
+         cap%live_gen = msg%live_gen
          cap%kind = CAPNP_PK_CAP
          cap%capidx = 0_int64
          call capnp_setp(root, 0, cap, err)
@@ -1038,6 +1039,7 @@ contains
       if (err == CAPNP_OK) then
          cap = capnp_ptr_t()
          cap%msg => msg
+         cap%live_gen = msg%live_gen
          cap%kind = CAPNP_PK_CAP
          cap%capidx = 0_int64
          call capnp_setp(mid, 0, cap, err)
@@ -1121,6 +1123,7 @@ contains
       if (err /= CAPNP_OK) return
       cap = capnp_ptr_t()
       cap%msg => msg
+      cap%live_gen = msg%live_gen
       cap%kind = CAPNP_PK_CAP
       cap%capidx = 0_int64
       call capnp_set_root(msg, cap, err)

@@ -3071,6 +3071,7 @@ contains
       root = capnp_dyn_new_root(schema, hidx, msg, err)
       v = capnp_ptr_t()
       v%msg => msg
+      v%live_gen = msg%live_gen
       v%kind = CAPNP_PK_CAP
       v%capidx = 3_int64
 
@@ -3182,6 +3183,7 @@ contains
       root = capnp_dyn_new_root(schema, hidx, msg, err)
       v = capnp_ptr_t()
       v%msg => msg
+      v%live_gen = msg%live_gen
       v%kind = CAPNP_PK_CAP
       v%capidx = 7_int64
 

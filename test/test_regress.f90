@@ -410,6 +410,7 @@ contains
       cap%kind = CAPNP_PK_CAP
       cap%capidx = 1_int64
       cap%msg => msg
+      cap%live_gen = msg%live_gen
       call capnp_setp(root, 0, cap, err)
       call check_(error, err == CAPNP_OK, 'canon: set capability')
       call capnp_canonicalize(msg, bytes, err)

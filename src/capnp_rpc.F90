@@ -6025,6 +6025,7 @@ contains
       p%kind = CAPNP_PK_CAP
       p%capidx = int(idx, int64)
       p%msg => m
+      p%live_gen = m%live_gen
    end function rpc_make_cap_ptr
 
    function export_server(conn, srv, owned) result(eid)
@@ -7411,6 +7412,7 @@ contains
          cp = capnp_ptr_t()
          if (.not. null_field(j)) then
             cp%msg => out%msg
+            cp%live_gen = out%live_gen
             cp%kind = CAPNP_PK_CAP
             cp%capidx = int(size(kept), int64)
             kept = [kept, used(r)]
@@ -7874,6 +7876,7 @@ contains
       if (.not. associated(pl%p%msg)) return
       if (pl%p%kind /= CAPNP_PK_STRUCT .or. pl%p%pwords < 1) return
       q%msg => pl%p%msg
+      q%live_gen = pl%p%live_gen
       q%frozen = pl%p%frozen
       if (.not. capnp_hasp(pl%p, 0)) return
       q%seg = pl%p%seg

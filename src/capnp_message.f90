@@ -198,6 +198,9 @@ module capnp_message
       !> default shared with the schema cannot be mutated.
       logical :: frozen = .false.
       type(capnp_message_t), pointer :: msg => null()
+      !> Message live_gen at the bind. Reinit advances the message, so a
+      !> later allocation at the same offset does not revive this handle.
+      integer :: live_gen = 0
    end type capnp_ptr_t
 
    !> Copy the handle fields and the message pointer. Intrinsic assignment
@@ -504,6 +507,7 @@ contains
       dst%depth = src%depth
       dst%frozen = src%frozen
       dst%msg => src%msg
+      dst%live_gen = src%live_gen
    end subroutine assign_capnp_ptr
 
    ! ------------------------------------------------------------------
@@ -1126,6 +1130,7 @@ contains
 
       err = CAPNP_OK
       p%msg => msg
+      p%live_gen = msg%live_gen
       do_charge = .true.
       if (present(charged)) do_charge = charged
       do_budget = .true.
@@ -1397,6 +1402,7 @@ contains
 
       err = CAPNP_OK
       p%msg => msg
+      p%live_gen = msg%live_gen
       do_charge = .true.
       if (present(charged)) do_charge = charged
       do_budget = .true.
@@ -1559,7 +1565,10 @@ contains
       call resolve_at(p%msg, p%seg, p%off, p%depth, q, err, charged=charged, &
                       note=note, budget=budget, far_first=far_first, &
                       size_text=size_text)
-      if (.not. associated(q%msg)) q%msg => p%msg
+      if (.not. associated(q%msg)) then
+         q%msg => p%msg
+         q%live_gen = p%live_gen
+      end if
       if (p%frozen) q%frozen = .true.
    end subroutine open_pending
 
@@ -1629,6 +1638,7 @@ contains
          return
       end if
       p%msg => msg
+      p%live_gen = msg%live_gen
       call resolve_at(msg, 1, 0_int64, 0, p, err, note=note, want_kind=CAPNP_WK_STRUCT)
       if (err /= CAPNP_OK) call write_why(err, note, 1, why)
    end function capnp_root_struct_why
@@ -1650,6 +1660,7 @@ contains
          return
       end if
       p%msg => msg
+      p%live_gen = msg%live_gen
       call resolve_at(msg, 1, 0_int64, 0, p, err, note=note, want_kind=CAPNP_WK_LIST)
       if (err /= CAPNP_OK) then
          call write_why(err, note, 1, why)
@@ -1779,6 +1790,7 @@ contains
       err = CAPNP_OK
       p = capnp_ptr_t()
       p%msg => msg
+      p%live_gen = msg%live_gen
       ! An out-of-range root is not charged (arena.h:430 short-circuits).
       ! The root pointer word is charged twice: MessageReader::getRootInternal
       ! (message.c++:100) and PointerReader::getRoot (layout.c++:2707).
@@ -1853,6 +1865,7 @@ contains
       end if
       if (i < 0 .or. i >= p%pwords) return
       q%msg => p%msg
+      q%live_gen = p%live_gen
       slot = p%off + int(p%dwords, int64)*8_int64 + int(i, int64)*8_int64
       if (p%depth >= huge(0)) then
          err = CAPNP_ERR_DEPTH
@@ -1970,6 +1983,7 @@ contains
       err = CAPNP_OK
       if (.not. associated(p%msg)) return
       q%msg => p%msg
+      q%live_gen = p%live_gen
       select case (p%kind)
       case (CAPNP_PK_NULL)
          if (p%frozen) q%frozen = .true.
@@ -2052,6 +2066,7 @@ contains
       q = capnp_ptr_t()
       if (.not. associated(p%msg)) return
       q%msg => p%msg
+      q%live_gen = p%live_gen
       if (p%kind /= CAPNP_PK_LIST) then
          err = CAPNP_ERR_KIND
          return
@@ -2259,6 +2274,7 @@ contains
       dst%depth = 0
       dst%frozen = .false.
       dst%msg => null()
+      dst%live_gen = 0
       if (dwords < 0 .or. pwords < 0 .or. dwords > 65535 .or. pwords > 65535) then
          err = CAPNP_ERR_ARG
          return
@@ -2266,6 +2282,7 @@ contains
       call capnp_arena_alloc(msg, int(dwords + pwords, int64), seg, off, err, from_seg)
       if (err /= CAPNP_OK) return
       dst%msg => msg
+      dst%live_gen = msg%live_gen
       dst%kind = CAPNP_PK_STRUCT
       dst%seg = seg
       dst%off = off
@@ -2314,6 +2331,7 @@ contains
       dst%depth = 0
       dst%frozen = .false.
       dst%msg => null()
+      dst%live_gen = 0
       sb = capnp_list_step_bits(esize)
       ! layout.c++ initListPointer rejects elementCount >= 1<<29.
       if (sb < 0 .or. count < 0_int64 .or. count >= 536870912_int64) then
@@ -2331,6 +2349,7 @@ contains
          if (pad > 0_int64) call zero_span(msg, seg, off + elem, pad)
       end if
       dst%msg => msg
+      dst%live_gen = msg%live_gen
       dst%kind = CAPNP_PK_LIST
       dst%seg = seg
       dst%off = off
@@ -2364,6 +2383,7 @@ contains
       call cp_put_i64(capnp__sb1, off, &
                       wp_make_struct(int(count, int32), int(dwords, int32), int(pwords, int32)))
       p%msg => msg
+      p%live_gen = msg%live_gen
       p%kind = CAPNP_PK_LIST
       p%seg = seg
       p%off = off + 8_int64
@@ -2488,6 +2508,10 @@ contains
       logical :: ok
       if (.not. associated(p%msg)) then
          err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       if (p%seg < 1 .or. p%seg > p%msg%nsegs) then
@@ -3385,6 +3409,7 @@ contains
       integer(int64), intent(in) :: slot
       type(capnp_ptr_t) :: keep
       keep%msg => null()
+      keep%live_gen = 0
       call zero_slot_target(msg, seg, slot, keep)
    end subroutine capnp_clear_slot
 
@@ -3719,6 +3744,10 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (off < 0_int64) then
          err = CAPNP_ERR_BOUNDS
          return
@@ -4001,6 +4030,10 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (off < 0_int64) then
          err = CAPNP_ERR_BOUNDS
          return
@@ -4275,6 +4308,10 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (off < 0_int64) then
          err = CAPNP_ERR_BOUNDS
          return
@@ -4537,6 +4574,10 @@ contains
       if (present(default)) d = default
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) then
          err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       if (off < 0_int64) then
@@ -4808,6 +4849,10 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (off < 0_int64) then
          err = CAPNP_ERR_BOUNDS
          return
@@ -4895,6 +4940,10 @@ contains
       if (present(default)) d = default
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) then
          err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       if (off < 0_int64) then
@@ -4986,6 +5035,10 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (off < 0_int64) then
          err = CAPNP_ERR_BOUNDS
          return
@@ -5072,6 +5125,10 @@ contains
       if (present(default)) d = cp_f32_bits(default)
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) then
          err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       if (off < 0_int64) then
@@ -5175,6 +5232,10 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (off < 0_int64) then
          err = CAPNP_ERR_BOUNDS
          return
@@ -5273,6 +5334,10 @@ contains
       if (present(default)) d = default
       if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) then
          err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       if (bit_off < 0_int64 .or. bit_off >= data_bits(p)) then
@@ -5476,6 +5541,8 @@ contains
          if (err /= CAPNP_OK) return
          prefer_seg = .false.
       else
+         call capnp_seg_live(p, err)
+         if (err /= CAPNP_OK) return
          if (text_place(p, i, str, n, err)) return
          if (text_near(p, i, str, n)) then
             err = CAPNP_OK
@@ -6079,6 +6146,7 @@ contains
       type(capnp_ptr_t) :: p
       p = capnp_ptr_t()
       p%msg => msg
+      p%live_gen = msg%live_gen
       p%seg = 1
       p%off = 0_int64
       p%depth = 0
@@ -6229,7 +6297,10 @@ contains
             if (p%pwords <= 0 .or. p%nelem <= 0_int64) return
             do i = 0_int64, p%nelem - 1_int64
                elem = capnp_ptr_t()
-               if (associated(p%msg)) elem%msg => p%msg
+               if (associated(p%msg)) then
+                  elem%msg => p%msg
+                  elem%live_gen = p%live_gen
+               end if
                elem%kind = CAPNP_PK_STRUCT
                elem%seg = p%seg
                elem%dwords = p%dwords
@@ -6461,6 +6532,7 @@ contains
          end if
          child = capnp_ptr_t()
          child%msg => msg
+         child%live_gen = msg%live_gen
          child%kind = CAPNP_PK_STRUCT
          child%seg = tseg
          child%off = at
@@ -6570,6 +6642,7 @@ contains
          end if
          child = capnp_ptr_t()
          child%msg => msg
+         child%live_gen = msg%live_gen
          child%kind = CAPNP_PK_STRUCT
          child%seg = oseg
          child%off = at
@@ -6666,6 +6739,7 @@ contains
                end if
                child = capnp_ptr_t()
                child%msg => host%msg
+               child%live_gen = host%live_gen
                child%kind = CAPNP_PK_STRUCT
                child%seg = host%seg
                child%off = at
@@ -6940,7 +7014,10 @@ contains
          integer(int64), intent(in) :: which
          type(capnp_ptr_t) :: el
          el = capnp_ptr_t()
-         if (associated(srcmsg)) el%msg => srcmsg
+         if (associated(srcmsg)) then
+            el%msg => srcmsg
+            el%live_gen = srcmsg%live_gen
+         end if
          el%kind = CAPNP_PK_STRUCT
          el%seg = src%seg
          el%dwords = src%dwords
@@ -7008,7 +7085,10 @@ contains
          integer :: j
          out = capnp_ptr_t()
          host = capnp_ptr_t()
-         if (associated(srcmsg)) host%msg => srcmsg
+         if (associated(srcmsg)) then
+            host%msg => srcmsg
+            host%live_gen = srcmsg%live_gen
+         end if
          select case (f%kind)
          case (sk_struct)
             host%kind = CAPNP_PK_STRUCT
@@ -7321,6 +7401,7 @@ contains
             end if
          end if
          q%msg => msg
+         q%live_gen = msg%live_gen
          q%kind = CAPNP_PK_CAP
          q%capidx = cur%capidx
          if (present(caps)) then
@@ -7411,6 +7492,7 @@ contains
             end if
          end if
          q%msg => msg
+         q%live_gen = msg%live_gen
          q%kind = CAPNP_PK_CAP
          q%capidx = src%capidx
          if (present(caps)) then
@@ -7531,6 +7613,7 @@ contains
       if (spw <= 0) return
       dst = capnp_ptr_t()
       dst%msg => msg
+      dst%live_gen = msg%live_gen
       dst%kind = CAPNP_PK_STRUCT
       dst%seg = dseg
       dst%off = doff
@@ -7894,6 +7977,7 @@ contains
          end if
          made = capnp_ptr_t()
          made%msg => msg
+         made%live_gen = msg%live_gen
          made%kind = CAPNP_PK_CAP
          made%capidx = idx
          if (present(caps)) then
@@ -8207,7 +8291,10 @@ contains
          integer(int64), intent(in) :: which
          type(capnp_ptr_t) :: el
          el = capnp_ptr_t()
-         if (associated(srcmsg)) el%msg => srcmsg
+         if (associated(srcmsg)) then
+            el%msg => srcmsg
+            el%live_gen = srcmsg%live_gen
+         end if
          el%kind = CAPNP_PK_STRUCT
          el%seg = from%seg
          el%dwords = from%dwords
@@ -8292,6 +8379,7 @@ contains
          if (.not. pending) return
          host = capnp_ptr_t()
          host%msg => msg
+         host%live_gen = msg%live_gen
          host%kind = lk_kind
          host%seg = lk_seg
          host%off = lk_off
@@ -8329,6 +8417,7 @@ contains
          end if
          made = capnp_ptr_t()
          made%msg => msg
+         made%live_gen = msg%live_gen
          made%kind = CAPNP_PK_CAP
          made%capidx = capidx
          if (present(caps)) then
@@ -8424,7 +8513,10 @@ contains
          integer :: j
          out = capnp_ptr_t()
          host = capnp_ptr_t()
-         if (associated(srcmsg)) host%msg => srcmsg
+         if (associated(srcmsg)) then
+            host%msg => srcmsg
+            host%live_gen = srcmsg%live_gen
+         end if
          select case (f%kind)
          case (sk_struct)
             host%kind = CAPNP_PK_STRUCT
@@ -11961,6 +12053,7 @@ contains
       type(capnp_ptr_t) :: host
       host = capnp_ptr_t()
       host%msg => msg
+      host%live_gen = msg%live_gen
       host%kind = CAPNP_PK_STRUCT
       host%seg = seg
       host%off = off
@@ -11986,6 +12079,7 @@ contains
       type(capnp_ptr_t) :: host
       host = capnp_ptr_t()
       host%msg => msg
+      host%live_gen = msg%live_gen
       host%kind = CAPNP_PK_STRUCT
       host%seg = seg
       host%off = off
@@ -12216,6 +12310,7 @@ contains
       type(capnp_ptr_t) :: src, dst
       src = capnp_ptr_t()
       src%msg => srcmsg
+      src%live_gen = srcmsg%live_gen
       src%kind = CAPNP_PK_STRUCT
       src%seg = sseg
       src%off = soff
@@ -12224,6 +12319,7 @@ contains
       src%depth = depth
       dst = capnp_ptr_t()
       dst%msg => msg
+      dst%live_gen = msg%live_gen
       dst%kind = CAPNP_PK_STRUCT
       dst%seg = dseg
       dst%off = doff

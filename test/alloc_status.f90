@@ -257,6 +257,7 @@ contains
       if (err /= CAPNP_OK) return
       cap = capnp_ptr_t()
       cap%msg => src
+      cap%live_gen = src%live_gen
       cap%kind = CAPNP_PK_CAP
       cap%capidx = 0_int64
    end subroutine cap_ends

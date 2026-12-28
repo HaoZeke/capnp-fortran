@@ -39,6 +39,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, VEC3_DWORDS, &
          VEC3_PWORDS, err)
    end function vec3_read_root

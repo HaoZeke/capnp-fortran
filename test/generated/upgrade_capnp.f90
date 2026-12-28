@@ -147,6 +147,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, OLD_DWORDS, &
          OLD_PWORDS, err)
    end function old_read_root
@@ -207,6 +208,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, NEW_DWORDS, &
          NEW_PWORDS, err)
    end function new_read_root
@@ -306,6 +308,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, INNER_DWORDS, &
          INNER_PWORDS, err)
    end function inner_read_root
@@ -346,6 +349,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, HOST_DWORDS, &
          HOST_PWORDS, err)
    end function host_read_root
@@ -468,6 +472,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, EL_DWORDS, &
          EL_PWORDS, err)
    end function el_read_root
@@ -521,6 +526,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, OLD_WRAP_DWORDS, &
          OLD_WRAP_PWORDS, err)
    end function old_wrap_read_root
@@ -595,6 +601,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, NEW_WRAP_DWORDS, &
          NEW_WRAP_PWORDS, err)
    end function new_wrap_read_root
@@ -658,6 +665,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, VOID_WRAP_DWORDS, &
          VOID_WRAP_PWORDS, err)
    end function void_wrap_read_root
@@ -709,6 +717,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, EL_WRAP_DWORDS, &
          EL_WRAP_PWORDS, err)
    end function el_wrap_read_root
@@ -772,6 +781,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, TINY_DWORDS, &
          TINY_PWORDS, err)
    end function tiny_read_root
@@ -812,6 +822,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, WIDE_DWORDS, &
          WIDE_PWORDS, err)
    end function wide_read_root
@@ -878,6 +889,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, TINY_LIST_DWORDS, &
          TINY_LIST_PWORDS, err)
    end function tiny_list_read_root
@@ -941,6 +953,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, WIDE_LIST_DWORDS, &
          WIDE_LIST_PWORDS, err)
    end function wide_list_read_root
@@ -1004,6 +1017,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, SHARE_DWORDS, &
          SHARE_PWORDS, err)
    end function share_read_root
@@ -1071,6 +1085,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, SHARE_WIDE_DWORDS, &
          SHARE_WIDE_PWORDS, err)
    end function share_wide_read_root
@@ -1151,6 +1166,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, LOOP_DWORDS, &
          LOOP_PWORDS, err)
    end function loop_read_root
@@ -1227,6 +1243,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, LOOP_WIDE_DWORDS, &
          LOOP_WIDE_PWORDS, err)
    end function loop_wide_read_root
@@ -1316,6 +1333,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, CYCLE_DWORDS, &
          CYCLE_PWORDS, err)
    end function cycle_read_root
@@ -1392,6 +1410,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, HOP_DWORDS, &
          HOP_PWORDS, err)
    end function hop_read_root

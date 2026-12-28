@@ -87,6 +87,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, ECHO_PING_PARAMS_DWORDS, &
          ECHO_PING_PARAMS_PWORDS, err)
    end function echo_ping_params_read_root
@@ -114,6 +115,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, ECHO_PING_RESULTS_DWORDS, &
          ECHO_PING_RESULTS_PWORDS, err)
    end function echo_ping_results_read_root
@@ -201,6 +203,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, HOLDER_DWORDS, &
          HOLDER_PWORDS, err)
    end function holder_read_root
@@ -236,7 +239,10 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
       q = capnp_ptr_t()
-      if (associated(h%p%msg)) q%msg => h%p%msg
+      if (associated(h%p%msg)) then
+         q%msg => h%p%msg
+         q%live_gen = h%p%live_gen
+      end if
       q%kind = CAPNP_PK_CAP
       q%capidx = c%cap%id
       call capnp_setp(h%p, 0, q, err)

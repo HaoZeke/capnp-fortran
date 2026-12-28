@@ -4834,6 +4834,7 @@ contains
       q%depth = 0
       q%frozen = .false.
       q%msg => null()
+      q%live_gen = 0
    end subroutine json_blank
 
    logical function json_prefix_word(p, i, slot) result(yes)
@@ -4863,6 +4864,7 @@ contains
       if (w == 0_int64) return
       base = at + 8_int64 + int(wp_offset(w), int64)*8_int64
       slot%msg => p%msg
+      slot%live_gen = p%live_gen
       slot%seg = 1
       slot%off = base
       slot%depth = p%depth + 1

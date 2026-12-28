@@ -803,6 +803,7 @@ contains
          return
       end if
       root%msg => msg
+      root%live_gen = msg%live_gen
       root%kind = CAPNP_PK_STRUCT
       root%seg = 1
       root%off = off
@@ -2319,6 +2320,7 @@ contains
       q%depth = 0
       q%frozen = .false.
       q%msg => null()
+      q%live_gen = 0
    end subroutine blank_handle
 
    subroutine copy_handle(dst, src)
@@ -2337,6 +2339,7 @@ contains
       dst%depth = src%depth
       dst%frozen = src%frozen
       dst%msg => src%msg
+      dst%live_gen = src%live_gen
    end subroutine copy_handle
 
    !> Read one pointer field from the arena prefix. False means the caller
@@ -2368,6 +2371,7 @@ contains
       if (w == 0_int64) return
       base = at + 8_int64 + int(wp_offset(w), int64)*8_int64
       slot%msg => p%msg
+      slot%live_gen = p%live_gen
       slot%seg = 1
       slot%off = base
       slot%depth = p%depth + 1

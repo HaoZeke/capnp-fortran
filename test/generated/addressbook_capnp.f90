@@ -55,6 +55,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, PERSON_DWORDS, &
          PERSON_PWORDS, err)
    end function person_read_root
@@ -251,6 +252,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, PERSON_PHONE_NUMBER_DWORDS, &
          PERSON_PHONE_NUMBER_PWORDS, err)
    end function person_phone_number_read_root
@@ -311,6 +313,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, ADDRESS_BOOK_DWORDS, &
          ADDRESS_BOOK_PWORDS, err)
    end function address_book_read_root

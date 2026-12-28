@@ -39,6 +39,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, STREAM_RESULT_DWORDS, &
          STREAM_RESULT_PWORDS, err)
    end function stream_result_read_root

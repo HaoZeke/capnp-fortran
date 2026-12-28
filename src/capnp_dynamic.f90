@@ -2578,7 +2578,10 @@ contains
          return
       end if
       value = capnp_ptr_t()
-      if (associated(p%msg)) value%msg => p%msg
+      if (associated(p%msg)) then
+         value%msg => p%msg
+         value%live_gen = p%live_gen
+      end if
       value%kind = CAPNP_PK_CAP
       value%capidx = capidx
       if (present(interface_id)) value%schema_id = interface_id

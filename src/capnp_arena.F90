@@ -156,6 +156,9 @@ module capnp_arena
       integer(int64) :: bump_len = -1_int64
       integer(int64) :: bump_cap = -1_int64
       integer(int64) :: bump_gen = 0_int64
+      ! Advanced once per builder init. Handles keep the value from the
+      ! bind, so a reused offset after reinit is still stale.
+      integer :: live_gen = 0
       ! Flat spare for an overflow loose array. The new bytes are allocated
       ! here, and the descriptor of this array is swapped with loose.
       integer(int8), allocatable :: overflow_spare(:)
@@ -279,6 +282,7 @@ contains
       call capnp_memset(c_loc(msg%arena_a(0_int64)), 0_c_int, &
                         int(CAPNP_WORD_BYTES, c_size_t))
       call stamp_assign_id(msg)
+      call advance_live_gen(msg)
    end subroutine init_default_builder
 
    !> Start a builder message. Word 0 of segment 1 is reserved and zeroed for
@@ -377,6 +381,7 @@ contains
          capnp__sb1(0:CAPNP_WORD_BYTES - 1) = 0_int8
       end if
       call stamp_assign_id(msg)
+      call advance_live_gen(msg)
    end subroutine capnp_message_init_builder
 
    !> Keep an owned segment's bytes and drop it from the live message.
@@ -490,6 +495,12 @@ contains
       type(capnp_segment_t), intent(inout) :: seg
       seg%bump_at = 0_int64
    end subroutine forget_bump
+
+   subroutine advance_live_gen(msg)
+      type(capnp_message_t), intent(inout) :: msg
+      msg%live_gen = msg%live_gen + 1
+      if (msg%live_gen == 0) msg%live_gen = 1
+   end subroutine advance_live_gen
 
    subroutine note_bump(msg)
       type(capnp_message_t), intent(inout) :: msg
@@ -697,6 +708,7 @@ contains
             dst%bump_len == src%bump_len .and. &
             dst%bump_cap == src%bump_cap .and. &
             dst%bump_gen == src%bump_gen .and. &
+            dst%live_gen == src%live_gen .and. &
             dst%nsegs == src%nsegs .and. dst%npad == src%npad .and. &
             (dst%is_builder .eqv. src%is_builder) .and. &
             dst%depth_limit == src%depth_limit .and. &
@@ -777,6 +789,7 @@ contains
       dst%segment_words = src%segment_words
       dst%next_words = src%next_words
       dst%npad = src%npad
+      dst%live_gen = src%live_gen
       call copy_live_fields(dst, src, stat)
       if (stat /= 0) return
       ! The field copy still holds the source's unpooled C addresses.

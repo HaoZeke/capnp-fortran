@@ -16,7 +16,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(70))
+      allocate (testsuite(71))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -157,6 +157,8 @@ contains
       testsuite(69)%test => test_reinit_stale_stores
       testsuite(70)%name = "reinit-trunc-segment"
       testsuite(70)%test => test_reinit_trunc_segment
+      testsuite(71)%name = "reinit-reuse-offset"
+      testsuite(71)%test => test_reinit_reuse_offset
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -1399,6 +1401,7 @@ contains
       cap%kind = CAPNP_PK_CAP
       cap%capidx = 7_int64
       cap%msg => msg
+      cap%live_gen = msg%live_gen
       call capnp_setp(root, 0, cap, err)
       call check(error, err == CAPNP_OK, 'capwire: setp cap')
       if (allocated(error)) return
@@ -3207,6 +3210,7 @@ contains
       if (allocated(error)) return
       got = capnp_ptr_t()
       got%msg => rmsg
+      got%live_gen = rmsg%live_gen
       got%kind = CAPNP_PK_LIST
       got%esize = CAPNP_SZ_VOID
       got%nelem = 64_int64
@@ -4126,6 +4130,7 @@ contains
       if (allocated(error)) return
       obj = capnp_ptr_t()
       obj%msg => msg
+      obj%live_gen = msg%live_gen
       call capnp_upgrade(host, 0, obj, 1, 0, err)
       call check(error, err == CAPNP_ERR_SEGMENT .and. msg%nsegs == nsegs .and. &
                  msg%bump_len == bump, 'stale stores: upgrade')
@@ -4231,6 +4236,53 @@ contains
       call hold_store(error, err, msg, nsegs, bump, 'trunc: copy empty composite')
       call capnp_message_free(msg)
    end subroutine test_reinit_trunc_segment
+
+   !> Reinit truncates segment 1, then the next struct is allocated at the
+   !> old offset. The old handle stays stale. The new handle is live.
+   subroutine test_reinit_reuse_offset(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: old, fresh, copied
+      integer(int8) :: raw(1)
+      integer(int64) :: bump, old_off
+      integer :: err, nsegs
+      raw(1) = iachar('Q', int8)
+      call capnp_message_init_builder(msg, err)
+      old = capnp_new_struct(msg, 1, 1, err)
+      call check(error, err == CAPNP_OK, 'reuse: first struct')
+      if (allocated(error)) return
+      old_off = old%off
+      call capnp_seg_live(old, err)
+      call check(error, err == CAPNP_OK, 'reuse: first handle is live')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      fresh = capnp_new_struct(msg, 1, 1, err)
+      call check(error, err == CAPNP_OK .and. fresh%off == old_off, &
+                 'reuse: new struct takes the old offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call capnp_seg_live(old, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old handle')
+      if (allocated(error)) return
+      call capnp_set_data(old, 0, raw, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old set data')
+      if (allocated(error)) return
+      call capnp_set_text(old, 0, 'hi', err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old set text')
+      if (allocated(error)) return
+      copied = capnp_copy(msg, old, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old copy')
+      if (allocated(error)) return
+      call capnp_seg_live(fresh, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'reuse: new handle is live')
+      if (allocated(error)) return
+      call capnp_set_bool(fresh, 0_int64, .true., err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == nsegs, &
+                 'reuse: new handle stores')
+      call capnp_message_free(msg)
+   end subroutine test_reinit_reuse_offset
 
    subroutine hold_store(error, err, msg, nsegs, bump, tag)
       type(error_type), allocatable, intent(inout) :: error

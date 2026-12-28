@@ -97,6 +97,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, WRITER_WRITE_PARAMS_DWORDS, &
          WRITER_WRITE_PARAMS_PWORDS, err)
    end function writer_write_params_read_root
@@ -144,6 +145,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, WRITER_DONE_PARAMS_DWORDS, &
          WRITER_DONE_PARAMS_PWORDS, err)
    end function writer_done_params_read_root
@@ -171,6 +173,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, WRITER_DONE_RESULTS_DWORDS, &
          WRITER_DONE_RESULTS_PWORDS, err)
    end function writer_done_results_read_root

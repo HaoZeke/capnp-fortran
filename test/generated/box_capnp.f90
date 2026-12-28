@@ -107,6 +107,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_DWORDS, &
          BOX_PWORDS, err)
    end function box_read_root
@@ -174,6 +175,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, NEST_DWORDS, &
          NEST_PWORDS, err)
    end function nest_read_root
@@ -273,6 +275,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_USE_DWORDS, &
          BOX_USE_PWORDS, err)
    end function box_use_read_root
@@ -480,6 +483,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, Q_DWORDS, &
          Q_PWORDS, err)
    end function q_read_root
@@ -547,6 +551,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, Q_USE_DWORDS, &
          Q_USE_PWORDS, err)
    end function q_use_read_root
@@ -610,6 +615,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, ITEM_DWORDS, &
          ITEM_PWORDS, err)
    end function item_read_root
@@ -650,6 +656,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BAG_USE_DWORDS, &
          BAG_USE_PWORDS, err)
    end function bag_use_read_root
@@ -705,6 +712,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_ANY_DWORDS, &
          BOX_ANY_PWORDS, err)
    end function box_any_read_root
@@ -764,6 +772,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_TEXT_DWORDS, &
          BOX_TEXT_PWORDS, err)
    end function box_text_read_root
@@ -823,6 +832,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_LIST_TEXT_DWORDS, &
          BOX_LIST_TEXT_PWORDS, err)
    end function box_list_text_read_root
@@ -906,6 +916,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, NEST_TEXT_DWORDS, &
          NEST_TEXT_PWORDS, err)
    end function nest_text_read_root
@@ -997,6 +1008,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, Q_TEXT_TEXT_TEXT_TEXT_DWORDS, &
          Q_TEXT_TEXT_TEXT_TEXT_PWORDS, err)
    end function q_text_text_text_text_read_root
@@ -1056,6 +1068,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_LIST_ITEM_DWORDS, &
          BOX_LIST_ITEM_PWORDS, err)
    end function box_list_item_read_root
