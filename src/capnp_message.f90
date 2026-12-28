@@ -10235,16 +10235,15 @@ contains
       ! elementCount is n + 1. 536870912 is rejected by capnp_new_list.
       if (n >= 536870911_int64) return
       nwords = (8_int64*(n + 1_int64) + 63_int64)/64_int64
-      if (.not. capnp_arena_bump(p%msg, p%seg, nwords, off)) return
-      if (n > 0_int64) then
-         block
-            integer(int8), pointer :: capnp__nb(:)
-            capnp__nb => seg_bytes(p%msg, p%seg)
-            if (.not. associated(capnp__nb)) return
-            call capnp_memcpy(c_loc(capnp__nb(off)), c_loc(str), &
-                              int(n, c_size_t))
-         end block
-      end if
+      if (.not. capnp_arena_bump(p%msg, p%seg, nwords, off, zero=.false.)) return
+      block
+         integer(int8), pointer :: capnp__nb(:)
+         capnp__nb => seg_bytes(p%msg, p%seg)
+         if (.not. associated(capnp__nb)) return
+         if (n > 0_int64) &
+            call capnp_memcpy(c_loc(capnp__nb(off)), c_loc(str), int(n, c_size_t))
+         call zero_text_tail(capnp__nb, off + n, nwords*CAPNP_WORD_BYTES - n)
+      end block
       rel = int(off/8_int64 - (slot/8_int64 + 1_int64), int32)
       call cp_put_i64(seg_bytes(p%msg, p%seg), slot, &
                       wp_make_list(rel, CAPNP_SZ_BYTE, n + 1_int64))
@@ -10394,7 +10393,7 @@ contains
          if (nwords > 0_int64) nfit = room/nwords
          if (nfit > left) nfit = left
          if (nfit > 0_int64) then
-            if (capnp_arena_bump(p%msg, p%seg, nfit*nwords, off)) then
+            if (capnp_arena_bump(p%msg, p%seg, nfit*nwords, off, zero=.false.)) then
                call write_text_near_run(p, idx, nfit, off, nwords, n, texts, lb)
                idx = idx + nfit
                cycle
@@ -10407,7 +10406,8 @@ contains
             if (nwords < 536870912_int64) nfit = room/(nwords + 1_int64)
             if (nfit > left) nfit = left
             if (nfit > 0_int64) then
-               if (capnp_arena_bump(p%msg, last, nfit*(nwords + 1_int64), off)) then
+               if (capnp_arena_bump(p%msg, last, nfit*(nwords + 1_int64), off, &
+                                    zero=.false.)) then
                   call write_text_far_run(p, last, idx, nfit, off, nwords, n, texts, lb)
                   idx = idx + nfit
                   cycle

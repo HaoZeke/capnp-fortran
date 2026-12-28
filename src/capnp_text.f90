@@ -1216,7 +1216,8 @@ contains
       type(capnp_ptr_t) :: root
       type(capnp_brand_env_t) :: env
       type(scan_t) :: sc
-      integer :: dw, pw
+      integer :: dw, pw, blind_to, aware_to
+      logical :: cut
       err = CAPNP_OK
       last_hard = .false.
       if (present(hard_failed)) hard_failed = .false.
@@ -1265,6 +1266,20 @@ contains
          last_hard = .true.
          if (present(hard_failed)) hard_failed = .true.
          return
+      end if
+      ! A parenthesis inside a string joins the next group for the message
+      ! split. The joined text is not a struct. The default struct is printed.
+      call span_paren_cut(text, 1, blind_to, cut)
+      if (cut) then
+         call match_close(text, 1, aware_to, err)
+         if (err == CAPNP_OK .and. blind_to > aware_to) then
+            err = CAPNP_ERR_ARG
+            sc%hard = .false.
+            last_hard = .false.
+            if (present(hard_failed)) hard_failed = .false.
+            return
+         end if
+         err = CAPNP_OK
       end if
       if (present(brand_env)) env = brand_env
       ! `(u16 = (foo)).bar` is one member expression, not a tuple.
@@ -2743,7 +2758,8 @@ contains
       type(scan_t), intent(inout) :: sc
       integer, intent(out) :: err
       type(capnp_ptr_t) :: fl, f, slot
-      integer :: tw
+      character(len=:), allocatable :: tok
+      integer :: tw, mark
       err = CAPNP_OK
       fl = node_struct_fields(schema%nodes(idx), err)
       if (err /= CAPNP_OK) return
@@ -2762,6 +2778,7 @@ contains
       end if
       slot = field_slot_type(f, err)
       if (err /= CAPNP_OK) return
+      slot = capnp_brand_resolve(env, slot)
       tw = type_which(slot)
       select case (tw)
       case (TYPE_VOID, TYPE_BOOL, TYPE_INT8, TYPE_INT16, TYPE_INT32, TYPE_INT64, &
@@ -2769,8 +2786,18 @@ contains
             TYPE_FLOAT64, TYPE_TEXT)
       case (TYPE_ENUM)
          ! A bare name is an external constant. Nothing is printed.
-         if (ident_start(sc)) sc%hard = .true.
-         err = CAPNP_ERR_ARG
+         ! true, false, void, nan, and inf are literals, so the message stays.
+         if (ident_start(sc)) then
+            mark = sc%i
+            call read_ident(sc, tok, err)
+            if (err == CAPNP_OK) then
+               if (.not. literal_name(tok)) sc%hard = .true.
+            end if
+            sc%i = mark
+            err = CAPNP_ERR_ARG
+         else
+            err = CAPNP_ERR_ARG
+         end if
          return
       case default
          err = CAPNP_ERR_ARG
@@ -3160,11 +3187,16 @@ contains
                return
             end if
          else
-            call capnp_codec_find_field(schema, idx, name, f, err)
+               call capnp_codec_find_field(schema, idx, name, f, err)
             if (err /= CAPNP_OK) then
                ! An unknown name is not evaluated, so `foo` here is not fatal.
+               ! `. foo` and import still adopt this struct.
+               at = sc%i
                call skip_field_value(sc, slot_ok)
-               if (.not. slot_ok) dirty = .true.
+               if (.not. slot_ok) then
+                  dirty = .true.
+                  if (unknown_adopts(sc%s, at)) sc%shaped = .true.
+               end if
                held = .true.
                err = CAPNP_OK
                if (sc%hard) then
@@ -3822,6 +3854,7 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: inner, el, dummy
       type(capnp_brand_env_t) :: cenv
+      character(len=:), allocatable :: nam
       integer :: tw, idx, at, mark
       err = CAPNP_OK
       tw = type_which(et)
@@ -3855,6 +3888,25 @@ contains
          call capnp_brand_enter(env, et, cenv, err)
          if (err /= CAPNP_OK) return
          call skip_ws(sc)
+         ! A finished name in a struct list writes 0 bytes.
+         ! true, false, void, nan, and inf stay in the list.
+         if (peek(sc) /= '(') then
+            if (ident_start(sc)) then
+               mark = sc%i
+               call read_ident(sc, nam, err)
+               if (err == CAPNP_OK) then
+                  if (.not. literal_name(nam)) then
+                     sc%hard = .true.
+                     sc%defer = .true.
+                     sc%i = mark
+                     err = CAPNP_ERR_ARG
+                     return
+                  end if
+               end if
+               sc%i = mark
+               err = CAPNP_OK
+            end if
+         end if
          ! A union group has no scalar shorthand. A finished name in the
          ! list still writes 0 bytes. The same text at the root keeps the
          ! message. true, false, void, nan, and inf stay in the list.
@@ -4112,8 +4164,6 @@ contains
       case (TYPE_BOOL)
          call read_ident(sc, tok, err)
          if (err /= CAPNP_OK) then
-            ! `1` is not a bool. The finished number still adopts the struct.
-            if (bool_number(sc)) sc%shaped = .true.
             call miss_other(sc, parens)
             return
          end if
@@ -4972,8 +5022,8 @@ contains
       type(buf_t), intent(inout) :: buf
       type(capnp_ptr_t), intent(in) :: q
       integer, intent(out) :: err
-      integer(int8), pointer :: bytes(:)
       type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), pointer :: bytes(:)
       integer(int64) :: n, i, last
       integer :: c, pos, stat
       logical :: plain
@@ -4991,21 +5041,25 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (q%seg < 1 .or. q%seg > q%msg%nsegs) then
-         err = CAPNP_ERR_KIND
-         return
-      end if
       call capnp_message_table(q%msg, segs)
       if (.not. associated(segs)) then
-         err = CAPNP_ERR_KIND
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (q%seg < 1 .or. q%seg > size(segs)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       call capnp_seg_view(segs(q%seg), bytes, q%msg)
       if (.not. associated(bytes)) then
-         err = CAPNP_ERR_KIND
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       last = q%off + q%nelem - 1_int64
+      if (q%off < 0_int64 .or. last < q%off .or. last >= size(bytes, kind=int64)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (bytes(last) /= 0_int8) then
          err = CAPNP_ERR_KIND
          return
@@ -6035,12 +6089,13 @@ contains
             in_hex = c == '"' .and. hex_open(sc%s, i)
             if (depth > 0) item(depth) = .true.
          else if (c == '(' .or. c == '[') then
+            ! A ) inside a string, then a group at depth 1, is not a token list.
+            ! The 65th opener is past the 1.6.1 lexer cap.
             if (depth >= MAX_DEPTH) then
                sc%hard = .true.
                err = CAPNP_ERR_ARG
                return
             end if
-            ! A ) inside a string, then a group at depth 1, is not a token list.
             if (c == '(') paren_depth = paren_depth + 1
             if (depth > 0) item(depth) = .true.
             if (depth >= cap) then
@@ -6079,15 +6134,14 @@ contains
                counts(depth) = counts(depth) + 1
                item(depth) = .false.
             end if
-         else if (depth > 0 .and. c /= ' ' .and. c /= achar(9) .and. &
-                  c /= achar(10) .and. c /= achar(13)) then
+         else if (.not. is_lex_ws(c)) then
             ! A token inside 64 parentheses or brackets writes 0 bytes.
             if (depth >= MAX_DEPTH) then
                sc%hard = .true.
                err = CAPNP_ERR_ARG
                return
             end if
-            item(depth) = .true.
+            if (depth > 0) item(depth) = .true.
          end if
          i = i + 1
       end do
@@ -10097,38 +10151,6 @@ contains
    end subroutine miss_name
 
    !> A value of the wrong shape. The next field stays unless the token is hard.
-   !> True when a bool value is a finished number. The cursor stays put.
-   function bool_number(sc) result(y)
-      type(scan_t), intent(inout) :: sc
-      logical :: y, was
-      integer :: mark, err
-      character(len=1) :: c
-      character(len=:), allocatable :: tok
-      y = .false.
-      if (sc%hard) return
-      mark = sc%i
-      was = sc%hard
-      c = peek(sc)
-      if (c == '+' .or. c == '-') then
-         sc%i = sc%i + 1
-         call skip_ws(sc)
-         c = peek(sc)
-      end if
-      if (capnp_dec_digit(c) < 0) then
-         sc%i = mark
-         sc%hard = was
-         return
-      end if
-      call read_numeric(sc, tok, err)
-      if (err == CAPNP_OK .and. .not. sc%hard) then
-         call skip_ws(sc)
-         c = peek(sc)
-         y = c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)
-      end if
-      sc%i = mark
-      sc%hard = was
-   end function bool_number
-
    subroutine miss_other(sc, parens)
       type(scan_t), intent(inout) :: sc
       integer, intent(in) :: parens
@@ -10157,6 +10179,12 @@ contains
          if (is_ident_start(peek(sc))) then
             sc%hard = .true.
             return
+         end if
+         call skip_ws(sc)
+         c = peek(sc)
+         if (err == CAPNP_OK) then
+            if (c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)) &
+               sc%shaped = .true.
          end if
          sc%i = mark
       end if
@@ -10272,11 +10300,50 @@ contains
       end do
    end subroutine drop_lists_through
 
+   !> `. name` and import on an unknown field still adopt the struct.
+   function unknown_adopts(text, at) result(y)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: at
+      logical :: y
+      integer :: i, n
+      character(len=1) :: c
+      y = .false.
+      n = len(text)
+      i = at
+      do while (i <= n)
+         c = text(i:i)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) exit
+         i = i + 1
+      end do
+      if (i > n) return
+      c = text(i:i)
+      if (c == '.') then
+         i = i + 1
+         if (i > n) return
+         c = text(i:i)
+         if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+             c /= achar(13)) return
+         do while (i <= n)
+            c = text(i:i)
+            if (c /= ' ' .and. c /= achar(9) .and. c /= achar(10) .and. &
+                c /= achar(13)) exit
+            i = i + 1
+         end do
+         if (i > n) return
+         y = is_ident_start(text(i:i))
+         return
+      end if
+      if (i + 5 <= n) then
+         if (text(i:i + 5) == 'import') y = .true.
+      end if
+   end function unknown_adopts
+
    !> Skip the value of an unknown field. `clean` is false when junk follows it.
    subroutine skip_field_value(sc, clean)
       type(scan_t), intent(inout) :: sc
       logical, intent(out) :: clean
-      integer :: depth, mark, tok, tend
+      integer :: depth, mark
       character(len=1) :: c, q
       logical :: esc
       clean = .true.
@@ -10292,9 +10359,19 @@ contains
          clean = .false.
          return
       end if
-      tok = sc%i
+      if (c == '0') then
+         if (sc%i < sc%n) then
+            q = sc%s(sc%i + 1:sc%i + 1)
+            if (q == '8' .or. q == '9') then
+               ! `08` is the token 0. The next digit is a second token.
+               clean = .false.
+               call skip_to_delim(sc)
+               call drop_skipped_lists(sc, mark)
+               return
+            end if
+         end if
+      end if
       call consume_primary(sc)
-      tend = sc%i
       if (sc%hard) then
          call drop_skipped_lists(sc, mark)
          return
@@ -10348,8 +10425,6 @@ contains
       call skip_ws(sc)
       c = peek(sc)
       if (c == ',' .or. c == ')' .or. c == ']' .or. c == achar(0)) then
-         ! `08` is not one token. The unknown field does not adopt the struct.
-         if (bad_octal_token(sc%s, tok, tend)) clean = .false.
          call drop_skipped_lists(sc, mark)
          return
       end if
@@ -10357,27 +10432,6 @@ contains
       call skip_to_delim(sc)
       call drop_skipped_lists(sc, mark)
    end subroutine skip_field_value
-
-   !> True when [a, b) is 0 followed by digits and one of those digits is 8 or 9.
-   !> `00` and `07` are octal. `08` is not one token.
-   pure function bad_octal_token(s, a, b) result(y)
-      character(len=*), intent(in) :: s
-      integer, intent(in) :: a, b
-      logical :: y
-      integer :: i
-      character(len=1) :: c
-      y = .false.
-      if (a < 1 .or. b <= a .or. b - 1 > len(s)) return
-      if (s(a:a) /= '0') return
-      if (a + 1 < b) then
-         if (s(a + 1:a + 1) == 'x' .or. s(a + 1:a + 1) == 'X') return
-      end if
-      do i = a + 1, b - 1
-         c = s(i:i)
-         if (c < '0' .or. c > '9') return
-         if (c == '8' .or. c == '9') y = .true.
-      end do
-   end function bad_octal_token
 
    subroutine consume_primary(sc)
       type(scan_t), intent(inout) :: sc
@@ -10714,6 +10768,13 @@ contains
       y = .true.
    end function text_int_body
 
+   pure function is_lex_ws(c) result(y)
+      character(len=1), intent(in) :: c
+      logical :: y
+      y = c == ' ' .or. c == achar(9) .or. c == achar(10) .or. c == achar(11) .or. &
+          c == achar(12) .or. c == achar(13)
+   end function is_lex_ws
+
    pure function is_ident_start(c) result(y)
       character(len=1), intent(in) :: c
       logical :: y
@@ -10826,7 +10887,6 @@ contains
       end if
    end function list_readable
 
-
    !> 1.4.0 message scan. '(' and ')' count, and '#' starts a comment,
    !> including inside a string. endpos is the next top-level '(' or len+1.
    subroutine capnp_text_blind_end(text, from, endpos)
@@ -10872,7 +10932,10 @@ contains
    end subroutine capnp_text_blind_end
 
    !> True when [from, to] is 1 or more parenthesized groups.
-   !> A '.' name chain may follow a group. A missing name leaves ok false.
+   !> A '.' name chain may follow a group, and another group may follow
+   !> that chain. A missing name after '.' leaves ok false.
+   !> A string hides a parenthesis. Whitespace, a BOM, and a comment are
+   !> skipped. Any other token leaves ok false.
    subroutine capnp_text_paren_groups(text, from, to, ok)
       character(len=*), intent(in) :: text
       integer, intent(in) :: from, to
@@ -10903,6 +10966,8 @@ contains
       ok = any
    end subroutine capnp_text_paren_groups
 
+   !> Advance past whitespace, a '#' comment, and a UTF-8 BOM.
+   !> i stays at the next token or at to + 1.
    subroutine skip_group_gap(text, i, to)
       character(len=*), intent(in) :: text
       integer, intent(inout) :: i
@@ -10932,6 +10997,8 @@ contains
       end do
    end subroutine skip_group_gap
 
+   !> Consume 1 or more '.' name pieces. A missing name leaves ok false.
+   !> i moves past the chain when ok is true.
    subroutine take_group_name(text, i, to, ok)
       character(len=*), intent(in) :: text
       integer, intent(inout) :: i
@@ -10967,30 +11034,15 @@ contains
       end do
    end subroutine take_group_name
 
-   pure function is_lex_ws(c) result(y)
-      character(len=1), intent(in) :: c
-      logical :: y
-      y = c == ' ' .or. c == achar(9) .or. c == achar(10) .or. c == achar(11) .or. &
-          c == achar(12) .or. c == achar(13)
-   end function is_lex_ws
-
    !> True when the 1.4.0 lexer accepts every token in text.
    subroutine capnp_text_lex_ok(text, ok)
-      character(len=*), intent(in), target :: text
+      character(len=*), intent(in) :: text
       logical, intent(out) :: ok
-      type(scan_t) :: sc
-      integer :: err
-      ok = .false.
-      sc%s => text
-      sc%n = len(text)
-      sc%i = 1
-      call lex_token_chars(sc, err)
-      if (err /= CAPNP_OK) return
-      call lex_glued_numbers(sc, err)
-      ok = err == CAPNP_OK
+      ok = text_lexes(text)
    end subroutine capnp_text_lex_ok
 
    !> True when no token sits inside 64 parentheses or brackets.
+   !> index_lists sets the hard flag for that token and for a 65th opener.
    subroutine capnp_text_depth_ok(text, ok)
       character(len=*), intent(in), target :: text
       logical, intent(out) :: ok
@@ -11004,197 +11056,5 @@ contains
       if (err == CAPNP_ERR_ALLOC) return
       ok = .not. sc%hard
    end subroutine capnp_text_depth_ok
-
-   subroutine lex_token_chars(sc, err)
-      type(scan_t), intent(inout) :: sc
-      integer, intent(out) :: err
-      integer :: i
-      character(len=1) :: c
-      logical :: in_cmt, in_str, in_raw, bad
-      err = CAPNP_OK
-      in_cmt = .false.
-      in_str = .false.
-      in_raw = .false.
-      i = 1
-      do while (i <= sc%n)
-         c = sc%s(i:i)
-         if (in_cmt) then
-            if (c == achar(10)) in_cmt = .false.
-            i = i + 1
-            cycle
-         end if
-         if (in_str) then
-            if (in_raw) then
-               if (c == achar(10) .or. c == achar(13)) in_str = .false.
-               i = i + 1
-               cycle
-            end if
-            if (c == '\') then
-               i = i + 2
-               cycle
-            else if (c == '"') then
-               in_str = .false.
-            end if
-            i = i + 1
-            cycle
-         end if
-         if (c == '#') then
-            in_cmt = .true.
-            i = i + 1
-         else if (c == '"') then
-            if (i >= 3) then
-               if (sc%s(i - 2:i) == '0x"') then
-                  in_str = .true.
-                  in_raw = .false.
-                  i = i + 1
-                  cycle
-               end if
-            end if
-            call lex_check_string(sc%s, i, bad)
-            if (bad) then
-               sc%hard = .true.
-               err = CAPNP_ERR_ARG
-               return
-            end if
-         else if (c == '`') then
-            in_str = .true.
-            in_raw = .true.
-            i = i + 1
-         else if (is_lex_ws(c) .or. is_ident_start(c) .or. is_op_char(c) .or. &
-                  (c >= '0' .and. c <= '9') .or. c == '(' .or. c == ')' .or. &
-                  c == '[' .or. c == ']' .or. c == ',') then
-            i = i + 1
-         else if (i + 2 <= sc%n) then
-            if (sc%s(i:i + 2) == char(239)//char(187)//char(191)) then
-               i = i + 3
-            else
-               sc%hard = .true.
-               err = CAPNP_ERR_ARG
-               return
-            end if
-         else
-            sc%hard = .true.
-            err = CAPNP_ERR_ARG
-            return
-         end if
-      end do
-   end subroutine lex_token_chars
-
-   subroutine lex_check_string(s, i, bad)
-      character(len=*), intent(in) :: s
-      integer, intent(inout) :: i
-      logical, intent(out) :: bad
-      character(len=1) :: e
-      integer :: k, n
-      bad = .true.
-      n = len(s)
-      i = i + 1
-      do while (i <= n)
-         if (s(i:i) == achar(10)) return
-         if (s(i:i) == '"') then
-            i = i + 1
-            bad = .false.
-            return
-         end if
-         if (s(i:i) /= '\') then
-            i = i + 1
-            cycle
-         end if
-         if (i + 1 > n) return
-         e = s(i + 1:i + 1)
-         select case (e)
-         case ('a', 'b', 'f', 'n', 'r', 't', 'v', "'", '"', '\', '?')
-            i = i + 2
-         case ('x')
-            if (i + 3 > n) return
-            if (capnp_hex_digit(s(i + 2:i + 2)) < 0) return
-            if (capnp_hex_digit(s(i + 3:i + 3)) < 0) return
-            i = i + 4
-         case ('0':'7')
-            i = i + 2
-            k = 0
-            do while (k < 2 .and. i <= n)
-               if (s(i:i) < '0' .or. s(i:i) > '7') exit
-               i = i + 1
-               k = k + 1
-            end do
-         case default
-            return
-         end select
-      end do
-   end subroutine lex_check_string
-
-   !> A glued number anywhere in the text is a lex error.
-   subroutine lex_glued_numbers(sc, err)
-      type(scan_t), intent(inout) :: sc
-      integer, intent(out) :: err
-      integer :: i, start
-      character(len=1) :: c
-      logical :: in_cmt, in_str, in_raw
-      err = CAPNP_OK
-      in_cmt = .false.
-      in_str = .false.
-      in_raw = .false.
-      i = 1
-      do while (i <= sc%n)
-         c = sc%s(i:i)
-         if (in_cmt) then
-            if (c == achar(10)) in_cmt = .false.
-            i = i + 1
-            cycle
-         end if
-         if (in_str) then
-            if (in_raw) then
-               if (c == achar(10) .or. c == achar(13)) in_str = .false.
-               i = i + 1
-               cycle
-            end if
-            if (c == '\') then
-               i = i + 2
-               cycle
-            else if (c == '"') then
-               in_str = .false.
-            end if
-            i = i + 1
-            cycle
-         end if
-         if (c == '#') then
-            in_cmt = .true.
-            i = i + 1
-            cycle
-         else if (c == '"' .or. c == '`') then
-            in_str = .true.
-            in_raw = c == '`'
-            i = i + 1
-            cycle
-         else if (is_ident_start(c)) then
-            i = i + 1
-            do while (i <= sc%n)
-               if (.not. is_ident_cont(sc%s(i:i))) exit
-               i = i + 1
-            end do
-            cycle
-         else if (c >= '0' .and. c <= '9') then
-            start = i
-            sc%i = i
-            call scan_number(sc, err)
-            if (sc%hard) then
-               err = CAPNP_ERR_ARG
-               return
-            end if
-            if (sc%i > start) then
-               i = sc%i
-            else
-               i = start + 1
-            end if
-            err = CAPNP_OK
-            cycle
-         end if
-         i = i + 1
-      end do
-      sc%i = 1
-      err = CAPNP_OK
-   end subroutine lex_glued_numbers
-
 
 end module capnp_text

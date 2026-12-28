@@ -2234,8 +2234,10 @@ contains
       type(capnp_ptr_t), intent(in) :: f, src, dst
       type(capnp_brand_env_t), intent(in) :: env
       integer, intent(out) :: err
-      type(capnp_ptr_t) :: t, q
-      integer :: tw, gidx
+      type(capnp_ptr_t) :: t, q, dv
+      character(len=:), allocatable :: deftext
+      integer(int8), allocatable :: defbytes(:)
+      integer :: tw, gidx, idx, dw, pw
       integer(int64) :: off
       err = CAPNP_OK
       if (field_which(f) == FIELD_GROUP) then
@@ -2281,7 +2283,58 @@ contains
          call capnp_set_f64(dst, off*8_int64, capnp_get_f64(src, off*8_int64), err)
       case (TYPE_ENUM)
          call capnp_set_u16(dst, off*2_int64, capnp_get_u16(src, off*2_int64), err)
-      case (TYPE_TEXT, TYPE_DATA, TYPE_LIST, TYPE_STRUCT, TYPE_INTERFACE, TYPE_ANY_POINTER)
+      case (TYPE_TEXT)
+         q = capnp_getp(src, int(off), err)
+         if (err /= CAPNP_OK) return
+         if (q%kind == CAPNP_PK_NULL .and. field_slot_had_default(f)) then
+            dv = field_slot_default(f, err)
+            if (err /= CAPNP_OK) return
+            if (dv%kind /= CAPNP_PK_NULL) then
+               call value_text(dv, deftext, err)
+               if (err /= CAPNP_OK) return
+               call capnp_set_text(dst, int(off), deftext, err)
+               return
+            end if
+         end if
+         call capnp_setp(dst, int(off), q, err)
+      case (TYPE_DATA)
+         q = capnp_getp(src, int(off), err)
+         if (err /= CAPNP_OK) return
+         if (q%kind == CAPNP_PK_NULL .and. field_slot_had_default(f)) then
+            dv = field_slot_default(f, err)
+            if (err /= CAPNP_OK) return
+            if (dv%kind /= CAPNP_PK_NULL) then
+               call value_data(dv, defbytes, err)
+               if (err /= CAPNP_OK) return
+               call capnp_set_data(dst, int(off), defbytes, err)
+               return
+            end if
+         end if
+         call capnp_setp(dst, int(off), q, err)
+      case (TYPE_STRUCT)
+         q = capnp_getp(src, int(off), err)
+         if (err /= CAPNP_OK) return
+         if (q%kind == CAPNP_PK_NULL) then
+            if (field_slot_had_default(f)) then
+               dv = field_slot_default(f, err)
+               if (err /= CAPNP_OK) return
+               if (dv%kind /= CAPNP_PK_NULL) then
+                  q = value_pointer(dv, err)
+                  if (err /= CAPNP_OK) return
+               end if
+            end if
+            if (q%kind == CAPNP_PK_NULL) then
+               idx = capnp_codec_find_id(schema, type_type_id(t))
+               if (idx /= 0) then
+                  dw = node_struct_data_words(schema%nodes(idx))
+                  pw = node_struct_pointer_count(schema%nodes(idx))
+                  q = capnp_codec_new_struct(dst, dw, pw, err)
+                  if (err /= CAPNP_OK) return
+               end if
+            end if
+         end if
+         call capnp_setp(dst, int(off), q, err)
+      case (TYPE_LIST, TYPE_INTERFACE, TYPE_ANY_POINTER)
          q = capnp_getp(src, int(off), err)
          if (err /= CAPNP_OK) return
          call capnp_setp(dst, int(off), q, err)
