@@ -45,7 +45,7 @@ module capnp_packed
       integer :: state = US_TAG
       integer :: tag = 0
       integer :: bit = 0                 ! next tag bit to inspect
-      integer(int8) :: word(0:7)
+      integer(int8) :: word(0:7) = 0_int8
       integer(int64) :: raw_left = 0_int64 ! raw bytes still owed
    end type capnp_unpacker_t
 
