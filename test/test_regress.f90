@@ -5111,8 +5111,6 @@ contains
       end if
    end subroutine run_nonstruct_root
 
-   !> Short text of a Brand(Text) field. The group parameter is Text, so
-   !> value prints as a string. Cap'n Proto 1.4.0 is the reference.
    subroutine run_brand_text(error)
       type(error_type), allocatable, intent(out) :: error
       character(len=:), allocatable :: src

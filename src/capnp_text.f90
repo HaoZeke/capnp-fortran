@@ -2075,7 +2075,6 @@ contains
       end select
    end subroutine store_plan_default
 
-   !> branded is true when the struct type has one or more brand scopes.
    subroutine plan_mark_brand(t, branded, err)
       type(capnp_ptr_t), intent(in) :: t
       logical, intent(out) :: branded
