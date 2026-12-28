@@ -62,8 +62,16 @@ module capnp_text
    end type prefix_t
 
    public :: prefix_bind, prefix_struct, prefix_root
-   public :: prefix_bool, prefix_i64, prefix_f64, prefix_put_int
+   public :: prefix_bool, prefix_i64, prefix_f64, prefix_f32, prefix_put_int
    public :: prefix_text, prefix_i32_list
+
+   !> Included into each prefix store as one span check.
+   !> FIT_LIVE checks the struct against the bump length.
+   !> FIT_FIELD also requires the written bytes in the data section.
+   !> FIT_ROOT also requires the 8-byte root word inside that length.
+   integer, parameter :: FIT_LIVE = 0
+   integer, parameter :: FIT_FIELD = 1
+   integer, parameter :: FIT_ROOT = 2
 
    !> Flags one encode raises while it walks the message.
    type :: enc_flags_t
@@ -861,7 +869,15 @@ contains
          call capnp_set_root(msg, root, err)
          return
       end if
-      call capnp_seg_live(root, err)
+      block
+         integer :: pfit_mode
+         integer(int64) :: pfit_byte, pfit_nbytes
+         integer(int64) :: span, nlen, nbits, dend, send
+         pfit_mode = FIT_ROOT
+         pfit_byte = 0_int64
+         pfit_nbytes = 0_int64
+         include 'prefix_fit.inc'
+      end block
       if (err /= CAPNP_OK) return
       if (cp_get_i64(msg%arena_a, 0_int64) /= 0_int64) then
          call capnp_set_root(msg, root, err)
@@ -889,9 +905,21 @@ contains
          call capnp_set_bool(root, bit_off, v, err, default=def)
          return
       end if
-      call capnp_seg_live(root, err)
+      if (bit_off < 0_int64) then
+         byte = -1_int64
+      else
+         byte = root%off + bit_off/8_int64
+      end if
+      block
+         integer :: pfit_mode
+         integer(int64) :: pfit_byte, pfit_nbytes
+         integer(int64) :: span, nlen, nbits, dend, send
+         pfit_mode = FIT_FIELD
+         pfit_byte = byte
+         pfit_nbytes = 1_int64
+         include 'prefix_fit.inc'
+      end block
       if (err /= CAPNP_OK) return
-      byte = root%off + bit_off/8_int64
       if (v .neqv. def) then
          msg%arena_a(byte) = ibset(msg%arena_a(byte), int(mod(bit_off, 8_int64)))
       else
@@ -910,7 +938,15 @@ contains
          call capnp_set_i64(root, off, iv, err, default=def)
          return
       end if
-      call capnp_seg_live(root, err)
+      block
+         integer :: pfit_mode
+         integer(int64) :: pfit_byte, pfit_nbytes
+         integer(int64) :: span, nlen, nbits, dend, send
+         pfit_mode = FIT_FIELD
+         pfit_byte = root%off + off
+         pfit_nbytes = 8_int64
+         include 'prefix_fit.inc'
+      end block
       if (err /= CAPNP_OK) return
       call cp_put_i64(msg%arena_a, root%off + off, ieor(iv, def))
       err = CAPNP_OK
@@ -928,7 +964,15 @@ contains
          call capnp_set_f64(root, off, fv, err, default=def)
          return
       end if
-      call capnp_seg_live(root, err)
+      block
+         integer :: pfit_mode
+         integer(int64) :: pfit_byte, pfit_nbytes
+         integer(int64) :: span, nlen, nbits, dend, send
+         pfit_mode = FIT_FIELD
+         pfit_byte = root%off + off
+         pfit_nbytes = 8_int64
+         include 'prefix_fit.inc'
+      end block
       if (err /= CAPNP_OK) return
       bits = ieor(cp_f64_bits(fv), cp_f64_bits(def))
       call cp_put_i64(msg%arena_a, root%off + off, bits)
@@ -947,7 +991,15 @@ contains
          call capnp_set_f32(root, off, fv, err, default=def)
          return
       end if
-      call capnp_seg_live(root, err)
+      block
+         integer :: pfit_mode
+         integer(int64) :: pfit_byte, pfit_nbytes
+         integer(int64) :: span, nlen, nbits, dend, send
+         pfit_mode = FIT_FIELD
+         pfit_byte = root%off + off
+         pfit_nbytes = 4_int64
+         include 'prefix_fit.inc'
+      end block
       if (err /= CAPNP_OK) return
       bits = ieor(cp_f32_bits(fv), cp_f32_bits(def))
       call cp_put_i32(msg%arena_a, root%off + off, bits)
@@ -969,42 +1021,73 @@ contains
          call plain_put_int(root, pf, iv, err)
          return
       end if
-      call capnp_seg_live(root, err)
+      at = 0_int64
+      u = 0_int64
+      select case (pf%tw)
+      case (TYPE_INT8, TYPE_UINT8)
+         at = root%off + pf%off
+         u = 1_int64
+      case (TYPE_INT16, TYPE_UINT16)
+         at = root%off + pf%off*2_int64
+         u = 2_int64
+      case (TYPE_INT32, TYPE_UINT32)
+         at = root%off + pf%off*4_int64
+         u = 4_int64
+      case (TYPE_INT64, TYPE_UINT64)
+         at = root%off + pf%off*8_int64
+         u = 8_int64
+      case default
+         block
+            integer :: pfit_mode
+            integer(int64) :: pfit_byte, pfit_nbytes
+            integer(int64) :: span, nlen, nbits, dend, send
+            pfit_mode = FIT_LIVE
+            pfit_byte = 0_int64
+            pfit_nbytes = 0_int64
+            include 'prefix_fit.inc'
+         end block
+         if (err /= CAPNP_OK) return
+         err = CAPNP_ERR_KIND
+         return
+      end select
+      block
+         integer :: pfit_mode
+         integer(int64) :: pfit_byte, pfit_nbytes
+         integer(int64) :: span, nlen, nbits, dend, send
+         pfit_mode = FIT_FIELD
+         pfit_byte = at
+         pfit_nbytes = u
+         include 'prefix_fit.inc'
+      end block
       if (err /= CAPNP_OK) return
-      err = CAPNP_OK
       select case (pf%tw)
       case (TYPE_INT8)
          b = ieor(int(iv, int8), capnp_def_i8(pf%def))
-         call cp_put_i8(msg%arena_a, root%off + pf%off, b)
+         call cp_put_i8(msg%arena_a, at, b)
       case (TYPE_INT16)
-         at = root%off + pf%off*2_int64
          call cp_put_i16(msg%arena_a, at, ieor(int(iv, int16), capnp_def_i16(pf%def)))
       case (TYPE_INT32)
-         at = root%off + pf%off*4_int64
          call cp_put_i32(msg%arena_a, at, ieor(int(iv, int32), capnp_def_i32(pf%def)))
       case (TYPE_INT64)
-         at = root%off + pf%off*8_int64
          call cp_put_i64(msg%arena_a, at, ieor(iv, capnp_def_i64(pf%def)))
       case (TYPE_UINT8)
          x16 = iand(ieor(int(iv, int16), capnp_def_u8(pf%def)), 255_int16)
          u = int(x16, int64)
          if (u > 127_int64) u = u - 256_int64
-         call cp_put_i8(msg%arena_a, root%off + pf%off, int(u, int8))
+         call cp_put_i8(msg%arena_a, at, int(u, int8))
       case (TYPE_UINT16)
          x32 = iand(ieor(int(iv, int32), capnp_def_u16(pf%def)), 65535_int32)
          u = int(x32, int64)
          if (u > 32767_int64) u = u - 65536_int64
-         call cp_put_i16(msg%arena_a, root%off + pf%off*2_int64, int(u, int16))
+         call cp_put_i16(msg%arena_a, at, int(u, int16))
       case (TYPE_UINT32)
          u = iand(ieor(iv, capnp_def_u32(pf%def)), 4294967295_int64)
          if (u > 2147483647_int64) u = u - 4294967296_int64
-         call cp_put_i32(msg%arena_a, root%off + pf%off*4_int64, int(u, int32))
+         call cp_put_i32(msg%arena_a, at, int(u, int32))
       case (TYPE_UINT64)
-         at = root%off + pf%off*8_int64
          call cp_put_i64(msg%arena_a, at, ieor(iv, capnp_def_i64(pf%def)))
-      case default
-         err = CAPNP_ERR_KIND
       end select
+      err = CAPNP_OK
    end subroutine prefix_put_int
 
    subroutine prefix_text(msg, cur, root, slot, str, err)
@@ -1026,7 +1109,15 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      call capnp_seg_live(root, err)
+      block
+         integer :: pfit_mode
+         integer(int64) :: pfit_byte, pfit_nbytes
+         integer(int64) :: span, nlen, nbits, dend, send
+         pfit_mode = FIT_LIVE
+         pfit_byte = 0_int64
+         pfit_nbytes = 0_int64
+         include 'prefix_fit.inc'
+      end block
       if (err /= CAPNP_OK) return
       nwords = (8_int64*(n + 1_int64) + 63_int64)/64_int64
       need = nwords*8_int64
@@ -1066,7 +1157,15 @@ contains
       off = 0_int64
       if (cur%live .and. root%seg == 1 .and. count >= 0_int64 .and. &
           count < 536870912_int64 .and. slot >= 0 .and. slot < root%pwords) then
-         call capnp_seg_live(root, err)
+         block
+            integer :: pfit_mode
+            integer(int64) :: pfit_byte, pfit_nbytes
+            integer(int64) :: span, nlen, nbits, dend, send
+            pfit_mode = FIT_LIVE
+            pfit_byte = 0_int64
+            pfit_nbytes = 0_int64
+            include 'prefix_fit.inc'
+         end block
          if (err /= CAPNP_OK) return
          if (.not. prefix_synced(msg, cur)) then
             cur%live = .false.

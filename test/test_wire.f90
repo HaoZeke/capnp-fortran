@@ -7,12 +7,15 @@ module test_wire
    use capnp_dynamic, only: capnp_dyn_schema_t, capnp_dyn_load, capnp_dyn_find, &
                             capnp_dyn_field_schema, capnp_dyn_free, capnp_dyn_new_root, &
                             capnp_dyn_set_bool, capnp_dyn_setp, capnp_dyn_init_struct, &
-                            capnp_dyn_init_list, capnp_dyn_getp, capnp_dyn_set_text
+                            capnp_dyn_init_list, capnp_dyn_getp, capnp_dyn_set_text, &
+                            capnp_plan_field_t
    use rpc_capnp, only: message_t, message_new, message_unimplemented_init, &
                         payload_t, payload_new, payload_content_set, &
                         exception_t, exception_new, exception_reason_set
-   use capnp_schema, only: type_list_element
-   use capnp_text, only: prefix_t, prefix_bind, prefix_struct, prefix_i64
+   use capnp_schema, only: type_list_element, TYPE_INT64
+   use capnp_text, only: prefix_t, prefix_bind, prefix_struct, prefix_i64, &
+                         prefix_f64, prefix_f32, prefix_bool, prefix_root, &
+                         prefix_put_int
    use capnp_union, only: capnp_set_which
    implicit none
    private
@@ -25,7 +28,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(74))
+      allocate (testsuite(75))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -174,6 +177,8 @@ contains
       testsuite(73)%test => test_seg1_dead_span
       testsuite(74)%name = "short-live-store"
       testsuite(74)%test => test_short_live_store
+      testsuite(75)%name = "prefix-field-span"
+      testsuite(75)%test => test_prefix_field_span
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -4826,6 +4831,117 @@ contains
                  'short: empty prefix struct')
       call capnp_message_free(msg)
    end subroutine test_short_live_store
+
+   !> A field that ends past the struct data section returns bounds before
+   !> any arena byte changes. A field that fits still stores.
+   subroutine test_prefix_field_span(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: root
+      type(prefix_t) :: cur
+      type(capnp_plan_field_t) :: pf
+      integer(int8) :: snap(0:127)
+      integer(int64) :: bump
+      integer :: err
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. size(msg%arena_a) >= 128, 'field: init')
+      if (allocated(error)) return
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. cur%live .and. root%dwords == 1 .and. &
+                 msg%bump_len == root%off + 8_int64, 'field: 1-word struct')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      snap = msg%arena_a(0:127)
+      call prefix_i64(msg, cur, root, 8_int64, 9_int64, 0_int64, err)
+      call field_hold(error, err, msg, bump, snap, 'field: i64 past 1 word')
+      if (allocated(error)) return
+      call prefix_f64(msg, cur, root, 8_int64, 1.5_real64, 0.0_real64, err)
+      call field_hold(error, err, msg, bump, snap, 'field: f64 past 1 word')
+      if (allocated(error)) return
+      call prefix_f32(msg, cur, root, 8_int64, 1.5_real32, 0.0_real32, err)
+      call field_hold(error, err, msg, bump, snap, 'field: f32 past 1 word')
+      if (allocated(error)) return
+      pf%tw = TYPE_INT64
+      pf%off = 1_int64
+      call prefix_put_int(msg, cur, root, pf, 9_int64, err)
+      call field_hold(error, err, msg, bump, snap, 'field: int64 offset 1')
+      if (allocated(error)) return
+      call prefix_bool(msg, cur, root, 64_int64, .true., .false., err)
+      call field_hold(error, err, msg, bump, snap, 'field: bool past 1 word')
+      if (allocated(error)) return
+      call prefix_i64(msg, cur, root, 0_int64, 9_int64, 0_int64, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump .and. &
+                 any(msg%arena_a(0:127) /= snap), 'field: i64 in range')
+      if (allocated(error)) return
+      call prefix_f64(msg, cur, root, 0_int64, 1.5_real64, 0.0_real64, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, 'field: f64 in range')
+      if (allocated(error)) return
+      call prefix_f32(msg, cur, root, 0_int64, 1.5_real32, 0.0_real32, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, 'field: f32 in range')
+      if (allocated(error)) return
+      pf%off = 0_int64
+      call prefix_put_int(msg, cur, root, pf, 4_int64, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, 'field: int64 offset 0')
+      if (allocated(error)) return
+      call prefix_bool(msg, cur, root, 0_int64, .true., .false., err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, 'field: bool in range')
+      if (allocated(error)) return
+      call prefix_root(msg, cur, root, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, 'field: root in range')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 0, 0, err)
+      call check(error, err == CAPNP_OK .and. root%off == msg%bump_len .and. &
+                 root%dwords == 0, 'field: empty struct')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      snap = msg%arena_a(0:127)
+      call prefix_bool(msg, cur, root, 0_int64, .true., .false., err)
+      call field_hold(error, err, msg, bump, snap, 'field: bool on empty struct')
+      if (allocated(error)) return
+      call prefix_bool(msg, cur, root, -1_int64, .true., .false., err)
+      call field_hold(error, err, msg, bump, snap, 'field: negative bool')
+      if (allocated(error)) return
+      root%off = 0_int64
+      msg%bump_len = 0_int64
+      msg%fix_a(1)%len = 0_int64
+      bump = 0_int64
+      snap = msg%arena_a(0:127)
+      call prefix_root(msg, cur, root, err)
+      call field_hold(error, err, msg, bump, snap, 'field: root at bump 0')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 1, 0, err)
+      call check(error, err == CAPNP_OK, 'field: struct before reinit')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. size(msg%arena_a) >= 128, 'field: reinit')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      snap = msg%arena_a(0:127)
+      call prefix_i64(msg, cur, root, 0_int64, 9_int64, 0_int64, err)
+      call field_hold(error, err, msg, bump, snap, 'field: stale prefix i64')
+      call capnp_message_free(msg)
+   end subroutine test_prefix_field_span
+
+   subroutine field_hold(error, err, msg, bump, snap, tag)
+      type(error_type), allocatable, intent(inout) :: error
+      integer, intent(in) :: err
+      type(capnp_message_t), intent(in) :: msg
+      integer(int64), intent(in) :: bump
+      integer(int8), intent(in) :: snap(0:127)
+      character(len=*), intent(in) :: tag
+      if (allocated(error)) return
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:127) == snap), tag)
+   end subroutine field_hold
 
    subroutine hold_store(error, err, msg, nsegs, bump, tag)
       type(error_type), allocatable, intent(inout) :: error
