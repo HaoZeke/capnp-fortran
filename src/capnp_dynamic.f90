@@ -87,6 +87,9 @@ module capnp_dynamic
       logical :: ptr = .false.
       logical :: json_num = .false.
       logical :: json_str = .false.
+      !> Struct slot whose type has a nonempty brand. Encode enters it.
+      !> An unbranded struct field keeps the call with no brand lookup.
+      logical :: branded = .false.
    end type capnp_plan_field_t
 
    !> Decoded fields of one struct node. names holds every field name.

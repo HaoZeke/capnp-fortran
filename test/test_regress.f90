@@ -63,7 +63,7 @@ contains
       call init_tmp()
       ! One assignment per case. An array constructor of these values
       ! leaves the case-name temporaries allocated on gfortran.
-      allocate (testsuite(68))
+      allocate (testsuite(69))
       testsuite(1) = new_unittest("comment-eof", run_comment_eof)
       testsuite(2) = new_unittest("segment-bomb", run_segment_bomb)
       testsuite(3) = new_unittest("binary-stdout", run_binary_stdout)
@@ -132,6 +132,7 @@ contains
       testsuite(66) = new_unittest("version-gate", run_version_gate)
       testsuite(67) = new_unittest("unused-decl", run_unused_decl)
       testsuite(68) = new_unittest("text-active-arm", run_text_active_arm)
+      testsuite(69) = new_unittest("brand-text", run_brand_text)
    end subroutine collect_regress
 
    subroutine check_(error, cond, name)
@@ -5108,5 +5109,75 @@ contains
          call test_failed(error, 'non-struct root')
       end if
    end subroutine run_nonstruct_root
+
+   !> Short text of a Brand(Text) field. The group parameter is Text, so
+   !> value prints as a string. Cap'n Proto 1.4.0 is the reference.
+   subroutine run_brand_text(error)
+      type(error_type), allocatable, intent(out) :: error
+      character(len=:), allocatable :: src
+      integer :: err
+      if (.not. have_capnp()) then
+         call schema_skip(error)
+         return
+      end if
+      if (.not. sh('mkdir -p '//tmp//'/brand')) then
+         call test_failed(error, 'brand text: mkdir')
+         return
+      end if
+      src = '@0xb7a6c5d4e3f20190;'//achar(10)// &
+            'struct Brand(T) {'//achar(10)// &
+            '  g :group {'//achar(10)// &
+            '    value @0 :T;'//achar(10)// &
+            '    n @1 :Int32;'//achar(10)// &
+            '  }'//achar(10)// &
+            '  label @2 :Text;'//achar(10)// &
+            '}'//achar(10)// &
+            'struct Host {'//achar(10)// &
+            '  box @0 :Brand(Text);'//achar(10)// &
+            '}'//achar(10)
+      call spit(tmp//'/brand/b.capnp', src, err)
+      if (err /= CAPNP_OK) then
+         call test_failed(error, 'brand text: schema')
+         return
+      end if
+      if (.not. sh(cap_setup()//' && export CAP TMPD='//tmp//'/brand' &
+         //' && python3 - <<''PY'''//achar(10)// &
+         'import os, subprocess, sys'//achar(10)// &
+         'cap = os.environ["CAP"]'//achar(10)// &
+         'd = os.environ["TMPD"]'//achar(10)// &
+         'sch = os.path.join(d, "b.capnp")'//achar(10)// &
+         'def run(tool, args, data):'//achar(10)// &
+         '    p = subprocess.run([tool, *args], input=data, stdout=subprocess.PIPE,'//achar(10)// &
+         '                       stderr=subprocess.PIPE)'//achar(10)// &
+         '    return p.returncode, p.stdout'//achar(10)// &
+         'def check(args, data, needle):'//achar(10)// &
+         '    ref = run("capnp", args, data)'//achar(10)// &
+         '    got = run(cap, args, data)'//achar(10)// &
+         '    if ref[0] != 0 or got != ref or needle not in got[1] or b"opaque" in got[1]:'//achar(10)// &
+         '        print("mismatch", args)'//achar(10)// &
+         '        print("ref", ref)'//achar(10)// &
+         '        print("got", got)'//achar(10)// &
+         '        sys.exit(1)'//achar(10)// &
+         'host = b''(box = (g = (value = "hi", n = 9), label = "L"))\n'''//achar(10)// &
+         'root = b''(g = (value = "hi", n = 9), label = "L")\n'''//achar(10)// &
+         'rc, raw = run("capnp", ["encode", sch, "Host"], host)'//achar(10)// &
+         'if rc != 0:'//achar(10)// &
+         '    sys.exit(1)'//achar(10)// &
+         'check(["convert", "binary:text", "--short", sch, "Host"], raw, b''"hi"'')'//achar(10)// &
+         'check(["convert", "binary:json", "--short", sch, "Host"], raw, b''"hi"'')'//achar(10)// &
+         'rc, rraw = run("capnp", ["encode", sch, "Brand(Text)"], root)'//achar(10)// &
+         'if rc != 0:'//achar(10)// &
+         '    sys.exit(1)'//achar(10)// &
+         'check(["convert", "binary:text", "--short", sch, "Brand(Text)"], rraw, b''"hi"'')'//achar(10)// &
+         'check(["convert", "binary:json", "--short", sch, "Brand(Text)"], rraw, b''"hi"'')'//achar(10)// &
+         'want = b''(box = (g = (value = "hi", n = 9), label = "L"))\n'''//achar(10)// &
+         'got = run(cap, ["convert", "binary:text", "--short", sch, "Host"], raw)'//achar(10)// &
+         'if got != (0, want):'//achar(10)// &
+         '    print("host short", got)'//achar(10)// &
+         '    sys.exit(1)'//achar(10)// &
+         'PY')) then
+         call test_failed(error, 'brand text')
+      end if
+   end subroutine run_brand_text
 
 end module test_regress

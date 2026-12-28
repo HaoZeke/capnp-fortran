@@ -2075,6 +2075,24 @@ contains
       end select
    end subroutine store_plan_default
 
+   !> branded is true when the struct type has one or more brand scopes.
+   subroutine plan_mark_brand(t, branded, err)
+      type(capnp_ptr_t), intent(in) :: t
+      logical, intent(out) :: branded
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: bptr, scopes
+      branded = .false.
+      err = CAPNP_OK
+      if (type_which(t) /= TYPE_STRUCT) return
+      bptr = type_brand(t, err)
+      if (err /= CAPNP_OK) return
+      if (bptr%kind == CAPNP_PK_NULL) return
+      scopes = brand_scopes(bptr, err)
+      if (err /= CAPNP_OK) return
+      if (scopes%kind /= CAPNP_PK_LIST) return
+      branded = capnp_list_len(scopes) > 0_int64
+   end subroutine plan_mark_brand
+
    subroutine capnp_plan_prepare(schema, idx, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
@@ -2123,6 +2141,7 @@ contains
          pf%ptr = .false.
          pf%json_num = .false.
          pf%json_str = .false.
+         pf%branded = .false.
          pf%name_n = 0
          pf%field = f
          pf%disc = field_discriminant(f)
@@ -2197,7 +2216,12 @@ contains
             else if (pf%tw == TYPE_STRUCT .or. pf%tw == TYPE_ENUM) then
                pf%node_idx = capnp_codec_find_id(schema, type_type_id(t))
                plain = .false.
-               if (pf%tw == TYPE_ENUM) walk = .false.
+               if (pf%tw == TYPE_STRUCT) then
+                  call plan_mark_brand(t, pf%branded, err)
+                  if (err /= CAPNP_OK) return
+               else
+                  walk = .false.
+               end if
             else if (.not. (pf%json_num .or. pf%json_str .or. pf%tw == TYPE_VOID)) then
                plain = .false.
                walk = .false.
@@ -2726,7 +2750,11 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         call enc_struct(flags, schema, pf%node_idx, q, env, 0, MODE_BARE, depth + 1, 0, text, err)
+         if (pf%branded) then
+            call emit_branded_struct(flags, schema, pf, q, env, depth, text, err)
+         else
+            call enc_struct(flags, schema, pf%node_idx, q, env, 0, MODE_BARE, depth + 1, 0, text, err)
+         end if
       case (TYPE_DATA)
          call capnp_get_data(p, int(pf%off), raw, err)
          if (err == CAPNP_ERR_KIND) then
@@ -2745,6 +2773,31 @@ contains
          call enc_field_value(flags, schema, pf%field, p, env, 0, MODE_PREF, depth, gdepth, text, err)
       end select
    end subroutine emit_planned
+
+   subroutine emit_branded_struct(flags, schema, pf, q, env, depth, text, err)
+      type(enc_flags_t), intent(inout) :: flags
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_plan_field_t), intent(in) :: pf
+      type(capnp_ptr_t), intent(in) :: q
+      type(capnp_brand_env_t), intent(in) :: env
+      integer, intent(in) :: depth
+      character(len=:), allocatable, intent(out) :: text
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: raw_t, t
+      type(capnp_brand_env_t) :: cenv
+      integer :: bidx
+      raw_t = field_slot_type(pf%field, err)
+      if (err /= CAPNP_OK) return
+      t = capnp_brand_resolve(env, raw_t)
+      call capnp_brand_enter(env, t, cenv, err)
+      if (err /= CAPNP_OK) return
+      bidx = pf%node_idx
+      if (type_which(t) == TYPE_STRUCT) then
+         bidx = capnp_codec_find_id(schema, type_type_id(t))
+         if (bidx < 1) bidx = pf%node_idx
+      end if
+      call enc_struct(flags, schema, bidx, q, cenv, 0, MODE_BARE, depth + 1, 0, text, err)
+   end subroutine emit_branded_struct
 
    recursive subroutine enc_struct(flags, schema, idx, p, env, indent, mode, depth, gdepth, out, err)
       type(enc_flags_t), intent(inout) :: flags

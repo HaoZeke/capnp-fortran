@@ -5211,6 +5211,10 @@ contains
          return
       end if
       if (pf%tw == TYPE_STRUCT) then
+         if (pf%branded) then
+            call json_branded_field(schema, pf, p, depth, kind_bad, err)
+            return
+         end if
          if (.not. json_prefix_word(p, int(pf%off), q)) &
             call capnp_read_ptr(p, int(pf%off), q, err)
          if (err /= CAPNP_OK) return
@@ -5223,6 +5227,26 @@ contains
       end if
       call json_jval_field(schema, pf, p, kind_bad, err)
    end subroutine json_emit
+
+   !> Compact JSON of a branded struct field. The plan path has no brand
+   !> environment, so the field type's own brand is entered here.
+   subroutine json_branded_field(schema, pf, p, depth, kind_bad, err)
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_plan_field_t), intent(in) :: pf
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(in) :: depth
+      logical, intent(inout) :: kind_bad
+      integer, intent(out) :: err
+      type(json_enc_t) :: cx
+      type(jval) :: jv
+      type(capnp_brand_env_t) :: env
+      err = CAPNP_OK
+      cx%compact = .true.
+      call build_field_value(cx, schema, pf%field, p, env, depth, 0, jv, err)
+      if (err /= CAPNP_OK) return
+      call write_jval(jv, json_scratch, 0, .false., .false., err)
+      if (cx%kind_bad) kind_bad = .true.
+   end subroutine json_branded_field
 
    subroutine json_add_view(view, err)
       integer(int8), pointer, intent(in) :: view(:)
