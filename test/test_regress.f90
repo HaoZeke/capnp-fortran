@@ -1904,13 +1904,13 @@ contains
          //' && tag=$(basename "$dir"); tag=${tag%%_*}; fc=$tag;' &
          //' fcheck="-fcheck=all"; mflag=-J;' &
          //' case "$tag" in' &
-         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays --array-bounds-checking";;' &
          //' flang*) fcheck="-std=f2018"; mflag=-module-dir;' &
          //' command -v "$fc" >/dev/null 2>&1 || fc=flang-new-18;;' &
          //' gfortran*) ;;' &
          //' *) fc=$(basename "${FPM_FC:-${FC:-gfortran}}");' &
          //' case "$fc" in' &
-         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays --array-bounds-checking";;' &
          //' flang*) fcheck="-std=f2018"; mflag=-module-dir;;' &
          //' *) fc=gfortran;; esac;; esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
@@ -1953,13 +1953,13 @@ contains
          //' && tag=$(basename "$dir"); tag=${tag%%_*}; fc=$tag;' &
          //' fcheck="-fcheck=all"; mflag=-J;' &
          //' case "$tag" in' &
-         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays --array-bounds-checking";;' &
          //' flang*) fcheck="-std=f2018"; mflag=-module-dir;' &
          //' command -v "$fc" >/dev/null 2>&1 || fc=flang-new-18;;' &
          //' gfortran*) ;;' &
          //' *) fc=$(basename "${FPM_FC:-${FC:-gfortran}}");' &
          //' case "$fc" in' &
-         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays --array-bounds-checking";;' &
          //' flang*) fcheck="-std=f2018"; mflag=-module-dir;;' &
          //' *) fc=gfortran;; esac;; esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
@@ -2077,13 +2077,13 @@ contains
          //' && tag=$(basename "$dir"); tag=${tag%%_*}; fc=$tag;' &
          //' fcheck="-fcheck=all"; mflag=-J;' &
          //' case "$tag" in' &
-         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays --array-bounds-checking";;' &
          //' flang*) fcheck="-std=f2018"; mflag=-module-dir;' &
          //' command -v "$fc" >/dev/null 2>&1 || fc=flang-new-18;;' &
          //' gfortran*) ;;' &
          //' *) fc=$(basename "${FPM_FC:-${FC:-gfortran}}");' &
          //' case "$fc" in' &
-         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays";;' &
+         //' lfortran*) fcheck="--separate-compilation --cpp --realloc-lhs-arrays --array-bounds-checking";;' &
          //' flang*) fcheck="-std=f2018"; mflag=-module-dir;;' &
          //' *) fc=gfortran;; esac;; esac' &
          //' && san=; if [ -n "${ASAN_OPTIONS:-}" ] || nm -A "$lib" 2>/dev/null | grep -q " __asan";' &
