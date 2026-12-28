@@ -7,6 +7,7 @@ module test_dynamic
    use cli_path, only: schema_skip
    use capnp
    use capnp_dynamic
+   use capnp_codec, only: capnp_codec_new_struct, capnp_codec_alloc_list
    use capnp_schema, only: TYPE_TEXT, TYPE_DATA, TYPE_LIST, TYPE_VOID, TYPE_INT64, &
                                 TYPE_INT32, TYPE_STRUCT, TYPE_ANY_POINTER, NODE_STRUCT, &
                                 FIELD_SLOT, type_which, &
@@ -15,7 +16,8 @@ module test_dynamic
                                 value_which, value_text, node_id, &
                                 node_struct_discriminant_offset, node_struct_data_words, &
                                 node_struct_pointer_count
-   use kitchen_capnp, only: sink_t, sink_new_root, SCHEMA__KITCHEN_CAPNP_NOTE_ANNOTATION_ID
+   use kitchen_capnp, only: sink_t, sink_new_root, vec3_t, sink_origin_init, &
+                                sink_origin_set, SCHEMA__KITCHEN_CAPNP_NOTE_ANNOTATION_ID
    use addressbook_capnp, only: person_t, person_employment_which, &
                                 person_employment_employer_set, &
                                 PERSON_EMPLOYMENT_SCHOOL_TAG
@@ -36,7 +38,7 @@ contains
 
    subroutine collect_dynamic(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(54))
+      allocate (testsuite(55))
       testsuite(1)%name = "dynamic"
       testsuite(1)%test => run_dynamic
       testsuite(2)%name = "dynamic-default-isolation"
@@ -145,6 +147,8 @@ contains
       testsuite(53)%test => run_dyn_has
       testsuite(54)%name = "dyn-text-default"
       testsuite(54)%test => run_dyn_text_default
+      testsuite(55)%name = "dynamic-stale-init"
+      testsuite(55)%test => run_stale_init
    end subroutine collect_dynamic
 
    subroutine check_(error, cond, name)
@@ -3712,5 +3716,81 @@ contains
          if (same_bytes .and. size(a) > 0) same_bytes = all(a == b)
       end function same_bytes
    end subroutine run_dyn_text_default
+
+   subroutine run_stale_init(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_dyn_schema_t), target :: schema
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: pad, q, made, elem, field_t
+      type(sink_t) :: stale, live
+      type(vec3_t) :: origin
+      integer(int8), allocatable :: bytes(:)
+      integer(int64) :: bump
+      integer :: err, sink_idx
+
+      call capnp_read_file('test/fixtures/kitchen.cgr.bin', bytes, err)
+      if (err /= CAPNP_OK) then
+         call skip_test(error, 'fixtures not found (run from project root)')
+         return
+      end if
+      call capnp_dyn_load(schema, bytes, err)
+      sink_idx = capnp_dyn_find(schema, 'Sink', err)
+      call check_(error, err == CAPNP_OK .and. sink_idx > 0, 'stale init: sink node')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err, first_words=2_int64)
+      pad = capnp_new_struct(msg, 1, 0, err)
+      stale = sink_new_root(msg, err)
+      call check_(error, err == CAPNP_OK .and. stale%p%seg > 1, 'stale init: segment 2')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      bump = msg%bump_len
+      origin = sink_origin_init(stale, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == 1 .and. &
+                  msg%bump_len == bump, 'stale init: origin init')
+      if (allocated(error)) return
+      q = capnp_dyn_init_struct(schema, sink_idx, stale%p, 'origin', err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                  q%kind == CAPNP_PK_NULL, 'stale init: dyn struct')
+      if (allocated(error)) return
+      q = capnp_dyn_init_list(schema, sink_idx, stale%p, 'tags', 1_int64, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump, &
+                  'stale init: dyn text list')
+      if (allocated(error)) return
+      q = capnp_dyn_init_list(schema, sink_idx, stale%p, 'scores', 2_int64, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump, &
+                  'stale init: dyn i32 list')
+      if (allocated(error)) return
+      q = capnp_codec_new_struct(stale%p, 1, 0, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                  q%kind == CAPNP_PK_NULL, 'stale init: codec struct')
+      if (allocated(error)) return
+      field_t = capnp_dyn_field_schema(schema, sink_idx, 'scores', err)
+      elem = type_list_element(field_t, err)
+      call check_(error, err == CAPNP_OK, 'stale init: scores element')
+      if (allocated(error)) return
+      q = capnp_codec_alloc_list(stale%p, elem, 2, schema, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump, &
+                  'stale init: codec list')
+      if (allocated(error)) return
+      live = sink_new_root(msg, err)
+      origin = sink_origin_init(live, err)
+      call check_(error, err == CAPNP_OK .and. origin%p%kind == CAPNP_PK_STRUCT, &
+                  'stale init: live origin')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      call sink_origin_set(stale, origin, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump, &
+                  'stale init: origin set')
+      if (allocated(error)) return
+      call capnp_dyn_setp(schema, sink_idx, stale%p, 'origin', origin%p, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump, &
+                  'stale init: dyn setp')
+      if (allocated(error)) return
+      made = capnp_dyn_init_struct(schema, sink_idx, live%p, 'origin', err)
+      call check_(error, err == CAPNP_OK .and. made%kind == CAPNP_PK_STRUCT, &
+                  'stale init: live dyn struct')
+      call capnp_message_free(msg)
+      call capnp_dyn_free(schema)
+   end subroutine run_stale_init
 
 end module test_dynamic

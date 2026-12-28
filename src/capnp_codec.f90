@@ -1487,6 +1487,10 @@ contains
          return
       end if
       m => p%msg
+      if (p%seg < 1 .or. p%seg > m%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       q = capnp_new_struct(m, dw, pw, err)
    end function capnp_codec_new_struct
 
@@ -1543,6 +1547,10 @@ contains
                return
             end if
          end if
+         if (parent%seg < 1 .or. parent%seg > m%nsegs) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
          lst = capnp_new_composite_list(m, int(n, int64), dw, pw, err)
       else
          es = capnp_codec_elem_esize(tw)
@@ -1552,6 +1560,10 @@ contains
          end if
          if (n > WIRE_LIST_MAX) then
             err = CAPNP_ERR_ALLOC
+            return
+         end if
+         if (parent%seg < 1 .or. parent%seg > m%nsegs) then
+            err = CAPNP_ERR_BOUNDS
             return
          end if
          lst = capnp_new_list(m, es, int(n, int64), err)

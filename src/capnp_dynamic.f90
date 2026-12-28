@@ -2272,6 +2272,10 @@ contains
          stored = value
          if (stored%kind /= CAPNP_PK_NULL .and. stored%kind /= CAPNP_PK_CAP) then
             if (associated(p%msg) .and. associated(stored%msg, p%msg)) then
+               if (p%seg < 1 .or. p%seg > p%msg%nsegs) then
+                  err = CAPNP_ERR_BOUNDS
+                  return
+               end if
                stored = capnp_copy(p%msg, stored, err)
                if (err /= CAPNP_OK) return
             end if
@@ -2688,6 +2692,14 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      if (.not. associated(p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       value = capnp_new_struct(p%msg, node_struct_data_words(schema%nodes(nidx)), &
                                node_struct_pointer_count(schema%nodes(nidx)), err)
       if (err /= CAPNP_OK) return
@@ -2736,6 +2748,14 @@ contains
          ! A zeroed blob of n bytes, as initBlob makes. Text adds its NUL.
          nb = n
          if (type_which(t) == TYPE_TEXT .and. n < huge(n)) nb = n + 1_int64
+         if (.not. associated(p%msg)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (p%seg < 1 .or. p%seg > p%msg%nsegs) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
          value = capnp_new_list(p%msg, CAPNP_SZ_BYTE, nb, err)
          if (err == CAPNP_OK) call capnp_setp(p, slot, value, err)
          if (err /= CAPNP_OK) value = capnp_ptr_t()
@@ -2749,10 +2769,26 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
+         if (.not. associated(p%msg)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (p%seg < 1 .or. p%seg > p%msg%nsegs) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
          value = capnp_new_composite_list(p%msg, n, node_struct_data_words(schema%nodes(nidx)), &
                                           node_struct_pointer_count(schema%nodes(nidx)), err)
          value%schema_id = type_type_id(elem)
       else
+         if (.not. associated(p%msg)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (p%seg < 1 .or. p%seg > p%msg%nsegs) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
          value = capnp_new_list(p%msg, dyn_list_esize(type_which(elem)), n, err)
       end if
       if (err /= CAPNP_OK) then

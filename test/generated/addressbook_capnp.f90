@@ -142,6 +142,14 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       l = capnp_new_composite_list(h%p%msg, n, PERSON_PHONE_NUMBER_DWORDS, PERSON_PHONE_NUMBER_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 2, l, err)
    end function person_phones_init
@@ -343,6 +351,14 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       l = capnp_new_composite_list(h%p%msg, n, PERSON_DWORDS, PERSON_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function address_book_people_init

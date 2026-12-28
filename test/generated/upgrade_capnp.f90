@@ -369,6 +369,14 @@ contains
       type(host_t), intent(in) :: h
       integer, intent(out) :: err
       type(inner_t) :: o
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       o%p = capnp_new_struct(h%p%msg, INNER_DWORDS, INNER_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function host_p_init
@@ -378,6 +386,14 @@ contains
       type(inner_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine host_p_set
@@ -424,6 +440,14 @@ contains
       type(host_t), intent(in) :: h
       integer, intent(out) :: err
       type(inner_t) :: o
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       o%p = capnp_new_struct(h%p%msg, INNER_DWORDS, INNER_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 1, o%p, err)
    end function host_q_init
@@ -433,6 +457,14 @@ contains
       type(inner_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 1, c, err)
    end subroutine host_q_set
@@ -558,6 +590,14 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       l = capnp_new_list(h%p%msg, 4, n, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function old_wrap_xs_init
@@ -619,6 +659,14 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       l = capnp_new_composite_list(h%p%msg, n, EL_DWORDS, EL_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function new_wrap_xs_init
@@ -668,6 +716,14 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       l = capnp_new_list(h%p%msg, 0, n, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function void_wrap_xs_init
@@ -729,6 +785,14 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       l = capnp_new_composite_list(h%p%msg, n, EL_DWORDS, EL_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function el_wrap_xs_init
@@ -896,6 +960,14 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       l = capnp_new_composite_list(h%p%msg, n, TINY_DWORDS, TINY_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function tiny_list_xs_init
@@ -957,6 +1029,14 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       l = capnp_new_composite_list(h%p%msg, n, WIDE_DWORDS, WIDE_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function wide_list_xs_init
@@ -1167,6 +1247,14 @@ contains
       type(loop_t), intent(in) :: h
       integer, intent(out) :: err
       type(loop_t) :: o
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       o%p = capnp_new_struct(h%p%msg, LOOP_DWORDS, LOOP_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function loop_next_init
@@ -1176,6 +1264,14 @@ contains
       type(loop_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine loop_next_set
@@ -1239,6 +1335,14 @@ contains
       type(loop_wide_t), intent(in) :: h
       integer, intent(out) :: err
       type(loop_wide_t) :: o
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       o%p = capnp_new_struct(h%p%msg, LOOP_WIDE_DWORDS, LOOP_WIDE_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function loop_wide_next_init
@@ -1248,6 +1352,14 @@ contains
       type(loop_wide_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine loop_wide_next_set
@@ -1335,6 +1447,14 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       l = capnp_new_composite_list(h%p%msg, n, HOP_DWORDS, HOP_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function cycle_xs_init
@@ -1385,6 +1505,14 @@ contains
       type(hop_t), intent(in) :: h
       integer, intent(out) :: err
       type(cycle_t) :: o
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       o%p = capnp_new_struct(h%p%msg, CYCLE_DWORDS, CYCLE_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function hop_p_init
@@ -1394,6 +1522,14 @@ contains
       type(cycle_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine hop_p_set

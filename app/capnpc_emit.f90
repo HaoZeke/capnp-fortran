@@ -2940,6 +2940,19 @@ contains
       call w('      if (err /= CAPNP_OK) return')
    end subroutine emit_disc
 
+   subroutine emit_live_seg(gset)
+      character(len=*), intent(in) :: gset
+      if (len(gset) > 0) return
+      call w('      if (.not. associated(h%p%msg)) then')
+      call w('         err = CAPNP_ERR_ARG')
+      call w('         return')
+      call w('      end if')
+      call w('      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then')
+      call w('         err = CAPNP_ERR_BOUNDS')
+      call w('         return')
+      call w('      end if')
+   end subroutine emit_live_seg
+
    !> Inactive union arm. An empty check means the field is not a union member.
    !> capnpc-c++.c++ requires which() to equal the arm before get.
    subroutine emit_arm_guard(gchk)
@@ -3514,6 +3527,7 @@ contains
       call w('      integer, intent(out) :: err')
       call w('      type(capnp_ptr_t) :: c')
       call emit_disc(gset)
+      call emit_live_seg(gset)
       call w('      c = capnp_copy(h%p%msg, src%p, err)')
       call w('      if (err == CAPNP_OK) call capnp_setp(h%p, '//ix//', c, err)')
       call w('   end subroutine '//gn)
@@ -3525,6 +3539,7 @@ contains
       call w('      integer, intent(out) :: err')
       call w('      type('//st//') :: o')
       call emit_disc(gset)
+      call emit_live_seg(gset)
       call w('      o%p = capnp_new_struct(h%p%msg, dwords, pwords, err)')
       call w('      if (err == CAPNP_OK) call capnp_setp(h%p, '//ix//', o%p, err)')
       call w('   end function '//gn)
@@ -3545,6 +3560,7 @@ contains
       call w('      integer, intent(out) :: err')
       call w('      type(capnp_ptr_t) :: c')
       call emit_disc(gset)
+      call emit_live_seg(gset)
       call w('      c = capnp_copy(h%p%msg, src%p, err)')
       call w('      if (err == CAPNP_OK) call capnp_setp(h%p, '//ix//', c, err)')
       call w('   end subroutine '//gn)
@@ -3557,6 +3573,7 @@ contains
       call w('      integer, intent(out) :: err')
       call w('      type('//lt//') :: o')
       call emit_disc(gset)
+      call emit_live_seg(gset)
       call w('      o%p = capnp_new_list(h%p%msg, esize, n, err)')
       call w('      if (err == CAPNP_OK) call capnp_setp(h%p, '//ix//', o%p, err)')
       call w('   end function '//gn)
@@ -3569,6 +3586,7 @@ contains
       call w('      integer, intent(out) :: err')
       call w('      type('//lt//') :: o')
       call emit_disc(gset)
+      call emit_live_seg(gset)
       call w('      o%p = capnp_new_composite_list(h%p%msg, n, dwords, pwords, err)')
       call w('      if (err == CAPNP_OK) call capnp_setp(h%p, '//ix//', o%p, err)')
       call w('   end function '//gn)
@@ -4021,6 +4039,7 @@ contains
       call w('      integer, intent(out) :: err')
       call w('      type('//st//'_t) :: o')
       call emit_disc(gset)
+      call emit_live_seg(gset)
       call w('      o%p = capnp_new_struct(h%p%msg, '//upcase(st)//'_DWORDS, '// &
              upcase(st)//'_PWORDS, err)')
       call w('      if (err == CAPNP_OK) call capnp_setp(h%p, '// &
@@ -4034,6 +4053,7 @@ contains
       call w('      integer, intent(out) :: err')
       call w('      type(capnp_ptr_t) :: c')
       call emit_disc(gset)
+      call emit_live_seg(gset)
       call w('      c = capnp_copy(h%p%msg, src%p, err)')
       call w('      if (err == CAPNP_OK) call capnp_setp(h%p, '// &
              itoa(int(pidx, int64))//', c, err)')
@@ -4229,6 +4249,7 @@ contains
       call w('      integer, intent(out) :: err')
       call w('      type(capnp_ptr_t) :: l')
       call emit_disc(gset)
+      call emit_live_seg(gset)
       call w('      l = '//newexpr)
       call w('      if (err == CAPNP_OK) call capnp_setp(h%p, '// &
              itoa(int(pidx, int64))//', l, err)')

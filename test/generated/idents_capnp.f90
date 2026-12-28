@@ -242,6 +242,14 @@ contains
       type(hold_t), intent(in) :: h
       integer, intent(out) :: err
       type(seed_t) :: o
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       o%p = capnp_new_struct(h%p%msg, SEED_DWORDS, SEED_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function hold_body_init
@@ -251,6 +259,14 @@ contains
       type(seed_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine hold_body_set
@@ -301,6 +317,14 @@ contains
       type(hold_use_t), intent(in) :: h
       integer, intent(out) :: err
       type(hold_data_t) :: o
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       o%p = capnp_new_struct(h%p%msg, HOLD_DATA_DWORDS, HOLD_DATA_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function hold_use_h_init
@@ -310,6 +334,14 @@ contains
       type(hold_data_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine hold_use_h_set
@@ -584,6 +616,14 @@ contains
       type(hold_data_t), intent(in) :: h
       integer, intent(out) :: err
       type(seed_t) :: o
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       o%p = capnp_new_struct(h%p%msg, SEED_DWORDS, SEED_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function hold_data_body_init
@@ -593,6 +633,14 @@ contains
       type(seed_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      if (.not. associated(h%p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (h%p%seg < 1 .or. h%p%seg > h%p%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine hold_data_body_set

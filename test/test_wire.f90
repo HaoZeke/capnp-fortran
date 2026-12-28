@@ -3,6 +3,10 @@ module test_wire
    use testdrive, only: unittest_type, error_type, check
    use, intrinsic :: iso_c_binding, only: c_associated, c_intptr_t, c_loc, c_ptr
    use capnp
+   use capnp_codec, only: capnp_codec_new_struct, capnp_codec_alloc_list
+   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_dyn_load, capnp_dyn_find, &
+                            capnp_dyn_field_schema, capnp_dyn_free
+   use capnp_schema, only: type_list_element
    implicit none
    private
 
@@ -12,7 +16,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(68))
+      allocate (testsuite(69))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -149,6 +153,8 @@ contains
       testsuite(67)%test => test_reinit_stale_segment
       testsuite(68)%name = "parent-view-assign"
       testsuite(68)%test => test_parent_view_assign
+      testsuite(69)%name = "reinit-stale-stores"
+      testsuite(69)%test => test_reinit_stale_stores
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -3562,6 +3568,8 @@ contains
       type(capnp_message_t), target :: msg
       type(capnp_message_t) :: copy_dst
       type(capnp_ptr_t) :: first, root, copied
+      integer(int8) :: raw(1)
+      integer(int64) :: before
       integer :: err
       call capnp_message_init_builder(msg, err, first_words=2_int64)
       first = capnp_new_struct(msg, 1, 0, err)
@@ -3591,6 +3599,12 @@ contains
       if (allocated(error)) return
       call capnp_set_text(root, 0, 'hi', err)
       call check(error, err == CAPNP_ERR_BOUNDS, 'reinit: pointer store is an error')
+      if (allocated(error)) return
+      raw(1) = iachar('Q', int8)
+      before = msg%bump_len
+      call capnp_set_data(root, 0, raw, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == 1 .and. &
+                 msg%bump_len == before, 'reinit: data store is an error')
       if (allocated(error)) return
       call capnp_message_init_builder(copy_dst, err)
       copied = capnp_copy(copy_dst, root, err)
@@ -4018,5 +4032,131 @@ contains
                     tag // ' value')
       end if
    end subroutine keep_clear
+
+   subroutine test_reinit_stale_stores(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg, fresh, live
+      type(capnp_dyn_schema_t) :: schema
+      type(capnp_ptr_t) :: fill, host, plist, ilist, blist, comp, obj, built
+      type(capnp_ptr_t) :: field_t, elem
+      character(len=2), target :: texts(2)
+      integer(int32), target :: ivals(0:1)
+      integer(int64) :: nums(2), bump
+      logical :: bits(0:7)
+      integer(int8), allocatable :: stale_bytes(:), fresh_bytes(:), schema_bytes(:)
+      integer(int8) :: raw(1)
+      integer :: err, nsegs, sink_idx
+      call capnp_message_init_builder(msg, err, first_words=2_int64)
+      fill = capnp_new_struct(msg, 1, 0, err)
+      host = capnp_new_struct(msg, 1, 1, err)
+      plist = capnp_new_list(msg, CAPNP_SZ_PTR, 2_int64, err)
+      ilist = capnp_new_list(msg, CAPNP_SZ_FOUR, 2_int64, err)
+      blist = capnp_new_list(msg, CAPNP_SZ_BIT, 8_int64, err)
+      comp = capnp_new_composite_list(msg, 2_int64, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. host%seg > 1 .and. plist%seg > 1 .and. &
+                 ilist%seg > 1 .and. blist%seg > 1 .and. comp%seg > 1 .and. &
+                 msg%nsegs > 1, 'stale stores: segment 2')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == 1, 'stale stores: reinit')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      texts(1) = 'ab'
+      texts(2) = 'cd'
+      nums(1) = 3_int64
+      nums(2) = 4_int64
+      ivals(0) = 3_int32
+      ivals(1) = 4_int32
+      bits = .false.
+      call capnp_set_text(host, 0, 'hi', err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: text')
+      if (allocated(error)) return
+      raw(1) = iachar('Q', int8)
+      call capnp_set_data(host, 0, raw, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: data')
+      if (allocated(error)) return
+      obj = capnp_codec_new_struct(host, 1, 0, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: codec struct')
+      if (allocated(error)) return
+      call capnp_read_file('test/fixtures/kitchen.cgr.bin', schema_bytes, err)
+      call check(error, err == CAPNP_OK, 'stale stores: schema')
+      if (allocated(error)) return
+      call capnp_dyn_load(schema, schema_bytes, err)
+      sink_idx = capnp_dyn_find(schema, 'Sink', err)
+      field_t = capnp_dyn_field_schema(schema, sink_idx, 'scores', err)
+      elem = type_list_element(field_t, err)
+      call check(error, err == CAPNP_OK, 'stale stores: scores element')
+      if (allocated(error)) return
+      obj = capnp_codec_alloc_list(host, elem, 2, schema, err)
+      call capnp_dyn_free(schema)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: codec list')
+      if (allocated(error)) return
+      call capnp_list_set_text(plist, 0, 'hi', err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: list text')
+      if (allocated(error)) return
+      call capnp_list_set_texts(plist, texts, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: texts')
+      if (allocated(error)) return
+      call capnp_list_set_text_dec(plist, 0, 'n', 7_int64, 2, 'x', err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: text dec')
+      if (allocated(error)) return
+      call capnp_list_set_text_decs(plist, 'n', nums, 2, 'x', err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: text decs')
+      if (allocated(error)) return
+      call capnp_list_set_struct_i32(comp, 0_int64, ivals, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: struct i32')
+      if (allocated(error)) return
+      call capnp_list_set_slice_i32(ilist, 0_int64, 2_int64, ivals, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: slice i32')
+      if (allocated(error)) return
+      call capnp_list_set_items_i32(ilist, ivals, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: items i32')
+      if (allocated(error)) return
+      call capnp_list_set_all_i32(ilist, ivals, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: all i32')
+      if (allocated(error)) return
+      call capnp_list_set_slice_bool(blist, 0_int64, 8_int64, bits, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: slice bool')
+      if (allocated(error)) return
+      call capnp_list_set_items_bool(blist, bits, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: items bool')
+      if (allocated(error)) return
+      obj = capnp_ptr_t()
+      obj%msg => msg
+      call capnp_upgrade(host, 0, obj, 1, 0, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: upgrade')
+      if (allocated(error)) return
+      built = capnp_new_struct(msg, 1, 0, err)
+      call capnp_set_bool(built, 0_int64, .true., err)
+      call capnp_set_root(msg, built, err)
+      call capnp_serialize_bytes(msg, stale_bytes, err)
+      call capnp_message_init_builder(fresh, err)
+      built = capnp_new_struct(fresh, 1, 0, err)
+      call capnp_set_bool(built, 0_int64, .true., err)
+      call capnp_set_root(fresh, built, err)
+      call capnp_serialize_bytes(fresh, fresh_bytes, err)
+      call check(error, err == CAPNP_OK .and. size(stale_bytes) == size(fresh_bytes) .and. &
+                 all(stale_bytes == fresh_bytes), 'stale stores: later struct matches')
+      if (allocated(error)) return
+      call capnp_message_init_builder(live, err)
+      plist = capnp_new_list(live, CAPNP_SZ_PTR, 2_int64, err)
+      call capnp_list_set_texts(plist, texts, err)
+      call check(error, err == CAPNP_OK, 'stale stores: live texts')
+      call capnp_message_free(msg)
+      call capnp_message_free(fresh)
+      call capnp_message_free(live)
+   end subroutine test_reinit_stale_stores
+
+   subroutine hold_store(error, err, msg, nsegs, bump, tag)
+      type(error_type), allocatable, intent(inout) :: error
+      integer, intent(in) :: err, nsegs
+      type(capnp_message_t), intent(in) :: msg
+      integer(int64), intent(in) :: bump
+      character(len=*), intent(in) :: tag
+      if (allocated(error)) return
+      call check(error, err /= CAPNP_OK .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, tag)
+   end subroutine hold_store
 
 end module test_wire

@@ -1037,6 +1037,14 @@ contains
          end if
       end if
       if (.not. hit) then
+         if (.not. associated(root%msg)) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (root%seg < 1 .or. root%seg > root%msg%nsegs) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
          if (present(from_seg)) then
             call capnp_place_list(lst, msg, CAPNP_SZ_FOUR, count, err, from_seg, &
                                   zero=.false.)

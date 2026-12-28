@@ -5590,6 +5590,10 @@ contains
          err = CAPNP_ERR_KIND
          return
       end select
+      if (host%seg < 1 .or. host%seg > host%msg%nsegs) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       q = capnp_new_list(p%msg, CAPNP_SZ_BYTE, n, err, zero=.false.)
       if (err /= CAPNP_OK) return
       if (n > 0_int64) then
