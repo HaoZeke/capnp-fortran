@@ -4806,6 +4806,15 @@ contains
       if (allocated(error)) return
       call capnp_message_free(msg)
       call capnp_message_init_builder(msg, err)
+      host = capnp_ptr_t()
+      host%msg => msg
+      host%live_gen = msg%live_gen
+      host%kind = CAPNP_PK_CAP
+      host%capidx = 0_int64
+      call capnp_set_root(msg, host, err)
+      call check(error, err == CAPNP_OK, 'short: cap root')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
       call prefix_bind(msg, cur)
       call prefix_struct(msg, cur, root, 2, 1, err)
       call check(error, err == CAPNP_OK, 'short: prefix struct')

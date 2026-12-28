@@ -2570,10 +2570,6 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      if (p%seg < 1 .or. p%seg > p%msg%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
       call locate_handle(p, oseg, obase, onbytes, ok)
       if (p%kind == CAPNP_PK_STRUCT .and. p%dbits >= 0_int64) then
          obase = p%off
@@ -2584,7 +2580,7 @@ contains
          err = CAPNP_OK
          return
       end if
-      if (oseg /= p%seg) then
+      if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. oseg /= p%seg) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
