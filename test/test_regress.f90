@@ -3449,7 +3449,8 @@ contains
             //' bs @2 :List(Bool); }'//achar(10)// &
             'struct Txt { t @0 :Text; tag @1 :Int32; }'//achar(10)// &
             'struct En { e @0 :Hue; tag @1 :Int32; es @2 :List(Hue); }' &
-            //achar(10)// &
+            //achar(10)
+      src = src // &
             'struct Dat { d @0 :Data; tag @1 :Int32; }'//achar(10)// &
             'struct Grid { grid @0 :List(List(Int32)); tag @1 :Int32; }' &
             //achar(10)// &
