@@ -114,8 +114,6 @@ module capnp_json
    type(jpool), target, save :: json_pool
    logical, save :: json_pool_live = .false.
    !$omp threadprivate(json_pool, json_pool_live)
-   !> Exact-size ints for one list. A different length replaces it.
-   integer(int32), allocatable, save :: flat_i32(:)
 
    type :: jval
       integer :: k = JK_NULL
@@ -2305,6 +2303,7 @@ contains
       type(disc_opts_t) :: no_disc
       type(jval) :: one
       real(real64), allocatable :: f64s(:)
+      integer(int32), allocatable :: ivals(:)
       integer :: n, i, tw, idx
       err = CAPNP_OK
       if (depth > MAX_DEPTH) then
@@ -2330,8 +2329,8 @@ contains
       if (err /= CAPNP_OK) return
       tw = type_which(et)
       if (n > 0 .and. tw == TYPE_INT32) then
-         if (flat_i32_hold(jv, n)) then
-            call capnp_list_set_items_i32(lst, flat_i32, err)
+         if (flat_i32_hold(jv, n, ivals)) then
+            call capnp_list_set_items_i32(lst, ivals, err)
             return
          end if
       end if
@@ -4339,10 +4338,11 @@ contains
       end do
    end function count_direct
 
-   logical function flat_i32_hold(jv, n) result(ok)
+   logical function flat_i32_hold(jv, n, vals) result(ok)
       type(jval), intent(in) :: jv
       integer, intent(in) :: n
-      integer :: i, slot
+      integer(int32), allocatable, intent(out) :: vals(:)
+      integer :: i, slot, stat
       integer(int64) :: iv
       real(real64) :: x
       type(jnode) :: nd
@@ -4350,12 +4350,8 @@ contains
       real(real64), parameter :: hi = 2147483647.0_real64
       ok = .false.
       if (n <= 0 .or. jv%slot <= 0) return
-      if (.not. allocated(flat_i32)) then
-         allocate (flat_i32(0:n - 1))
-      else if (ubound(flat_i32, 1) /= n - 1) then
-         deallocate (flat_i32)
-         allocate (flat_i32(0:n - 1))
-      end if
+      allocate (vals(0:n - 1), stat=stat)
+      if (stat /= 0) return
       do i = 1, n
          slot = jv%pool%node(jv%slot)%child0 + i - 1
          nd = jv%pool%node(slot)
@@ -4364,7 +4360,7 @@ contains
          if (x < lo .or. x > hi) return
          iv = int(x, int64)
          if (real(iv, real64) /= x) return
-         flat_i32(i - 1) = int(iv, int32)
+         vals(i - 1) = int(iv, int32)
       end do
       ok = .true.
    end function flat_i32_hold
