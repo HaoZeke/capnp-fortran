@@ -96,28 +96,28 @@ Every c-capnproto encode wrote the full message.
 
 | Row | N | develop | capnp-fortran | c-capnproto |
 |-----+---+---------+---------------+-------------|
-| text decode | 4 | 11597 | S1NS | 1667 |
-| text decode | 256 | 123740 | S1NS | 25611 |
-| text decode | 4096 | 2004448 | S1NS | 379982 |
-| JSON decode | 4 | 11516 | S1NS | 2191 |
-| JSON decode | 256 | 59556 | 2081 | 30989 |
-| JSON decode | 4096 | 824644 | 27057 | 474216 |
-| text encode | 4 | 8186 | S1NS | 827 |
-| text encode | 256 | 39547 | 1918 | 13026 |
-| text encode | 4096 | 511243 | 34302 | 199750 |
-| JSON encode | 4 | 15178 | 533 | 1251 |
-| JSON encode | 256 | 46232 | 1999 | 15340 |
-| JSON encode | 4096 | 581964 | 33949 | 232245 |
+| text decode | 4 | 11712 | 539 | 1643 |
+| text decode | 256 | 128110 | 2039 | 25448 |
+| text decode | 4096 | 2063833 | 25720 | 381749 |
+| JSON decode | 4 | 11422 | 551 | 2213 |
+| JSON decode | 256 | 58845 | 1995 | 31101 |
+| JSON decode | 4096 | 813917 | 26404 | 473206 |
+| text encode | 4 | 8260 | 409 | 815 |
+| text encode | 256 | 39810 | 2042 | 13054 |
+| text encode | 4096 | 554572 | 34205 | 199418 |
+| JSON encode | 4 | 15029 | 550 | 1246 |
+| JSON encode | 256 | 45908 | 2170 | 15569 |
+| JSON encode | 4096 | 595219 | 33550 | 235493 |
 
-Decode of 4096 text elements takes S1NS ns, which is S1RT of
-c-capnproto and S1RT of develop.
-JSON decode at 4096 elements takes 27057 ns, 0.057 of c-capnproto,
-0.033 of develop.
-Encoding 4096 text elements takes 34302 ns, 0.172 of c-capnproto,
-0.067 of develop.
-The 4096 JSON encode takes 33949 ns, 0.146 of c-capnproto, 0.058 of
+Decode of 4096 text elements takes 25720 ns, which is 0.067 of
+c-capnproto and 0.012 of develop.
+JSON decode at 4096 elements takes 26404 ns, 0.056 of c-capnproto,
+0.032 of develop.
+Encoding 4096 text elements takes 34205 ns, 0.172 of c-capnproto,
+0.062 of develop.
+The 4096 JSON encode takes 33550 ns, 0.142 of c-capnproto, 0.056 of
 develop.
-The 4-element rows are S1NS ns, S1NS ns, S1NS ns, and 533 ns.
+The 4-element rows are 539 ns, 551 ns, 409 ns, and 550 ns.
 Each is below the c-capnproto time.
 
 The table includes these 0.5.0 checks.
