@@ -3468,7 +3468,7 @@ contains
       type(error_type), allocatable, intent(out) :: error
       character(len=:), allocatable :: src, diag
       integer :: err
-      if (.not. capnp_bin()) then
+      if (.not. have_capnp()) then
          call schema_skip(error)
          return
       end if
@@ -3592,9 +3592,18 @@ contains
          'set +e'//achar(10)// &
          'SCH='//tmp//'/parity.capnp'//achar(10)// &
          'bad=0'//achar(10)// &
+         'kj_abort() {'//achar(10)// &
+         '  pat="Supposedly-unreachable|Uncaught exception|kj/.*: failed"'//achar(10)// &
+         '  if [ "$(cat '//tmp//'/ref.rc)" != 0 ] && grep -E -q "$pat" '//tmp//'/ref.err; then'//achar(10)// &
+         '    echo "skip: reference kj abort on $1" >> '//tmp//'/parity.skip'//achar(10)// &
+         '    return 0'//achar(10)// &
+         '  fi'//achar(10)// &
+         '  return 1'//achar(10)// &
+         '}'//achar(10)// &
          'cmp_in() {'//achar(10)// &
-         '  printf "%s" "$3" | capnp convert "$1" --short "$SCH" "$2" > '//tmp//'/ref 2>/dev/null'//achar(10)// &
+         '  printf "%s" "$3" | capnp convert "$1" --short "$SCH" "$2" > '//tmp//'/ref 2>'//tmp//'/ref.err'//achar(10)// &
          '  echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         '  if kj_abort "convert $1 $2 input: $3"; then return; fi'//achar(10)// &
          '  printf "%s" "$3" | "$CAP" convert "$1" --short "$SCH" "$2" > '//tmp//'/ours 2>/dev/null'//achar(10)// &
          '  echo $? > '//tmp//'/ours.rc'//achar(10)// &
          '  if ! cmp -s '//tmp//'/ref '//tmp//'/ours || ! cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc; then'//achar(10)// &
@@ -3605,8 +3614,9 @@ contains
          '}'//achar(10)// &
          'cmp_nl() {'//achar(10)// &
          '  printf ''%b'' "$3" | capnp convert "$1" --short "$SCH" "$2" > ' &
-         //tmp//'/ref 2>/dev/null'//achar(10)// &
+         //tmp//'/ref 2>'//tmp//'/ref.err'//achar(10)// &
          '  echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         '  if kj_abort "convert $1 $2 input: $3"; then return; fi'//achar(10)// &
          '  printf ''%b'' "$3" | "$CAP" convert "$1" --short "$SCH" "$2" > ' &
          //tmp//'/ours 2>/dev/null'//achar(10)// &
          '  echo $? > '//tmp//'/ours.rc'//achar(10)// &
@@ -3622,6 +3632,7 @@ contains
          'empty_err() {'//achar(10)// &
          '  printf "" | capnp convert "$1" --short "$SCH" "$2" > '//tmp//'/ref 2>'//tmp//'/ref.err'//achar(10)// &
          '  echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         '  if kj_abort "empty convert $1 $2"; then return; fi'//achar(10)// &
          '  printf "" | "$CAP" convert "$1" --short "$SCH" "$2" > '//tmp//'/ours 2>'//tmp//'/ours.err'//achar(10)// &
          '  echo $? > '//tmp//'/ours.rc'//achar(10)// &
          '  test "$(cat '//tmp//'/ref.rc)" = 1 && test "$(cat '//tmp//'/ours.rc)" = 1 || bad=1'//achar(10)// &
@@ -3638,22 +3649,28 @@ contains
          'empty_err canonical:text Bag'//achar(10)// &
          'empty_err binary:binary Bag'//achar(10)// &
          'empty_err json:binary Bag'//achar(10)// &
-         'printf "" | capnp encode "$SCH" Num > '//tmp//'/ref 2>/dev/null'//achar(10)// &
+         'printf "" | capnp encode "$SCH" Num > '//tmp//'/ref 2>'//tmp//'/ref.err'//achar(10)// &
          'echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         'if kj_abort "encode Num"; then :; else'//achar(10)// &
          'printf "" | "$CAP" encode "$SCH" Num > '//tmp//'/ours 2>/dev/null'//achar(10)// &
          'echo $? > '//tmp//'/ours.rc'//achar(10)// &
          'cmp -s '//tmp//'/ref '//tmp//'/ours && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc || bad=1'//achar(10)// &
-         'printf "" | capnp decode "$SCH" Num > '//tmp//'/ref 2>/dev/null'//achar(10)// &
+         'fi'//achar(10)// &
+         'printf "" | capnp decode "$SCH" Num > '//tmp//'/ref 2>'//tmp//'/ref.err'//achar(10)// &
          'echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         'if kj_abort "decode Num"; then :; else'//achar(10)// &
          'printf "" | "$CAP" decode "$SCH" Num > '//tmp//'/ours 2>/dev/null'//achar(10)// &
          'echo $? > '//tmp//'/ours.rc'//achar(10)// &
          'cmp -s '//tmp//'/ref '//tmp//'/ours && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc || bad=1'//achar(10)// &
+         'fi'//achar(10)// &
          'cmp_in text:text Bag "   "'//achar(10)// &
-         'printf "(\0)" | capnp convert text:text --short "$SCH" Bag > '//tmp//'/ref 2>/dev/null'//achar(10)// &
+         'printf "(\0)" | capnp convert text:text --short "$SCH" Bag > '//tmp//'/ref 2>'//tmp//'/ref.err'//achar(10)// &
          'echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         'if kj_abort "convert text:text Bag NUL"; then :; else'//achar(10)// &
          'printf "(\0)" | "$CAP" convert text:text --short "$SCH" Bag > '//tmp//'/ours 2>/dev/null'//achar(10)// &
          'echo $? > '//tmp//'/ours.rc'//achar(10)// &
          'cmp -s '//tmp//'/ref '//tmp//'/ours && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc || bad=1'//achar(10)// &
+         'fi'//achar(10)// &
          'cmp_in text:text Bag "(s1 = 5)"'//achar(10)// &
          'cmp_in text:text Bag "(sl = [1, 2])"'//achar(10)// &
          'cmp_in text:text Bag "(se = red)"'//achar(10)// &
@@ -3671,7 +3688,7 @@ contains
          'cmp_in json:text Num "{\"ubig\":1e20}"'//achar(10)// &
          ! C++ 1.4.0 casts the rounded 2^64 double to uint64_t. That is
          ! undefined behaviour, so compiler and target choices disagree.
-         'echo "skip: json UInt64 2^64 has undefined C++ conversion" > '//tmp//'/parity.skip'//achar(10)// &
+         'echo "skip: json UInt64 2^64 has undefined C++ conversion" >> '//tmp//'/parity.skip'//achar(10)// &
          'cmp_in json:text Num "{\"i8\":128}"'//achar(10)// &
          'cmp_in json:text Num "{\"i8\":9223372036854775808}"'//achar(10)// &
          'cmp_in json:text Num "{\"i8\":\"128\"}"'//achar(10)// &
@@ -4245,21 +4262,28 @@ contains
          'cmp_in json:text Num "{\"big\":\"bad\",\"big\":{}}"'//achar(10)// &
          'python3 '//tmp//'/mkhex.py'//achar(10)// &
          'for f in l32 bl tx vd vn nr; do'//achar(10)// &
-         '  capnp convert binary:text --short "$SCH" Wire < '//tmp//'/$f.bin > '//tmp//'/ref 2>/dev/null'//achar(10)// &
+         '  capnp convert binary:text --short "$SCH" Wire < '//tmp//'/$f.bin > '//tmp//'/ref 2>'//tmp//'/ref.err'//achar(10)// &
          '  echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         '  if kj_abort "binary:text $f"; then continue; fi'//achar(10)// &
          '  "$CAP" convert binary:text --short "$SCH" Wire < '//tmp//'/$f.bin > '//tmp//'/ours 2>/dev/null'//achar(10)// &
          '  echo $? > '//tmp//'/ours.rc'//achar(10)// &
          '  cmp -s '//tmp//'/ref '//tmp//'/ours && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc || bad=1'//achar(10)// &
          'done'//achar(10)// &
-         'capnp eval "$SCH" tiny > '//tmp//'/ref 2>/dev/null; echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         'capnp eval "$SCH" tiny > '//tmp//'/ref 2>'//tmp//'/ref.err; echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         'if kj_abort "eval tiny"; then :; else'//achar(10)// &
          '"$CAP" eval "$SCH" tiny > '//tmp//'/ours 2>/dev/null; echo $? > '//tmp//'/ours.rc'//achar(10)// &
          'cmp -s '//tmp//'/ref '//tmp//'/ours && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc || bad=1'//achar(10)// &
-         'capnp eval "$SCH" on.u.a > '//tmp//'/ref 2>/dev/null; echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         'fi'//achar(10)// &
+         'capnp eval "$SCH" on.u.a > '//tmp//'/ref 2>'//tmp//'/ref.err; echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         'if kj_abort "eval on.u.a"; then :; else'//achar(10)// &
          '"$CAP" eval "$SCH" on.u.a > '//tmp//'/ours 2>/dev/null; echo $? > '//tmp//'/ours.rc'//achar(10)// &
          'cmp -s '//tmp//'/ref '//tmp//'/ours && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc || bad=1'//achar(10)// &
-         'capnp eval "$SCH" off.u.a > '//tmp//'/ref 2>/dev/null; echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         'fi'//achar(10)// &
+         'capnp eval "$SCH" off.u.a > '//tmp//'/ref 2>'//tmp//'/ref.err; echo $? > '//tmp//'/ref.rc'//achar(10)// &
+         'if kj_abort "eval off.u.a"; then :; else'//achar(10)// &
          '"$CAP" eval "$SCH" off.u.a > '//tmp//'/ours 2>/dev/null; echo $? > '//tmp//'/ours.rc'//achar(10)// &
          'cmp -s '//tmp//'/ref '//tmp//'/ours && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc || bad=1'//achar(10)// &
+         'fi'//achar(10)// &
          'test "$bad" = 0'//achar(10)// &
          'END'
       if (.not. sh(src)) then
