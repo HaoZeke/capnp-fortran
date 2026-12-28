@@ -34,7 +34,8 @@ module capnp_message
    public :: capnp_get_u64, capnp_set_u64
    public :: capnp_list_get_text, capnp_list_set_text
    public :: capnp_list_set_texts, capnp_list_set_text_dec
-   public :: capnp_list_set_text_decs
+   public :: capnp_list_set_text_decs, capnp_list_get_texts
+   public :: capnp_list_set_struct_i32
    public :: capnp_list_get_all_bool, capnp_list_set_all_bool
    public :: capnp_get_data_view, capnp_get_text_view, capnp_text_len
    public :: capnp_total_size, capnp_target_size
@@ -6293,6 +6294,137 @@ contains
          if (err /= CAPNP_OK) return
       end do
    end subroutine capnp_list_set_text_decs
+
+   recursive subroutine capnp_list_get_texts(p, texts, err)
+      type(capnp_ptr_t), intent(in) :: p
+      character(len=*), intent(out), target :: texts(:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      character(len=:), allocatable :: one
+      integer :: lb
+      integer(int64) :: count, n, k
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) return
+         call capnp_list_get_texts(r, texts, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (.not. associated(p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%kind /= CAPNP_PK_LIST) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      count = size(texts, kind=int64)
+      if (count /= p%nelem .or. count > int(huge(0), int64)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%esize /= CAPNP_SZ_PTR .and. p%esize /= CAPNP_SZ_COMPOSITE) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (count == 0_int64) return
+      n = len(texts, kind=int64)
+      lb = lbound(texts, 1)
+      do k = 0_int64, count - 1_int64
+         call capnp_list_get_text(p, int(k), one, err)
+         if (err /= CAPNP_OK) return
+         if (len(one, kind=int64) > n) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         texts(lb + int(k)) = one
+      end do
+   end subroutine capnp_list_get_texts
+
+   !> Write one Int32 field of every struct in a composite list.
+   !> off is the byte offset of that field. A scalar list accepts offset 0.
+   recursive subroutine capnp_list_set_struct_i32(p, off, arr, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int32), intent(in), target :: arr(0:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r, el
+      integer(int64) :: n, i, stride, limit
+      integer :: sb
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (.not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (.not. p%msg%is_builder) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) return
+         call capnp_list_set_struct_i32(r, off, arr, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%kind /= CAPNP_PK_LIST) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      n = p%nelem
+      if (size(arr, kind=int64) /= n) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      stride = -1_int64
+      limit = -1_int64
+      if (p%esize == CAPNP_SZ_COMPOSITE) then
+         if (p%dwords < 1 .and. p%dbits < 0_int64) then
+            err = CAPNP_ERR_KIND
+            return
+         end if
+         stride = int(p%dwords + p%pwords, int64)*8_int64
+         if (p%dbits >= 0_int64) then
+            limit = p%dbits
+         else
+            limit = int(p%dwords, int64)*64_int64
+         end if
+      else if (p%esize == CAPNP_SZ_BYTE .or. p%esize == CAPNP_SZ_TWO .or. &
+               p%esize == CAPNP_SZ_FOUR .or. p%esize == CAPNP_SZ_EIGHT) then
+         sb = capnp_list_step_bits(p%esize)
+         stride = int(sb/8, int64)
+         limit = int(sb, int64)
+      else
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (off < 0_int64 .or. limit < 32_int64 .or. &
+          off > (limit - 32_int64)/8_int64 .or. stride < 4_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (n == 0_int64) return
+      if (p%esize == CAPNP_SZ_COMPOSITE) then
+         do i = 0_int64, n - 1_int64
+            el = capnp_list_get_struct(p, int(i), err)
+            if (err /= CAPNP_OK) return
+            call capnp_set_i32(el, off, arr(i), err)
+            if (err /= CAPNP_OK) return
+         end do
+         return
+      end if
+      if (off /= 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      do i = 0_int64, n - 1_int64
+         call capnp_list_set_i32(p, int(i), arr(i), err)
+         if (err /= CAPNP_OK) return
+      end do
+   end subroutine capnp_list_set_struct_i32
 
    ! ------------------------------------------------------------------
    ! u64: identical wire bytes to i64, kept for capnp-c surface parity.
