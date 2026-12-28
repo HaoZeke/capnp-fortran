@@ -6834,7 +6834,6 @@ contains
       character(len=1), allocatable :: grown(:)
       integer :: n, stat
       err = CAPNP_OK
-      ! The 1.6.1 lexer allows 64 parentheses and rejects the next opener.
       if (depth >= MAX_DEPTH) then
          err = CAPNP_ERR_ARG
          return
