@@ -1896,7 +1896,9 @@ contains
          //' && moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" '// &
          'build/compile_commands.json || true)' &
          //' && mod="$moddir/capnp_text.mod"' &
-         //' && if [ ! -f "$mod" ]; then mod=$(find build -name capnp_text.mod | xargs ls -t | head -1); fi' &
+         //' && cand=$(find build -name capnp_text.mod | xargs ls -t | head -1)' &
+         //' && if [ -n "$cand" ] && { [ ! -f "$mod" ] || [ "$cand" -nt "$mod" ]; };' &
+         //' then mod=$cand; fi' &
          //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
          //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && test -n "$mod" && test -n "$lib"' &
@@ -1945,7 +1947,9 @@ contains
          //' && moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" '// &
          'build/compile_commands.json || true)' &
          //' && mod="$moddir/capnp_json.mod"' &
-         //' && if [ ! -f "$mod" ]; then mod=$(find build -name capnp_json.mod | xargs ls -t | head -1); fi' &
+         //' && cand=$(find build -name capnp_json.mod | xargs ls -t | head -1)' &
+         //' && if [ -n "$cand" ] && { [ ! -f "$mod" ] || [ "$cand" -nt "$mod" ]; };' &
+         //' then mod=$cand; fi' &
          //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
          //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && test -n "$mod" && test -n "$lib"' &
@@ -2000,7 +2004,9 @@ contains
       if (.not. sh('moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}"' &
          //' build/compile_commands.json || true)' &
          //' && lib="$moddir/capnp/libcapnp.a"' &
-         //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
+         //' && cand=$(find build -name libcapnp.a | xargs ls -t | head -1)' &
+         //' && if [ -n "$cand" ] && { [ ! -f "$lib" ] || [ "$cand" -nt "$lib" ]; };' &
+         //' then lib=$cand; fi' &
          //' && test -n "$lib" && ! nm -A "$lib" 2>/dev/null | grep -q " __asan"')) return
       if (.not. sh('mkdir -p '//tmp &
          //' && cat > '//tmp//'/faili.c <<''EOF'' &&'//achar(10)// &
@@ -2070,7 +2076,9 @@ contains
          'moddir=$(awk "/\"-J\"|\"-module-dir\"/ {getline; gsub(/[\",[:space:]]/, \"\"); print; exit}" '// &
          'build/compile_commands.json || true)' &
          //' && mod="$moddir/capnp_canonical.mod"' &
-         //' && if [ ! -f "$mod" ]; then mod=$(find build -name capnp_canonical.mod | xargs ls -t | head -1); fi' &
+         //' && cand=$(find build -name capnp_canonical.mod | xargs ls -t | head -1)' &
+         //' && if [ -n "$cand" ] && { [ ! -f "$mod" ] || [ "$cand" -nt "$mod" ]; };' &
+         //' then mod=$cand; fi' &
          //' && lib=$(dirname "$mod")/capnp/libcapnp.a' &
          //' && if [ ! -f "$lib" ]; then lib=$(find build -name libcapnp.a | xargs ls -t | head -1); fi' &
          //' && dir=$(dirname "$mod")' &

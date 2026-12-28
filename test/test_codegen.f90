@@ -211,8 +211,33 @@ contains
       end do
       close (u)
       ! A build with nothing to compile leaves no commands behind.
-      if (.not. ok .and. .not. allocated(moddir)) call newest_module_dir(moddir, ok)
+      ! A stale command file must not keep an older module directory.
+      call prefer_newest_module_dir(moddir, ok)
    end subroutine read_module_dir
+
+   subroutine prefer_newest_module_dir(moddir, ok)
+      character(len=:), allocatable, intent(inout) :: moddir
+      logical, intent(inout) :: ok
+      character(len=:), allocatable :: newer
+      logical :: newer_ok
+      integer :: stat, cs
+      call newest_module_dir(newer, newer_ok)
+      if (.not. newer_ok) return
+      if (.not. ok) then
+         moddir = newer
+         ok = .true.
+         return
+      end if
+      if (moddir == newer) return
+      call execute_command_line( &
+         '[ -f "' // newer // '/capnp.mod" ] && { [ ! -f "' // moddir // &
+         '/capnp.mod" ] || [ "' // newer // '/capnp.mod" -nt "' // moddir // &
+         '/capnp.mod" ]; }', exitstat=stat, cmdstat=cs)
+      if (cs == 0 .and. stat == 0) then
+         moddir = newer
+         ok = .true.
+      end if
+   end subroutine prefer_newest_module_dir
 
    subroutine newest_module_dir(moddir, ok)
       character(len=:), allocatable, intent(out) :: moddir
