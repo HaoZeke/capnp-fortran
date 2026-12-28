@@ -4276,6 +4276,17 @@ contains
       copied = capnp_copy(msg, old, err)
       call hold_store(error, err, msg, nsegs, bump, 'reuse: old copy')
       if (allocated(error)) return
+      call capnp_setp(old, 0, fresh, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old setp')
+      if (allocated(error)) return
+      copied = capnp_ptr_t()
+      copied%msg => msg
+      call capnp_upgrade(old, 0, copied, 1, 0, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old upgrade slot')
+      if (allocated(error)) return
+      call capnp_set_root(msg, old, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old set root')
+      if (allocated(error)) return
       call capnp_seg_live(fresh, err)
       call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
                  'reuse: new handle is live')

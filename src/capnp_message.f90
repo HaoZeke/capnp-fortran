@@ -1802,6 +1802,12 @@ contains
       call resolve_at(msg, 1, 0_int64, 0, p, err, note=note, follow_first=.true.)
    end function resolve_root
 
+   logical function stale_handle(p)
+      type(capnp_ptr_t), intent(in) :: p
+      stale_handle = associated(p%msg)
+      if (stale_handle) stale_handle = p%live_gen /= p%msg%live_gen
+   end function stale_handle
+
    !> Point the root at an object already in this message.
    !> MessageBuilder::setRoot of a pointer from another message is copyPointer
    !> (layout.c++:1952), which capnp_copy_root runs.
@@ -1810,6 +1816,12 @@ contains
       type(capnp_ptr_t), intent(in) :: q
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
+      if (q%kind /= CAPNP_PK_NULL) then
+         if (stale_handle(q)) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      end if
       if (q%esize == unread_esize) then
          call open_pending(q, r, err)
          if (err /= CAPNP_OK) return
@@ -2404,6 +2416,16 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: rp, rq
       integer(int64) :: slot
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (q%kind /= CAPNP_PK_NULL) then
+         if (stale_handle(q)) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      end if
       if (p%esize == unread_esize .or. q%esize == unread_esize) then
          call open_pending(p, rp, err)
          if (err /= CAPNP_OK) return
@@ -3729,6 +3751,10 @@ contains
       integer, intent(out) :: err
       integer(int8), intent(in), optional :: default
       integer(int8) :: d, capnp__w
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_set_i8 (opened(p), off, v, err, default)
          return
@@ -3808,6 +3834,10 @@ contains
       integer(int8), intent(in) :: v
       integer, intent(out) :: err
       integer(int64) :: base
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_list_set_i8 (opened(p), i, v, err)
          return
@@ -3955,6 +3985,10 @@ contains
       capnp_pad = capnp_pad + 1
       capnp_pad = capnp_pad + 1
       capnp_pad = capnp_pad + 1
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -4015,6 +4049,10 @@ contains
       integer, intent(out) :: err
       integer(int16), intent(in), optional :: default
       integer(int16) :: d, capnp__w
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_set_i16 (opened(p), off, v, err, default)
          return
@@ -4094,6 +4132,10 @@ contains
       integer(int16), intent(in) :: v
       integer, intent(out) :: err
       integer(int64) :: base
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_list_set_i16 (opened(p), i, v, err)
          return
@@ -4233,6 +4275,10 @@ contains
       capnp_pad = capnp_pad + 1
       capnp_pad = capnp_pad + 1
       capnp_pad = capnp_pad + 1
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -4293,6 +4339,10 @@ contains
       integer, intent(out) :: err
       integer(int32), intent(in), optional :: default
       integer(int32) :: d, capnp__w
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_set_i32 (opened(p), off, v, err, default)
          return
@@ -4372,6 +4422,10 @@ contains
       integer(int32), intent(in) :: v
       integer, intent(out) :: err
       integer(int64) :: base
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_list_set_i32 (opened(p), i, v, err)
          return
@@ -4501,6 +4555,10 @@ contains
       capnp_pad = capnp_pad + 1
       capnp_pad = capnp_pad + 1
       capnp_pad = capnp_pad + 1
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -4561,6 +4619,10 @@ contains
       integer, intent(out) :: err
       integer(int64), intent(in), optional :: default
       integer(int64) :: d, capnp__w
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_set_i64 (opened(p), off, v, err, default)
          return
@@ -4640,6 +4702,10 @@ contains
       integer(int64), intent(in) :: v
       integer, intent(out) :: err
       integer(int64) :: base
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_list_set_i64 (opened(p), i, v, err)
          return
@@ -4769,6 +4835,10 @@ contains
       capnp_pad = capnp_pad + 1
       capnp_pad = capnp_pad + 1
       capnp_pad = capnp_pad + 1
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -4834,6 +4904,10 @@ contains
       integer(int16) :: d, x
       integer(int8) :: capnp__w
       integer(int64) :: u
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_set_u8 (opened(p), off, v, err, default)
          return
@@ -4927,6 +5001,10 @@ contains
       integer(int32) :: d, x
       integer(int16) :: capnp__w
       integer(int64) :: u
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_set_u16 (opened(p), off, v, err, default)
          return
@@ -5020,6 +5098,10 @@ contains
       integer(int64) :: d, x
       integer(int32) :: capnp__w
       integer(int64) :: u
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_set_u32 (opened(p), off, v, err, default)
          return
@@ -5112,6 +5194,10 @@ contains
       integer, intent(out) :: err
       real(real32), intent(in), optional :: default
       integer(int32) :: d, capnp__w
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_set_f32 (opened(p), off, x, err, default)
          return
@@ -5217,6 +5303,10 @@ contains
       integer, intent(out) :: err
       real(real64), intent(in), optional :: default
       integer(int64) :: d, capnp__w
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_set_f64 (opened(p), off, x, err, default)
          return
@@ -5321,6 +5411,10 @@ contains
       logical :: d, w
       integer(int64) :: byte
       integer :: bit
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_set_bool(opened(p), bit_off, v, err, default)
          return
@@ -5413,6 +5507,10 @@ contains
       logical, intent(in) :: v
       integer, intent(out) :: err
       integer(int64) :: byte
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call capnp_list_set_bool(opened(p), i, v, err)
          return
@@ -5536,6 +5634,10 @@ contains
       n = len(str, kind=int64)
       host = p
       prefer_seg = .true.
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call open_pending(p, host, err)
          if (err /= CAPNP_OK) return
@@ -5654,6 +5756,10 @@ contains
       end if
       n = size(bytes, kind=int64)
       host = p
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call open_pending(p, host, err)
          if (err /= CAPNP_OK) return
@@ -5745,6 +5851,10 @@ contains
       character(len=*), intent(in) :: str
       integer, intent(out) :: err
       type(capnp_ptr_t) :: el, r
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -5885,6 +5995,10 @@ contains
       capnp_pad = capnp_pad + 1
       capnp_pad = capnp_pad + 1
       capnp_pad = capnp_pad + 1
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -8611,6 +8725,16 @@ contains
       logical, intent(in), optional :: as_list
       type(capnp_ptr_t) :: rh, ro
       logical :: list_mode
+      if (stale_handle(host)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (obj%kind /= CAPNP_PK_NULL) then
+         if (stale_handle(obj)) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      end if
       if (host%esize == unread_esize .or. obj%esize == unread_esize) then
          call open_pending(host, rh, err)
          if (err /= CAPNP_OK) return
@@ -8940,8 +9064,18 @@ contains
             err = CAPNP_ERR_SEGMENT
             return
          end if
+         if (stale_handle(host)) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
          call upgrade_slot_at(host, slot, seg, off)
          if (.not. span_ok(host%msg, seg, off, 8_int64)) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+      end if
+      if (slot < 0) then
+         if (stale_handle(host)) then
             err = CAPNP_ERR_BOUNDS
             return
          end if
@@ -9209,6 +9343,10 @@ contains
       end if
       if (.not. p%msg%is_builder) then
          err = CAPNP_ERR_ARG
+         return
+      end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       if (p%esize == unread_esize) then
@@ -9763,6 +9901,10 @@ contains
       integer :: lb, last
       integer(int64) :: n, nwords, count, idx, nfit, left, off, room
       logical :: one_by_one
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          call open_pending(p, r, err)
          if (err /= CAPNP_OK) return
@@ -9976,6 +10118,10 @@ contains
       end if
       if (p%frozen .or. .not. p%msg%is_builder) then
          err = CAPNP_ERR_ARG
+         return
+      end if
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
          return
       end if
       if (p%esize == unread_esize) then
@@ -10630,6 +10776,10 @@ contains
       integer(int8), pointer :: bytes(:)
       integer(int64) :: step, base, i, nbytes, pad
       logical :: le
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_slice_i8 (r, offset, count, arr, err)
@@ -10742,6 +10892,10 @@ contains
       integer(int8), intent(in), target :: arr(0:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_items_i8 (r, arr, err)
@@ -10856,6 +11010,10 @@ contains
       integer(int8), pointer :: bytes(:)
       integer(int64) :: step, base, i, nbytes, pad
       logical :: le
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_slice_i16 (r, offset, count, arr, err)
@@ -10968,6 +11126,10 @@ contains
       integer(int16), intent(in), target :: arr(0:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_items_i16 (r, arr, err)
@@ -11082,6 +11244,10 @@ contains
       integer(int8), pointer :: bytes(:)
       integer(int64) :: step, base, i, nbytes, pad
       logical :: le
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_slice_i32 (r, offset, count, arr, err)
@@ -11194,6 +11360,10 @@ contains
       integer(int32), intent(in), target :: arr(0:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_items_i32 (r, arr, err)
@@ -11308,6 +11478,10 @@ contains
       integer(int8), pointer :: bytes(:)
       integer(int64) :: step, base, i, nbytes, pad
       logical :: le
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_slice_i64 (r, offset, count, arr, err)
@@ -11420,6 +11594,10 @@ contains
       integer(int64), intent(in), target :: arr(0:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_items_i64 (r, arr, err)
@@ -11534,6 +11712,10 @@ contains
       integer(int8), pointer :: bytes(:)
       integer(int64) :: step, base, i
       logical :: le
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_slice_f32 (r, offset, count, arr, err)
@@ -11637,6 +11819,10 @@ contains
       real(real32), intent(in), target :: arr(0:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_items_f32 (r, arr, err)
@@ -11751,6 +11937,10 @@ contains
       integer(int8), pointer :: bytes(:)
       integer(int64) :: step, base, i
       logical :: le
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_slice_f64 (r, offset, count, arr, err)
@@ -11854,6 +12044,10 @@ contains
       real(real64), intent(in), target :: arr(0:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_items_f64 (r, arr, err)
@@ -11937,6 +12131,10 @@ contains
       integer(int8), pointer :: bytes(:)
       integer(int64) :: i, idx, byte
       integer :: bit
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_slice_bool(r, offset, count, arr, err)
@@ -12015,6 +12213,10 @@ contains
       logical, intent(in) :: arr(0:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: r
+      if (stale_handle(p)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       if (p%esize == unread_esize) then
          r = opened(p)
          call capnp_list_set_items_bool(r, arr, err)
