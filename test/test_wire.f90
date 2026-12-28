@@ -5267,8 +5267,13 @@ contains
       call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
       call capnp_message_table(amsg, asegs)
       call capnp_message_table(bmsg, bsegs)
-      abuf = amsg%arena_a(0:63)
-      bbuf = bmsg%arena_a(0:63)
+      ! Bytes past the live prefix are uninitialized. The view starts from
+      ! that prefix and a shared sentinel, so a wild store is visible.
+      abuf = int(z'A5', int8)
+      bbuf = int(z'A5', int8)
+      off = amsg%fix_a(1)%len
+      abuf(0:off - 1) = amsg%arena_a(0:off - 1)
+      bbuf(0:off - 1) = bmsg%arena_a(0:off - 1)
       aptr => abuf
       bptr => bbuf
       call capnp_segment_view(asegs(1), aptr, 64_int64)
@@ -5287,8 +5292,11 @@ contains
       call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
       call capnp_message_table(amsg, asegs)
       call capnp_message_table(bmsg, bsegs)
-      abuf = amsg%arena_a(0:63)
-      bbuf = bmsg%arena_a(0:63)
+      abuf = int(z'A5', int8)
+      bbuf = int(z'A5', int8)
+      off = amsg%fix_a(1)%len
+      abuf(0:off - 1) = amsg%arena_a(0:off - 1)
+      bbuf(0:off - 1) = bmsg%arena_a(0:off - 1)
       aptr => abuf
       bptr => bbuf
       call capnp_segment_view(asegs(1), aptr, 8_int64)
