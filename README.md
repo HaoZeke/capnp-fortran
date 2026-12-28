@@ -102,7 +102,7 @@ The default branch tip `a7188fe4809167f9db01e8b2e79b7557233d4710` adds dseams re
 
 ```toml
 [dependencies]
-capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.4.5" }
+capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.5.0" }
 ```
 
 Then `use capnp`.
@@ -114,7 +114,7 @@ Add `subprojects/capnp-fortran.wrap`:
 ```ini
 [wrap-git]
 url = https://github.com/HaoZeke/capnp-fortran.git
-revision = v0.4.5
+revision = v0.5.0
 ```
 
 ```meson
@@ -141,7 +141,7 @@ include(FetchContent)
 FetchContent_Declare(
   capnp_fortran
   GIT_REPOSITORY https://github.com/HaoZeke/capnp-fortran.git
-  GIT_TAG        v0.4.5
+  GIT_TAG        v0.5.0
 )
 FetchContent_MakeAvailable(capnp_fortran)
 target_link_libraries(myapp PRIVATE capnp_fortran::capnp_fortran)

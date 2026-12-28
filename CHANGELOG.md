@@ -8,6 +8,346 @@ Pre-1.0 minor releases may include breaking API changes.
 
 <!-- towncrier release notes start -->
 
+## [0.5.0] - 2026-12-28
+
+### Breaking
+
+- A generated server is a concrete type with a c_funptr slot for each method.
+  The root server holds rpc_server_t, and a child extends that concrete server.
+  A capability setter takes the declared client type, so a child client is passed as that parent component.
+- The RPC server and the byte stream are plain derived types.
+  A server stores its call and free procedures in c_funptr components.
+  A byte stream stores send, receive, poll, close.
+  `rpc_byte_stream_init` and `rpc_stream_bind` set up that stream.
+- The public `bytes` pointer on `capnp_segment_t` and the public `segs` array on `capnp_message_t` are gone. The message arena
+  stores pooled segment bytes. Unpooled owned segments use the `loose` array. If allocating `loose` fails, the call returns an
+  allocation error and the previous storage stays. A view aliases caller memory. The segment table no longer triggers LFortran
+  0.71.0's unchecked descriptor allocation. Pass the message to `capnp_seg_bytes(seg, msg)` so pooled bytes come from that message's
+  arena. `capnp_seg_view`, `capnp_message_table`, `capnp_seg_len` and `capnp_seg_reserve` cover the rest of that storage.
+
+### Security
+
+- A chain of 5000 inline groups encodes.
+  The text matches Cap'n Proto 1.4.0, and a repeated group node still returns a depth error.
+- Text decode rejects a token once 64 parentheses or brackets are already open.
+  That matches the Cap'n Proto 1.6.1 lexer.
+  64 empty parentheses still decode, and 65 are a parse error.
+  capnp_text_span accepts 64 empty parentheses and returns CAPNP_ERR_ARG for a 65th open parenthesis or bracket.
+- The schema loader rejects a field or discriminant offset outside the struct.
+  It rejects a group whose scope differs from the struct that references it.
+  A nested group raises each scope struct to at least the group's data-word and pointer counts.
+
+### Added
+
+- `capnp_arena_alloc` and `capnp_new_list` take an optional `zero` argument.
+  The default is true.
+  False skips the zero fill of the object.
+  The landing pad is still zeroed.
+- `capnp_arena_bump` takes a word count from the unused tail of one segment.
+  A short tail returns false and leaves that segment unchanged.
+- `capnp_list_set_struct_i32` writes 1 int32 field of every element of a struct list.
+  The byte offset selects the field in the element data section.
+
+### Developer
+
+- Codegen parity accepts LLVM flang's `_QMcapnp_rpcP` module symbols.
+- The codegen and bounds checks recompile with the compiler that wrote the module files.
+- The codegen-rpc-name test takes `intent(out)` on its error argument, as the other testdrive cases do.
+- The test harness treats an fpm profile named flang-new-20 as flang 20.
+- The tutorial compiles `schema/addressbook.capnp` and runs `example/write_read/write_read.f90`.
+  A performance page shows `capnp_list_set_items_i32` and `capnp_list_get_all_i32`.
+
+### Changed
+
+- A JSON integer of at most 15 digits becomes a double with no allocated token.
+- Compact text encode of a plain struct is faster.
+  Compact JSON encode of a plain struct is faster.
+  The caller buffer is allocated once, at the final length.
+  A plain struct encodes from the decoded field plan.
+- On a builder, `text_near` writes the text at the tail of the pointer segment for an empty struct pointer slot or an empty
+  pointer-list element.
+It runs when the index is in range, the handle is already read, the slot is empty and inside the segment, the text is below
+  536870911 bytes, and the tail has room.
+  The pointer is then a near pointer.
+  A text of 256 bytes or more uses that path when the conditions above hold.
+  A text of 536870911 bytes or more is passed to `capnp_new_list`.
+  The element count is the byte length plus 1 trailing NUL, and a count of 536870912 or more is rejected.
+  The longest accepted text is 536870910 bytes, Cap'n Proto C++ 1.4.0 `MAX_TEXT_SIZE`, and its element count adds 1 trailing NUL.
+After `text_near` returns false, a builder whose handle is already read requests a text below 536870911 bytes from the pointer
+  segment.
+  An occupied slot is left alone, so a replacement uses that request.
+  The object is placed in that segment only when the segment can hold it.
+  When the pointer segment is too short for the object, the latest segment is tried with 1 landing-pad word in front of the object.
+  A new segment is opened when the latest segment is too short for the object and that pad.
+  An unread handle calls the list allocator with no preferred segment.
+- Text decode of a plain struct is faster.
+  The struct fields are Bool, integer, float, Text, List(Int32).
+  JSON decode of a plain struct is faster.
+  The struct fields are Bool, Int64, Float64, Text, List(Int32).
+- Under `__OPTIMIZE__`, contiguous little-endian `cp_get_i16` and `cp_put_i16` copy 2 bytes.
+  Under `__OPTIMIZE__`, contiguous little-endian `cp_get_i32` and `cp_put_i32` copy 4 bytes.
+  On a little-endian host, a list value of 1, 2, 4, or 8 bytes is copied at that width.
+  A bool element is 1 bit.
+
+### Fixed
+
+- ((foo).bar) on a list writes 0 bytes.
+  Junk after that member keeps the message.
+- ((n = 7,,)) stores n.
+  One extra pair of parentheses keeps that named field.
+- ((v = 1,, [2])) stores v.
+  ((,), tag = 3) stores tag.
+  (([2], v = 1)) stores v.
+- (+) and () keep the inner struct.
+  Junk after that group leaves the pointer unset.
+- (.5(x)) selects a union group and stores the defaults.
+  (,) and ((,)) leave the struct pointer unset. (,,) adopts it.
+  (v = 1,, 2) stores v. (n = 7,,) stores n.
+  A sigil on a group keeps the message.
+  ([1] junk) keeps a later list.
+- ([2],,) leaves the list unset.
+  tag after that value stays.
+- ([],,) leaves the list unset.
+  ([2],, [3]) leaves the list unset.
+  tag after that value stays.
+- (red,) in a float list writes 0 bytes.
+  The same row in a float32 list writes 0 bytes.
+- (void,) is one positional value.
+  A nested arm stays when its group is left.
+  A non-union field stays when the new arm leaves it unchanged.
+  The text pointer on a later value of the same union stays.
+- +1 and .5 leave a union group arm unset.
+  08 and a bare minus leave that arm unset.
+  A lowercase hex prefix before a quote selects that arm.
+  (foo,) writes 0 bytes.
+  (([1])) keeps the list element.
+  -.foo keeps the message.
+  import "..."(x) and import "...".foo write 0 bytes.
+  A sigil in a named value keeps the later field.
+  A bracket inside a missed group stays outside the following list.
+- -inf selects a union group arm and stores the float.
+  -info, -nan, and +inf leave that arm unset.
+- 1 empty slot keeps its enclosing struct.
+  (inner = (,)) leaves inner unset and keeps the struct, and (,) junk drops it.
+- 1 extra pair of parentheses around a list slot stores the named field.
+  ((v = 1,, [2])) stores v, and that list stays inside the field.
+- 1 trailing comma keeps a wrong literal as a hard error.
+  (true,) in an enum list writes 0 bytes, and (red,) in a bool list does the same.
+- 1.e2 on a group is one float.
+  The message stays, and 1.foo writes 0 bytes.
+- A JSON group adopts its active union arm and its non-union fields.
+  An inactive pointer written inside that group stays out of the parent.
+- A Uint64 field stores 18446744073709551615 when an unquoted JSON number's double equals 2^64.
+- A backtick span reads the next character only after the index check.
+  Each of the 5 loops stops on a newline or a carriage return inside the text.
+- A bare dot fails the primary parse.
+  ..foo and .(x) keep the message.
+  .5(x) keeps the message.
+  .5.foo writes 0 bytes.
+- A bracket after a missed number stays out of that list value.
+  The next list keeps its own elements.
+- A bracket where a struct is expected leaves that slot unset and still reads the next field.
+  ([1], b = 2) keeps b. ([1], n = 2) on a nested struct stores n.
+- A call after a number writes 0 bytes on every field, including a bool or a list element.
+  A spaced hex blob still prints the message, and so does a JSON object on hex or base64 data.
+  (1, 2) leaves a struct empty, ((u8 = 1), i8 = 2) keeps i8, and - 1 sets a group.
+- A closed call after a struct or list element writes 0 bytes.
+- A comma after numeric junk keeps the nested struct.
+  A later field inside that struct stays, and junk without a comma leaves that field unset.
+- A command-line argument longer than the compiler's intrinsic limit is read in full on Linux.
+  capnpc-fortran sees the whole offline request path, and capnpf sees the whole option.
+  The message handle keeps npad as its last component. Its byte size is a compiler choice.
+- A comment inside (,) leaves the struct unset.
+  A closing parenthesis in that comment stays in the comment.
+  A quote or a backtick in that comment stays in the comment.
+- A comment inside the parentheses still opens the list.
+  A newline comment before ([],) stores the empty list.
+  A newline comment before ([2]) stores [2].
+- A comment or a backtick after a missed number stays inside that value.
+  Junk after a parenthesized unsigned comma leaves that value unset.
+  A finished call, a non-token byte, or a non-ASCII byte inside that value writes 0 bytes.
+  +(1) on a non-number keeps the message.
+- A data store whose segment is outside 1:nsegs returns CAPNP_ERR_BOUNDS before the byte list is built.
+  Generated init and set return before they allocate when the segment is outside 1:nsegs.
+  Dynamic init and a same-message dynamic set return before they allocate.
+  A codec struct allocation and a codec list allocation return before they allocate.
+  A missed Int32 prefix returns before it allocates.
+  An upgrade of a slot of at least 0 on a dropped host returns CAPNP_ERR_SEGMENT before the new struct or list.
+  An upgrade of slot -1 returns CAPNP_ERR_BOUNDS when the object segment is outside 1:nsegs.
+  A null object returns before the segment read.
+- A field load, field store, pointer store, or copy through a handle whose segment is past the message's segment count returns the
+  default or `CAPNP_ERR_BOUNDS`.
+  A handle into segment 2 no longer faults after its message is started again as a default builder.
+- A field narrower than 64 bits stores the low bits of a quoted JSON integer.
+  The decode reports a recoverable failure when those bits differ.
+  An unquoted JSON number of at least 2^63 stores 127, 32767, or 2147483647 in an Int8, Int16, or Int32 field.
+  That number stores 255, 65535, or 4294967295 in a Uint8, Uint16, or Uint32 field, and the decode reports a recoverable failure.
+- A finished member after a struct list element writes 0 bytes. Junk after that member keeps the list.
+- A finished member in a struct list element writes 0 bytes.
+  Junk after that element keeps the message.
+- A finished name in a union list element writes 0 bytes.
+  The same name at the root keeps the message.
+- A finished parenthesis row reads the next byte only after the length check.
+  (tag = 1) and (fs = [(red,)], tag = 1) stay inside the text.
+- A finished unresolved text name writes 0 bytes, unless the name starts with a minus sign.
+  A number glued to a name writes 0 bytes.
+  Junk after an unresolved name still reads the next field.
+  An unfinished hex prefix writes 0 bytes.
+  A parenthesized group that is the junk after a number writes 0 bytes when a separator follows the group.
+  That separator is a comma, a close parenthesis, a close bracket, or the end of the input.
+  Junk after that group still reads the next field.
+  A ) inside a string or a comment stays in that group.
+- A generated interface named `Rpc` keeps its own `rpc_server_t`, apart from the RPC server base.
+- A generated server whose interface has a method named `rpc` keeps that method apart from the server base.
+- A group shorthand that is not 1 value leaves the previous arm.
+  Junk after a nested struct keeps the previous pointer.
+  A bare number, `$4`, `@4`, or a finished double-quoted name still reads the next field.
+  An apostrophe, an open quote, `{`, `}`, `;`, `\`, or a broken `0x` writes 0 bytes.
+  A close parenthesis inside a string, then a group at depth 1, writes 0 bytes.
+- A leading comma in a struct list element leaves the later number unset.
+  (items = [(,1)], tag = 7) leaves v at 0.
+- A leading dot in a positional slot still reads the next name.
+  (.5 junk, tag = 4) keeps tag. (.5.foo, tag = 4) writes 0 bytes.
+- A leading-dot float where a list is expected keeps the later field.
+  (.foo) and (.5.foo) still write 0 bytes.
+- A list written on a field of another kind leaves a later list in place.
+- A member after a finished root is an empty struct.
+  A parenthesized float miss keeps the inner struct.
+  A finished member on a list writes 0 bytes.
+  (-1(x)) on a list or a bool writes 0 bytes.
+  A tuple in a group keeps the later field.
+- A missed scalar leaves the previous union arm in place.
+  A stored scalar sets the discriminant and keeps the other arm's bits.
+- A named union set again inside 1 group keeps the later value.
+  A later value of the parent group keeps the text pointer.
+- A negative text integer that fits in Int64 stores 0 on an unsigned field.
+- A nested union set inside one group value keeps only the active arm's pointer.
+  A later key of the parent union keeps the text pointer.
+- A number token followed by a member or a call writes 0 bytes, including when 1 space separates them.
+  08(x), -foo(x), and +1(x) still print the message.
+  A closed (+1(x)) or (08(x)) on an integer still attaches the struct.
+- A numeric text token that misses its field still reads the later struct fields and the later list elements.
+- A parenthesized .5.e2 is a parse error, and the message stays.
+  .5.foo inside parentheses still writes 0 bytes.
+- A parenthesized `-.foo` keeps the message, the same as `-.foo`.
+- A parenthesized hex blob where a list or a group was expected keeps the message.
+  A finished call in that list writes 0 bytes.
+- A parenthesized unsigned text integer above 2^63 still reads the next field.
+- A parenthesized unsigned value keeps the message when a call has junk or a second element.
+  A member of a nested group, a list, a string, or a blob writes 0 bytes.
+- A positional comma still reads a later named field.
+  (g = (,,1, n = 8), tag = 4) stores n.
+- A positional list inside a tuple stays in that tuple.
+  (v = 1, [2]) keeps v, and a later list stays.
+- A positional tuple on a group or a nested struct stores nothing.
+  A member after the root parentheses writes the empty struct.
+- A positional uppercase hex prefix writes 0 bytes.
+  (0X10, tag = 4) leaves the later field unset.
+- A rejected group value keeps the previous group.
+  `(g = (n = 8), g = @4, tag = 4)` stores n = 8. `.foo` still writes 0 bytes.
+- A repeated union group arm clears every nested arm.
+  A later key of that union keeps the text pointer.
+- A segment view stores the caller's address when the buffer length exceeds a default integer.
+  The last legal first segment is 4294967288 bytes.
+- A signed .5.e2 is a parse error, and the message stays.
+  (-.5.e2) keeps the defaults, and (.5).e2 writes 0 bytes.
+- A struct pointer stays set when its union group ends on an empty slot.
+  (mid = (inner = (.5(x)))) keeps the outer struct.
+  (v = (1+) junk) leaves the value unset.
+- A text integer of at least 2^63 on a UInt8, UInt16, or UInt32 field stores 255, 65535, or 4294967295, and the decode reports a
+  failure.
+- A text or data store whose pointer slot is out of range returns before it allocates.
+  An out-of-range decimal element leaves the segment length unchanged.
+- A token the 1.4.0 lexer rejects writes 0 bytes on every field.
+  +(1) and -(1) with a later token keep the message.
+  A closed call or member writes 0 bytes.
+  (true, false) on an enum keeps the message.
+  A hex blob in a list of lists leaves the inner pointer null.
+- A token the Cap'n Proto 1.4.0 lexer rejects writes 0 bytes.
+  Bytes after the root value write 0 bytes when they are not whitespace, a comment, or the next message.
+  A hex integer followed by a dot writes 0 bytes.
+- A wrapped empty slot is 1 positional item, so the next name is read.
+  ((,), z = 1) stores z, and (,) alone still leaves the pointer unset.
+- A wrapped named field keeps its value when a hole is followed by a list.
+  ((v = 1,, [2])) stores v.
+  The list stays inside that field.
+- A wrong-type literal, a union arm, and a non-list element now follow Cap'n Proto 1.4.0.
+- An empty segment table is allocated with a length that is not a compile-time constant, so the allocation status stays checked when
+  LFortran drops the check for a literal zero length.
+- An extended RPC server's type-bound `dispatch` runs again on gfortran and LFortran when `dispatch_fp` is null.
+- An extra parenthesis keeps the unsigned range error.
+  ((foo)) prints the empty struct, and ((0X10), tag = 4) writes 0 bytes.
+- An integer or float value stores 0 when an unquoted JSON exponent has no digits, and the decode reports a recoverable failure.
+- An interface whose client or server type would take a struct handle's name in the same module gets its own name.
+- An object of 536870911 words that overflows the current segment is rejected.
+  The landing pad would make that segment 536870912 words, past the 29-bit cap.
+  The rejection happens before the segment is allocated.
+- An uppercase hex prefix before a quote fails the blob parse.
+  (grid = [(0X"ab")], tag = 7) writes 0 bytes.
+- Assigning a message duplicates unpooled owned bytes, and a failed copy leaves the source block allocated.
+  A failed assignment leaves the destination unchanged.
+  Parent assignment copies those bytes because they live in an allocatable component.
+  Assigning one view message to another copies it even when both came from one parent copy.
+- Decimal text is converted with `strtod_l` or `strtof_l` in the C locale.
+  An integer from -2^53 to 2^53 becomes a double directly.
+- Junk after $4 or @4 keeps the later field.
+  ($4 junk, tag = 4) stores tag.
+- Junk after a finished plain group keeps the previous value.
+  A union arm still clears.
+- Junk after a list element zeros every union arm.
+  A group init still keeps every arm except discriminant 0.
+- Junk after a list leaves a list stored earlier in that slot.
+  A deferred name in an unfinished list stays fatal.
+- Junk after a list prints the message when an element name is finished.
+  A parenthesized name writes 0 bytes only when that group is one external constant.
+  (foo, 1) and (foo) junk keep the message.
+  A finished unsigned literal attaches a 1 field struct.
+  A backtick or a comment keeps a bracket inside it, and the next field stays.
+  Junk after -(1) keeps a list stored earlier in that slot.
+- Meson can configure capnp-fortran with LFortran through `scripts/meson-lfortran`.
+- On the statistics and citation pages, the matching badge opens the
+  project report in SciMap instead of returning to the top of the page.
+- One unnamed parenthesized element is that element.
+  ((v = 1,,)) stores v, and (((,,))) still adopts the struct.
+- Packed unpack reports an allocation failure instead of ending the process when the expanded bytes exceed the growth buffer.
+  The growth buffer is obtained from the C allocator, which returns a null pointer on failure.
+- Releasing an owned RPC membrane compiles under LFortran.
+  The membrane is reached through `c_f_pointer` and deallocated from that pointer.
+  An export is released only when `held_live` reports a live server.
+- Reserving segment bytes keeps the arena word count in a 64-bit integer.
+  A word count past the default integer range is no longer narrowed before the arena is allocated.
+- The CMake and compiler-only builds link `app/cmdline.c` into `capnpc-fortran` and `capnpf`.
+  Both tools read long arguments through that file.
+- The CMake build passes `-ffree-line-length-none` only to gfortran.
+  LFortran's CMake build passes `--separate-compilation`, `--cpp` and `--realloc-lhs-arrays`.
+  LFortran writes the module files into `fortran_mods`, and CMake's module copy reads them there.
+  The LFortran module-directory flag is set again after `project()`, which replaces it.
+  `cmake --install` copies the LFortran tools and the module files.
+  Ninja can configure LFortran because the Fortran preprocess rule is set.
+- The inf word is read only after its 3 characters sit inside the text.
+  `(i32 = - 1)` stays inside the text.
+  `(f64 = -inf)` stays -inf.
+  A signed name reads inf only after its 3 characters sit inside the text.
+  The character after inf is read only after its index sits inside the text.
+- The segment table and owned segment bytes are released when a message leaves scope.
+  Assignment of a message copies that table and copies owned segment bytes.
+- Trailing junk leaves that field at its default and still reads a later field.
+  A nested struct that finished after a numeric miss stays attached.
+- `capnp_list_get_texts` returns `CAPNP_ERR_ARG` when 1 element is longer than the destination.
+  The text is inside the segment, and the destination is too short.
+- `capnp_list_set_struct_i32` checks the list kind and the field offset when the length is 0.
+  A bit list and a pointer list return `CAPNP_ERR_KIND`.
+  A 1 byte element and an offset outside the data section return `CAPNP_ERR_BOUNDS`.
+- `capnp_list_set_struct_i32` returns `CAPNP_ERR_ARG` for a message whose builder flag is false.
+- `capnp_list_set_struct_i32` returns `CAPNP_ERR_BOUNDS` for an empty list at the 4 offsets from `huge/8 - 3` through `huge/8`.
+  `(off + 4) * 8` overflows a signed int64 at those offsets, and the empty list is left unchanged.
+- `capnp_list_set_text_decs` returns `CAPNP_ERR_ARG` for a message whose builder flag is false.
+- `capnp_set_i32` returns `CAPNP_ERR_BOUNDS` at the 4 offsets from `huge/8 - 3` through `huge/8`.
+  `(off + 4) * 8` overflows a signed int64 at those offsets, and the struct bytes stay unchanged.
+- flang 20 calls an extended server's type-bound dispatch when `dispatch_fp` is null.
+  flang 18.1.3 stops on a polymorphic procedure, so that build uses `rpc_server_bind`.
+
+
 ## [0.4.5] - 2026-12-19
 
 ### Added
@@ -674,6 +1014,7 @@ optional C ABI, and two-party RPC).
 - Optional C++ RPC peer and cmocka golden master require the `interop` pixi environment
   and system Cap'n Proto / C++ tooling as documented under `interop/`.
 
+[0.5.0]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.5...v0.5.0
 [0.4.5]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.2...v0.4.3

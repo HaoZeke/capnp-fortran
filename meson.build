@@ -1,7 +1,7 @@
 project(
   'capnp-fortran',
   ['fortran', 'c'],
-  version: '0.4.5',
+  version: '0.5.0',
   license: 'MIT',
   default_options: ['warning_level=2', 'c_std=c11'],
 )
