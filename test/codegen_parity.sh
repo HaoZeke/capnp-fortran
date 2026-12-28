@@ -6,6 +6,8 @@ set -euo pipefail
 START=$PWD
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
+# shellcheck source=../scripts/fortran-modflag.sh
+. "$ROOT/scripts/fortran-modflag.sh"
 
 # Usage: codegen_parity.sh [g1..g58|all] [build-dir]
 # The build directory may also come from CAPNP_BUILD_DIR and must contain one
@@ -273,10 +275,23 @@ BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
 MOD=$(cd "$MOD" && pwd)
 LIB=$(cd "$(dirname "$LIB")" && pwd)/$(basename "$LIB")
 # A module file is readable only by the compiler that wrote it.
-case "$MOD" in
-  */flang-new-18_*) FC=flang-new-18 ;;
-  */flang-new-20_*) FC=flang-new-20 ;;
-  */flang-20_*) FC=flang-20 ;;
+# fpm names the directory flang-new_<hash>, flang-new-18_<hash>, or gfortran_<hash>.
+tag=$(basename "$MOD")
+tag=${tag%%_*}
+case "$tag" in
+  lfortran*|flang*|gfortran*) FC=$tag ;;
+  *)
+    if [[ -n ${FPM_FC:-} ]]; then
+      FC=$(basename "$FPM_FC")
+    fi
+    ;;
+esac
+case "$(basename "$FC")" in
+  flang*)
+    if ! command -v "$FC" >/dev/null 2>&1 && command -v flang-new-18 >/dev/null 2>&1; then
+      FC=flang-new-18
+    fi
+    ;;
 esac
 LIBARGS=("$LIB")
 if [[ "$LIB" == *.so ]]; then
@@ -358,7 +373,17 @@ fc() {
     fi
     lfortran --separate-compilation --cpp --realloc-lhs-arrays "${mod_dirs[@]}" "${words[@]}"
   else
-    "$FC" -std=f2018 "${SAN[@]}" "${COV[@]}" "$@"
+    local -a words=()
+    local word modflag
+    modflag=$(fortran_modflag "$FC")
+    for word in "$@"; do
+      if [[ $word == -J || $word == -module-dir ]]; then
+        words+=("$modflag")
+      else
+        words+=("$word")
+      fi
+    done
+    "$FC" -std=f2018 "${SAN[@]}" "${COV[@]}" "${words[@]}"
   fi
 }
 
