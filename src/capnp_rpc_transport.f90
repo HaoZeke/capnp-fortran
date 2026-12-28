@@ -307,8 +307,15 @@ contains
       integer(int64), intent(in), optional :: traversal_words
       character(len=:), allocatable, intent(out), optional :: detail
       type(rpc_fd_stream_t) :: stream
+      character(len=:), allocatable :: why
       call rpc_fd_stream_init(stream, fd)
-      call rpc_recv_message_fdstream(stream, msg, err, traversal_words, detail)
+      if (present(traversal_words)) then
+         call rpc_recv_message_fdstream(stream, msg, err, &
+            traversal_words=traversal_words, detail=why)
+      else
+         call rpc_recv_message_fdstream(stream, msg, err, detail=why)
+      end if
+      if (present(detail) .and. allocated(why)) detail = why
    end subroutine rpc_recv_message_fd
 
    subroutine rpc_recv_message_fdstream(stream, msg, err, traversal_words, detail)
@@ -317,8 +324,15 @@ contains
       integer, intent(out) :: err
       integer(int64), intent(in), optional :: traversal_words
       character(len=:), allocatable, intent(out), optional :: detail
-      call rpc_recv_message_stream(as_byte_stream(stream), msg, err, &
-         traversal_words, detail)
+      character(len=:), allocatable :: why
+      if (present(traversal_words)) then
+         call rpc_recv_message_stream(as_byte_stream(stream), msg, err, &
+            traversal_words=traversal_words, detail=why)
+      else
+         call rpc_recv_message_stream(as_byte_stream(stream), msg, err, &
+            detail=why)
+      end if
+      if (present(detail) .and. allocated(why)) detail = why
    end subroutine rpc_recv_message_fdstream
 
    subroutine rpc_recv_message_stream(stream, msg, err, traversal_words, detail)
@@ -331,6 +345,7 @@ contains
       integer(int64) :: raw_count, nsegs64, header_bytes, total_words, total_bytes
       integer(int64) :: limit, i, n
       integer :: astat
+      character(len=:), allocatable :: why
       call capnp_message_free(msg)
       limit = CAPNP_DEFAULT_TRAVERSAL_WORDS
       if (present(traversal_words)) then
@@ -345,7 +360,8 @@ contains
       if (err /= CAPNP_OK) return
       call rpc_stream_recv(stream, first(1:7), err)
       if (err /= CAPNP_OK) then
-         call cut_short(err, detail)
+         call cut_short(err, why)
+         if (present(detail) .and. allocated(why)) detail = why
          return
       end if
       raw_count = iand(int(cp_get_i32(first, 0_int64), int64), 4294967295_int64)
@@ -370,7 +386,8 @@ contains
       if (header_bytes > 8_int64) then
          call rpc_stream_recv(stream, whole(8:header_bytes - 1_int64), err)
          if (err /= CAPNP_OK) then
-            call cut_short(err, detail)
+            call cut_short(err, why)
+            if (present(detail) .and. allocated(why)) detail = why
             return
          end if
       end if
@@ -378,7 +395,8 @@ contains
       do i = 1_int64, nsegs64
          n = iand(int(cp_get_i32(whole, i*4_int64), int64), 4294967295_int64)
          if (n > huge(total_words) - total_words) then
-            call size_overflow(err, detail)
+            call size_overflow(err, why)
+            if (present(detail) .and. allocated(why)) detail = why
             return
          end if
          total_words = total_words + n
@@ -389,7 +407,8 @@ contains
          return
       end if
       if (total_words > (huge(total_words) - header_bytes)/CAPNP_WORD_BYTES) then
-         call size_overflow(err, detail)
+         call size_overflow(err, why)
+         if (present(detail) .and. allocated(why)) detail = why
          return
       end if
       total_bytes = total_words*CAPNP_WORD_BYTES
@@ -404,7 +423,8 @@ contains
       if (total_bytes > 0_int64) then
          call rpc_stream_recv(stream, whole(header_bytes:), err)
          if (err /= CAPNP_OK) then
-            call cut_short(err, detail)
+            call cut_short(err, why)
+            if (present(detail) .and. allocated(why)) detail = why
             return
          end if
       end if
@@ -424,5 +444,6 @@ contains
       if (.not. present(detail)) return
       if (err == CAPNP_ERR_IO) detail = 'stream disconnected prematurely'
    end subroutine cut_short
+
 
 end module capnp_rpc_transport
