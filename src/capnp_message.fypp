@@ -36,6 +36,8 @@ module capnp_message
    public :: capnp_copy, capnp_copy_root, capnp_disown, capnp_upgrade
    public :: capnp_get_u64, capnp_set_u64
    public :: capnp_list_get_text, capnp_list_set_text
+   public :: capnp_list_set_texts, capnp_list_set_text_dec
+   public :: capnp_list_set_text_decs
    public :: capnp_list_get_all_bool, capnp_list_set_all_bool
    public :: capnp_get_data_view, capnp_get_text_view, capnp_text_len
    public :: capnp_total_size, capnp_target_size
@@ -3507,6 +3509,159 @@ contains
       end if
       err = CAPNP_ERR_KIND
    end subroutine capnp_list_set_text
+
+   recursive subroutine capnp_list_set_texts(p, texts, err)
+      type(capnp_ptr_t), intent(in) :: p
+      character(len=*), intent(in), target :: texts(:)
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer :: lb
+      integer(int64) :: count, k
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) return
+         call capnp_list_set_texts(r, texts, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen .or. .not. associated(p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%kind /= CAPNP_PK_LIST) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      count = size(texts, kind=int64)
+      if (count /= p%nelem .or. count > int(huge(0), int64)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%esize /= CAPNP_SZ_PTR .and. p%esize /= CAPNP_SZ_COMPOSITE) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (count == 0_int64) return
+      lb = lbound(texts, 1)
+      do k = 0_int64, count - 1_int64
+         call capnp_list_set_text(p, int(k), texts(lb + int(k)), err)
+         if (err /= CAPNP_OK) return
+      end do
+   end subroutine capnp_list_set_texts
+
+   !> List(Text) element from a lead, a zero-padded decimal, and a trail.
+   !> width is the minimum digit count. A shorter number is padded with zeros.
+   subroutine capnp_list_set_text_dec(p, i, lead, num, width, trail, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(in) :: i, width
+      character(len=*), intent(in) :: lead, trail
+      integer(int64), intent(in) :: num
+      integer, intent(out) :: err
+      character(len=256) :: buf
+      integer :: nlead, ntrail, nd, k, n
+      integer(int64) :: v, nb
+      nlead = len(lead)
+      ntrail = len(trail)
+      if (num < 0_int64 .or. width < 1 .or. width > 20) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      v = num
+      nd = 1
+      do while (v >= 10_int64)
+         v = v/10_int64
+         nd = nd + 1
+      end do
+      if (width > nd) nd = width
+      nb = int(nlead, int64) + int(nd, int64) + int(ntrail, int64)
+      if (nb < 1_int64 .or. nb > int(len(buf), int64)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      n = int(nb)
+      if (nlead > 0) buf(1:nlead) = lead
+      v = num
+      do k = nd, 1, -1
+         buf(nlead + k:nlead + k) = achar(ichar('0') + int(mod(v, 10_int64)))
+         v = v/10_int64
+      end do
+      if (ntrail > 0) buf(nlead + nd + 1:n) = trail
+      call capnp_list_set_text(p, i, buf(1:n), err)
+   end subroutine capnp_list_set_text_dec
+
+   !> Fill a List(Text) from 1 lead, 1 width, and 1 trail.
+   !> size(nums) equals the list length. nums(lbound(nums, 1)) is element 0.
+   recursive subroutine capnp_list_set_text_decs(p, lead, nums, width, trail, err)
+      type(capnp_ptr_t), intent(in) :: p
+      character(len=*), intent(in) :: lead, trail
+      integer(int64), intent(in) :: nums(:)
+      integer, intent(in) :: width
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      integer :: lb, nlead, ntrail, nd
+      integer(int64) :: count, k, mx, nb, v
+      if (.not. associated(p%msg)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%frozen .or. .not. p%msg%is_builder) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%esize == unread_esize) then
+         call open_pending(p, r, err)
+         if (err /= CAPNP_OK) return
+         call capnp_list_set_text_decs(r, lead, nums, width, trail, err)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%kind /= CAPNP_PK_LIST) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      count = size(nums, kind=int64)
+      if (count /= p%nelem .or. count > int(huge(0), int64)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%esize /= CAPNP_SZ_PTR .and. p%esize /= CAPNP_SZ_COMPOSITE) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      nlead = len(lead)
+      ntrail = len(trail)
+      if (width < 1 .or. width > 20) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (count == 0_int64) return
+      lb = lbound(nums, 1)
+      mx = 0_int64
+      do k = 0_int64, count - 1_int64
+         if (nums(lb + int(k)) < 0_int64) then
+            err = CAPNP_ERR_ARG
+            return
+         end if
+         if (nums(lb + int(k)) > mx) mx = nums(lb + int(k))
+      end do
+      v = mx
+      nd = 1
+      do while (v >= 10_int64)
+         v = v/10_int64
+         nd = nd + 1
+      end do
+      if (width > nd) nd = width
+      nb = int(nlead, int64) + int(nd, int64) + int(ntrail, int64)
+      if (nb < 1_int64 .or. nb > 256_int64) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      do k = 0_int64, count - 1_int64
+         call capnp_list_set_text_dec(p, int(k), lead, nums(lb + int(k)), &
+                                      width, trail, err)
+         if (err /= CAPNP_OK) return
+      end do
+   end subroutine capnp_list_set_text_decs
 
    ! ------------------------------------------------------------------
    ! u64: identical wire bytes to i64, kept for capnp-c surface parity.
