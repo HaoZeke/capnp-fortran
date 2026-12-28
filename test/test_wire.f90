@@ -7,7 +7,7 @@ module test_wire
    use capnp_dynamic, only: capnp_dyn_schema_t, capnp_dyn_load, capnp_dyn_find, &
                             capnp_dyn_field_schema, capnp_dyn_free, capnp_dyn_new_root, &
                             capnp_dyn_set_bool, capnp_dyn_setp, capnp_dyn_init_struct, &
-                            capnp_dyn_init_list
+                            capnp_dyn_init_list, capnp_dyn_getp, capnp_dyn_set_text
    use rpc_capnp, only: message_t, message_new, message_unimplemented_init, &
                         payload_t, payload_new, payload_content_set, &
                         exception_t, exception_new, exception_reason_set
@@ -23,7 +23,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(72))
+      allocate (testsuite(73))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -168,6 +168,8 @@ contains
       testsuite(71)%test => test_reinit_reuse_offset
       testsuite(72)%name = "replace-live-gen"
       testsuite(72)%test => test_replace_live_gen
+      testsuite(73)%name = "seg1-dead-span"
+      testsuite(73)%test => test_seg1_dead_span
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -4581,6 +4583,177 @@ contains
       call capnp_message_free(msg)
       call capnp_message_free(src)
    end subroutine test_replace_live_gen
+
+   !> A segment-1 handle is still inside 1..nsegs after builder init, and a
+   !> shortened segment 1 keeps the current generation. Those handles return
+   !> bounds before they allocate or write. A live handle still succeeds.
+   subroutine test_seg1_dead_span(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg, src
+      type(capnp_dyn_schema_t) :: schema, dyn
+      type(capnp_ptr_t) :: host, live, obj, ilist, flist, blist, elem, field_t
+      type(capnp_ptr_t) :: copied, grp, view, nil
+      type(message_t) :: old_msg, made
+      integer(int32), target :: ivals(0:1)
+      real(real64), target :: fvals(0:1)
+      logical :: bits(0:63)
+      integer(int8), allocatable :: schema_bytes(:)
+      integer(int64) :: bump, wide
+      integer :: err, nsegs, sink_idx, nest_idx, gidx
+      nil = capnp_ptr_t()
+      ivals = [3_int32, 4_int32]
+      fvals = [1.5_real64, 2.5_real64]
+      bits = .true.
+      call capnp_read_file('test/fixtures/kitchen.cgr.bin', schema_bytes, err)
+      call check(error, err == CAPNP_OK, 'seg1: kitchen schema')
+      if (allocated(error)) return
+      call capnp_dyn_load(schema, schema_bytes, err)
+      sink_idx = capnp_dyn_find(schema, 'Sink', err)
+      field_t = capnp_dyn_field_schema(schema, sink_idx, 'scores', err)
+      elem = type_list_element(field_t, err)
+      call check(error, err == CAPNP_OK .and. sink_idx > 0, 'seg1: scores element')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      host = capnp_new_struct(msg, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. host%seg == 1, 'seg1: host on segment 1')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == 1 .and. host%seg == 1, &
+                 'seg1: reinit keeps segment 1')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      obj = capnp_codec_new_struct(nil, 1, 0, err)
+      call check(error, err == CAPNP_ERR_ARG .and. msg%bump_len == bump, 'seg1: null struct')
+      if (allocated(error)) return
+      obj = capnp_codec_new_struct(host, -1, 0, err)
+      call check(error, err == CAPNP_ERR_ARG .and. msg%bump_len == bump, 'seg1: bad struct size')
+      if (allocated(error)) return
+      obj = capnp_codec_new_struct(host, 1, 0, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, 'seg1: stale codec struct')
+      if (allocated(error)) return
+      obj = capnp_codec_alloc_list(nil, elem, 2, schema, err)
+      call check(error, err == CAPNP_ERR_ARG .and. msg%bump_len == bump, 'seg1: null list')
+      if (allocated(error)) return
+      obj = capnp_codec_alloc_list(host, elem, -1, schema, err)
+      call check(error, err == CAPNP_ERR_ARG .and. msg%bump_len == bump, 'seg1: bad list size')
+      if (allocated(error)) return
+      obj = capnp_codec_alloc_list(host, elem, 2, schema, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, 'seg1: stale codec list')
+      if (allocated(error)) return
+      live = capnp_new_struct(msg, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. live%seg == 1, 'seg1: live struct')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      obj = capnp_codec_new_struct(live, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > wide, 'seg1: live codec struct')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      obj = capnp_codec_alloc_list(live, elem, 2, schema, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > wide, 'seg1: live codec list')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      ilist = capnp_new_list(msg, CAPNP_SZ_FOUR, 4_int64, err)
+      flist = capnp_new_list(msg, CAPNP_SZ_EIGHT, 2_int64, err)
+      blist = capnp_new_list(msg, CAPNP_SZ_BIT, 64_int64, err)
+      call check(error, err == CAPNP_OK .and. ilist%seg == 1 .and. flist%seg == 1 .and. &
+                 blist%seg == 1 .and. msg%bump_len > 8_int64, 'seg1: slice lists')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      nsegs = msg%nsegs
+      msg%bump_len = 8_int64
+      call capnp_list_set_slice_i32(ilist, 0_int64, 2_int64, ivals, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == 8_int64 .and. &
+                 msg%nsegs == nsegs, 'seg1: i32 slice past live length')
+      if (allocated(error)) return
+      call capnp_list_set_slice_f64(flist, 0_int64, 2_int64, fvals, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == 8_int64, &
+                 'seg1: f64 slice past live length')
+      if (allocated(error)) return
+      call capnp_list_set_slice_bool(blist, 0_int64, 64_int64, bits, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == 8_int64, &
+                 'seg1: bool slice past live length')
+      if (allocated(error)) return
+      msg%bump_len = wide
+      call capnp_list_set_slice_i32(ilist, 0_int64, 2_int64, ivals, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == wide, 'seg1: live i32 slice')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      old_msg = message_new(msg, err)
+      call check(error, err == CAPNP_OK .and. old_msg%p%seg == 1 .and. msg%bump_len > 8_int64, &
+                 'seg1: union host')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      nsegs = msg%nsegs
+      msg%bump_len = 8_int64
+      made = message_unimplemented_init(old_msg, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == 8_int64, 'seg1: union init past live length')
+      if (allocated(error)) return
+      msg%bump_len = wide
+      made = message_unimplemented_init(old_msg, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > wide, 'seg1: live union init')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      host = capnp_dyn_new_root(schema, sink_idx, msg, err)
+      call check(error, err == CAPNP_OK .and. host%seg == 1 .and. msg%bump_len > 8_int64, &
+                 'seg1: sink root')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      nsegs = msg%nsegs
+      msg%bump_len = 8_int64
+      copied = capnp_dyn_getp(schema, sink_idx, host, 'label', err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == 8_int64, 'seg1: default copy past live length')
+      if (allocated(error)) return
+      msg%bump_len = wide
+      copied = capnp_dyn_getp(schema, sink_idx, host, 'label', err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > wide, 'seg1: live default copy')
+      if (allocated(error)) return
+      call capnp_dyn_free(schema)
+      call capnp_message_free(msg)
+
+      call capnp_read_file('test/fixtures/dynamic.cgr.bin', schema_bytes, err)
+      call check(error, err == CAPNP_OK, 'seg1: dynamic schema')
+      if (allocated(error)) return
+      call capnp_dyn_load(dyn, schema_bytes, err)
+      nest_idx = capnp_dyn_find(dyn, 'NestedUnion', err)
+      gidx = capnp_dyn_find(dyn, 'NestedUnion.g', err)
+      call check(error, err == CAPNP_OK .and. nest_idx > 0 .and. gidx > 0, 'seg1: nested group')
+      if (allocated(error)) return
+      call capnp_message_init_builder(src, err)
+      grp = capnp_dyn_new_root(dyn, nest_idx, src, err)
+      view = capnp_dyn_init_struct(dyn, nest_idx, grp, 'g', err)
+      call capnp_dyn_set_text(dyn, gidx, grp, 'y', 'hi', err)
+      call check(error, err == CAPNP_OK, 'seg1: source group text')
+      if (allocated(error)) return
+      view = capnp_dyn_getp(dyn, nest_idx, grp, 'g', err)
+      call capnp_message_init_builder(msg, err)
+      host = capnp_dyn_new_root(dyn, nest_idx, msg, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > 8_int64, 'seg1: dest group')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      nsegs = msg%nsegs
+      msg%bump_len = 8_int64
+      call capnp_dyn_setp(dyn, nest_idx, host, 'g', view, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == 8_int64, 'seg1: member copy past live length')
+      if (allocated(error)) return
+      msg%bump_len = wide
+      call capnp_dyn_setp(dyn, nest_idx, host, 'g', view, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > wide, 'seg1: live member copy')
+      call capnp_dyn_free(dyn)
+      call capnp_message_free(msg)
+      call capnp_message_free(src)
+   end subroutine test_seg1_dead_span
 
    subroutine hold_store(error, err, msg, nsegs, bump, tag)
       type(error_type), allocatable, intent(inout) :: error

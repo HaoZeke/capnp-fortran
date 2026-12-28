@@ -10881,6 +10881,10 @@ contains
          return
       end if
       if (count == 0_int64) return
+      if (associated(p%msg)) then
+         call capnp_seg_live(p, err)
+         if (err /= CAPNP_OK) return
+      end if
       bytes => slice_bytes(p)
       if (.not. associated(bytes)) then
          err = CAPNP_ERR_BOUNDS
@@ -11123,6 +11127,10 @@ contains
          return
       end if
       if (count == 0_int64) return
+      if (associated(p%msg)) then
+         call capnp_seg_live(p, err)
+         if (err /= CAPNP_OK) return
+      end if
       bytes => slice_bytes(p)
       if (.not. associated(bytes)) then
          err = CAPNP_ERR_BOUNDS
@@ -11365,6 +11373,10 @@ contains
          return
       end if
       if (count == 0_int64) return
+      if (associated(p%msg)) then
+         call capnp_seg_live(p, err)
+         if (err /= CAPNP_OK) return
+      end if
       bytes => slice_bytes(p)
       if (.not. associated(bytes)) then
          err = CAPNP_ERR_BOUNDS
@@ -11607,6 +11619,10 @@ contains
          return
       end if
       if (count == 0_int64) return
+      if (associated(p%msg)) then
+         call capnp_seg_live(p, err)
+         if (err /= CAPNP_OK) return
+      end if
       bytes => slice_bytes(p)
       if (.not. associated(bytes)) then
          err = CAPNP_ERR_BOUNDS
@@ -11849,6 +11865,10 @@ contains
          return
       end if
       if (count == 0_int64) return
+      if (associated(p%msg)) then
+         call capnp_seg_live(p, err)
+         if (err /= CAPNP_OK) return
+      end if
       bytes => slice_bytes(p)
       if (.not. associated(bytes)) then
          err = CAPNP_ERR_BOUNDS
@@ -12082,6 +12102,10 @@ contains
          return
       end if
       if (count == 0_int64) return
+      if (associated(p%msg)) then
+         call capnp_seg_live(p, err)
+         if (err /= CAPNP_OK) return
+      end if
       bytes => slice_bytes(p)
       if (.not. associated(bytes)) then
          err = CAPNP_ERR_BOUNDS
@@ -12284,6 +12308,10 @@ contains
          return
       end if
       if (count == 0_int64) return
+      if (associated(p%msg)) then
+         call capnp_seg_live(p, err)
+         if (err /= CAPNP_OK) return
+      end if
       bytes => slice_bytes(p)
       if (.not. associated(bytes)) then
          err = CAPNP_ERR_BOUNDS

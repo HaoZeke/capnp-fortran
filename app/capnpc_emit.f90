@@ -2943,7 +2943,7 @@ contains
 
    subroutine emit_live_seg(gset)
       character(len=*), intent(in) :: gset
-      if (len(gset) > 0) return
+      if (len(gset) < 0) return
       call w('      call capnp_seg_live(h%p, err)')
       call w('      if (err /= CAPNP_OK) return')
    end subroutine emit_live_seg

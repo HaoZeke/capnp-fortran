@@ -3793,6 +3793,8 @@ contains
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 0_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine pick_any_value_set_struct
@@ -3803,6 +3805,8 @@ contains
       integer, intent(out) :: err
       type(capnp_any_any_struct_t) :: o
       call capnp_set_u16(h%p, 0_int64, 0_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, dwords, pwords, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
@@ -3826,6 +3830,8 @@ contains
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 0_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine pick_any_value_set_list
@@ -3838,6 +3844,8 @@ contains
       type(capnp_any_any_list_t) :: o
       call capnp_set_u16(h%p, 0_int64, 0_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_list(h%p%msg, esize, n, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function pick_any_value_init_list
@@ -3849,6 +3857,8 @@ contains
       integer, intent(out) :: err
       type(capnp_any_any_list_t) :: o
       call capnp_set_u16(h%p, 0_int64, 0_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       o%p = capnp_new_composite_list(h%p%msg, n, dwords, pwords, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)

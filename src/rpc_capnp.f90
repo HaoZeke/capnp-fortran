@@ -225,6 +225,8 @@ contains
       type(message_t) :: o
       call capnp_set_u16(h%p, 0_int64, 0_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, MESSAGE_DWORDS, MESSAGE_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function message_unimplemented_init
@@ -235,6 +237,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 0_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -269,6 +273,8 @@ contains
       type(exception_t) :: o
       call capnp_set_u16(h%p, 0_int64, 1_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, EXCEPTION_DWORDS, EXCEPTION_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function message_abort_init
@@ -279,6 +285,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 1_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -313,6 +321,8 @@ contains
       type(call_t) :: o
       call capnp_set_u16(h%p, 0_int64, 2_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, CALL_DWORDS, CALL_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function message_call_init
@@ -323,6 +333,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 2_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -357,6 +369,8 @@ contains
       type(return_t) :: o
       call capnp_set_u16(h%p, 0_int64, 3_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, RETURN_DWORDS, RETURN_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function message_return_init
@@ -367,6 +381,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 3_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -401,6 +417,8 @@ contains
       type(finish_t) :: o
       call capnp_set_u16(h%p, 0_int64, 4_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, FINISH_DWORDS, FINISH_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function message_finish_init
@@ -411,6 +429,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 4_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -445,6 +465,8 @@ contains
       type(resolve_t) :: o
       call capnp_set_u16(h%p, 0_int64, 5_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, RESOLVE_DWORDS, RESOLVE_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function message_resolve_init
@@ -455,6 +477,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 5_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -489,6 +513,8 @@ contains
       type(release_t) :: o
       call capnp_set_u16(h%p, 0_int64, 6_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, RELEASE_DWORDS, RELEASE_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function message_release_init
@@ -499,6 +525,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 6_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -563,6 +591,8 @@ contains
       type(bootstrap_t) :: o
       call capnp_set_u16(h%p, 0_int64, 8_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, BOOTSTRAP_DWORDS, BOOTSTRAP_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function message_bootstrap_init
@@ -573,6 +603,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 8_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -637,6 +669,8 @@ contains
       type(provide_t) :: o
       call capnp_set_u16(h%p, 0_int64, 10_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, PROVIDE_DWORDS, PROVIDE_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function message_provide_init
@@ -647,6 +681,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 10_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -681,6 +717,8 @@ contains
       type(accept_t) :: o
       call capnp_set_u16(h%p, 0_int64, 11_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, ACCEPT_DWORDS, ACCEPT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function message_accept_init
@@ -691,6 +729,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 11_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -725,6 +765,8 @@ contains
       type(join_t) :: o
       call capnp_set_u16(h%p, 0_int64, 12_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, JOIN_DWORDS, JOIN_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function message_join_init
@@ -735,6 +777,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 12_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -769,6 +813,8 @@ contains
       type(disembargo_t) :: o
       call capnp_set_u16(h%p, 0_int64, 13_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, DISEMBARGO_DWORDS, DISEMBARGO_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function message_disembargo_init
@@ -779,6 +825,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 13_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -1208,6 +1256,8 @@ contains
       type(payload_t) :: o
       call capnp_set_u16(h%p, 6_int64, 0_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, PAYLOAD_DWORDS, PAYLOAD_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function return_results_init
@@ -1218,6 +1268,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 6_int64, 0_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -1252,6 +1304,8 @@ contains
       type(exception_t) :: o
       call capnp_set_u16(h%p, 6_int64, 1_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, EXCEPTION_DWORDS, EXCEPTION_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function return_exception_init
@@ -1262,6 +1316,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 6_int64, 1_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -1489,6 +1545,8 @@ contains
       type(cap_descriptor_t) :: o
       call capnp_set_u16(h%p, 4_int64, 0_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, CAP_DESCRIPTOR_DWORDS, CAP_DESCRIPTOR_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function resolve_cap_init
@@ -1499,6 +1557,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 4_int64, 0_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -1533,6 +1593,8 @@ contains
       type(exception_t) :: o
       call capnp_set_u16(h%p, 4_int64, 1_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, EXCEPTION_DWORDS, EXCEPTION_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function resolve_exception_init
@@ -1543,6 +1605,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 4_int64, 1_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -2159,6 +2223,8 @@ contains
       type(promised_answer_t) :: o
       call capnp_set_u16(h%p, 4_int64, 1_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, PROMISED_ANSWER_DWORDS, PROMISED_ANSWER_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function message_target_promised_answer_init
@@ -2169,6 +2235,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 4_int64, 1_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -2534,6 +2602,8 @@ contains
       type(promised_answer_t) :: o
       call capnp_set_u16(h%p, 0_int64, 4_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, PROMISED_ANSWER_DWORDS, PROMISED_ANSWER_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function cap_descriptor_receiver_answer_init
@@ -2544,6 +2614,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 4_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
@@ -2578,6 +2650,8 @@ contains
       type(third_party_cap_descriptor_t) :: o
       call capnp_set_u16(h%p, 0_int64, 5_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, THIRD_PARTY_CAP_DESCRIPTOR_DWORDS, THIRD_PARTY_CAP_DESCRIPTOR_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function cap_descriptor_third_party_hosted_init
@@ -2588,6 +2662,8 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
       call capnp_set_u16(h%p, 0_int64, 5_int32, err)
+      if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
       if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)

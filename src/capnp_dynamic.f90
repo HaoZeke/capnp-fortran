@@ -1568,7 +1568,7 @@ contains
       if (.not. associated(host%msg) .or. .not. associated(q%msg)) return
       if (associated(q%msg, host%msg)) return
       if (.not. host%msg%is_builder) return
-      call dyn_reject_stale(host, err)
+      call capnp_seg_live(host, err)
       if (err /= CAPNP_OK) return
       copied = capnp_copy(host%msg, q, err)
       if (err /= CAPNP_OK) return
@@ -2453,6 +2453,10 @@ contains
       type(capnp_ptr_t) :: t, q, elem
       integer(int64) :: off
       integer :: cidx, slot
+      if (associated(dst%msg)) then
+         call capnp_seg_live(dst, err)
+         if (err /= CAPNP_OK) return
+      end if
       call dyn_reject_stale(dst, err)
       if (err /= CAPNP_OK) return
       call dyn_set_in_union(schema, gidx, dst, f, err)

@@ -1486,11 +1486,9 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      call capnp_seg_live(p, err)
+      if (err /= CAPNP_OK) return
       m => p%msg
-      if (p%seg < 1 .or. p%seg > m%nsegs) then
-         err = CAPNP_ERR_BOUNDS
-         return
-      end if
       q = capnp_new_struct(m, dw, pw, err)
    end function capnp_codec_new_struct
 
@@ -1501,7 +1499,6 @@ contains
       integer, intent(out) :: err
       type(capnp_brand_env_t), intent(in), optional :: env
       type(capnp_ptr_t) :: lst, rt
-      type(capnp_message_t), pointer :: m
       integer :: tw, idx, dw, pw, es
       integer(int64) :: stride
       lst%kind = CAPNP_PK_NULL
@@ -1514,7 +1511,6 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
-      m => parent%msg
       rt = et
       if (present(env)) rt = capnp_brand_resolve(env, et)
       tw = type_which(rt)
@@ -1547,11 +1543,9 @@ contains
                return
             end if
          end if
-         if (parent%seg < 1 .or. parent%seg > m%nsegs) then
-            err = CAPNP_ERR_BOUNDS
-            return
-         end if
-         lst = capnp_new_composite_list(m, int(n, int64), dw, pw, err)
+         call capnp_seg_live(parent, err)
+         if (err /= CAPNP_OK) return
+         lst = capnp_new_composite_list(parent%msg, int(n, int64), dw, pw, err)
       else
          es = capnp_codec_elem_esize(tw)
          if (es < 0) then
@@ -1562,11 +1556,9 @@ contains
             err = CAPNP_ERR_ALLOC
             return
          end if
-         if (parent%seg < 1 .or. parent%seg > m%nsegs) then
-            err = CAPNP_ERR_BOUNDS
-            return
-         end if
-         lst = capnp_new_list(m, es, int(n, int64), err)
+         call capnp_seg_live(parent, err)
+         if (err /= CAPNP_OK) return
+         lst = capnp_new_list(parent%msg, es, int(n, int64), err)
       end if
    end function capnp_codec_alloc_list
 

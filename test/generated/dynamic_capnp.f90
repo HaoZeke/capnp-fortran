@@ -324,6 +324,8 @@ contains
       type(capnp_ptr_t) :: l
       call capnp_set_u16(h%p, 4_int64, 2_int32, err)
       if (err /= CAPNP_OK) return
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_list(h%p%msg, 4, n, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 3, l, err)
    end function dynamic_choice_items_init
