@@ -58,6 +58,11 @@ module capnp_arena
          integer(c_int), value :: c
          integer(c_size_t), value :: n
       end subroutine capnp_memset
+      subroutine capnp_memcpy(dst, src, n) bind(c, name="memcpy")
+         import :: c_ptr, c_size_t
+         type(c_ptr), value :: dst, src
+         integer(c_size_t), value :: n
+      end subroutine capnp_memcpy
    end interface
 
    public :: capnp_segment_t, capnp_message_t
@@ -2145,6 +2150,16 @@ contains
       ok = .true.
    end subroutine loose_swap
 
+   !> Copy n bytes. A Fortran section assignment allocates a temporary.
+   subroutine copy_span(dst, dst_off, src, src_off, n)
+      type(c_ptr), intent(in) :: dst, src
+      integer(int64), intent(in) :: dst_off, src_off, n
+      if (n < 1_int64) return
+      if (.not. c_associated(dst) .or. .not. c_associated(src)) return
+      call capnp_memcpy(capnp_ptr_add(dst, dst_off), capnp_ptr_add(src, src_off), &
+                        int(n, c_size_t))
+   end subroutine copy_span
+
    subroutine overflow_place(msg, seg, cap_bytes, need, view, view_len, err)
       type(capnp_message_t), intent(inout), target :: msg
       type(capnp_segment_t), intent(inout), target :: seg
@@ -2152,10 +2167,8 @@ contains
       logical, intent(in) :: view
       integer, intent(out) :: err
       type(c_ptr) :: grown
-      integer(int8), pointer :: srcb(:)
       type(spare_fields_t) :: snap
-      integer(int64) :: extent_old(1)
-      integer(int64) :: nw, copy_n, k, nbytes
+      integer(int64) :: nw, copy_n, nbytes
       integer :: stat
       logical :: ok
       err = CAPNP_OK
@@ -2193,23 +2206,15 @@ contains
       if (copy_n > 0_int64) then
          if (seg%owned .and. seg%pool_at >= 0_int64) then
             call pooled_base(msg, seg%pool_chunk, grown, nbytes)
-            if (c_associated(grown)) then
-               extent_old(1) = nbytes
-               call c_f_pointer(grown, srcb, extent_old)
-               do k = 1_int64, copy_n
-                  msg%overflow_spare(k - 1_int64) = srcb(seg%pool_at + k)
-               end do
-            end if
+            if (c_associated(grown)) &
+               call capnp_memcpy(c_loc(msg%overflow_spare(0_int64)), &
+                                 capnp_ptr_add(grown, seg%pool_at), int(copy_n, c_size_t))
          else if (allocated(seg%loose)) then
-            do k = 0_int64, copy_n - 1_int64
-               msg%overflow_spare(k) = seg%loose(k)
-            end do
+            call capnp_memcpy(c_loc(msg%overflow_spare(0_int64)), &
+                              c_loc(seg%loose(0_int64)), int(copy_n, c_size_t))
          else if (c_associated(seg%raw)) then
-            extent_old(1) = max(seg%cap, 1_int64)
-            call c_f_pointer(seg%raw, srcb, extent_old)
-            do k = 1_int64, copy_n
-               msg%overflow_spare(k - 1_int64) = srcb(k)
-            end do
+            call capnp_memcpy(c_loc(msg%overflow_spare(0_int64)), seg%raw, &
+                              int(copy_n, c_size_t))
          end if
       end if
       grown = c_null_ptr
@@ -2331,11 +2336,8 @@ contains
       integer(int64) :: need, live, pos, old_off, copy_n, cap_i, view_len
       integer(int64) :: nw
       integer(int64) :: nbytes
-      integer(int64) :: k
       type(c_ptr) :: base, old_base, dest_raw
       logical :: found, last, view
-      integer(int8), pointer :: srcb(:), dstb(:)
-      integer(int64) :: extent_old(1), extent_new(1)
       type(c_ptr) :: grown
 
       err = CAPNP_OK
@@ -2475,19 +2477,8 @@ contains
             call capnp_message_table(msg, capnp__s1)
             cap_i = 8_int64*round_words(capnp__s1(i)%cap)
             copy_n = cap_i
-            if (c_associated(old_base) .and. copy_n > 0_int64) then
-               extent_old(1) = nbytes
-               extent_new(1) = 8_int64*nw
-               call c_f_pointer(old_base, srcb, extent_old)
-               call c_f_pointer(base, dstb, extent_new)
-               ! A section assignment can allocate a temporary. When the
-               ! allocation hook fails that allocation, LFortran stops
-               ! instead of returning the failure. Copy one byte at a time.
-               do k = 1_int64, copy_n
-                  call capnp_message_table(msg, capnp__s1)
-                  dstb(pos + k) = srcb(capnp__s1(i)%pool_at + k)
-               end do
-            end if
+            if (c_associated(old_base) .and. copy_n > 0_int64) &
+               call copy_span(base, pos, old_base, capnp__s1(i)%pool_at, copy_n)
             call capnp_message_table(msg, capnp__s1)
             capnp__s1(i)%pool_at = pos
             call capnp_message_table(msg, capnp__s1)
@@ -2515,24 +2506,13 @@ contains
          if (copy_n > need) copy_n = need
       end if
       if (copy_n > 0_int64) then
-         extent_new(1) = 8_int64*nw
-         call c_f_pointer(base, dstb, extent_new)
          if (seg%owned .and. old_off >= 0_int64 .and. c_associated(old_base)) then
-            extent_old(1) = nbytes
-            call c_f_pointer(old_base, srcb, extent_old)
-            do k = 1_int64, copy_n
-               dstb(pos + k) = srcb(old_off + k)
-            end do
+            call copy_span(base, pos, old_base, old_off, copy_n)
          else if (allocated(seg%loose)) then
-            do k = 1_int64, copy_n
-               dstb(pos + k) = seg%loose(k - 1_int64)
-            end do
+            call capnp_memcpy(capnp_ptr_add(base, pos), c_loc(seg%loose(0_int64)), &
+                              int(copy_n, c_size_t))
          else if (c_associated(seg%raw)) then
-            extent_old(1) = max(seg%cap, 1_int64)
-            call c_f_pointer(seg%raw, srcb, extent_old)
-            do k = 1_int64, copy_n
-               dstb(pos + k) = srcb(k)
-            end do
+            call copy_span(base, pos, seg%raw, 0_int64, copy_n)
          end if
       end if
       if (seg%owned .and. old_off < 0_int64 .and. c_associated(seg%raw)) then

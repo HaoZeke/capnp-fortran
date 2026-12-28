@@ -908,8 +908,9 @@ contains
       !> require nestingLimit > 0. blob=.true. is that read.
       logical, intent(in), optional :: blob
       integer(int64) :: w, w0, base, need_bytes, tseg64, pad_off, pad_bytes
+      integer(int64) :: slen
       integer :: k, tseg, oseg, bop
-      logical :: do_charge, do_budget, nest_before_far, do_size, no_nest
+      logical :: do_charge, do_budget, nest_before_far, do_size, no_nest, hit
 
       err = CAPNP_OK
       p = capnp_ptr_t()
@@ -946,15 +947,40 @@ contains
          err = CAPNP_ERR_SEGMENT
          return
       end if
-      call capnp_message_table(msg, capnp__s1)
-      if (byte_off < 0_int64 .or. byte_off + 8_int64 > capnp__s1(seg)%len) then
-         err = CAPNP_ERR_BOUNDS
-         return
+      hit = .false.
+      if (seg == 1 .and. msg%bump_gen /= 0_int64 .and. msg%bump_cap >= 0_int64 .and. &
+          msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
+         if (msg%table_slot == 3 .and. msg%fix_a(1)%bump_at == msg%bump_gen) then
+            if (byte_off < 0_int64 .or. byte_off + 8_int64 > msg%fix_a(1)%len) then
+               err = CAPNP_ERR_BOUNDS
+               return
+            end if
+            w = cp_get_i64(msg%arena_a, byte_off)
+            hit = .true.
+         else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+            if (size(msg%slot_a) >= 1) then
+               if (msg%slot_a(1)%bump_at == msg%bump_gen) then
+                  if (byte_off < 0_int64 .or. &
+                      byte_off + 8_int64 > msg%slot_a(1)%len) then
+                     err = CAPNP_ERR_BOUNDS
+                     return
+                  end if
+                  w = cp_get_i64(msg%arena_a, byte_off)
+                  hit = .true.
+               end if
+            end if
+         end if
       end if
-
-      call capnp_message_table(msg, capnp__s1)
-      call capnp_seg_view(capnp__s1(seg), capnp__sb1, msg)
-      w = cp_get_i64(capnp__sb1, byte_off)
+      if (.not. hit) then
+         call capnp_message_table(msg, capnp__s1)
+         if (byte_off < 0_int64 .or. byte_off + 8_int64 > capnp__s1(seg)%len) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         call capnp_message_table(msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(seg), capnp__sb1, msg)
+         w = cp_get_i64(capnp__sb1, byte_off)
+      end if
       ! A null pointer returns before the nesting check (layout.c++:2174).
       if (w == 0_int64) return
 
@@ -1064,8 +1090,21 @@ contains
             if (depth_exhausted(depth, msg, err)) return
          end if
          need_bytes = int(wp_struct_dwords(w) + wp_struct_pwords(w), int64)*8_int64
-         call capnp_message_table(msg, capnp__s1)
-         if (base + need_bytes > capnp__s1(tseg)%len) then
+         slen = -1_int64
+         if (tseg == 1 .and. msg%bump_gen /= 0_int64) then
+            if (msg%table_slot == 3 .and. msg%fix_a(1)%bump_at == msg%bump_gen) then
+               slen = msg%fix_a(1)%len
+            else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+               if (size(msg%slot_a) >= 1) then
+                  if (msg%slot_a(1)%bump_at == msg%bump_gen) slen = msg%slot_a(1)%len
+               end if
+            end if
+         end if
+         if (slen < 0_int64) then
+            call capnp_message_table(msg, capnp__s1)
+            slen = capnp__s1(tseg)%len
+         end if
+         if (base + need_bytes > slen) then
             err = CAPNP_ERR_BOUNDS
             call set_mark(note, merge(bop_copy, bop_read, bop == bop_copy), ck_struct, 0_int64, 0_int64)
             return
@@ -2477,137 +2516,190 @@ contains
       end select
    end subroutine locate_handle
 
-#:def wire_load(dst, msg, idx, off, W)
-      block
-      logical :: capnp__fast
-      capnp__fast = .false.
-      if (${idx}$ == 1 .and. ${msg}$%bump_gen /= 0_int64 .and. &
-          ${msg}$%bump_cap >= 0_int64) then
-         if (${msg}$%table_slot == 3) then
-            capnp__fast = ${msg}$%fix_a(1)%bump_at == ${msg}$%bump_gen
-         else
-            capnp__fast = bump_fast(${msg}$)
-         end if
+   ! Segment 1 bytes sit at the front of arena_a.
+   function plain_arena(msg, seg, off, nbyte) result(ok)
+      type(capnp_message_t), intent(in) :: msg
+      integer, intent(in) :: seg
+      integer(int64), intent(in) :: off, nbyte
+      logical :: ok
+      integer(int64) :: len
+      ok = .false.
+      if (seg /= 1 .or. msg%nsegs < 1) return
+      if (msg%arena_slot /= 1 .or. .not. allocated(msg%arena_a)) return
+      len = -1_int64
+      if (msg%table_slot == 3) then
+         if (.not. msg%fix_a(1)%owned) return
+         if (msg%fix_a(1)%pool_chunk /= 0) return
+         if (msg%fix_a(1)%pool_at /= 0_int64) return
+         len = msg%fix_a(1)%len
+      else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+         if (size(msg%slot_a) < 1) return
+         if (.not. msg%slot_a(1)%owned) return
+         if (msg%slot_a(1)%pool_chunk /= 0) return
+         if (msg%slot_a(1)%pool_at /= 0_int64) return
+         len = msg%slot_a(1)%len
+      else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+         if (size(msg%slot_b) < 1) return
+         if (.not. msg%slot_b(1)%owned) return
+         if (msg%slot_b(1)%pool_chunk /= 0) return
+         if (msg%slot_b(1)%pool_at /= 0_int64) return
+         len = msg%slot_b(1)%len
+      else
+         return
       end if
-      if (capnp__fast) then
+      if (off < 0_int64 .or. off + nbyte > len) return
+      ok = .true.
+   end function plain_arena
+
+#:def wire_load(dst, msg, idx, off, W)
+      if (${idx}$ == 1 .and. ${msg}$%table_slot == 3 .and. &
+          ${msg}$%bump_gen /= 0_int64 .and. ${msg}$%bump_cap >= 0_int64 .and. &
+          ${msg}$%fix_a(1)%bump_at == ${msg}$%bump_gen) then
          ${dst}$ = cp_get_i${W}$ (${msg}$%arena_a, ${off}$)
       else
-      capnp__sg => null()
-      if (${msg}$%table_slot == 3) then
-         if (${idx}$ >= 1 .and. ${idx}$ <= ${msg}$%nsegs .and. &
-             ${idx}$ <= size(${msg}$%fix_a)) &
-            capnp__sg => ${msg}$%fix_a(${idx}$)
-      else if (${msg}$%table_slot == 1 .and. allocated(${msg}$%slot_a)) then
-         if (${idx}$ >= 1 .and. ${idx}$ <= ${msg}$%nsegs .and. &
-             ${idx}$ <= size(${msg}$%slot_a)) &
-            capnp__sg => ${msg}$%slot_a(${idx}$)
-      else if (${msg}$%table_slot == 2 .and. allocated(${msg}$%slot_b)) then
-         if (${idx}$ >= 1 .and. ${idx}$ <= ${msg}$%nsegs .and. &
-             ${idx}$ <= size(${msg}$%slot_b)) &
-            capnp__sg => ${msg}$%slot_b(${idx}$)
+         call wire_load_i${W}$ (${msg}$, ${idx}$, ${off}$, ${dst}$)
       end if
-      if (associated(capnp__sg)) then
-         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
-            ${dst}$ = cp_get_i${W}$ (capnp__sg%loose, ${off}$)
-         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
-                  capnp__sg%pool_at >= 0_int64 .and. &
-                  ${msg}$%arena_slot == 1 .and. allocated(${msg}$%arena_a)) then
-            ${dst}$ = cp_get_i${W}$ (${msg}$%arena_a, &
-                                     capnp__sg%pool_at + (${off}$))
-         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
-                  capnp__sg%pool_at >= 0_int64 .and. &
-                  ${msg}$%arena_slot == 2 .and. allocated(${msg}$%arena_b)) then
-            ${dst}$ = cp_get_i${W}$ (${msg}$%arena_b, &
-                                     capnp__sg%pool_at + (${off}$))
-         else
-            call capnp_seg_view(capnp__sg, capnp__sb1, ${msg}$)
-            if (associated(capnp__sb1)) then
-               ${dst}$ = cp_get_i${W}$ (capnp__sb1, ${off}$)
-            else
-               ${dst}$ = 0_int${W}$
-            end if
-         end if
-      else
-         call capnp_message_table(${msg}$, capnp__s1)
-         if (.not. associated(capnp__s1)) then
-            ${dst}$ = 0_int${W}$
-         else if (${idx}$ < 1 .or. ${idx}$ > ${msg}$%nsegs .or. &
-                  ${idx}$ > size(capnp__s1)) then
-            ${dst}$ = 0_int${W}$
-         else
-            call capnp_seg_view(capnp__s1(${idx}$), capnp__sb1, ${msg}$)
-            ${dst}$ = cp_get_i${W}$ (capnp__sb1, ${off}$)
-         end if
-      end if
-      end if
-      end block
 #:enddef
 
 #:def wire_store(msg, idx, off, val, W)
-      block
-      logical :: capnp__fast
-      capnp__fast = .false.
-      if (${idx}$ == 1 .and. ${msg}$%bump_gen /= 0_int64 .and. &
-          ${msg}$%bump_cap >= 0_int64) then
-         if (${msg}$%table_slot == 3) then
-            capnp__fast = ${msg}$%fix_a(1)%bump_at == ${msg}$%bump_gen
-         else
-            capnp__fast = bump_fast(${msg}$)
-         end if
-      end if
-      if (capnp__fast) then
+      if (${idx}$ == 1 .and. ${msg}$%table_slot == 3 .and. &
+          ${msg}$%bump_gen /= 0_int64 .and. ${msg}$%bump_cap >= 0_int64 .and. &
+          ${msg}$%fix_a(1)%bump_at == ${msg}$%bump_gen) then
          call cp_put_i${W}$ (${msg}$%arena_a, ${off}$, ${val}$)
       else
-      capnp__sg => null()
-      if (${msg}$%table_slot == 3) then
-         if (${idx}$ >= 1 .and. ${idx}$ <= ${msg}$%nsegs .and. &
-             ${idx}$ <= size(${msg}$%fix_a)) &
-            capnp__sg => ${msg}$%fix_a(${idx}$)
-      else if (${msg}$%table_slot == 1 .and. allocated(${msg}$%slot_a)) then
-         if (${idx}$ >= 1 .and. ${idx}$ <= ${msg}$%nsegs .and. &
-             ${idx}$ <= size(${msg}$%slot_a)) &
-            capnp__sg => ${msg}$%slot_a(${idx}$)
-      else if (${msg}$%table_slot == 2 .and. allocated(${msg}$%slot_b)) then
-         if (${idx}$ >= 1 .and. ${idx}$ <= ${msg}$%nsegs .and. &
-             ${idx}$ <= size(${msg}$%slot_b)) &
-            capnp__sg => ${msg}$%slot_b(${idx}$)
+         call wire_store_i${W}$ (${msg}$, ${idx}$, ${off}$, ${val}$, err)
       end if
-      if (associated(capnp__sg)) then
-         if (capnp__sg%pool_at < 0_int64 .and. allocated(capnp__sg%loose)) then
-            call cp_put_i${W}$ (capnp__sg%loose, ${off}$, ${val}$)
-         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
-                  capnp__sg%pool_at >= 0_int64 .and. &
-                  ${msg}$%arena_slot == 1 .and. allocated(${msg}$%arena_a)) then
-            call cp_put_i${W}$ (${msg}$%arena_a, capnp__sg%pool_at + (${off}$), &
-                                ${val}$)
-         else if (capnp__sg%owned .and. capnp__sg%pool_chunk == 0 .and. &
-                  capnp__sg%pool_at >= 0_int64 .and. &
-                  ${msg}$%arena_slot == 2 .and. allocated(${msg}$%arena_b)) then
-            call cp_put_i${W}$ (${msg}$%arena_b, capnp__sg%pool_at + (${off}$), &
-                                ${val}$)
+#:enddef
+
+
+#:for W in [8, 16, 32, 64]
+   subroutine wire_load_i${W}$(msg, idx, off, v)
+      type(capnp_message_t), intent(in), target :: msg
+      integer, intent(in) :: idx
+      integer(int64), intent(in) :: off
+      integer(int${W}$), intent(out) :: v
+      type(capnp_segment_t), pointer :: sg, segs(:)
+      integer(int8), pointer :: bytes(:)
+      v = 0_int${W}$
+      if (idx == 1 .and. msg%bump_gen /= 0_int64 .and. msg%bump_cap >= 0_int64 .and. &
+          msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
+         if (msg%table_slot == 3) then
+            if (msg%fix_a(1)%bump_at == msg%bump_gen) then
+               v = cp_get_i${W}$(msg%arena_a, off)
+               return
+            end if
+         else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+            if (size(msg%slot_a) >= 1) then
+               if (msg%slot_a(1)%bump_at == msg%bump_gen) then
+                  v = cp_get_i${W}$(msg%arena_a, off)
+                  return
+               end if
+            end if
+         else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+            if (size(msg%slot_b) >= 1) then
+               if (msg%slot_b(1)%bump_at == msg%bump_gen) then
+                  v = cp_get_i${W}$(msg%arena_a, off)
+                  return
+               end if
+            end if
+         end if
+      end if
+      if (plain_arena(msg, idx, off, int(${W}$/8, int64))) then
+         v = cp_get_i${W}$(msg%arena_a, off)
+         return
+      end if
+      sg => null()
+      if (msg%table_slot == 3) then
+         if (idx >= 1 .and. idx <= msg%nsegs .and. idx <= size(msg%fix_a)) &
+            sg => msg%fix_a(idx)
+      else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+         if (idx >= 1 .and. idx <= msg%nsegs .and. idx <= size(msg%slot_a)) &
+            sg => msg%slot_a(idx)
+      else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+         if (idx >= 1 .and. idx <= msg%nsegs .and. idx <= size(msg%slot_b)) &
+            sg => msg%slot_b(idx)
+      end if
+      if (associated(sg)) then
+         if (sg%pool_at < 0_int64 .and. allocated(sg%loose)) then
+            v = cp_get_i${W}$(sg%loose, off)
+         else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
+                  msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
+            v = cp_get_i${W}$(msg%arena_a, sg%pool_at + off)
+         else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
+                  msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
+            v = cp_get_i${W}$(msg%arena_b, sg%pool_at + off)
          else
-            call capnp_seg_view(capnp__sg, capnp__sb1, ${msg}$)
-            if (associated(capnp__sb1)) then
-               call cp_put_i${W}$ (capnp__sb1, ${off}$, ${val}$)
+            call capnp_seg_view(sg, bytes, msg)
+            if (associated(bytes)) v = cp_get_i${W}$(bytes, off)
+         end if
+      else
+         call capnp_message_table(msg, segs)
+         if (.not. associated(segs)) return
+         if (idx < 1 .or. idx > msg%nsegs .or. idx > size(segs)) return
+         call capnp_seg_view(segs(idx), bytes, msg)
+         if (associated(bytes)) v = cp_get_i${W}$(bytes, off)
+      end if
+   end subroutine wire_load_i${W}$
+
+   subroutine wire_store_i${W}$(msg, idx, off, val, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      integer, intent(in) :: idx
+      integer(int64), intent(in) :: off
+      integer(int${W}$), intent(in) :: val
+      integer, intent(inout) :: err
+      type(capnp_segment_t), pointer :: sg, segs(:)
+      integer(int8), pointer :: bytes(:)
+      if (idx == 1 .and. msg%bump_gen /= 0_int64 .and. msg%bump_cap >= 0_int64) then
+         if (bump_fast(msg)) then
+            call cp_put_i${W}$(msg%arena_a, off, val)
+            return
+         end if
+      end if
+      sg => null()
+      if (msg%table_slot == 3) then
+         if (idx >= 1 .and. idx <= msg%nsegs .and. idx <= size(msg%fix_a)) &
+            sg => msg%fix_a(idx)
+      else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+         if (idx >= 1 .and. idx <= msg%nsegs .and. idx <= size(msg%slot_a)) &
+            sg => msg%slot_a(idx)
+      else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+         if (idx >= 1 .and. idx <= msg%nsegs .and. idx <= size(msg%slot_b)) &
+            sg => msg%slot_b(idx)
+      end if
+      if (associated(sg)) then
+         if (sg%pool_at < 0_int64 .and. allocated(sg%loose)) then
+            call cp_put_i${W}$(sg%loose, off, val)
+         else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
+                  msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
+            call cp_put_i${W}$(msg%arena_a, sg%pool_at + off, val)
+         else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
+                  msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
+            call cp_put_i${W}$(msg%arena_b, sg%pool_at + off, val)
+         else
+            call capnp_seg_view(sg, bytes, msg)
+            if (associated(bytes)) then
+               call cp_put_i${W}$(bytes, off, val)
             else
                err = CAPNP_ERR_BOUNDS
             end if
          end if
       else
-         call capnp_message_table(${msg}$, capnp__s1)
-         if (.not. associated(capnp__s1)) then
+         call capnp_message_table(msg, segs)
+         if (.not. associated(segs)) then
             err = CAPNP_ERR_BOUNDS
-         else if (${idx}$ < 1 .or. ${idx}$ > ${msg}$%nsegs .or. &
-                  ${idx}$ > size(capnp__s1)) then
+         else if (idx < 1 .or. idx > msg%nsegs .or. idx > size(segs)) then
             err = CAPNP_ERR_BOUNDS
          else
-            call capnp_seg_view(capnp__s1(${idx}$), capnp__sb1, ${msg}$)
-            call cp_put_i${W}$ (capnp__sb1, ${off}$, ${val}$)
+            call capnp_seg_view(segs(idx), bytes, msg)
+            if (associated(bytes)) then
+               call cp_put_i${W}$(bytes, off, val)
+            else
+               err = CAPNP_ERR_BOUNDS
+            end if
          end if
       end if
-      end if
-      end block
-#:enddef
+   end subroutine wire_store_i${W}$
+#:endfor
 
 
    !> Zero the object currently addressed by a slot, unless `q` is that

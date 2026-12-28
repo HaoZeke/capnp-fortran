@@ -194,6 +194,18 @@ contains
          capnp__s1(i)%len = n
          pos = pos + n
       end do
+      ! A single owned prefix is the same arena word the builder fast path uses.
+      call capnp_message_table(msg, capnp__s1)
+      if (associated(capnp__s1) .and. msg%nsegs >= 1 .and. msg%arena_slot == 1 .and. &
+          allocated(msg%arena_a)) then
+         if (capnp__s1(1)%owned .and. capnp__s1(1)%pool_chunk == 0 .and. &
+             capnp__s1(1)%pool_at == 0_int64) then
+            msg%bump_cap = capnp__s1(1)%cap
+            msg%bump_len = capnp__s1(1)%len
+            msg%bump_gen = 1_int64
+            capnp__s1(1)%bump_at = 1_int64
+         end if
+      end if
    end subroutine capnp_deserialize_bytes
 
    !> Zero-copy variant (capn_init_mem parity): segments alias slices of the
