@@ -273,6 +273,13 @@ contains
       type(capnp_ptr_t) :: root
       character(len=:), allocatable :: text
       integer :: err, words, ptrs
+      integer(c_long) :: as_old_cur, as_old_max
+      logical :: as_capped
+      call install_address_cap(as_old_cur, as_old_max, as_capped)
+      if (.not. as_capped) then
+         call test_failed(error, 'address-cap')
+         return
+      end if
       call load_offset(schema, 4294967295_int64, err)
       call check_(error, err == CAPNP_ERR_ARG .and. .not. schema%loaded, 'offset-wrap')
       call capnp_dyn_free(schema)
@@ -370,7 +377,85 @@ contains
          call check_(error, err == CAPNP_OK, 'group-chain-5000-empty')
       end if
       call capnp_dyn_free(schema)
+      call restore_address_cap(as_old_cur, as_old_max)
    end subroutine run_schema
+
+   !> Linux RLIMIT_AS is 9. 1 GiB stops a group cycle from growing the
+   !> stack until the machine is out of memory. A finite hard limit below
+   !> 1 GiB is already a cap.
+   subroutine install_address_cap(old_cur, old_max, capped)
+      integer(c_long), intent(out) :: old_cur, old_max
+      logical, intent(out) :: capped
+      type, bind(c) :: rlimit_t
+         integer(c_long) :: rlim_cur
+         integer(c_long) :: rlim_max
+      end type rlimit_t
+      interface
+         function c_getrlimit(resource, rlim) bind(c, name='getrlimit') result(rc)
+            import :: c_int, rlimit_t
+            integer(c_int), value :: resource
+            type(rlimit_t), intent(out) :: rlim
+            integer(c_int) :: rc
+         end function c_getrlimit
+         function c_setrlimit(resource, rlim) bind(c, name='setrlimit') result(rc)
+            import :: c_int, rlimit_t
+            integer(c_int), value :: resource
+            type(rlimit_t), intent(in) :: rlim
+            integer(c_int) :: rc
+         end function c_setrlimit
+      end interface
+      type(rlimit_t) :: old, lim
+      integer(c_int) :: rc
+      integer(c_int), parameter :: rlimit_as = 9_c_int
+      integer(c_long), parameter :: cap = 1024_c_long*1024_c_long*1024_c_long
+      capped = .false.
+      old_cur = 0_c_long
+      old_max = 0_c_long
+      rc = c_getrlimit(rlimit_as, old)
+      if (rc /= 0) return
+      old_cur = old%rlim_cur
+      old_max = old%rlim_max
+      if (old%rlim_max >= 0_c_long .and. cap > old%rlim_max) then
+         if (old%rlim_cur >= 0_c_long .and. old%rlim_cur <= old%rlim_max) then
+            capped = .true.
+         else
+            lim = old
+            lim%rlim_cur = old%rlim_max
+            capped = c_setrlimit(rlimit_as, lim) == 0
+         end if
+         return
+      end if
+      if (old%rlim_cur >= 0_c_long .and. old%rlim_cur <= cap) then
+         capped = .true.
+         return
+      end if
+      lim = old
+      lim%rlim_cur = cap
+      capped = c_setrlimit(rlimit_as, lim) == 0
+   end subroutine install_address_cap
+
+   subroutine restore_address_cap(old_cur, old_max)
+      integer(c_long), intent(in) :: old_cur, old_max
+      type, bind(c) :: rlimit_t
+         integer(c_long) :: rlim_cur
+         integer(c_long) :: rlim_max
+      end type rlimit_t
+      interface
+         function c_setrlimit(resource, rlim) bind(c, name='setrlimit') result(rc)
+            import :: c_int, rlimit_t
+            integer(c_int), value :: resource
+            type(rlimit_t), intent(in) :: rlim
+            integer(c_int) :: rc
+         end function c_setrlimit
+      end interface
+      type(rlimit_t) :: lim
+      integer(c_int), parameter :: rlimit_as = 9_c_int
+      integer(c_int) :: rc
+      lim%rlim_cur = old_cur
+      lim%rlim_max = old_max
+      rc = c_setrlimit(rlimit_as, lim)
+      if (rc /= 0) return
+   end subroutine restore_address_cap
 
    !> Decode (g0 = ()) on 1 new stack of limit_kib KiB. setrlimit does not
    !> shrink a mapping that is already larger. The soft limit is restored

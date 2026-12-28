@@ -2430,6 +2430,156 @@ contains
       y = .true.
    end function plan_show
 
+   !> Group frames live on the heap. A repeated group returns CAPNP_ERR_DEPTH.
+   !> A chain of groups does not add one call frame per group.
+   subroutine enc_group_sink(flags, schema, idx, p, env, depth, gdepth, err)
+      type(enc_flags_t), intent(inout) :: flags
+      type(capnp_dyn_schema_t), intent(in) :: schema
+      integer, intent(in) :: idx, depth, gdepth
+      type(capnp_ptr_t), intent(in) :: p
+      type(capnp_brand_env_t), intent(in) :: env
+      integer, intent(out) :: err
+      type :: gsframe
+         integer :: idx
+         integer :: gdepth
+         integer :: i
+         integer :: nshow
+         integer :: active
+         integer :: phase
+      end type gsframe
+      type(gsframe), allocatable :: stk(:), tmp(:)
+      type(capnp_ptr_t) :: slot
+      logical, allocatable :: seen(:)
+      logical :: down, have_slot
+      integer :: sp, cap, stat, nf, at, nn, ncap, k, node
+      err = CAPNP_OK
+      if (.not. associated(flags%sink)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (.not. allocated(schema%nodes) .or. .not. associated(schema%field_plan)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      allocate (seen(size(schema%nodes)), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      seen = .false.
+      allocate (stk(8), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      cap = 8
+      sp = 1
+      stk(1)%idx = idx
+      stk(1)%gdepth = gdepth
+      stk(1)%phase = 0
+      stk(1)%i = 1
+      stk(1)%nshow = 0
+      stk(1)%active = -1
+      walk: do
+         down = .false.
+         if (stk(sp)%phase == 0) then
+            if (depth > depth_cap(p) .or. stk(sp)%gdepth > size(seen)) then
+               err = CAPNP_ERR_DEPTH
+               exit walk
+            end if
+            if (stk(sp)%idx < 1 .or. stk(sp)%idx > size(seen)) then
+               err = CAPNP_ERR_ARG
+               exit walk
+            end if
+            if (seen(stk(sp)%idx)) then
+               err = CAPNP_ERR_DEPTH
+               exit walk
+            end if
+            seen(stk(sp)%idx) = .true.
+            call capnp_plan_prepare(schema, stk(sp)%idx, err)
+            if (err /= CAPNP_OK) exit walk
+            if (schema%field_plan%nodes(stk(sp)%idx)%state /= CAPNP_PLAN_FILLED) then
+               err = CAPNP_ERR_ARG
+               exit walk
+            end if
+            stk(sp)%active = -1
+            if (schema%field_plan%nodes(stk(sp)%idx)%disc_count > 0) then
+               if (p%kind == CAPNP_PK_NULL) then
+                  stk(sp)%active = 0
+               else
+                  stk(sp)%active = capnp_which(p, &
+                     schema%field_plan%nodes(stk(sp)%idx)%disc_off)
+               end if
+            end if
+            call buf_add(flags%sink, '(', err)
+            if (err /= CAPNP_OK) exit walk
+            stk(sp)%i = 1
+            stk(sp)%nshow = 0
+            stk(sp)%phase = 1
+         end if
+         node = stk(sp)%idx
+         nf = schema%field_plan%nodes(node)%nf
+         do while (stk(sp)%i <= nf)
+            k = stk(sp)%i
+            stk(sp)%i = k + 1
+            if (.not. plan_show(schema%field_plan%nodes(node)%fields(k), p, &
+                                stk(sp)%active, slot, have_slot, err)) then
+               if (err /= CAPNP_OK) exit walk
+               cycle
+            end if
+            if (stk(sp)%nshow > 0) then
+               call buf_add(flags%sink, ', ', err)
+               if (err /= CAPNP_OK) exit walk
+            end if
+            at = schema%field_plan%nodes(node)%fields(k)%name_at
+            nn = schema%field_plan%nodes(node)%fields(k)%name_n
+            if (nn > 0) then
+               call buf_add(flags%sink, schema%field_plan%nodes(node)%names(at:at + nn - 1), err)
+               if (err /= CAPNP_OK) exit walk
+            end if
+            call buf_add(flags%sink, ' = ', err)
+            if (err /= CAPNP_OK) exit walk
+            stk(sp)%nshow = stk(sp)%nshow + 1
+            if (schema%field_plan%nodes(node)%fields(k)%fwhich == FIELD_GROUP) then
+               if (schema%field_plan%nodes(node)%fields(k)%node_idx < 1) then
+                  err = CAPNP_ERR_ARG
+                  exit walk
+               end if
+               if (sp >= cap) then
+                  ncap = cap*2
+                  allocate (tmp(ncap), stat=stat)
+                  if (stat /= 0) then
+                     err = CAPNP_ERR_ALLOC
+                     exit walk
+                  end if
+                  tmp(1:cap) = stk(1:cap)
+                  call move_alloc(tmp, stk)
+                  cap = ncap
+               end if
+               stk(sp + 1)%idx = schema%field_plan%nodes(node)%fields(k)%node_idx
+               stk(sp + 1)%gdepth = stk(sp)%gdepth + 1
+               stk(sp + 1)%phase = 0
+               stk(sp + 1)%i = 1
+               stk(sp + 1)%nshow = 0
+               stk(sp + 1)%active = -1
+               sp = sp + 1
+               down = .true.
+               exit
+            end if
+            call emit_planned(flags, schema, schema%field_plan%nodes(node)%fields(k), p, env, &
+                              depth, stk(sp)%gdepth, slot, have_slot, err)
+            if (err /= CAPNP_OK) exit walk
+         end do
+         if (err /= CAPNP_OK) exit walk
+         if (down) cycle walk
+         call buf_add(flags%sink, ')', err)
+         if (err /= CAPNP_OK) exit walk
+         seen(stk(sp)%idx) = .false.
+         sp = sp - 1
+         if (sp < 1) exit walk
+      end do walk
+   end subroutine enc_group_sink
+
    recursive subroutine emit_planned(flags, schema, pf, p, env, depth, gdepth, slot, have_slot, err)
       type(enc_flags_t), intent(inout) :: flags
       type(capnp_dyn_schema_t), intent(in) :: schema
@@ -2445,8 +2595,7 @@ contains
       integer(int8), allocatable :: raw(:)
       err = CAPNP_OK
       if (pf%fwhich == FIELD_GROUP) then
-         call enc_struct(flags, schema, pf%node_idx, p, env, 0, MODE_BARE, depth, gdepth + 1, &
-                         text, err)
+         call enc_group_sink(flags, schema, pf%node_idx, p, env, depth, gdepth + 1, err)
          return
       end if
       if (pf%ptr .and. .not. have_slot) then
@@ -2696,7 +2845,11 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
-         call enc_struct(flags, schema, idx, p, env, indent, mode, depth, gdepth + 1, out, err)
+         if (direct) then
+            call enc_group_sink(flags, schema, idx, p, env, depth, gdepth + 1, err)
+         else
+            call enc_struct(flags, schema, idx, p, env, indent, mode, depth, gdepth + 1, out, err)
+         end if
          return
       end if
       raw_t = field_slot_type(f, err)
@@ -3077,92 +3230,158 @@ contains
    !> Zero one inline group so a later assignment replaces it. A union
    !> clears discriminant 0 and the non-union fields. Other arms stay.
    !> all_arms is the junk path: every arm goes, including the text pointer.
-   recursive subroutine clear_inline_group(schema, idx, p, env, err, all_arms)
+   !> Frames live on the heap. A repeated group returns CAPNP_ERR_DEPTH.
+   subroutine clear_inline_group(schema, idx, p, env, err, all_arms)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p
       type(capnp_brand_env_t), intent(in) :: env
       integer, intent(out) :: err
       logical, intent(in), optional :: all_arms
-      type(capnp_ptr_t) :: fl, f, t
-      integer :: i, nf, tw, gidx, fd
+      type :: cframe
+         integer :: idx
+         integer :: i
+         integer :: nf
+         integer :: phase
+         type(capnp_ptr_t) :: fl
+      end type cframe
+      type(cframe), allocatable :: stk(:), tmp(:)
+      type(capnp_ptr_t) :: f, t
+      logical, allocatable :: seen(:)
+      integer :: sp, cap, stat, tw, gidx, fd, ncap
       integer(int64) :: off
-      logical :: union_group, every
+      logical :: union_group, every, down
       err = CAPNP_OK
       every = .false.
       if (present(all_arms)) every = all_arms
-      if (idx < 1 .or. idx > size(schema%nodes)) then
+      if (.not. allocated(schema%nodes)) then
          err = CAPNP_ERR_ARG
          return
       end if
-      fl = node_struct_fields(schema%nodes(idx), err)
-      if (err /= CAPNP_OK) return
-      nf = int(capnp_list_len(fl))
-      union_group = node_struct_discriminant_count(schema%nodes(idx)) > 0
-      if (union_group .and. every) then
-         call capnp_set_which(p, &
-            int(node_struct_discriminant_offset(schema%nodes(idx))), 0, err)
-         if (err /= CAPNP_OK) return
+      allocate (seen(size(schema%nodes)), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
       end if
-      do i = 0, nf - 1
-         f = capnp_list_get_struct(fl, i, err)
-         if (err /= CAPNP_OK) return
-         fd = field_discriminant(f)
-         if (union_group .and. .not. every .and. fd /= NO_DISCRIMINANT .and. fd /= 0) cycle
-         if (union_group .and. fd == 0) then
-            call capnp_set_which(p, &
-               int(node_struct_discriminant_offset(schema%nodes(idx))), 0, err)
-            if (err /= CAPNP_OK) return
-         end if
-         if (field_which(f) == FIELD_GROUP) then
-            gidx = capnp_codec_find_id(schema, field_group_type_id(f))
-            if (gidx == 0) then
+      seen = .false.
+      allocate (stk(8), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      cap = 8
+      sp = 1
+      stk(1)%idx = idx
+      stk(1)%phase = 0
+      stk(1)%i = 0
+      stk(1)%nf = 0
+      walk: do
+         down = .false.
+         if (stk(sp)%phase == 0) then
+            if (stk(sp)%idx < 1 .or. stk(sp)%idx > size(seen)) then
                err = CAPNP_ERR_ARG
-               return
+               exit walk
             end if
-            call clear_inline_group(schema, gidx, p, env, err, all_arms=every)
-            if (err /= CAPNP_OK) return
-            cycle
+            if (seen(stk(sp)%idx)) then
+               err = CAPNP_ERR_DEPTH
+               exit walk
+            end if
+            seen(stk(sp)%idx) = .true.
+            stk(sp)%fl = node_struct_fields(schema%nodes(stk(sp)%idx), err)
+            if (err /= CAPNP_OK) exit walk
+            stk(sp)%nf = int(capnp_list_len(stk(sp)%fl))
+            stk(sp)%i = 0
+            stk(sp)%phase = 1
+            union_group = node_struct_discriminant_count(schema%nodes(stk(sp)%idx)) > 0
+            if (union_group .and. every) then
+               call capnp_set_which(p, int(node_struct_discriminant_offset( &
+                  schema%nodes(stk(sp)%idx))), 0, err)
+               if (err /= CAPNP_OK) exit walk
+            end if
          end if
-         if (field_which(f) /= FIELD_SLOT) cycle
-         t = field_slot_type(f, err)
-         if (err /= CAPNP_OK) return
-         t = capnp_brand_resolve(env, t)
-         tw = type_which(t)
-         off = field_slot_offset(f)
-         select case (tw)
-         case (TYPE_VOID)
-         case (TYPE_BOOL)
-            call capnp_set_bool(p, off, .false., err)
-         case (TYPE_INT8)
-            call capnp_set_i8(p, off, 0_int8, err)
-         case (TYPE_INT16)
-            call capnp_set_i16(p, off*2_int64, 0_int16, err)
-         case (TYPE_INT32)
-            call capnp_set_i32(p, off*4_int64, 0_int32, err)
-         case (TYPE_INT64)
-            call capnp_set_i64(p, off*8_int64, 0_int64, err)
-         case (TYPE_UINT8)
-            call capnp_set_u8(p, off, 0_int16, err)
-         case (TYPE_UINT16)
-            call capnp_set_u16(p, off*2_int64, 0_int32, err)
-         case (TYPE_UINT32)
-            call capnp_set_u32(p, off*4_int64, 0_int64, err)
-         case (TYPE_UINT64)
-            call capnp_set_u64(p, off*8_int64, 0_int64, err)
-         case (TYPE_FLOAT32)
-            call capnp_set_f32(p, off*4_int64, 0.0_real32, err)
-         case (TYPE_FLOAT64)
-            call capnp_set_f64(p, off*8_int64, 0.0_real64, err)
-         case (TYPE_ENUM)
-            call capnp_set_u16(p, off*2_int64, 0_int32, err)
-         case (TYPE_TEXT, TYPE_DATA, TYPE_LIST, TYPE_STRUCT, TYPE_INTERFACE, TYPE_ANY_POINTER)
-            call capnp_setp(p, int(off), capnp_ptr_t(), err)
-         case default
-            err = CAPNP_ERR_KIND
-         end select
-         if (err /= CAPNP_OK) return
-      end do
+         do while (stk(sp)%i < stk(sp)%nf)
+            f = capnp_list_get_struct(stk(sp)%fl, stk(sp)%i, err)
+            stk(sp)%i = stk(sp)%i + 1
+            if (err /= CAPNP_OK) exit walk
+            fd = field_discriminant(f)
+            union_group = node_struct_discriminant_count(schema%nodes(stk(sp)%idx)) > 0
+            if (union_group .and. .not. every .and. fd /= NO_DISCRIMINANT .and. fd /= 0) cycle
+            if (union_group .and. fd == 0) then
+               call capnp_set_which(p, int(node_struct_discriminant_offset( &
+                  schema%nodes(stk(sp)%idx))), 0, err)
+               if (err /= CAPNP_OK) exit walk
+            end if
+            if (field_which(f) == FIELD_GROUP) then
+               gidx = capnp_codec_find_id(schema, field_group_type_id(f))
+               if (gidx == 0) then
+                  err = CAPNP_ERR_ARG
+                  exit walk
+               end if
+               if (sp >= cap) then
+                  ncap = cap*2
+                  allocate (tmp(ncap), stat=stat)
+                  if (stat /= 0) then
+                     err = CAPNP_ERR_ALLOC
+                     exit walk
+                  end if
+                  tmp(1:cap) = stk(1:cap)
+                  call move_alloc(tmp, stk)
+                  cap = ncap
+               end if
+               stk(sp + 1)%idx = gidx
+               stk(sp + 1)%phase = 0
+               stk(sp + 1)%i = 0
+               stk(sp + 1)%nf = 0
+               sp = sp + 1
+               down = .true.
+               exit
+            end if
+            if (field_which(f) /= FIELD_SLOT) cycle
+            t = field_slot_type(f, err)
+            if (err /= CAPNP_OK) exit walk
+            t = capnp_brand_resolve(env, t)
+            tw = type_which(t)
+            off = field_slot_offset(f)
+            select case (tw)
+            case (TYPE_VOID)
+            case (TYPE_BOOL)
+               call capnp_set_bool(p, off, .false., err)
+            case (TYPE_INT8)
+               call capnp_set_i8(p, off, 0_int8, err)
+            case (TYPE_INT16)
+               call capnp_set_i16(p, off*2_int64, 0_int16, err)
+            case (TYPE_INT32)
+               call capnp_set_i32(p, off*4_int64, 0_int32, err)
+            case (TYPE_INT64)
+               call capnp_set_i64(p, off*8_int64, 0_int64, err)
+            case (TYPE_UINT8)
+               call capnp_set_u8(p, off, 0_int16, err)
+            case (TYPE_UINT16)
+               call capnp_set_u16(p, off*2_int64, 0_int32, err)
+            case (TYPE_UINT32)
+               call capnp_set_u32(p, off*4_int64, 0_int64, err)
+            case (TYPE_UINT64)
+               call capnp_set_u64(p, off*8_int64, 0_int64, err)
+            case (TYPE_FLOAT32)
+               call capnp_set_f32(p, off*4_int64, 0.0_real32, err)
+            case (TYPE_FLOAT64)
+               call capnp_set_f64(p, off*8_int64, 0.0_real64, err)
+            case (TYPE_ENUM)
+               call capnp_set_u16(p, off*2_int64, 0_int32, err)
+            case (TYPE_TEXT, TYPE_DATA, TYPE_LIST, TYPE_STRUCT, TYPE_INTERFACE, &
+                  TYPE_ANY_POINTER)
+               call capnp_setp(p, int(off), capnp_ptr_t(), err)
+            case default
+               err = CAPNP_ERR_KIND
+            end select
+            if (err /= CAPNP_OK) exit walk
+         end do
+         if (err /= CAPNP_OK) exit walk
+         if (down) cycle walk
+         seen(stk(sp)%idx) = .false.
+         sp = sp - 1
+         if (sp < 1) exit walk
+      end do walk
    end subroutine clear_inline_group
 
    !> Parse a field. A stored scalar union value sets the discriminant
@@ -6584,8 +6803,8 @@ contains
       end do
    end subroutine read_data
 
-   !> Grow the bracket stack. capnp 1.4.0 accepts nests far past 64, up to
-   !> the process stack, so a fixed buffer would reject those inputs.
+   !> Grow the bracket stack. The 1.6.1 lexer allows 64 openers and rejects
+   !> the next one.
    subroutine push_bracket(stk, depth, ch, err)
       character(len=1), allocatable, intent(inout) :: stk(:)
       integer, intent(inout) :: depth
