@@ -318,13 +318,13 @@ contains
       character(len=20), target :: long1(0:0)
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: lst
+      integer(int8), pointer :: bytes(:)
       integer :: e
       integer(int64) :: len0, cap
-      integer(int8), pointer :: bytes(:)
       short1(0) = 'xy'
       call capnp_message_init_builder(msg, e)
       lst = capnp_new_list(msg, CAPNP_SZ_PTR, 1_int64, e)
-      call seg_view(msg, lst%seg, bytes, len0, cap)
+      call seg_span(msg, lst%seg, bytes, len0, cap)
       if (associated(bytes) .and. len0 < cap) bytes(len0:cap - 1) = 90_int8
       call capnp_list_set_texts(lst, short1, e)
       if (e /= CAPNP_OK) call boom('zero short status')
@@ -333,7 +333,7 @@ contains
       long1(0) = 'bbbbbbbbbbbbbbbbbbbb'
       call capnp_message_init_builder(msg, e)
       lst = capnp_new_list(msg, CAPNP_SZ_PTR, 1_int64, e)
-      call seg_view(msg, lst%seg, bytes, len0, cap)
+      call seg_span(msg, lst%seg, bytes, len0, cap)
       if (associated(bytes) .and. len0 < cap) bytes(len0:cap - 1) = 90_int8
       call capnp_list_set_texts(lst, long1, e)
       if (e /= CAPNP_OK) call boom('zero long status')
@@ -348,7 +348,7 @@ contains
       if (msg%nsegs < 2 .or. lst%seg == msg%nsegs) then
          call boom('zero far layout')
       else
-         call seg_view(msg, msg%nsegs, bytes, len0, cap)
+         call seg_span(msg, msg%nsegs, bytes, len0, cap)
          if (associated(bytes) .and. len0 < cap) bytes(len0:cap - 1) = 90_int8
          call capnp_list_set_texts(lst, long1, e)
          if (e /= CAPNP_OK) call boom('zero far status')
@@ -361,9 +361,9 @@ contains
       type(capnp_ptr_t), intent(in) :: lst
       integer, intent(in) :: i
       character(len=*), intent(in) :: text
+      integer(int8), pointer :: bytes(:)
       integer(int64) :: w, off, count, body, span, k, len0, cap
       integer :: seg, e
-      integer(int8), pointer :: bytes(:)
       character(len=:), allocatable :: got
       call capnp_list_get_text(lst, i, got, e)
       if (e /= CAPNP_OK .or. got /= text) then
@@ -371,18 +371,18 @@ contains
          return
       end if
       seg = lst%seg
-      call seg_view(lst%msg, seg, bytes, len0, cap)
+      call seg_span(lst%msg, seg, bytes, len0, cap)
       if (.not. associated(bytes)) then
-         call boom('pad view')
+         call boom('pad bytes')
          return
       end if
       w = load_word(bytes, lst%off + int(i, int64)*8_int64)
       if (iand(w, 3_int64) == 2_int64) then
          seg = int(ibits(w, 32, 32)) + 1
          off = ibits(w, 3, 29)*8_int64
-         call seg_view(lst%msg, seg, bytes, len0, cap)
+         call seg_span(lst%msg, seg, bytes, len0, cap)
          if (.not. associated(bytes)) then
-            call boom('pad view')
+            call boom('pad far bytes')
             return
          end if
          w = load_word(bytes, off)
@@ -398,30 +398,31 @@ contains
       if (count /= len(text) + 1) call boom('pad count')
       span = ((count + 7_int64)/8_int64)*8_int64
       do k = 0_int64, len(text, kind=int64) - 1_int64
-         if (bytes(body + k) /= iachar(text(k + 1:k + 1))) call boom('pad char')
+         if (bytes(body + k) /= iachar(text(k + 1:k + 1))) &
+            call boom('pad char')
       end do
       do k = len(text, kind=int64), span - 1_int64
          if (bytes(body + k) /= 0_int8) call boom('pad zero')
       end do
    end subroutine expect_pad
 
-   subroutine seg_view(msg, seg, bytes, len0, cap)
-      type(capnp_message_t), intent(in), target :: msg
-      integer, intent(in) :: seg
+   subroutine seg_span(msg, idx, bytes, len, cap)
+      type(capnp_message_t), intent(in) :: msg
+      integer, intent(in) :: idx
       integer(int8), pointer, intent(out) :: bytes(:)
-      integer(int64), intent(out) :: len0, cap
+      integer(int64), intent(out) :: len, cap
       type(capnp_segment_t), pointer :: segs(:)
       bytes => null()
-      len0 = 0_int64
+      len = 0_int64
       cap = 0_int64
-      if (seg < 1 .or. seg > msg%nsegs) return
+      if (idx < 1 .or. idx > msg%nsegs) return
       call capnp_message_table(msg, segs)
       if (.not. associated(segs)) return
-      if (seg > size(segs)) return
-      len0 = capnp_seg_len(msg, seg)
-      cap = segs(seg)%cap
-      call capnp_seg_view(segs(seg), bytes, msg)
-   end subroutine seg_view
+      if (idx > size(segs)) return
+      len = capnp_seg_len(msg, idx)
+      cap = segs(idx)%cap
+      call capnp_seg_view(segs(idx), bytes, msg)
+   end subroutine seg_span
 
    integer(int64) function load_word(bytes, off)
       integer(int8), intent(in) :: bytes(0:)

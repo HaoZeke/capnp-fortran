@@ -7,7 +7,7 @@
 module capnp_arena
    use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_associated, &
                                          c_f_pointer, c_loc, c_int64_t, &
-                                         c_intptr_t, c_int8_t, c_int
+                                         c_intptr_t, c_int8_t, c_int, c_size_t
    use capnp_kinds, only: int8, int64, CAPNP_OK, CAPNP_ERR_ALLOC, CAPNP_ERR_ARG, &
                           CAPNP_ERR_SEGMENT, &
                           CAPNP_WORD_BYTES, CAPNP_DEFAULT_TRAVERSAL_WORDS, &
@@ -52,12 +52,19 @@ module capnp_arena
          type(c_ptr), value :: hi, lo
          integer(c_int64_t) :: n
       end function capnp_ptr_delta
+      subroutine capnp_memset(dst, c, n) bind(c, name="memset")
+         import :: c_ptr, c_int, c_size_t
+         type(c_ptr), value :: dst
+         integer(c_int), value :: c
+         integer(c_size_t), value :: n
+      end subroutine capnp_memset
    end interface
 
    public :: capnp_segment_t, capnp_message_t
    public :: capnp_message_init_builder, capnp_message_free
    public :: capnp_builder_rewind
    public :: capnp_arena_alloc, capnp_arena_alloc_in
+   public :: capnp_arena_bump
    public :: capnp_arena_take_pad
    public :: capnp_segment_view
    public :: capnp_seg_bytes
@@ -360,36 +367,61 @@ contains
       call stamp_assign_id(msg)
    end subroutine capnp_message_init_builder
 
-   !> Empty one fast-path builder and keep its first segment.
-   !> False when the caller should init a new builder.
-   !> A second segment, a landing pad, or a block outside the prefix
-   !> arena is left for that init. The used prefix is zeroed.
+   !> Empty an owned builder and keep its first segment.
+   !> Segments after the first are released. Their bytes are not a view
+   !> of a pool this function frees. False asks for a new builder.
    logical function capnp_builder_rewind(msg) result(ok)
-      type(capnp_message_t), intent(inout) :: msg
-      integer(int64) :: used
+      type(capnp_message_t), intent(inout), target :: msg
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), pointer :: bytes(:)
+      integer :: i, k
       ok = .false.
-      if (.not. msg%is_builder) return
-      if (msg%nsegs /= 1 .or. msg%npad /= 0) return
-      if (.not. bump_fast(msg) .or. .not. bump_live(msg)) return
-      used = msg%bump_len
-      if (used < CAPNP_WORD_BYTES .or. used > msg%bump_cap) return
-      msg%arena_a(0_int64:used - 1_int64) = 0_int8
-      msg%bump_len = CAPNP_WORD_BYTES
-      if (msg%table_slot == 3) then
-         msg%fix_a(1)%len = CAPNP_WORD_BYTES
-         msg%fix_a(1)%far_pad = .false.
-      else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
-         if (size(msg%slot_a) < 1) return
-         msg%slot_a(1)%len = CAPNP_WORD_BYTES
-         msg%slot_a(1)%far_pad = .false.
-      else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
-         if (size(msg%slot_b) < 1) return
-         msg%slot_b(1)%len = CAPNP_WORD_BYTES
-         msg%slot_b(1)%far_pad = .false.
-      else
-         return
-      end if
+      if (.not. msg%is_builder .or. msg%nsegs < 1) return
+      call capnp_message_table(msg, segs)
+      if (.not. associated(segs)) return
+      if (msg%nsegs > size(segs)) return
+      if (.not. segs(1)%owned) return
+      if (segs(1)%cap < CAPNP_WORD_BYTES) return
+      do i = 2, msg%nsegs
+         if (allocated(segs(i)%loose)) deallocate (segs(i)%loose)
+         if (segs(i)%owned .and. segs(i)%pool_at < 0_int64 .and. &
+             segs(i)%pool_chunk == 0 .and. c_associated(segs(i)%raw)) &
+            call capnp_bytes_free(segs(i)%raw)
+         segs(i)%raw = c_null_ptr
+         segs(i)%len = 0_int64
+         segs(i)%cap = 0_int64
+         segs(i)%owned = .false.
+         segs(i)%far_pad = .false.
+         segs(i)%pool_at = -1_int64
+         segs(i)%pool_chunk = 0
+         segs(i)%bump_at = 0_int64
+      end do
+      msg%nsegs = 1
+      call capnp_seg_view(segs(1), bytes, msg)
+      if (.not. associated(bytes)) return
+      if (size(bytes, kind=int64) < CAPNP_WORD_BYTES) return
+      segs(1)%len = CAPNP_WORD_BYTES
+      segs(1)%far_pad = .false.
+      do k = 0, CAPNP_WORD_BYTES - 1
+         bytes(int(k, int64)) = 0_int8
+      end do
+      msg%npad = 0
+      if (allocated(msg%pad_seg)) deallocate (msg%pad_seg)
+      if (allocated(msg%pad_word)) deallocate (msg%pad_word)
       msg%depth_limit = huge(0)
+      if (msg%arena_slot == 1 .and. allocated(msg%arena_a) .and. &
+          segs(1)%pool_chunk == 0 .and. segs(1)%pool_at == 0_int64) then
+         msg%bump_cap = segs(1)%cap
+         msg%bump_len = CAPNP_WORD_BYTES
+         call note_bump(msg)
+      else if (msg%bump_cap >= CAPNP_WORD_BYTES) then
+         msg%bump_len = CAPNP_WORD_BYTES
+         call note_bump(msg)
+      else
+         msg%bump_cap = -1_int64
+         msg%bump_len = -1_int64
+         msg%bump_gen = 0_int64
+      end if
       ok = .true.
    end function capnp_builder_rewind
 
@@ -971,13 +1003,16 @@ contains
 
    ! Zero nbytes at byte_off when the segment is a pooled arena run.
    ! Loose bytes, views, and overflow chunks return false.
-   function fill_pooled(msg, seg_idx, byte_off, nbytes) result(ok)
+   function fill_pooled(msg, seg_idx, byte_off, nbytes, zero) result(ok)
       type(capnp_message_t), intent(inout) :: msg
       integer, intent(in) :: seg_idx
       integer(int64), intent(in) :: byte_off, nbytes
-      logical :: ok
+      logical, intent(in), optional :: zero
+      logical :: ok, do_zero
       integer(int64) :: at, cap, base, narena
       ok = .false.
+      do_zero = .true.
+      if (present(zero)) do_zero = zero
       if (seg_idx < 1 .or. byte_off < 0_int64 .or. nbytes < 0_int64) return
       if (msg%table_slot == 3) then
          if (seg_idx > size(msg%fix_a)) return
@@ -1008,25 +1043,27 @@ contains
       if (msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
          narena = size(msg%arena_a, kind=int64)
          if (nbytes > narena .or. base > narena - nbytes) return
-         if (nbytes > 0_int64) &
-            msg%arena_a(base:base + nbytes - 1_int64) = 0_int8
+         if (do_zero .and. nbytes > 0_int64) &
+            call memset_arr(msg%arena_a, base, nbytes)
          ok = .true.
       else if (msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
          narena = size(msg%arena_b, kind=int64)
          if (nbytes > narena .or. base > narena - nbytes) return
-         if (nbytes > 0_int64) &
-            msg%arena_b(base:base + nbytes - 1_int64) = 0_int8
+         if (do_zero .and. nbytes > 0_int64) &
+            call memset_arr(msg%arena_b, base, nbytes)
          ok = .true.
       end if
    end function fill_pooled
 
-   !> Allocate nwords zeroed words. Without from_seg, tries the last
+   !> Allocate nwords words. Without from_seg, tries the last
    !> segment and otherwise appends one. With from_seg, follows
    !> MallocMessageBuilder: the pointer's own segment first (a near
    !> pointer), then the latest segment with a landing-pad word in front
    !> of the object, then a new segment whose first word is that pad.
    !> Returns the segment index and byte offset of the object.
-   subroutine capnp_arena_alloc(msg, nwords, seg_idx, byte_off, err, from_seg)
+   !> The object is zeroed unless zero is present and false.
+   !> A false zero still leaves the landing pad zero.
+   subroutine capnp_arena_alloc(msg, nwords, seg_idx, byte_off, err, from_seg, zero)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(capnp_message_t), intent(inout) :: msg
@@ -1035,12 +1072,15 @@ contains
       integer(int64), intent(out) :: byte_off
       integer, intent(out) :: err
       integer, intent(in), optional :: from_seg
+      logical, intent(in), optional :: zero
       integer(int64) :: need, cap, used, max_bytes
-      logical :: force_new
+      logical :: force_new, do_zero
       err = CAPNP_OK
       seg_idx = 0
       byte_off = 0_int64
       force_new = .false.
+      do_zero = .true.
+      if (present(zero)) do_zero = zero
       if (.not. msg%is_builder .or. nwords < 0_int64 .or. nwords > MAX_SEGMENT_WORDS) then
          err = CAPNP_ERR_ARG
          return
@@ -1053,8 +1093,8 @@ contains
             if (msg%bump_len <= max_bytes .and. &
                 need <= max_bytes - msg%bump_len .and. &
                 need <= msg%bump_cap - msg%bump_len) then
-               if (need > 0_int64) &
-                  msg%arena_a(msg%bump_len:msg%bump_len + need - 1_int64) = 0_int8
+               if (do_zero .and. need > 0_int64) &
+                  call memset_arr(msg%arena_a, msg%bump_len, need)
                byte_off = msg%bump_len
                msg%bump_len = msg%bump_len + need
                if (msg%table_slot == 3) then
@@ -1077,15 +1117,17 @@ contains
             err = CAPNP_ERR_SEGMENT
             return
          end if
-         if (seg_try(msg, from_seg, nwords, byte_off)) then
+         if (seg_try(msg, from_seg, nwords, byte_off, do_zero)) then
             seg_idx = from_seg
             return
          end if
          ! The object did not fit beside the pointer. The next try is one
          ! extra word so the landing pad can sit immediately in front.
          if (nwords < MAX_SEGMENT_WORDS .and. msg%nsegs >= 1) then
-            if (seg_try(msg, msg%nsegs, nwords + 1_int64, byte_off)) then
+            if (seg_try(msg, msg%nsegs, nwords + 1_int64, byte_off, do_zero)) then
                seg_idx = msg%nsegs
+               if (.not. do_zero) call zero_indexed(msg, seg_idx, byte_off, &
+                                                     CAPNP_WORD_BYTES)
                call note_pad(msg, seg_idx, byte_off/CAPNP_WORD_BYTES, err)
                if (err /= CAPNP_OK) then
                   call capnp_message_table(msg, capnp__s1)
@@ -1105,7 +1147,7 @@ contains
             used = capnp__s1(msg%nsegs)%len
             if (used >= 0_int64 .and. used <= max_bytes .and. &
                 need <= max_bytes - used .and. &
-                fill_pooled(msg, msg%nsegs, used, need)) then
+                fill_pooled(msg, msg%nsegs, used, need, do_zero)) then
                byte_off = used
                capnp__s1(msg%nsegs)%len = used + need
                seg_idx = msg%nsegs
@@ -1118,8 +1160,9 @@ contains
                       need <= max_bytes - last%len .and. &
                       last%len + need <= size(capnp__sb1, kind=int64)) then
                      byte_off = last%len
-                     if (need > 0_int64) &
-                        capnp__sb1(byte_off:byte_off + need - 1) = 0_int8
+                     if (do_zero .and. need > 0_int64) &
+                        call capnp_memset(c_loc(capnp__sb1(byte_off)), 0_c_int, &
+                                           int(need, c_size_t))
                      last%len = byte_off + need
                      seg_idx = msg%nsegs
                      return
@@ -1160,7 +1203,13 @@ contains
       byte_off = CAPNP_WORD_BYTES
       call capnp_message_table(msg, capnp__s1)
       call capnp_seg_view(capnp__s1(seg_idx), capnp__sb2, msg)
-      capnp__sb2(0:need + CAPNP_WORD_BYTES - 1) = 0_int8
+      if (do_zero) then
+         call capnp_memset(c_loc(capnp__sb2(0_int64)), 0_c_int, &
+                            int(need + CAPNP_WORD_BYTES, c_size_t))
+      else
+         call capnp_memset(c_loc(capnp__sb2(0_int64)), 0_c_int, &
+                            int(CAPNP_WORD_BYTES, c_size_t))
+      end if
       call capnp_message_table(msg, capnp__s1)
       capnp__s1(seg_idx)%len = need + CAPNP_WORD_BYTES
       call capnp_message_table(msg, capnp__s1)
@@ -1225,11 +1274,79 @@ contains
          byte_off = seg%len
          if (need > 0_int64) then
             call capnp_seg_view(seg, capnp__sb1, msg)
-            capnp__sb1(seg%len:seg%len + need - 1) = 0_int8
+            call capnp_memset(c_loc(capnp__sb1(seg%len)), 0_c_int, &
+                               int(need, c_size_t))
             seg%len = seg%len + need
          end if
       end associate
    end subroutine capnp_arena_alloc_in
+
+
+   !> Take nwords from the unused tail of segment seg_idx.
+   !> ok is false when the tail is short. zero false leaves the bytes
+   !> for a caller that overwrites them before a read.
+   function capnp_arena_bump(msg, seg_idx, nwords, byte_off, zero) result(ok)
+      type(capnp_message_t), intent(inout) :: msg
+      integer, intent(in) :: seg_idx
+      integer(int64), intent(in) :: nwords
+      integer(int64), intent(out) :: byte_off
+      logical, intent(in), optional :: zero
+      logical :: ok, do_zero
+      integer(int64) :: need, max_bytes
+      ok = .false.
+      byte_off = 0_int64
+      do_zero = .true.
+      if (present(zero)) do_zero = zero
+      if (.not. msg%is_builder .or. seg_idx < 1 .or. seg_idx > msg%nsegs) return
+      if (nwords < 0_int64 .or. nwords > MAX_SEGMENT_WORDS) return
+      need = nwords*CAPNP_WORD_BYTES
+      max_bytes = MAX_SEGMENT_WORDS*CAPNP_WORD_BYTES
+      if (seg_idx == 1 .and. bump_fast(msg) .and. msg%arena_slot == 1 .and. &
+          allocated(msg%arena_a) .and. msg%bump_len >= 0_int64 .and. &
+          msg%bump_len <= msg%bump_cap .and. msg%bump_len <= max_bytes .and. &
+          need <= max_bytes - msg%bump_len .and. &
+          need <= msg%bump_cap - msg%bump_len) then
+         if (do_zero .and. need > 0_int64) &
+            call memset_arr(msg%arena_a, msg%bump_len, need)
+         byte_off = msg%bump_len
+         msg%bump_len = msg%bump_len + need
+         if (msg%table_slot == 3) then
+            msg%fix_a(1)%len = msg%bump_len
+         else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
+            msg%slot_a(1)%len = msg%bump_len
+         else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
+            msg%slot_b(1)%len = msg%bump_len
+         end if
+         ok = .true.
+         return
+      end if
+      ok = seg_try(msg, seg_idx, nwords, byte_off, do_zero)
+   end function capnp_arena_bump
+
+   subroutine memset_arr(arr, off, nbytes)
+      integer(int8), intent(inout), target :: arr(:)
+      integer(int64), intent(in) :: off, nbytes
+      if (nbytes <= 0_int64) return
+      call capnp_memset(c_loc(arr(off)), 0_c_int, int(nbytes, c_size_t))
+   end subroutine memset_arr
+
+   subroutine zero_indexed(msg, seg_idx, off, nbytes)
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), pointer :: bytes(:)
+      type(capnp_message_t), intent(inout) :: msg
+      integer, intent(in) :: seg_idx
+      integer(int64), intent(in) :: off, nbytes
+      if (nbytes <= 0_int64) return
+      call capnp_message_table(msg, segs)
+      if (.not. associated(segs)) return
+      if (seg_idx < 1 .or. seg_idx > size(segs)) return
+      call capnp_seg_view(segs(seg_idx), bytes, msg)
+      if (.not. associated(bytes)) return
+      if (off < 0_int64) return
+      if (nbytes > size(bytes, kind=int64)) return
+      if (off > size(bytes, kind=int64) - nbytes) return
+      call capnp_memset(c_loc(bytes(off)), 0_c_int, int(nbytes, c_size_t))
+   end subroutine zero_indexed
 
    subroutine msg_append_segment(msg, cap_bytes, err)
       type(capnp_segment_t), pointer :: capnp__s1(:)
@@ -1369,13 +1486,14 @@ contains
    !> and leaves raw aimed at the source, so a view without msg writes
    !> that source, including after the source has been released.
    !> The segment is reached through msg, which this function updates.
-   function seg_try(msg, seg_idx, nwords, byte_off) result(ok)
+   function seg_try(msg, seg_idx, nwords, byte_off, zero) result(ok)
       type(capnp_segment_t), pointer :: segs(:)
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: seg_idx
       integer(int64), intent(in) :: nwords
       integer(int64), intent(out) :: byte_off
+      logical, intent(in) :: zero
       logical :: ok
       integer(int64) :: need, cap, used, max_bytes
       ok = .false.
@@ -1401,7 +1519,8 @@ contains
       if (need > cap - used) return
       byte_off = used
       call capnp_seg_view(segs(seg_idx), capnp__sb1, msg)
-      if (need > 0_int64) capnp__sb1(used:used + need - 1) = 0_int8
+      if (zero .and. need > 0_int64) &
+         call capnp_memset(c_loc(capnp__sb1(used)), 0_c_int, int(need, c_size_t))
       segs(seg_idx)%len = used + need
       ok = .true.
    end function seg_try
