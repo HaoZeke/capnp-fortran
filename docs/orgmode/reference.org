@@ -467,6 +467,9 @@ It tracks quoted strings, so parentheses inside a string do not end a
 message, and =#= inside a string does not start a comment. capnp 1.4.0
 =readOneText= starts a comment at that =#= and then fails on the next
 message. capnpf keeps the string.
+=capnp_text_span= accepts 64 empty parentheses.
+A 65th open parenthesis or bracket returns =CAPNP_ERR_ARG=.
+capnp 1.4.0 accepts that 65th parenthesis or bracket.
 
 External constants and embedded files are not accepted. capnp 1.4.0
 rejects them as well (=External constants not allowed.=,
