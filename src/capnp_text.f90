@@ -1045,7 +1045,8 @@ contains
          if (err /= CAPNP_OK) return
          call capnp_setp(root, slot, lst, err)
          if (err /= CAPNP_OK) return
-         if (count > 0_int64) call capnp_list_set_items_i32(lst, vals, err)
+         if (count > 0_int64) &
+            call capnp_list_set_slice_i32(lst, 0_int64, count, vals, err)
          call prefix_bind(msg, cur)
          return
       end if
@@ -1550,7 +1551,7 @@ contains
          end do
          if (count < 1) return
          call prefix_i32_list(msg, cur, root, int(pf%off), int(count, int64), &
-                              bigv(0:count - 1), err)
+                              bigv, err)
          ok = err == CAPNP_OK
          return
       end if

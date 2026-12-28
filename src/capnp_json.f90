@@ -37,6 +37,7 @@ module capnp_json
    use capnp_dynamic, only: capnp_dyn_schema_t, capnp_plan_field_t, CAPNP_PLAN_FILLED
    use capnp_text, only: capnp_plan_prepare, prefix_t, prefix_bind, prefix_struct, &
       prefix_root, prefix_bool, prefix_i64, prefix_f64, prefix_text, prefix_i32_list
+   use capnp_json_i32, only: span_i32_list
    use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_is_finite
    use, intrinsic :: iso_c_binding, only: c_loc, c_f_pointer
    implicit none
@@ -72,6 +73,9 @@ module capnp_json
    end type buf_t
    type(buf_t), save :: json_scratch
    !$omp threadprivate(json_scratch)
+   !> Reused across decodes on this thread. A larger list grows it.
+   integer(int32), allocatable, save :: span_i32_hold(:)
+   !$omp threadprivate(span_i32_hold)
 
    type :: jname_t
       character(len=:), allocatable :: key
@@ -6328,7 +6332,6 @@ contains
       integer :: i, n, a, b, fi, nf, dw, pw, list_fi, list_n
       integer :: ta(256), tb(256)
       integer(int32) :: smallv(0:31)
-      integer(int32), allocatable :: bigv(:)
       logical :: tseen(256), bad, use_big
       err = CAPNP_OK
       ok = .false.
@@ -6391,8 +6394,8 @@ contains
             ! Copying the field record measured about 14 ns against 2 ns here.
             associate (pf => schema%field_plan%nodes(idx)%fields(fi))
                if (.not. span_store(msg, cur, text, n, i, root, pf, fi, ta, tb, &
-                                     tseen, list_fi, list_n, smallv, bigv, use_big, &
-                                     err)) return
+                                     tseen, list_fi, list_n, smallv, span_i32_hold, &
+                                     use_big, err)) return
             end associate
             if (err /= CAPNP_OK) return
             call span_ws(text, n, i, bad)
@@ -6412,7 +6415,7 @@ contains
          end do
       end if
       call span_emit(msg, cur, schema, idx, text, root, nf, tseen, ta, tb, &
-                     list_fi, list_n, smallv, bigv, use_big, err)
+                     list_fi, list_n, smallv, span_i32_hold, use_big, err)
       if (err /= CAPNP_OK) return
       call span_ws(text, n, i, bad)
       if (bad .or. i <= n) return
@@ -6627,7 +6630,7 @@ contains
                                     root%seg)
             else if (use_big) then
                call prefix_i32_list(msg, cur, root, int(pf%off), int(list_n, int64), &
-                                    bigv(0:list_n - 1), err, root%seg)
+                                    bigv, err, root%seg)
             else
                call prefix_i32_list(msg, cur, root, int(pf%off), int(list_n, int64), &
                                     smallv(0:list_n - 1), err, root%seg)
@@ -6698,132 +6701,5 @@ contains
       end if
       ok = .true.
    end function span_number
-
-
-   logical function span_i32_list(text, n, i, count, smallv, bigv, use_big, &
-                                   err) result(ok)
-      character(len=*), intent(in) :: text
-      integer, intent(in) :: n
-      integer, intent(inout) :: i
-      integer, intent(out) :: count
-      integer(int32), intent(inout) :: smallv(0:31)
-      integer(int32), allocatable, intent(inout) :: bigv(:)
-      logical, intent(out) :: use_big
-      integer, intent(out) :: err
-      integer :: c, d, nd, cap, stat
-      integer(int64) :: mag
-      integer(int32) :: one
-      logical :: neg
-      err = CAPNP_OK
-      ok = .false.
-      count = 0
-      use_big = .false.
-      stat = 0
-      if (i > n) return
-      if (iachar(text(i:i)) /= ichar('[')) return
-      if (n - i > 64) then
-         cap = (n - i)/2 + 2
-         if (.not. allocated(bigv)) then
-            allocate (bigv(0:cap - 1), stat=stat)
-         else if (ubound(bigv, 1) < cap - 1) then
-            deallocate (bigv)
-            allocate (bigv(0:cap - 1), stat=stat)
-         end if
-         if (stat /= 0) then
-            err = CAPNP_ERR_ALLOC
-            return
-         end if
-         use_big = .true.
-      else
-         cap = 32
-      end if
-      i = i + 1
-      do
-         do while (i <= n)
-            c = iachar(text(i:i))
-            if (c == 0 .or. c == 92) return
-            if (c /= 32 .and. c /= 9 .and. c /= 10 .and. c /= 13) exit
-            i = i + 1
-         end do
-         if (i > n) return
-         c = iachar(text(i:i))
-         if (c == ichar(']') .and. count == 0) then
-            i = i + 1
-            ok = .true.
-            return
-         end if
-         neg = .false.
-         mag = 0_int64
-         if (c == ichar('-')) then
-            neg = .true.
-            i = i + 1
-            if (i > n) return
-            c = iachar(text(i:i))
-         end if
-         if (c < ichar('0') .or. c > ichar('9')) return
-         nd = 0
-         if (c == ichar('0')) then
-            i = i + 1
-            nd = 1
-            if (i <= n) then
-               c = iachar(text(i:i))
-               if (c >= ichar('0') .and. c <= ichar('9')) return
-            end if
-         else
-            do
-               if (i > n) exit
-               c = iachar(text(i:i))
-               if (c < ichar('0') .or. c > ichar('9')) exit
-               d = c - ichar('0')
-               nd = nd + 1
-               if (nd > 10) return
-               if (mag > 214748364_int64) return
-               mag = mag*10_int64 + int(d, int64)
-               i = i + 1
-            end do
-         end if
-         if (nd < 1) return
-         if (i <= n) then
-            c = iachar(text(i:i))
-            if (c == ichar('.') .or. c == ichar('e') .or. c == ichar('E')) return
-         end if
-         if (neg) then
-            if (mag > 2147483648_int64) return
-            if (mag == 2147483648_int64) then
-               one = -2147483647_int32 - 1_int32
-            else
-               one = -int(mag, int32)
-            end if
-         else
-            if (mag > 2147483647_int64) return
-            one = int(mag, int32)
-         end if
-         if (count >= cap) return
-         if (use_big) then
-            bigv(count) = one
-         else
-            smallv(count) = one
-         end if
-         count = count + 1
-         do while (i <= n)
-            c = iachar(text(i:i))
-            if (c == 0 .or. c == 92) return
-            if (c /= 32 .and. c /= 9 .and. c /= 10 .and. c /= 13) exit
-            i = i + 1
-         end do
-         if (i > n) return
-         c = iachar(text(i:i))
-         if (c == ichar(',')) then
-            i = i + 1
-            cycle
-         end if
-         if (c == ichar(']')) then
-            i = i + 1
-            ok = .true.
-            return
-         end if
-         return
-      end do
-   end function span_i32_list
 
 end module capnp_json
