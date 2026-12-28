@@ -4818,6 +4818,136 @@ contains
       call buf_add(json_scratch, '}', err)
    end subroutine json_object
 
+   subroutine json_blank(q)
+      type(capnp_ptr_t), intent(out) :: q
+      q%kind = CAPNP_PK_NULL
+      q%seg = 0
+      q%off = 0_int64
+      q%dwords = 0
+      q%pwords = 0
+      q%esize = -1
+      q%nelem = 0_int64
+      q%capidx = 0_int64
+      q%schema_id = 0_int64
+      q%dbits = -1_int64
+      q%depth = 0
+      q%frozen = .false.
+      q%msg => null()
+   end subroutine json_blank
+
+   logical function json_prefix_word(p, i, slot) result(yes)
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(in) :: i
+      type(capnp_ptr_t), intent(out) :: slot
+      integer(int64) :: at, w, base
+      integer :: k
+      yes = .false.
+      if (.not. associated(p%msg) .or. p%kind /= CAPNP_PK_STRUCT) return
+      if (p%seg /= 1 .or. p%msg%table_slot /= 3) return
+      if (p%msg%bump_gen == 0_int64) return
+      if (p%msg%fix_a(1)%bump_at /= p%msg%bump_gen) return
+      if (p%msg%arena_slot /= 1 .or. .not. allocated(p%msg%arena_a)) return
+      at = p%off + int(p%dwords, int64)*8_int64 + int(i, int64)*8_int64
+      if (at < 0_int64 .or. at + 8_int64 > p%msg%bump_len) return
+      w = cp_get_i64(p%msg%arena_a, at)
+      if (w /= 0_int64) then
+         k = wp_kind(w)
+         if (k /= CAPNP_WK_STRUCT .and. k /= CAPNP_WK_LIST) return
+         if (k == CAPNP_WK_LIST .and. wp_list_esize(w) == CAPNP_SZ_COMPOSITE) return
+      end if
+      yes = .true.
+      if (w == 0_int64) return
+      base = at + 8_int64 + int(wp_offset(w), int64)*8_int64
+      slot%msg => p%msg
+      slot%seg = 1
+      slot%off = base
+      slot%depth = p%depth + 1
+      if (wp_kind(w) == CAPNP_WK_STRUCT) then
+         slot%kind = CAPNP_PK_STRUCT
+         slot%dwords = wp_struct_dwords(w)
+         slot%pwords = wp_struct_pwords(w)
+      else
+         slot%kind = CAPNP_PK_LIST
+         slot%esize = wp_list_esize(w)
+         slot%nelem = wp_list_count(w)
+      end if
+   end function json_prefix_word
+
+   subroutine json_quote_arena(bytes, off, nelem, err)
+      integer(int8), intent(in) :: bytes(0:)
+      integer(int64), intent(in) :: off, nelem
+      integer, intent(out) :: err
+      integer(int64) :: n, i, last
+      err = CAPNP_OK
+      if (nelem < 1_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      last = off + nelem - 1_int64
+      if (off < 0_int64 .or. last < off .or. last >= size(bytes, kind=int64)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (bytes(last) /= 0_int8) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      n = nelem - 1_int64
+      call buf_add(json_scratch, '"', err)
+      if (err /= CAPNP_OK) return
+      do i = 0_int64, n - 1_int64
+         call buf_add(json_scratch, achar(iand(int(bytes(off + i)), 255)), err)
+         if (err /= CAPNP_OK) return
+      end do
+      call buf_add(json_scratch, '"', err)
+   end subroutine json_quote_arena
+
+   subroutine json_i32_arena(bytes, off, nelem, err)
+      integer(int8), intent(in) :: bytes(0:)
+      integer(int64), intent(in) :: off, nelem
+      integer, intent(out) :: err
+      integer :: n, i, pos, need
+      integer(int32) :: one
+      err = CAPNP_OK
+      if (nelem <= 0_int64) then
+         call buf_add(json_scratch, '[]', err)
+         return
+      end if
+      if (nelem > int(huge(n), int64)) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      n = int(nelem)
+      if (off < 0_int64 .or. off + nelem*4_int64 > size(bytes, kind=int64)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (n > (huge(need) - 2)/12) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      need = 2 + n*12
+      if (json_scratch%n > huge(need) - need) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      call buf_fit(json_scratch, json_scratch%n + need, err)
+      if (err /= CAPNP_OK) return
+      pos = json_scratch%n + 1
+      json_scratch%s(pos:pos) = '['
+      pos = pos + 1
+      do i = 0, n - 1
+         if (i > 0) then
+            json_scratch%s(pos:pos) = ','
+            pos = pos + 1
+         end if
+         one = cp_get_i32(bytes, off + int(i, int64)*4_int64)
+         call capnp_append_i32(json_scratch%s, pos, one)
+      end do
+      json_scratch%s(pos:pos) = ']'
+      json_scratch%n = pos
+   end subroutine json_i32_arena
+
    function json_show(pf, p, err) result(y)
       type(capnp_plan_field_t), intent(in) :: pf
       type(capnp_ptr_t), intent(in) :: p
@@ -4829,7 +4959,11 @@ contains
       if (.not. pf%ptr) return
       y = .false.
       if (p%kind == CAPNP_PK_NULL) return
-      q = capnp_getp(p, int(pf%off), err)
+      if (json_prefix_word(p, int(pf%off), q)) then
+         y = q%kind /= CAPNP_PK_NULL
+         return
+      end if
+      call capnp_read_ptr(p, int(pf%off), q, err)
       if (err /= CAPNP_OK) return
       y = q%kind /= CAPNP_PK_NULL
    end function json_show
@@ -4917,6 +5051,20 @@ contains
       end if
       if (pf%tw == TYPE_TEXT) then
          view => null()
+         if (json_prefix_word(p, int(pf%off), q)) then
+            if (q%kind == CAPNP_PK_NULL) then
+               call buf_add(json_scratch, '""', err)
+               return
+            end if
+            if (q%kind == CAPNP_PK_LIST .and. q%esize == CAPNP_SZ_BYTE .and. q%seg == 1) then
+               if (associated(q%msg)) then
+                  if (allocated(q%msg%arena_a)) then
+                     call json_quote_arena(q%msg%arena_a, q%off, q%nelem, err)
+                     return
+                  end if
+               end if
+            end if
+         end if
          call capnp_get_text_view(p, int(pf%off), view, err)
          if (err /= CAPNP_OK) return
          call buf_add(json_scratch, '"', err)
@@ -4940,7 +5088,8 @@ contains
       end if
       if (pf%tw == TYPE_LIST) then
          if (json_list_direct(pf%etw)) then
-            q = capnp_getp(p, int(pf%off), err)
+            if (.not. json_prefix_word(p, int(pf%off), q)) &
+               call capnp_read_ptr(p, int(pf%off), q, err)
             if (err /= CAPNP_OK) return
             call json_list(schema, pf, q, depth + 1, kind_bad, err)
          else
@@ -4949,11 +5098,12 @@ contains
          return
       end if
       if (pf%tw == TYPE_STRUCT) then
-         q = capnp_getp(p, int(pf%off), err)
+         if (.not. json_prefix_word(p, int(pf%off), q)) &
+            call capnp_read_ptr(p, int(pf%off), q, err)
          if (err /= CAPNP_OK) return
          if (q%kind /= CAPNP_PK_NULL .and. q%kind /= CAPNP_PK_STRUCT) then
             kind_bad = .true.
-            q = capnp_ptr_t()
+            call json_blank(q)
          end if
          call json_nested(schema, pf%node_idx, q, depth + 1, kind_bad, err)
          return
@@ -5001,7 +5151,18 @@ contains
       logical, intent(inout) :: kind_bad
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q
-      q = capnp_getp(p, int(off), err)
+      if (json_prefix_word(p, int(off), q)) then
+         if (q%kind == CAPNP_PK_LIST .and. q%esize == CAPNP_SZ_FOUR .and. q%seg == 1) then
+            if (associated(q%msg)) then
+               if (allocated(q%msg%arena_a)) then
+                  call json_i32_arena(q%msg%arena_a, q%off, q%nelem, err)
+                  return
+               end if
+            end if
+         end if
+      else
+         call capnp_read_ptr(p, int(off), q, err)
+      end if
       if (err /= CAPNP_OK) return
       if (.not. (q%kind == CAPNP_PK_LIST .and. capnp_list_fits(q, CAPNP_SZ_FOUR))) then
          kind_bad = .true.

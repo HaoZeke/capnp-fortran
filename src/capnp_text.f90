@@ -962,7 +962,7 @@ contains
       integer, intent(in) :: slot
       character(len=*), intent(in), target :: str
       integer, intent(out) :: err
-      integer(int64) :: n, nwords, need, off, at
+      integer(int64) :: n, nwords, need, off, at, oldw
       integer(int32) :: rel
       n = len(str, kind=int64)
       if (.not. (cur%live .and. root%seg == 1) .or. n >= 536870911_int64) then
@@ -986,8 +986,8 @@ contains
       if (need > n) &
          call capnp_memset(c_loc(msg%arena_a(off + n)), 0_c_int, int(need - n, c_size_t))
       at = root%off + int(root%dwords, int64)*8_int64 + int(slot, int64)*8_int64
-      ! A second write replaces a live pointer. Zero that object first.
-      call capnp_clear_slot(msg, 1, at)
+      oldw = cp_get_i64(msg%arena_a, at)
+      if (oldw /= 0_int64) call capnp_clear_slot(msg, 1, at)
       rel = int(off/8_int64 - (at/8_int64 + 1_int64), int32)
       call cp_put_i64(msg%arena_a, at, wp_make_list(rel, int(CAPNP_SZ_BYTE, int32), &
                                                     n + 1_int64))
@@ -1004,7 +1004,7 @@ contains
       integer, intent(out) :: err
       integer, intent(in), optional :: from_seg
       type(capnp_ptr_t) :: lst
-      integer(int64) :: nwords, need, elem, off, at, i
+      integer(int64) :: nwords, need, elem, off, at, i, oldw
       integer(int32) :: rel
       logical :: hit
       err = CAPNP_OK
@@ -1050,7 +1050,8 @@ contains
          return
       end if
       at = root%off + int(root%dwords, int64)*8_int64 + int(slot, int64)*8_int64
-      call capnp_clear_slot(msg, 1, at)
+      oldw = cp_get_i64(msg%arena_a, at)
+      if (oldw /= 0_int64) call capnp_clear_slot(msg, 1, at)
       rel = int(off/8_int64 - (at/8_int64 + 1_int64), int32)
       call cp_put_i64(msg%arena_a, at, &
                       wp_make_list(rel, int(CAPNP_SZ_FOUR, int32), count))
@@ -2309,6 +2310,81 @@ contains
       call buf_add(flags%sink, ')', err)
    end subroutine enc_from_plan
 
+   subroutine blank_handle(q)
+      type(capnp_ptr_t), intent(out) :: q
+      q%kind = CAPNP_PK_NULL
+      q%seg = 0
+      q%off = 0_int64
+      q%dwords = 0
+      q%pwords = 0
+      q%esize = -1
+      q%nelem = 0_int64
+      q%capidx = 0_int64
+      q%schema_id = 0_int64
+      q%dbits = -1_int64
+      q%depth = 0
+      q%frozen = .false.
+      q%msg => null()
+   end subroutine blank_handle
+
+   subroutine copy_handle(dst, src)
+      type(capnp_ptr_t), intent(out) :: dst
+      type(capnp_ptr_t), intent(in) :: src
+      dst%kind = src%kind
+      dst%seg = src%seg
+      dst%off = src%off
+      dst%dwords = src%dwords
+      dst%pwords = src%pwords
+      dst%esize = src%esize
+      dst%nelem = src%nelem
+      dst%capidx = src%capidx
+      dst%schema_id = src%schema_id
+      dst%dbits = src%dbits
+      dst%depth = src%depth
+      dst%frozen = src%frozen
+      dst%msg => src%msg
+   end subroutine copy_handle
+
+   !> Read one pointer field from the arena prefix. False means the caller
+   !> uses the general resolver. A null or near word fills slot.
+   logical function prefix_ptr_word(p, i, slot) result(yes)
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(in) :: i
+      type(capnp_ptr_t), intent(inout) :: slot
+      integer(int64) :: at, w, base
+      integer :: k
+      yes = .false.
+      if (.not. associated(p%msg) .or. p%kind /= CAPNP_PK_STRUCT) return
+      if (p%seg /= 1 .or. p%msg%table_slot /= 3) return
+      if (p%msg%bump_gen == 0_int64) return
+      if (p%msg%fix_a(1)%bump_at /= p%msg%bump_gen) return
+      if (p%msg%arena_slot /= 1 .or. .not. allocated(p%msg%arena_a)) return
+      at = p%off + int(p%dwords, int64)*8_int64 + int(i, int64)*8_int64
+      if (at < 0_int64 .or. at + 8_int64 > p%msg%bump_len) return
+      w = cp_get_i64(p%msg%arena_a, at)
+      if (w /= 0_int64) then
+         k = wp_kind(w)
+         if (k /= CAPNP_WK_STRUCT .and. k /= CAPNP_WK_LIST) return
+         if (k == CAPNP_WK_LIST .and. wp_list_esize(w) == CAPNP_SZ_COMPOSITE) return
+      end if
+      yes = .true.
+      if (w == 0_int64) return
+      base = at + 8_int64 + int(wp_offset(w), int64)*8_int64
+      slot%msg => p%msg
+      slot%seg = 1
+      slot%off = base
+      slot%depth = p%depth + 1
+      if (wp_kind(w) == CAPNP_WK_STRUCT) then
+         slot%kind = CAPNP_PK_STRUCT
+         slot%dwords = wp_struct_dwords(w)
+         slot%pwords = wp_struct_pwords(w)
+      else
+         slot%kind = CAPNP_PK_LIST
+         slot%esize = wp_list_esize(w)
+         slot%nelem = wp_list_count(w)
+      end if
+   end function prefix_ptr_word
+
    function plan_show(pf, p, active, slot, have_slot, err) result(y)
       type(capnp_plan_field_t), intent(in) :: pf
       type(capnp_ptr_t), intent(in) :: p
@@ -2320,7 +2396,7 @@ contains
       err = CAPNP_OK
       y = .false.
       have_slot = .false.
-      slot = capnp_ptr_t()
+      call blank_handle(slot)
       if (pf%disc /= NO_DISCRIMINANT .and. pf%disc /= active) return
       if (pf%fwhich == FIELD_GROUP) then
          y = .true.
@@ -2334,7 +2410,16 @@ contains
          if (pf%disc /= NO_DISCRIMINANT .and. pf%disc /= 0) y = .true.
          return
       end if
-      slot = capnp_getp(p, int(pf%off), err)
+      if (prefix_ptr_word(p, int(pf%off), slot)) then
+         if (slot%kind == CAPNP_PK_NULL) then
+            if (pf%disc /= NO_DISCRIMINANT .and. pf%disc /= 0) y = .true.
+            return
+         end if
+         have_slot = .true.
+         y = .true.
+         return
+      end if
+      call capnp_read_ptr(p, int(pf%off), slot, err)
       if (err /= CAPNP_OK) return
       if (slot%kind == CAPNP_PK_NULL) then
          if (pf%disc /= NO_DISCRIMINANT .and. pf%disc /= 0) y = .true.
@@ -2408,15 +2493,15 @@ contains
                        text, err)
       case (TYPE_TEXT)
          if (have_slot) then
-            q = slot
+            call copy_handle(q, slot)
          else
-            q = capnp_ptr_t()
+            call blank_handle(q)
             if (p%kind /= CAPNP_PK_NULL) then
-               q = capnp_getp(p, int(pf%off), err)
+               call capnp_read_ptr(p, int(pf%off), q, err)
                if (err == CAPNP_ERR_KIND .or. err == CAPNP_ERR_BOUNDS) then
                   flags%kind_bad = .true.
                   err = CAPNP_OK
-                  q = capnp_ptr_t()
+                  call blank_handle(q)
                end if
                if (err /= CAPNP_OK) return
             end if
@@ -2429,15 +2514,15 @@ contains
          end if
       case (TYPE_LIST)
          if (have_slot) then
-            q = slot
+            call copy_handle(q, slot)
          else
-            q = capnp_ptr_t()
+            call blank_handle(q)
             if (p%kind /= CAPNP_PK_NULL) then
-               q = capnp_getp(p, int(pf%off), err)
+               call capnp_read_ptr(p, int(pf%off), q, err)
                if (err == CAPNP_ERR_KIND .or. err == CAPNP_ERR_BOUNDS) then
                   flags%kind_bad = .true.
                   err = CAPNP_OK
-                  q = capnp_ptr_t()
+                  call blank_handle(q)
                end if
                if (err /= CAPNP_OK) return
             end if
@@ -2455,17 +2540,17 @@ contains
          end if
       case (TYPE_STRUCT)
          if (have_slot) then
-            q = slot
+            call copy_handle(q, slot)
          else
-            q = capnp_ptr_t()
+            call blank_handle(q)
             if (p%kind /= CAPNP_PK_NULL) then
-               q = capnp_getp(p, int(pf%off), err)
+               call capnp_read_ptr(p, int(pf%off), q, err)
                if (err /= CAPNP_OK) return
             end if
          end if
          if (q%kind /= CAPNP_PK_NULL .and. q%kind /= CAPNP_PK_STRUCT) then
             flags%kind_bad = .true.
-            q = capnp_ptr_t()
+            call blank_handle(q)
          end if
          if (pf%node_idx < 1) then
             err = CAPNP_ERR_ARG
@@ -5425,6 +5510,14 @@ contains
          call sink_wrap(buf, '', err)
          return
       end if
+      if (q%seg == 1 .and. associated(q%msg)) then
+         if (q%msg%table_slot == 3 .and. q%msg%bump_gen /= 0_int64 .and. &
+             q%msg%fix_a(1)%bump_at == q%msg%bump_gen .and. &
+             allocated(q%msg%arena_a)) then
+            call sink_quote_arena(buf, q%msg%arena_a, q%off, q%nelem, err)
+            return
+         end if
+      end if
       if (q%kind /= CAPNP_PK_LIST .or. q%esize /= CAPNP_SZ_BYTE .or. q%nelem < 1_int64) then
          err = CAPNP_ERR_KIND
          return
@@ -5503,6 +5596,82 @@ contains
       buf%n = pos + int(n) + 2
    end subroutine sink_quote_text_ptr
 
+   subroutine sink_quote_arena(buf, bytes, off, nelem, err)
+      type(buf_t), intent(inout) :: buf
+      integer(int8), intent(in) :: bytes(0:)
+      integer(int64), intent(in) :: off, nelem
+      integer, intent(out) :: err
+      integer(int64) :: n, i, last
+      integer :: c, pos
+      err = CAPNP_OK
+      if (nelem < 1_int64) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      last = off + nelem - 1_int64
+      if (off < 0_int64 .or. last < off .or. last >= size(bytes, kind=int64)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (bytes(last) /= 0_int8) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      n = nelem - 1_int64
+      if (n > 64_int64 .or. buf%n > huge(pos) - int(n + 2_int64)) then
+         call sink_quote_text_slow(buf, bytes, off, n, err)
+         return
+      end if
+      do i = 0_int64, n - 1_int64
+         c = iand(int(bytes(off + i)), 255)
+         if (c < 32 .or. c == 34 .or. c == 39 .or. c == 92 .or. c == 127) then
+            call sink_quote_text_slow(buf, bytes, off, n, err)
+            return
+         end if
+      end do
+      call buf_fit(buf, buf%n + int(n) + 2, err)
+      if (err /= CAPNP_OK) return
+      pos = buf%n
+      buf%s(pos + 1:pos + 1) = '"'
+      do i = 1_int64, n
+         buf%s(pos + 1 + int(i):pos + 1 + int(i)) = &
+            achar(iand(int(bytes(off + i - 1_int64)), 255))
+      end do
+      buf%s(pos + int(n) + 2:pos + int(n) + 2) = '"'
+      buf%n = pos + int(n) + 2
+   end subroutine sink_quote_arena
+
+   subroutine sink_quote_text_slow(buf, bytes, off, n, err)
+      type(buf_t), intent(inout) :: buf
+      integer(int8), intent(in) :: bytes(0:)
+      integer(int64), intent(in) :: off, n
+      integer, intent(out) :: err
+      character(len=:), allocatable :: tmp, esc
+      integer(int64) :: i
+      integer :: stat
+      logical :: plain
+      integer :: c
+      err = CAPNP_OK
+      allocate (character(len=int(n)) :: tmp, stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      plain = .true.
+      do i = 1_int64, n
+         c = iand(int(bytes(off + i - 1_int64)), 255)
+         tmp(int(i):int(i)) = achar(c)
+         if (c < 32 .or. c == 34 .or. c == 39 .or. c == 92 .or. c == 127) plain = .false.
+      end do
+      if (.not. plain) then
+         call capnp_cescape_text(tmp, esc, err)
+         if (err /= CAPNP_OK) return
+         call sink_wrap(buf, esc, err)
+      else
+         call sink_wrap(buf, tmp, err)
+      end if
+   end subroutine sink_quote_text_slow
+
    subroutine sink_quote_data(buf, raw, err)
       type(buf_t), intent(inout) :: buf
       integer(int8), intent(in) :: raw(:)
@@ -5566,6 +5735,56 @@ contains
       pos = pos + n
    end subroutine place_u64
 
+   logical function sink_i32_arena(sink, bytes, off, nelem, err) result(done)
+      type(buf_t), intent(inout) :: sink
+      integer(int8), intent(in) :: bytes(0:)
+      integer(int64), intent(in) :: off, nelem
+      integer, intent(out) :: err
+      integer :: n, i, pos, need
+      integer(int32) :: one
+      done = .false.
+      err = CAPNP_OK
+      if (nelem < 0_int64 .or. nelem > int(huge(n), int64)) return
+      n = int(nelem)
+      if (n == 0) then
+         call buf_add(sink, '[]', err)
+         done = .true.
+         return
+      end if
+      if (off < 0_int64 .or. nelem > (huge(off) - off)/4_int64) return
+      if (off + nelem*4_int64 > size(bytes, kind=int64)) return
+      if (n > (huge(need) - 2)/13) then
+         err = CAPNP_ERR_ALLOC
+         done = .true.
+         return
+      end if
+      need = 2 + n*13
+      if (sink%n > huge(need) - need) then
+         err = CAPNP_ERR_ALLOC
+         done = .true.
+         return
+      end if
+      call buf_fit(sink, sink%n + need, err)
+      if (err /= CAPNP_OK) then
+         done = .true.
+         return
+      end if
+      pos = sink%n + 1
+      sink%s(pos:pos) = '['
+      pos = pos + 1
+      do i = 0, n - 1
+         if (i > 0) then
+            sink%s(pos:pos + 1) = ', '
+            pos = pos + 2
+         end if
+         one = cp_get_i32(bytes, off + int(i, int64)*4_int64)
+         call capnp_append_i32(sink%s, pos, one)
+      end do
+      sink%s(pos:pos) = ']'
+      sink%n = pos
+      done = .true.
+   end function sink_i32_arena
+
    logical function sink_i32_list(sink, lst, err) result(done)
       type(buf_t), intent(inout) :: sink
       type(capnp_ptr_t), intent(in) :: lst
@@ -5578,6 +5797,14 @@ contains
       err = CAPNP_OK
       if (lst%kind /= CAPNP_PK_LIST) return
       if (.not. capnp_list_fits(lst, CAPNP_SZ_FOUR)) return
+      if (lst%seg == 1 .and. associated(lst%msg)) then
+         if (lst%msg%table_slot == 3 .and. lst%msg%bump_gen /= 0_int64 .and. &
+             lst%msg%fix_a(1)%bump_at == lst%msg%bump_gen .and. &
+             allocated(lst%msg%arena_a)) then
+            done = sink_i32_arena(sink, lst%msg%arena_a, lst%off, lst%nelem, err)
+            return
+         end if
+      end if
       nlen = capnp_list_len(lst)
       if (nlen < 0_int64 .or. nlen > int(huge(n), int64)) return
       n = int(nlen)

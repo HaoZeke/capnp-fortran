@@ -23,7 +23,7 @@ module capnp_message
    public :: capnp_ptr_t
    public :: capnp_root, capnp_root_why, capnp_root_struct_why, capnp_root_list_why
    public :: capnp_set_root, capnp_getp, capnp_getp_why
-   public :: capnp_clear_slot
+   public :: capnp_clear_slot, capnp_read_ptr
    public :: capnp_getp_struct_why, capnp_getp_list_why, capnp_hasp, capnp_setp
    public :: capnp_new_struct, capnp_new_list, capnp_new_composite_list
    public :: capnp_place_struct, capnp_place_list
@@ -997,6 +997,100 @@ contains
       err = CAPNP_ERR_DEPTH
    end function depth_exhausted
 
+   !> A near pointer stored in the arena prefix. Far pointers and composite
+   !> lists return false so the general resolver handles them.
+   logical function prefix_near(msg, seg, byte_off, depth, p, err, do_charge, &
+                                do_budget, no_nest) result(done)
+      type(capnp_message_t), intent(inout), target :: msg
+      integer, intent(in) :: seg, depth
+      integer(int64), intent(in) :: byte_off
+      type(capnp_ptr_t), intent(inout) :: p
+      integer, intent(inout) :: err
+      logical, intent(in) :: do_charge, do_budget, no_nest
+      integer(int64) :: w, base, len, need, cnt
+      integer :: k, es, sb
+      done = .false.
+      if (seg /= 1 .or. msg%table_slot /= 3) return
+      if (msg%bump_gen == 0_int64 .or. msg%fix_a(1)%bump_at /= msg%bump_gen) return
+      if (msg%arena_slot /= 1 .or. .not. allocated(msg%arena_a)) return
+      len = msg%bump_len
+      if (len < 0_int64) return
+      if (byte_off < 0_int64 .or. byte_off + 8_int64 > len) then
+         err = CAPNP_ERR_BOUNDS
+         done = .true.
+         return
+      end if
+      w = cp_get_i64(msg%arena_a, byte_off)
+      if (w == 0_int64) then
+         done = .true.
+         return
+      end if
+      k = wp_kind(w)
+      if (k == CAPNP_WK_FAR .or. k == CAPNP_WK_CAP) return
+      if (k == CAPNP_WK_LIST .and. wp_list_esize(w) == CAPNP_SZ_COMPOSITE) return
+      base = byte_off + 8_int64 + int(wp_offset(w), int64)*8_int64
+      if (base < 0_int64 .or. base > len) base = len
+      if (.not. no_nest) then
+         if (depth_exhausted(depth, msg, err)) then
+            done = .true.
+            return
+         end if
+      end if
+      if (k == CAPNP_WK_STRUCT) then
+         need = int(wp_struct_dwords(w) + wp_struct_pwords(w), int64)*8_int64
+         if (base + need > len) then
+            err = CAPNP_ERR_BOUNDS
+            done = .true.
+            return
+         end if
+         if (do_budget) then
+            if (.not. charge(msg, need, err)) then
+               done = .true.
+               return
+            end if
+         end if
+         p%kind = CAPNP_PK_STRUCT
+         p%seg = 1
+         p%off = base
+         p%dwords = wp_struct_dwords(w)
+         p%pwords = wp_struct_pwords(w)
+         p%depth = depth
+         done = .true.
+         return
+      end if
+      if (k /= CAPNP_WK_LIST) return
+      es = wp_list_esize(w)
+      cnt = wp_list_count(w)
+      sb = capnp_list_step_bits(es)
+      if (es /= CAPNP_SZ_VOID .and. sb < 0) return
+      if (es == CAPNP_SZ_VOID) then
+         need = 0_int64
+      else
+         need = (int(sb, int64)*cnt + 7_int64)/8_int64
+      end if
+      if (base + need > len) then
+         err = CAPNP_ERR_BOUNDS
+         done = .true.
+         return
+      end if
+      if (do_budget .and. es /= CAPNP_SZ_VOID) then
+         if (.not. charge(msg, (need + 7_int64)/8_int64*8_int64, err)) then
+            done = .true.
+            return
+         end if
+      end if
+      p%kind = CAPNP_PK_LIST
+      p%seg = 1
+      p%off = base
+      p%esize = es
+      p%nelem = cnt
+      p%depth = depth
+      if (do_charge .and. es == CAPNP_SZ_VOID .and. cnt > 0_int64) then
+         if (.not. charge(msg, cnt*8_int64, err)) p%kind = CAPNP_PK_NULL
+      end if
+      done = .true.
+   end function prefix_near
+
    !> Resolve the word at (seg, byte_off), following far pointers. charged=.false. skips void amplification.
    subroutine resolve_at(msg, seg, byte_off, depth, p, err, charged, note, budget, &
                          far_first, size_text, follow_first, want_kind, &
@@ -1023,7 +1117,6 @@ contains
       logical :: do_charge, do_budget, nest_before_far, do_size, no_nest, hit
 
       err = CAPNP_OK
-      p = capnp_ptr_t()
       p%msg => msg
       do_charge = .true.
       if (present(charged)) do_charge = charged
@@ -1052,6 +1145,9 @@ contains
          if (size_text) bop = bop_size
       end if
       do_size = bop == bop_size
+      ! A near pointer in the arena prefix does not build a segment view.
+      if (prefix_near(msg, seg, byte_off, depth, p, err, do_charge, do_budget, &
+                      no_nest)) return
 
       if (seg < 1 .or. seg > msg%nsegs) then
          err = CAPNP_ERR_SEGMENT
@@ -1292,7 +1388,6 @@ contains
       logical :: do_charge, do_budget
 
       err = CAPNP_OK
-      p = capnp_ptr_t()
       p%msg => msg
       do_charge = .true.
       if (present(charged)) do_charge = charged
@@ -1733,6 +1828,34 @@ contains
       q = getp_impl(p, i, err, charged=.true.)
    end function capnp_getp
 
+   !> Same read as capnp_getp. Components are stored directly, so the defined
+   !> assignment of capnp_ptr_t is not invoked.
+   subroutine capnp_read_ptr(p, i, q, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(in) :: i
+      type(capnp_ptr_t), intent(out) :: q
+      integer, intent(out) :: err
+      integer(int64) :: slot
+      integer :: child_depth
+      err = CAPNP_OK
+      if (.not. associated(p%msg) .or. p%kind == CAPNP_PK_NULL) return
+      if (p%kind /= CAPNP_PK_STRUCT) then
+         q = capnp_getp(p, i, err)
+         return
+      end if
+      if (i < 0 .or. i >= p%pwords) return
+      q%msg => p%msg
+      slot = p%off + int(p%dwords, int64)*8_int64 + int(i, int64)*8_int64
+      if (p%depth >= huge(0)) then
+         err = CAPNP_ERR_DEPTH
+         return
+      end if
+      child_depth = p%depth + 1
+      call resolve_at(p%msg, p%seg, slot, child_depth, q, err, charged=.true., &
+                      follow_first=.true.)
+      if (p%frozen) q%frozen = .true.
+   end subroutine capnp_read_ptr
+
    !> getPointerType (layout.c++:2763) with the 1.4.0 failure text.
    !> followFars runs before any nesting check. A struct or list landing
    !> then takes readStructPointer or readListPointer.
@@ -1837,7 +1960,6 @@ contains
          return
       end if
       err = CAPNP_OK
-      q = capnp_ptr_t()
       if (.not. associated(p%msg)) return
       q%msg => p%msg
       select case (p%kind)
@@ -3224,8 +3346,6 @@ contains
    end subroutine wire_store_i64
 
 
-   !> Zero the object currently addressed by a slot, unless `q` is that
-   !> object (or lives inside it). layout.c++ allocate() line 485.
    !> Zero the object a live pointer word addresses. A null word is left alone.
    subroutine capnp_clear_slot(msg, seg, slot)
       type(capnp_message_t), intent(inout), target :: msg
@@ -3236,6 +3356,8 @@ contains
       call zero_slot_target(msg, seg, slot, keep)
    end subroutine capnp_clear_slot
 
+   !> Zero the object currently addressed by a slot, unless `q` is that
+   !> object (or lives inside it). layout.c++ allocate() line 485.
    subroutine zero_slot_target(msg, seg, slot, q)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
