@@ -4724,7 +4724,7 @@ contains
          //' "$SRC/capnp/test.capnp" TestAllTypes > '//tmp//'/ref.bin' &
          //' && printf ''(int32Field = 1)\n'' | "$CAP" convert -I"$SRC" text:binary' &
          //' "$SRC/capnp/test.capnp" TestAllTypes > '//tmp//'/ours.bin' &
-         //' && cmp -s '//tmp//'/ref.bin '//tmp//'/ours.bin' &
+         //' && cmp -s '//tmp//'/ref.bin '//tmp//'/ours.bin || exit 1' &
          //' && cat > '//tmp//'/bad.capnp <<''EOF'''//achar(10)// &
          '@0x8123456789abcdef;'//achar(10)// &
          'const bad :Data = embed "nope.bin";'//achar(10)// &
@@ -4736,10 +4736,10 @@ contains
          //' && printf ''(x = 1)\n'' | "$CAP" convert text:binary '//tmp//'/bad.capnp Good > ' &
          //tmp//'/ours.bin' &
          //' && cmp -s '//tmp//'/ref.bin '//tmp//'/ours.bin' &
-         //' && printf ''(title = missing)\n'' | capnp convert -I"$INC" text:text' &
-         //' schema/codec.capnp Sample >/dev/null 2>'//tmp//'/ref.err; echo $? > '//tmp//'/ref.rc' &
-         //' && printf ''(title = missing)\n'' | "$CAP" convert -I"$INC" text:text' &
-         //' schema/codec.capnp Sample >/dev/null 2>'//tmp//'/ours.err; echo $? > '//tmp//'/ours.rc' &
+         //' && { printf ''(title = missing)\n'' | capnp convert -I"$INC" text:text' &
+         //' schema/codec.capnp Sample >/dev/null 2>'//tmp//'/ref.err; echo $? > '//tmp//'/ref.rc; }' &
+         //' && { printf ''(title = missing)\n'' | "$CAP" convert -I"$INC" text:text' &
+         //' schema/codec.capnp Sample >/dev/null 2>'//tmp//'/ours.err; echo $? > '//tmp//'/ours.rc; }' &
          //' && cmp -s '//tmp//'/ref.rc '//tmp//'/ours.rc && test "$(cat '//tmp//'/ref.rc)" = 1')) then
          call test_failed(error, 'schema lenient')
       end if
