@@ -129,7 +129,7 @@ contains
       character(len=*), intent(in) :: s
       character(len=:), allocatable :: out
       integer :: i
-      integer, parameter :: n = 9
+      integer, parameter :: n = 8
       out = ''
       i = 1
       do while (i <= len(s))
