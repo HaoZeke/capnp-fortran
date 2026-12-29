@@ -4826,7 +4826,7 @@ contains
       integer, intent(out) :: err
       type(capnp_ptr_t) :: inner, el, dummy
       type(capnp_brand_env_t) :: cenv
-      character(len=:), allocatable :: nam
+      character(len=:), allocatable :: ident
       integer :: tw, idx, at, mark
       err = CAPNP_OK
       tw = type_which(et)
@@ -4865,9 +4865,9 @@ contains
          if (peek(sc) /= '(') then
             if (ident_start(sc)) then
                mark = sc%i
-               call read_ident(sc, nam, err)
+               call read_ident(sc, ident, err)
                if (err == CAPNP_OK) then
-                  if (.not. literal_name(nam)) then
+                  if (.not. literal_name(ident)) then
                      sc%hard = .true.
                      sc%defer = .true.
                      sc%i = mark

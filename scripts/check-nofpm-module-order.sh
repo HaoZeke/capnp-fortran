@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.."
 SCRIPT=scripts/build-nofpm.sh
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+# The edited script sources fortran-modflag.sh from its own directory.
+cp scripts/fortran-modflag.sh "$WORK/"
 fail=0
 
 # expect_reject name message sed-expression

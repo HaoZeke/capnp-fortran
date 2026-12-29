@@ -659,11 +659,11 @@ contains
       call capnp_message_free(msg)
    end subroutine check_slot_alloc
 
-   subroutine stayed(got, want, before, after, ser, tag)
-      integer, intent(in) :: got, want, ser
+   subroutine stayed(got, want, before, after, wire_err, tag)
+      integer, intent(in) :: got, want, wire_err
       integer(int8), intent(in) :: before(:), after(:)
       character(len=*), intent(in) :: tag
-      if (got /= want .or. ser /= CAPNP_OK) then
+      if (got /= want .or. wire_err /= CAPNP_OK) then
          call boom(tag)
       else if (size(before) /= size(after)) then
          call boom(tag)
