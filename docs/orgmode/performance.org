@@ -85,6 +85,8 @@ The compiler is gfortran 13.3.0 with the release profile,
 =-O3 -march=native=, and the process is pinned to 1 core.
 develop, capnp-fortran, and c-capnproto ran in the same rounds.
 Each round rotated the order of the programs.
+c-capnproto is its CMake Release build with =-march=native=.
+That build uses =-O3 -DNDEBUG=, C99, and position-independent code.
 The c-capnproto bench sets =traversal_used= and =decode_err= to 0
 before each text encode and each JSON encode.
 Every c-capnproto encode wrote the full message.
@@ -97,28 +99,28 @@ Every c-capnproto encode wrote the full message.
 
 | Row | N | develop | capnp-fortran | c-capnproto |
 |-----+---+---------+---------------+-------------|
-| text decode | 4 | 11692 | 570 | 1653 |
-| text decode | 256 | 123588 | 2031 | 24926 |
-| text decode | 4096 | 1993185 | 24940 | 369468 |
-| JSON decode | 4 | 11436 | 583 | 2264 |
-| JSON decode | 256 | 59187 | 2072 | 30954 |
-| JSON decode | 4096 | 824853 | 27349 | 473119 |
-| text encode | 4 | 8348 | 425 | 837 |
-| text encode | 256 | 40656 | 1971 | 15518 |
-| text encode | 4096 | 517455 | 34521 | 241934 |
-| JSON encode | 4 | 15270 | 550 | 1274 |
-| JSON encode | 256 | 48112 | 2035 | 16684 |
-| JSON encode | 4096 | 596286 | 33912 | 252591 |
+| text decode | 4 | 11764 | 564 | 1634 |
+| text decode | 256 | 129120 | 2014 | 25327 |
+| text decode | 4096 | 2081179 | 25158 | 380159 |
+| JSON decode | 4 | 11386 | 583 | 2296 |
+| JSON decode | 256 | 59307 | 2097 | 31008 |
+| JSON decode | 4096 | 815559 | 26687 | 476166 |
+| text encode | 4 | 8225 | 389 | 818 |
+| text encode | 256 | 39857 | 1948 | 12890 |
+| text encode | 4096 | 509897 | 34410 | 197983 |
+| JSON encode | 4 | 15112 | 543 | 1250 |
+| JSON encode | 256 | 47023 | 1992 | 15585 |
+| JSON encode | 4096 | 582918 | 33823 | 235239 |
 
-Decode of 4096 text elements takes 24940 ns, which is 0.068 of
-c-capnproto and 0.013 of develop.
-JSON decode at 4096 elements takes 27349 ns, 0.058 of c-capnproto,
+Decode of 4096 text elements takes 25158 ns, which is 0.066 of
+c-capnproto and 0.012 of develop.
+JSON decode at 4096 elements takes 26687 ns, 0.056 of c-capnproto,
 0.033 of develop.
-Encoding 4096 text elements takes 34521 ns, 0.143 of c-capnproto,
+Encoding 4096 text elements takes 34410 ns, 0.174 of c-capnproto,
 0.067 of develop.
-The 4096 JSON encode takes 33912 ns, 0.134 of c-capnproto, 0.057 of
+The 4096 JSON encode takes 33823 ns, 0.144 of c-capnproto, 0.058 of
 develop.
-The 4-element rows are 570 ns, 583 ns, 425 ns, and 550 ns.
+The 4-element rows are 564 ns, 583 ns, 389 ns, and 543 ns.
 Each is below the c-capnproto time.
 
 The table includes these 0.5.0 checks.
