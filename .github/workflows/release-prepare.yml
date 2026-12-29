@@ -9,6 +9,7 @@ on:
       - "README.md"
       - "cog.toml"
       - "docs/source/conf.py"
+      - "docs/source/llms.txt"
       - "fpm.toml"
       - "meson.build"
       - "towncrier.toml"

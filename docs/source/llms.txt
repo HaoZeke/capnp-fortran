@@ -113,7 +113,7 @@ reStructuredText:
   author = {Goswami, Rohit},
   title = {{capnp-fortran: a native Fortran Cap'n Proto implementation}},
   year = {2026},
-  version = {0.5.0},
+  version = {0.5.1},
   url = {https://capnp-fortran.rgoswami.me},
   license = {MIT},
 }

@@ -2,7 +2,8 @@
 """Rewrite project version files to one release version.
 
 fpm, capnpf and CMake ``project(VERSION)`` store ``major.minor.patch``. A prerelease
-suffix is kept in Meson, the citation, Sphinx, and the install snippets.
+suffix is kept in Meson, the citation, Sphinx, the BibTeX entry in
+``docs/source/llms.txt``, and the install snippets.
 A version lower than ``CHANGELOG.md``, or equal to it, is refused.
 ``--annotate-tag`` turns a lightweight ``v<version>`` tag into an annotated tag.
 """
@@ -399,6 +400,11 @@ def main() -> int:
             ROOT / "docs/source/conf.py",
             r'^release = "[^"]*"',
             f'release = "{args.version}"',
+        )
+        replace_one(
+            ROOT / "docs/source/llms.txt",
+            r"^  version = \{[^}]+\}",
+            f"  version = {{{args.version}}}",
         )
         replace_one(
             ROOT / "README.md",

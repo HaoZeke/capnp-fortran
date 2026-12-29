@@ -87,7 +87,7 @@ $ rm -rf build/flang-new_* build/flang_* build/lfortran_*
 $ fpm test < /dev/null
 ```
 
-`--separate-compilation` writes 1 object per file, which is what fpm links. `--cpp` preprocesses `src/capnp_endian.F90` (`#ifdef __OPTIMIZE__`). `--realloc-lhs-arrays` reallocates allocatable arrays and deferred-length characters on assignment. `< /dev/null` closes standard input so an LFortran invocation that reads a program from the terminal does not wait. Flag-by-flag notes, Meson, CMake, and pkg-config are in the [install page](docs/orgmode/install.org).
+`--separate-compilation` writes 1 object per file, which is what fpm links. `--cpp` preprocesses the `.F90` sources: `src/capnp_endian.F90` (`#ifdef __OPTIMIZE__`), `src/capnp_arena.F90`, `src/capnp_message.F90`, and `src/capnp_rpc.F90`. `--realloc-lhs-arrays` reallocates allocatable arrays and deferred-length characters on assignment. `< /dev/null` closes standard input so an LFortran invocation that reads a program from the terminal does not wait. Flag-by-flag notes, Meson, CMake, and pkg-config are in the [install page](docs/orgmode/install.org).
 
 Live codec and codegen comparisons need the standard schemas beside `capnp` (`include/capnp/compat/json.capnp`) and, for the C++ parity cases, `capnp.pc`, `g++`, `pkg-config`, and `python3`. Debian and Ubuntu put the compiler in `capnproto` and those schemas plus `capnp.pc` in `libcapnp-dev`:
 
@@ -97,7 +97,7 @@ $ sudo apt install gfortran g++ pkg-config python3 capnproto libcapnp-dev
 
 Without the schemas, comparisons that import them are skipped and `fpm test` exits 0.
 
-To depend on this package, name the git source and the tag `v0.4.5` in your `fpm.toml`.
+To depend on this package, name the git source and the tag `v0.5.1` in your `fpm.toml`.
 The package name is `capnp`.
 `fortran-lang/fpm-registry` has merges through 20 December 2026.
 The default branch tip `a7188fe4809167f9db01e8b2e79b7557233d4710` adds dseams releases through 2.19.0.
@@ -105,7 +105,7 @@ The default branch tip `a7188fe4809167f9db01e8b2e79b7557233d4710` adds dseams re
 
 ```toml
 [dependencies]
-capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.5.0" }
+capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.5.1" }
 ```
 
 Then `use capnp`.
@@ -117,7 +117,7 @@ Add `subprojects/capnp-fortran.wrap`:
 ```ini
 [wrap-git]
 url = https://github.com/HaoZeke/capnp-fortran.git
-revision = v0.5.0
+revision = v0.5.1
 ```
 
 ```meson
@@ -144,7 +144,7 @@ include(FetchContent)
 FetchContent_Declare(
   capnp_fortran
   GIT_REPOSITORY https://github.com/HaoZeke/capnp-fortran.git
-  GIT_TAG        v0.5.0
+  GIT_TAG        v0.5.1
 )
 FetchContent_MakeAvailable(capnp_fortran)
 target_link_libraries(myapp PRIVATE capnp_fortran::capnp_fortran)
