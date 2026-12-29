@@ -1,4 +1,4 @@
-#+title: Citing capnp-fortran
+#+title: Citing and badges
 #+options: toc:nil num:nil
 
 Use the version that wrote or read your messages. The citation below
@@ -12,3 +12,63 @@ Include the schema with your data so the next reader can decode it.
 
 :download:`Download the repository bibliography <references.bib>`
 #+end_export
+
+* Badges for downstream repositories and documentation
+
+Add a self-hosted badge to link downstream code and manuals back to
+=capnp-fortran=, its citation metadata, and its dependency bearings on
+[[https://scimap.rgoswami.me/#repo=capnp-fortran][SciMap]].
+
+- 20-pixel downstream README shield: =https://capnp-fortran.rgoswami.me/uses-capnp-fortran.svg=
+- 20-pixel project README shield: =https://capnp-fortran.rgoswami.me/capnp-fortran-shield.svg=
+- 36-pixel documentation footer pill: =https://capnp-fortran.rgoswami.me/capnp-fortran-badge.svg=
+- SciMap multi-package badge builder: [[https://scimap.rgoswami.me/badges#stack=capnp-fortran][scimap.rgoswami.me/badges]]
+
+#+begin_export rst
+.. raw:: html
+
+   <div style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:center;margin:1rem 0;">
+     <a href="https://capnp-fortran.rgoswami.me/"><img src="uses-capnp-fortran.svg" height="20" alt="Uses capnp-fortran" loading="lazy"></a>
+     <a href="https://capnp-fortran.rgoswami.me/"><img src="capnp-fortran-shield.svg" height="20" alt="Cap'n Proto: capnp-fortran" loading="lazy"></a>
+     <a href="https://capnp-fortran.rgoswami.me/"><img src="capnp-fortran-badge.svg" height="36" alt="capnp-fortran: native Fortran Cap'n Proto" loading="lazy"></a>
+   </div>
+#+end_export
+
+** Markdown (20px README shield)
+
+#+begin_src markdown
+[![Uses capnp-fortran](https://capnp-fortran.rgoswami.me/uses-capnp-fortran.svg)](https://capnp-fortran.rgoswami.me/)
+#+end_src
+
+** HTML (36px documentation pill)
+
+#+begin_src html
+<a href="https://capnp-fortran.rgoswami.me/">
+  <img src="https://capnp-fortran.rgoswami.me/capnp-fortran-badge.svg" width="196" height="36" alt="capnp-fortran: native Fortran Cap'n Proto" loading="lazy" referrerpolicy="no-referrer">
+</a>
+#+end_src
+
+** Org-mode
+
+#+begin_src org
+[[https://capnp-fortran.rgoswami.me/][https://capnp-fortran.rgoswami.me/uses-capnp-fortran.svg]]
+#+end_src
+
+** reStructuredText
+
+#+begin_src rst
+.. image:: https://capnp-fortran.rgoswami.me/uses-capnp-fortran.svg
+   :alt: Uses capnp-fortran
+   :target: https://capnp-fortran.rgoswami.me/
+#+end_src
+
+* Machine-readable guides and ecosystem bearings
+
+Automated tools that integrate =capnp-fortran= into downstream packages can
+read these plain-text guides for verified links and verbatim BibTeX:
+
+- Manual index and citation rules: [[https://capnp-fortran.rgoswami.me/llms.txt][capnp-fortran.rgoswami.me/llms.txt]]
+- Full documentation bundle: [[https://capnp-fortran.rgoswami.me/llms-full.txt][capnp-fortran.rgoswami.me/llms-full.txt]]
+- SciMap downstream integration guide: [[https://scimap.rgoswami.me/integrate/capnp-fortran/llms.txt][scimap.rgoswami.me/integrate/capnp-fortran/llms.txt]]
+- Capnpverse stack bearings: [[https://scimap.rgoswami.me/#stack=capnp-fortran,capnp-janet,capnp-ts][scimap.rgoswami.me/#stack=capnp-fortran,capnp-janet,capnp-ts]]
+- Shared OokCite bibliography record: [[https://ookcite.turtletech.us/shared/-ncrROvWhZuA][ookcite.turtletech.us/shared/-ncrROvWhZuA]]

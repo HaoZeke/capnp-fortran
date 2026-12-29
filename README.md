@@ -1,6 +1,9 @@
 # capnp-fortran
 
 [![codecov](https://codecov.io/gh/HaoZeke/capnp-fortran/graph/badge.svg)](https://codecov.io/gh/HaoZeke/capnp-fortran)
+[![Cap'n Proto: capnp-fortran](https://capnp-fortran.rgoswami.me/capnp-fortran-shield.svg)](https://capnp-fortran.rgoswami.me/)
+[![Mapped on SciMap](https://scimap.rgoswami.me/scimap-shield.svg)](https://scimap.rgoswami.me/#repo=capnp-fortran)
+[![Cite with OokCite](https://ookcite.turtletech.us/ookcite-shield.svg)](https://capnp-fortran.rgoswami.me/citing.html)
 
 A native Fortran 2018 implementation of [Cap'n Proto](https://capnproto.org)
 serialization. It provides the wire format runtime, stream framing, the packed codec,
@@ -525,11 +528,22 @@ That runs `fpm test` with gfortran `--coverage` and writes `coverage-report/`. C
 All four share `schema/rpc-threeparty.capnp`, the level 3 network layer,
 and the reference frames encoded from it.
 
-## Citation
+## Citation and badges
 
 Cite as: Rohit Goswami, *capnp-fortran: a native Fortran Cap'n Proto
 implementation*, 2026. Machine-readable metadata is in
-[`CITATION.cff`](CITATION.cff).
+[`CITATION.cff`](CITATION.cff), and the manual carries copyable badge
+snippets and machine-readable guides:
+
+- Citing and badges: <https://capnp-fortran.rgoswami.me/citing.html>
+- Downstream README shield: `https://capnp-fortran.rgoswami.me/uses-capnp-fortran.svg`
+- Manual `llms.txt` integration guide: <https://capnp-fortran.rgoswami.me/llms.txt>
+- SciMap bearings and badge builder: <https://scimap.rgoswami.me/#repo=capnp-fortran> ([badge builder](https://scimap.rgoswami.me/badges#stack=capnp-fortran))
+- Shared OokCite bibliography record: <https://ookcite.turtletech.us/shared/-ncrROvWhZuA>
+
+```markdown
+[![Uses capnp-fortran](https://capnp-fortran.rgoswami.me/uses-capnp-fortran.svg)](https://capnp-fortran.rgoswami.me/)
+```
 
 ## License
 

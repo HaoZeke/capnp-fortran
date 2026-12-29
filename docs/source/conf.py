@@ -32,7 +32,14 @@ exclude_patterns = ["_build"]
 
 html_theme = "shibuya"
 html_static_path = ["_static"]
-html_extra_path = ["llms.txt", "robots.txt"]
+html_extra_path = [
+    "llms.txt",
+    "robots.txt",
+    "_headers",
+    "capnp-fortran-badge.svg",
+    "capnp-fortran-shield.svg",
+    "uses-capnp-fortran.svg",
+]
 html_css_files = ["custom.css", "services.css"]
 html_favicon = "_static/favicon.svg"
 html_title = "capnp-fortran documentation"
@@ -97,6 +104,12 @@ html_theme_options = {
                     "summary": "The reference C++ implementation and the wire spec",
                     "external": True,
                 },
+                {
+                    "title": "SciMap bearings",
+                    "url": "https://scimap.rgoswami.me/#stack=capnp-fortran,capnp-janet,capnp-ts",
+                    "summary": "Dependency map, integration guides, and badge builder",
+                    "external": True,
+                },
             ],
         },
         {"title": "GitHub", "url": "https://github.com/HaoZeke/capnp-fortran"},
@@ -116,16 +129,16 @@ def _edit_org_source(app, pagename, templatename, context, doctree):
         context["page_source_suffix"] = ".org"
 
 
-def _write_llms_full(app, exception):
+def _write_full_text_bundle(app, exception):
     if exception is not None or app.builder.name != "html":
         return
     repo_root = Path(__file__).resolve().parents[2]
     org_root = repo_root / "docs" / "orgmode"
     sections = []
-    llms = Path(__file__).resolve().parent / "llms.txt"
-    if llms.is_file():
+    index_file = Path(__file__).resolve().parent / "llms.txt"
+    if index_file.is_file():
         sections.append(
-            f"<!-- source: docs/source/llms.txt -->\n\n{llms.read_text(encoding='utf-8').strip()}"
+            f"<!-- source: docs/source/llms.txt -->\n\n{index_file.read_text(encoding='utf-8').strip()}"
         )
     for page in sorted(org_root.rglob("*.org")):
         rel = page.relative_to(repo_root).as_posix()
@@ -140,7 +153,7 @@ def _write_llms_full(app, exception):
 def setup(app):
     app.connect("build-finished", _ensure_sitemap)
     app.connect("html-page-context", _edit_org_source)
-    app.connect("build-finished", _write_llms_full)
+    app.connect("build-finished", _write_full_text_bundle)
 
 
 def _ensure_sitemap(app, exception):
