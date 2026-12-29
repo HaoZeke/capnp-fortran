@@ -32,6 +32,7 @@ program test_gate2
    end if
    cap = capnpf_path()
    call init_g2root()
+   call check_redirect()
    call case_0()
    call case_1()
    call case_2()
@@ -125,6 +126,18 @@ contains
    !> The case text names files under /tmp. Point those names into this
    !> process directory. The source splits the prefix across concatenations,
    !> so the rewrite runs on the joined command.
+   !> Fail when the 8-character /tmp/g2- prefix is no longer rewritten.
+   subroutine check_redirect()
+      character(len=:), allocatable :: out
+      out = redirect_g2('echo ok')
+      if (out /= 'echo ok') error stop 'test_gate2: redirect_g2 rewrote a plain command'
+      out = redirect_g2('cat /tmp/g2-grow.in >/tmp/g2-grow.o')
+      if (index(out, '/tmp/g2-') /= 0) error stop 'test_gate2: redirect_g2 left /tmp/g2-'
+      if (index(out, g2root//'/grow.in') == 0) &
+         error stop 'test_gate2: redirect_g2 missed the work directory'
+      if (index(out, 'cat ') /= 1) error stop 'test_gate2: redirect_g2 rewrote the command'
+   end subroutine check_redirect
+
    function redirect_g2(s) result(out)
       character(len=*), intent(in) :: s
       character(len=:), allocatable :: out
