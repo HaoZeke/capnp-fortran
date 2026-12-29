@@ -23,7 +23,13 @@ SMOKE="$ROOT/cmake/fetchcontent_smoke/smoke.f90"
 # different version of GNU Fortran" rather than anything about packaging.
 FC="${FC:-$(command -v gfortran)}"
 export FC
-echo "using FC=$FC ($("$FC" -dumpversion))"
+if ver="$("$FC" -dumpversion 2>/dev/null)"; then
+  :
+else
+  ver="$("$FC" --version 2>/dev/null || true)"
+  ver="${ver%%$'\n'*}"
+fi
+echo "using FC=$FC ($ver)"
 
 echo "== 1. CMake add_subdirectory (FetchContent path)"
 cmake -S "$ROOT/cmake/fetchcontent_smoke" -B "$WORK/sub" \
@@ -65,6 +71,18 @@ echo "   version $(pkg-config --modversion capnp-fortran)"
 "$WORK/pc-smoke"
 
 echo "== 4. meson subproject (.wrap path)"
+# Meson does not recognize LFortran. The adapter presents a GNU Fortran
+# driver and calls LFortran.
+fc0="${FC%% *}"
+case "${fc0##*/}" in
+  meson-lfortran) ;;
+  *lfortran*)
+    CAPNP_LFORTRAN="$(type -P "$fc0")"
+    export CAPNP_LFORTRAN
+    FC="$ROOT/scripts/meson-lfortran"
+    export FC
+    ;;
+esac
 mkdir -p "$WORK/mw/subprojects"
 # A local wrap; the published one points at the git tag instead.
 ln -s "$ROOT" "$WORK/mw/subprojects/capnp-fortran"

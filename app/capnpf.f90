@@ -543,12 +543,16 @@ contains
    end subroutine drop_annotations
 
    subroutine clear_slot(p, k)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: k
       integer(int64) :: at
       if (p%kind /= CAPNP_PK_STRUCT .or. k >= p%pwords) return
       at = p%off + int(p%dwords + k, int64)*8_int64
-      p%msg%segs(p%seg)%bytes(at:at + 7_int64) = 0_int8
+      call capnp_message_table(p%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      capnp__sb1(at:at + 7_int64) = 0_int8
    end subroutine clear_slot
 
    !> A type expression with each leading name moved into the scope of
@@ -687,12 +691,46 @@ contains
    subroutine take_arg(i, s)
       integer, intent(in) :: i
       character(len=:), allocatable, intent(out) :: s
-      integer :: n
-      call get_command_argument(i, length=n)
-      if (n < 0) n = 0
-      allocate (character(len=n) :: s)
-      if (n > 0) call get_command_argument(i, s)
+      call full_arg(i, s)
    end subroutine take_arg
+
+   subroutine full_arg(i, s)
+      use, intrinsic :: iso_c_binding, only: c_int, c_char, c_size_t
+      integer, intent(in) :: i
+      character(len=:), allocatable, intent(out) :: s
+      integer(c_size_t) :: n
+      integer(c_int) :: st
+      integer :: alen
+      interface
+         function capnp_cmdline_len(want, nbytes) bind(c, name="capnp_cmdline_len") result(st)
+            import :: c_int, c_size_t
+            integer(c_int), value :: want
+            integer(c_size_t) :: nbytes
+            integer(c_int) :: st
+         end function capnp_cmdline_len
+         function capnp_cmdline_copy(want, buf, cap) bind(c, name="capnp_cmdline_copy") result(st)
+            import :: c_int, c_char, c_size_t
+            integer(c_int), value :: want
+            character(kind=c_char) :: buf(*)
+            integer(c_size_t), value :: cap
+            integer(c_int) :: st
+         end function capnp_cmdline_copy
+      end interface
+
+      st = capnp_cmdline_len(int(i, c_int), n)
+      if (st == 0) then
+         allocate (character(len=int(n)) :: s)
+         if (n > 0_c_size_t) then
+            st = capnp_cmdline_copy(int(i, c_int), s, n)
+         end if
+         if (st == 0) return
+         deallocate (s)
+      end if
+      call get_command_argument(i, length=alen)
+      if (alen < 0) alen = 0
+      allocate (character(len=alen) :: s)
+      if (alen > 0) call get_command_argument(i, s)
+   end subroutine full_arg
 
    pure function known_command(s) result(y)
       character(len=*), intent(in) :: s
@@ -877,7 +915,7 @@ contains
       case ('verbose')
          continue
       case ('version')
-         call write_fd_line(1, "Cap'n Proto (capnpf) version 0.4.5", err)
+         call write_fd_line(1, "Cap'n Proto (capnpf) version 0.5.0", err)
          rc = 0
          done = .true.
       case ('short')
@@ -1310,11 +1348,12 @@ contains
       integer, intent(out) :: rc
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
-      integer :: beg, topos, from, count, err, nbeg, nto, last
-      logical :: hard
+      integer :: beg, topos, from, count, err, resume, last, frame
+      logical :: hard, soft, junk, member, groups, lex_ok, depth_ok
       rc = 0
       from = 1
       count = 0
+      soft = .false.
       do
          call capnp_text_span(text, from, beg, topos, err)
          if (err /= CAPNP_OK) then
@@ -1322,17 +1361,95 @@ contains
             return
          end if
          if (beg == 0) exit
-         ! capnp 1.4.0 lexes a message with the text up to the next one. A
-         ! NUL its lexer cannot read there fails before the message prints.
-         call capnp_text_span(text, topos + 1, nbeg, nto, err)
-         last = len(text)
-         if (err == CAPNP_OK .and. nbeg > 0) last = nbeg - 1
-         if (.not. nul_lexes(text(from:last))) then
+         ! 1.4.0 lexes through the next top-level '('. A token in that tail
+         ! throws before this message is printed, and the stream stops.
+         ! A '.' name chain that ends at '(' or the end prints the default
+         ! struct when the lexer accepts this message and no token is inside
+         ! 64 parentheses or brackets. A rejected token writes 0 bytes for
+         ! this message and every later message. A token inside 64
+         ! parentheses or brackets writes 0 bytes too.
+         call text_tail(text, topos + 1, resume, junk, member)
+         ! 1.4.0 counts '(' and starts a comment at '#' inside a string.
+         ! 1 ')' decreases a positive depth by 1. After a group has
+         ! returned the depth to 0, 1 later '(' ends this frame. When
+         ! that '(' is at or before the end of this message, the cut
+         ! string does not lex, so this message and every later message
+         ! write 0 bytes.
+         call capnp_text_blind_end(text, from, frame)
+         if (frame <= topos) then
             call fail('text decode failed', rc)
             return
          end if
-         call capnp_text_decode(sch, idx, text(beg:topos), msg, err, brand_env=benv, &
-                                hard_failed=hard)
+         ! 1 or more parenthesized groups write the default struct when the
+         ! lexer accepts the span and no token is inside 64 parentheses or
+         ! brackets. A '.' name chain after a group does too. Anything else
+         ! in that span writes 0 bytes.
+         if (frame > resume .and. resume <= len(text)) then
+            if (frame - 1 >= from) then
+               if (.not. nul_lexes(text(from:frame - 1))) then
+                  call fail('text decode failed', rc)
+                  return
+               end if
+            end if
+            call capnp_text_paren_groups(text, resume, frame - 1, groups)
+            call capnp_text_lex_ok(text(from:frame - 1), lex_ok)
+            ! lex_ok does not count '(' or '['. A token inside 64
+            ! parentheses or brackets writes 0 bytes.
+            call capnp_text_depth_ok(text(from:frame - 1), depth_ok)
+            if (.not. groups .or. .not. lex_ok .or. .not. depth_ok) then
+               call fail('text decode failed', rc)
+               return
+            end if
+            call capnp_text_decode(sch, idx, '()', msg, err, brand_env=benv, &
+                                   hard_failed=hard)
+            if (err /= CAPNP_OK) then
+               call capnp_message_free(msg)
+               call fail('text decode failed', rc)
+               return
+            end if
+            root = capnp_root(msg, err)
+            if (err /= CAPNP_OK .or. .not. root_is_struct(root)) then
+               call capnp_message_free(msg)
+               call fail('bad root', rc)
+               return
+            end if
+            call emit_one(sch, idx, benv, msg, root, to, pretty, seg_words, rc)
+            call capnp_message_free(msg)
+            if (rc /= 0) return
+            soft = .true.
+            count = count + 1
+            from = frame
+            cycle
+         end if
+         last = resume - 1
+         if (last >= from) then
+            if (.not. nul_lexes(text(from:last))) then
+               call fail('text decode failed', rc)
+               return
+            end if
+         end if
+         if (junk) then
+            call fail('text decode failed', rc)
+            return
+         end if
+         if (member) then
+            if (last >= from) then
+               ! This span is lexed before '()' is decoded. A rejected token
+               ! writes 0 bytes for this message and every later message.
+               ! A token inside 64 parentheses writes 0 bytes too.
+               call capnp_text_lex_ok(text(from:last), lex_ok)
+               call capnp_text_depth_ok(text(from:last), depth_ok)
+               if (.not. lex_ok .or. .not. depth_ok) then
+                  call fail('text decode failed', rc)
+                  return
+               end if
+            end if
+            call capnp_text_decode(sch, idx, '()', msg, err, brand_env=benv, &
+                                   hard_failed=hard)
+         else
+            call capnp_text_decode(sch, idx, text(beg:topos), msg, err, &
+                                   brand_env=benv, hard_failed=hard)
+         end if
          if (err /= CAPNP_OK) then
             ! A reported error still prints the recovered message. An
             ! unresolved name throws before any output.
@@ -1342,8 +1459,11 @@ contains
                   call emit_one(sch, idx, benv, msg, root, to, pretty, seg_words, rc)
                   call capnp_message_free(msg)
                   if (rc /= 0) return
-                  call fail('text decode failed', rc)
-                  return
+                  ! 1.4.0 prints this message, then reads the next one.
+                  soft = .true.
+                  count = count + 1
+                  from = resume
+                  cycle
                end if
             end if
             call capnp_message_free(msg)
@@ -1359,18 +1479,142 @@ contains
          call emit_one(sch, idx, benv, msg, root, to, pretty, seg_words, rc)
          call capnp_message_free(msg)
          if (rc /= 0) return
+         ! A member suffix is not a tuple. 1.4.0 still prints this message.
+         if (member) soft = .true.
          count = count + 1
-         from = topos + 1
+         from = resume
       end do
-      if (count == 0) call fail('empty input', rc)
+      if (count == 0) then
+         call fail('empty input', rc)
+      else if (soft) then
+         call fail('text decode failed', rc)
+      end if
    end subroutine text_to_out
 
+   !> 1.4.0 keeps tokens after a value in that message. The next message
+   !> starts at '('. A '.' name chain that ends at '(' or the end prints
+   !> the default struct when the lexer accepts this message and no token
+   !> is inside 64 parentheses or brackets. A rejected token writes 0
+   !> bytes for this message and every later message. A token inside 64
+   !> parentheses or brackets writes 0 bytes too. Any other token is junk.
+   !> Whitespace, a BOM, and a comment are not tokens.
+   subroutine text_tail(text, from, resume, junk, member)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: from
+      integer, intent(out) :: resume
+      logical, intent(out) :: junk, member
+      integer :: i, n
+      junk = .false.
+      member = .false.
+      n = len(text)
+      resume = n + 1
+      i = from
+      call skip_tail(text, i, n)
+      if (i > n) return
+      if (text(i:i) == '(') then
+         resume = i
+         return
+      end if
+      if (text(i:i) == '.') then
+         if (member_chain(text, i, n)) then
+            member = .true.
+            if (i <= n) resume = i
+            return
+         end if
+      end if
+      junk = .true.
+   end subroutine text_tail
+
+   !> Advance past whitespace, a '#' comment, and a UTF-8 BOM.
+   subroutine skip_tail(text, i, n)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      integer, intent(in) :: n
+      character(len=1) :: c
+      logical :: in_cmt
+      in_cmt = .false.
+      do while (i <= n)
+         c = text(i:i)
+         if (in_cmt) then
+            if (c == achar(10)) in_cmt = .false.
+            i = i + 1
+         else if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. &
+                  c == achar(11) .or. c == achar(12) .or. c == achar(13)) then
+            i = i + 1
+         else if (c == '#') then
+            in_cmt = .true.
+            i = i + 1
+         else if (i + 2 <= n) then
+            if (text(i:i + 2) == char(239)//char(187)//char(191)) then
+               i = i + 3
+            else
+               return
+            end if
+         else
+            return
+         end if
+      end do
+   end subroutine skip_tail
+
+   !> True when i starts a '.' name chain and then '(' or the end.
+   logical function member_chain(text, i, n)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      integer, intent(in) :: n
+      member_chain = .false.
+      do
+         if (i > n) exit
+         if (text(i:i) /= '.') exit
+         i = i + 1
+         call skip_tail(text, i, n)
+         if (.not. take_ident(text, i, n)) return
+         call skip_tail(text, i, n)
+      end do
+      if (i > n) then
+         member_chain = .true.
+      else if (text(i:i) == '(') then
+         member_chain = .true.
+      end if
+   end function member_chain
+
+   !> Consume 1 ASCII identifier. i is left on the following character.
+   logical function take_ident(text, i, n)
+      character(len=*), intent(in) :: text
+      integer, intent(inout) :: i
+      integer, intent(in) :: n
+      character(len=1) :: c
+      take_ident = .false.
+      if (i > n) return
+      c = text(i:i)
+      if (.not. id_start(c)) return
+      take_ident = .true.
+      i = i + 1
+      do while (i <= n)
+         c = text(i:i)
+         if (.not. id_cont(c)) exit
+         i = i + 1
+      end do
+   end function take_ident
+
+   pure function id_start(c) result(y)
+      character(len=1), intent(in) :: c
+      logical :: y
+      y = (c >= 'A' .and. c <= 'Z') .or. (c >= 'a' .and. c <= 'z') .or. c == '_'
+   end function id_start
+
+   pure function id_cont(c) result(y)
+      character(len=1), intent(in) :: c
+      logical :: y
+      y = id_start(c) .or. (c >= '0' .and. c <= '9')
+   end function id_cont
+
    !> Whether every NUL in s is one the Cap'n Proto lexer reads: a raw
-   !> byte of a double-quoted string or of a # comment.
+   !> byte of a double-quoted string, of a backtick line, or of a # comment.
    pure function nul_lexes(s) result(ok)
       character(len=*), intent(in) :: s
       logical :: ok
-      integer, parameter :: st_code = 0, st_com = 1, st_str = 2, st_esc = 3, st_hex = 4
+      integer, parameter :: st_code = 0, st_com = 1, st_str = 2, st_esc = 3, st_hex = 4, &
+         st_raw = 5
       integer :: i, state
       ok = .true.
       if (index(s, achar(0)) == 0) return
@@ -1380,6 +1624,8 @@ contains
          case (st_code)
             if (s(i:i) == '#') then
                state = st_com
+            else if (s(i:i) == '`') then
+               state = st_raw
             else if (s(i:i) == '"') then
                state = st_str
                if (i > 2) then
@@ -1388,6 +1634,9 @@ contains
             end if
          case (st_com)
             if (s(i:i) == achar(10)) state = st_code
+            cycle
+         case (st_raw)
+            if (s(i:i) == achar(10) .or. s(i:i) == achar(13)) state = st_code
             cycle
          case (st_str)
             if (s(i:i) == '\') then
@@ -1418,7 +1667,8 @@ contains
       integer, intent(out) :: rc
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
-      integer :: beg, topos, from, count, err
+      type(capnp_dyn_schema_t) :: live
+      integer :: beg, topos, from, count, err, frame
       logical :: soft, number_failed
       rc = 0
       from = 1
@@ -1431,7 +1681,29 @@ contains
             return
          end if
          if (beg == 0) exit
-         call capnp_json_decode(sch, idx, text(beg:topos), msg, err, brand_env=benv, &
+         ! 1.4.0 counts '{' and starts a comment at '#'. 1 '/' stays pending,
+         ! so a later '/' starts a comment too. 1 '}' decreases a positive
+         ! depth by 1. After a group has returned the depth to 0, 1 later
+         ! '{' ends this frame. When that '{' is at or before the end of
+         ! this value, the cut string does not parse, so this message and
+         ! every later message write 0 bytes.
+         call json_blind_end(text, from, frame)
+         if (frame <= topos) then
+            call fail('json decode failed', rc)
+            return
+         end if
+         ! A '#' comment, or 1 '/' that stays pending until a later '/', can
+         ! swallow this value's closer. 1.4.0 then keeps the later bytes in
+         ! this frame. The JSON parser stops at NUL. Space, tab, CR, and LF
+         ! do not count. Any other byte before that NUL, inside this frame
+         ! and after the value, is input that remains, so this message and
+         ! every later message write 0 bytes.
+         if (json_tail_remains(text, topos + 1, frame - 1)) then
+            call fail('json decode failed', rc)
+            return
+         end if
+         live = sch
+         call capnp_json_decode(live, idx, text(beg:topos), msg, err, brand_env=benv, &
                                 number_failed=number_failed)
          if (err /= CAPNP_OK) then
             if (number_failed) then
@@ -1446,7 +1718,9 @@ contains
                call capnp_message_free(msg)
                soft = .true.
                count = count + 1
-               from = topos + 1
+               ! The next message starts at the readOneJson cut, not at the
+               ! value's last byte. A NUL inside the frame drops the rest.
+               from = frame
                cycle
             end if
             call capnp_message_free(msg)
@@ -1463,7 +1737,9 @@ contains
          call capnp_message_free(msg)
          if (rc /= 0) return
          count = count + 1
-         from = topos + 1
+         ! The next message starts at the readOneJson cut, not at the
+         ! value's last byte. A NUL inside the frame drops the rest.
+         from = frame
       end do
       if (soft) then
          call fail('json decode failed', rc)
@@ -1471,6 +1747,88 @@ contains
       end if
       if (count == 0) call fail('empty input', rc)
    end subroutine json_to_out
+
+   !> 1.4.0 readOneJson. '{' and '}' count. '#' starts a comment. 1 '/'
+   !> stays pending, so a later '/' starts a comment too. A comment runs
+   !> through the next line feed. endpos is the next top-level '{' or len+1.
+   subroutine json_blind_end(text, from, endpos)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: from
+      integer, intent(out) :: endpos
+      integer :: i, n, depth
+      logical :: saw, in_cmt, slash
+      character(len=1) :: c
+      n = len(text)
+      endpos = n + 1
+      i = max(from, 1)
+      depth = 0
+      saw = .false.
+      in_cmt = .false.
+      slash = .false.
+      do while (i <= n)
+         c = text(i:i)
+         if (in_cmt) then
+            if (c == achar(10)) then
+               in_cmt = .false.
+               slash = .false.
+            end if
+            i = i + 1
+            cycle
+         end if
+         ! 1 '/' stays pending across later bytes. '{' and '}' still count.
+         ! A later '/' starts the comment.
+         if (slash .and. c == '/') then
+            in_cmt = .true.
+            slash = .false.
+            i = i + 1
+            cycle
+         end if
+         if (c == '#') then
+            in_cmt = .true.
+            slash = .false.
+         else if (c == '/') then
+            slash = .true.
+         else if (c == '{') then
+            if (depth == 0 .and. saw) then
+               endpos = i
+               return
+            end if
+            depth = depth + 1
+         else if (c == '}') then
+            if (depth > 0) then
+               depth = depth - 1
+               if (depth == 0) saw = .true.
+            end if
+         end if
+         i = i + 1
+      end do
+   end subroutine json_blind_end
+
+   !> True when the JSON parser would see a byte after the value and inside
+   !> the readOneJson frame. Space, tab, CR, and LF do not count. The scan
+   !> stops at NUL, so a NUL is not a tail error. The next message starts
+   !> at the frame cut. Bytes before that cut stay in this frame.
+   pure function json_tail_remains(text, a, b) result(bad)
+      character(len=*), intent(in) :: text
+      integer, intent(in) :: a, b
+      logical :: bad
+      integer :: i
+      character(len=1) :: c
+      bad = .false.
+      if (a > b .or. a < 1) return
+      i = a
+      do while (i <= b .and. i <= len(text))
+         c = text(i:i)
+         if (c == ' ' .or. c == achar(9) .or. c == achar(10) .or. c == achar(13)) then
+            i = i + 1
+         else if (c == achar(0)) then
+            return
+         else
+            bad = .true.
+            return
+         end if
+      end do
+   end function json_tail_remains
 
    subroutine bytes_to_out(sch, idx, benv, raw, from, to, pretty, seg_words, rc)
       type(capnp_dyn_schema_t), intent(in) :: sch
@@ -1717,6 +2075,7 @@ contains
       integer, intent(out) :: rc
       character(len=:), allocatable :: text
       integer(int8), allocatable :: outb(:)
+      type(capnp_dyn_schema_t) :: live
       integer :: err, caps
       logical :: saw_cap
       rc = 0
@@ -1747,7 +2106,8 @@ contains
             return
          end if
       else if (to == 'json') then
-         call capnp_json_encode(sch, idx, root, text, err, pretty=pretty, brand_env=env, &
+         live = sch
+         call capnp_json_encode(live, idx, root, text, err, pretty=pretty, brand_env=env, &
                                 traversal_words=huge(0_int64))
          if (err == CAPNP_ERR_KIND .and. len(text) > 0) then
             call write_fd_line(1, text, err)
@@ -1959,6 +2319,8 @@ contains
    !> Write each capability under p as a null pointer. capnp 1.4.0 has no
    !> capability table, so its copy reports the pointer and writes null.
    recursive subroutine null_caps(p, found)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       logical, intent(inout) :: found
       type(capnp_ptr_t) :: q
@@ -1982,7 +2344,9 @@ contains
                q = capnp_getp(p, int(i), err)
                if (err /= CAPNP_OK) cycle
                if (q%kind == CAPNP_PK_CAP) then
-                  p%msg%segs(p%seg)%bytes(p%off + i*8_int64:p%off + i*8_int64 + 7_int64) = 0_int8
+                  call capnp_message_table(p%msg, capnp__s1)
+                  call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+                  capnp__sb1(p%off + i*8_int64:p%off + i*8_int64 + 7_int64) = 0_int8
                   found = .true.
                else
                   call null_caps(q, found)
@@ -1998,6 +2362,8 @@ contains
    end subroutine null_caps
 
    subroutine to_flat_bytes(msg, flatb, err, found)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer(int8), allocatable, intent(out) :: flatb(:)
       integer, intent(out) :: err
@@ -2033,9 +2399,12 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      n = single%segs(1)%len
+      call capnp_message_table(single, capnp__s1)
+      n = capnp__s1(1)%len
       allocate (flatb(0:n - 1))
-      flatb = single%segs(1)%bytes(0:n - 1)
+      call capnp_message_table(single, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, single)
+      flatb = capnp__sb1(0:n - 1)
       call capnp_message_free(single)
    end subroutine to_flat_bytes
 
@@ -2564,6 +2933,7 @@ contains
       integer, intent(out) :: rc
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
+      type(capnp_dyn_schema_t) :: live
       character(len=:), allocatable :: text
       integer(int64) :: need
       integer :: err
@@ -2580,7 +2950,8 @@ contains
          return
       end if
       if (fmt == 'json') then
-         call capnp_json_encode(sch, idx, obj, text, err, pretty=pretty, brand_env=env, &
+         live = sch
+         call capnp_json_encode(live, idx, obj, text, err, pretty=pretty, brand_env=env, &
                                 traversal_words=huge(0_int64))
          if (err /= CAPNP_OK) then
             call fail('json encode failed', rc)

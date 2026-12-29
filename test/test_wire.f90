@@ -1,17 +1,34 @@
 !> Wire / codec unit tests using fortran-lang test-drive.
 module test_wire
    use testdrive, only: unittest_type, error_type, check
+   use, intrinsic :: iso_c_binding, only: c_associated, c_intptr_t, c_loc, c_ptr
    use capnp
+   use capnp_codec, only: capnp_codec_new_struct, capnp_codec_alloc_list
+   use capnp_dynamic, only: capnp_dyn_schema_t, capnp_dyn_load, capnp_dyn_find, &
+                            capnp_dyn_field_schema, capnp_dyn_free, capnp_dyn_new_root, &
+                            capnp_dyn_set_bool, capnp_dyn_setp, capnp_dyn_init_struct, &
+                            capnp_dyn_init_list, capnp_dyn_getp, capnp_dyn_set_text, &
+                            capnp_plan_field_t
+   use rpc_capnp, only: message_t, message_new, message_unimplemented_init, &
+                        payload_t, payload_new, payload_content_set, &
+                        exception_t, exception_new, exception_reason_set
+   use capnp_schema, only: type_list_element, TYPE_INT64
+   use capnp_text, only: prefix_t, prefix_bind, prefix_struct, prefix_i64, &
+                         prefix_f64, prefix_f32, prefix_bool, prefix_root, &
+                         prefix_put_int, prefix_i32_list, prefix_text
+   use capnp_union, only: capnp_set_which
    implicit none
    private
 
-   public :: collect_wire
+   public :: collect_wire, release_wire_tmp
+
+   character(len=:), allocatable :: wire_root
 
 contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(62))
+      allocate (testsuite(79))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -136,6 +153,40 @@ contains
       testsuite(61)%test => test_total_size_alias
       testsuite(62)%name = "packed-empty-tail"
       testsuite(62)%test => test_packed_empty_tail
+      testsuite(63)%name = "alloc-pad-cap"
+      testsuite(63)%test => test_alloc_pad_cap
+      testsuite(64)%name = "empty-deserialize-stale"
+      testsuite(64)%test => test_empty_deserialize_stale
+      testsuite(65)%name = "default-self-assign"
+      testsuite(65)%test => test_default_self_assign
+      testsuite(66)%name = "clear-assign-id"
+      testsuite(66)%test => test_clear_assign_id
+      testsuite(67)%name = "reinit-stale-segment"
+      testsuite(67)%test => test_reinit_stale_segment
+      testsuite(68)%name = "parent-view-assign"
+      testsuite(68)%test => test_parent_view_assign
+      testsuite(69)%name = "reinit-stale-stores"
+      testsuite(69)%test => test_reinit_stale_stores
+      testsuite(70)%name = "reinit-trunc-segment"
+      testsuite(70)%test => test_reinit_trunc_segment
+      testsuite(71)%name = "reinit-reuse-offset"
+      testsuite(71)%test => test_reinit_reuse_offset
+      testsuite(72)%name = "replace-live-gen"
+      testsuite(72)%test => test_replace_live_gen
+      testsuite(73)%name = "seg1-dead-span"
+      testsuite(73)%test => test_seg1_dead_span
+      testsuite(74)%name = "short-live-store"
+      testsuite(74)%test => test_short_live_store
+      testsuite(75)%name = "prefix-field-span"
+      testsuite(75)%test => test_prefix_field_span
+      testsuite(76)%name = "prefix-contract"
+      testsuite(76)%test => test_prefix_contract
+      testsuite(77)%name = "prefix-foreign-root"
+      testsuite(77)%test => test_prefix_foreign_root
+      testsuite(78)%name = "prefix-struct-view"
+      testsuite(78)%test => test_prefix_struct_view
+      testsuite(79)%name = "prefix-rewind-loose"
+      testsuite(79)%test => test_prefix_rewind_loose
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -748,6 +799,8 @@ contains
    !> A composite list whose tag is not a struct, or whose element count
    !> does not fit the declared words, is rejected.
    subroutine test_bad_composite(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg, rmsg
       type(capnp_ptr_t) :: root, lst, r, rl
@@ -757,7 +810,9 @@ contains
       call capnp_message_init_builder(msg, err)
       root = capnp_new_struct(msg, 0, 1, err)
       lst = capnp_new_composite_list(msg, 1_int64, 1, 0, err)
-      call cp_put_i64(msg%segs(lst%seg)%bytes, lst%off - 8_int64, &
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(lst%seg), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, lst%off - 8_int64, &
                       wp_make_list(0_int32, CAPNP_SZ_BYTE, 1_int64))
       call capnp_setp(root, 0, lst, err)
       call capnp_set_root(msg, root, err)
@@ -773,7 +828,9 @@ contains
       call capnp_message_init_builder(msg, err)
       root = capnp_new_struct(msg, 0, 1, err)
       lst = capnp_new_composite_list(msg, 1_int64, 1, 0, err)
-      call cp_put_i64(msg%segs(lst%seg)%bytes, lst%off - 8_int64, &
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(lst%seg), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, lst%off - 8_int64, &
                       wp_make_struct(-1_int32, 1_int32, 0_int32))
       call capnp_setp(root, 0, lst, err)
       call capnp_set_root(msg, root, err)
@@ -803,7 +860,9 @@ contains
       call capnp_message_init_builder(msg, err)
       root = capnp_new_struct(msg, 0, 1, err)
       call capnp_set_root(msg, root, err)
-      call cp_put_i64(msg%segs(root%seg)%bytes, root%off, &
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(root%seg), capnp__sb2, msg)
+      call cp_put_i64(capnp__sb2, root%off, &
                       wp_make_struct(100000_int32, 1_int32, 0_int32))
       call capnp_serialize_bytes(msg, bytes, err)
       call capnp_deserialize_bytes(bytes, rmsg, err)
@@ -877,6 +936,8 @@ contains
    end subroutine test_far_pointer
 
    subroutine test_far_segment_overflow_zero(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
@@ -886,40 +947,58 @@ contains
       root = capnp_new_struct(msg, 2, 0, err)
       call capnp_set_root(msg, root, err)
       ! 2^31 - 1 overflows int32 addition `int(seg) + 1` before bounds checks.
-      call cp_put_i64(msg%segs(1)%bytes, 0_int64, &
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 0_int64, &
                       wp_make_far(.false., 0_int64, 2147483647_int64))
       call capnp_set_root(msg, capnp_ptr_t(), err)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
       call check(error, err == CAPNP_OK .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 0_int64) == 0_int64, &
+                 cp_get_i64(capnp__sb1, 0_int64) == 0_int64, &
                  'far-segment: max int32 id is ignored while zeroing')
       if (allocated(error)) return
 
-      call cp_put_i64(msg%segs(1)%bytes, 0_int64, &
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 0_int64, &
                       wp_make_far(.false., 0_int64, 2147483648_int64))
       call capnp_set_root(msg, capnp_ptr_t(), err)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
       call check(error, err == CAPNP_OK .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 0_int64) == 0_int64, &
+                 cp_get_i64(capnp__sb1, 0_int64) == 0_int64, &
                  'far-segment: bit-31 id is ignored while zeroing')
       if (allocated(error)) return
 
       ! Double-far with out-of-range pad word 0 still zeroes its 16-byte pad.
-      call cp_put_i64(msg%segs(1)%bytes, 8_int64, &
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 8_int64, &
                       wp_make_far(.false., 0_int64, 2147483647_int64))
-      call cp_put_i64(msg%segs(1)%bytes, 16_int64, &
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 16_int64, &
                       wp_make_struct(0_int32, 1_int32, 0_int32))
-      call cp_put_i64(msg%segs(1)%bytes, 0_int64, &
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 0_int64, &
                       wp_make_far(.true., 1_int64, 0_int64))
       call capnp_set_root(msg, capnp_ptr_t(), err)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
       call check(error, err == CAPNP_OK .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 0_int64) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 8_int64) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 16_int64) == 0_int64, &
+                 cp_get_i64(capnp__sb1, 0_int64) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb1, 8_int64) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb1, 16_int64) == 0_int64, &
                  'far-segment: double-far out-of-range id zeroes landing pad')
       call capnp_message_free(msg)
    end subroutine test_far_segment_overflow_zero
 
    subroutine test_far_landing_pad_zero(error)
       use capnp_arena, only: capnp_arena_alloc_in
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:), capnp__sb3(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root, cur, nxt
@@ -931,16 +1010,26 @@ contains
       call capnp_message_init_builder(msg, err)
       root = capnp_new_struct(msg, 5, 0, err)
       call capnp_set_root(msg, root, err)
-      call cp_put_i64(msg%segs(1)%bytes, 8_int64, wp_make_far(.false., 2_int64, 0_int64))
-      call cp_put_i64(msg%segs(1)%bytes, 16_int64, wp_make_struct(0_int32, 1_int32, 0_int32))
-      call cp_put_i64(msg%segs(1)%bytes, 24_int64, 99_int64)
-      call cp_put_i64(msg%segs(1)%bytes, 0_int64, wp_make_far(.false., 1_int64, 0_int64))
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 8_int64, wp_make_far(.false., 2_int64, 0_int64))
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 16_int64, wp_make_struct(0_int32, 1_int32, 0_int32))
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 24_int64, 99_int64)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 0_int64, wp_make_far(.false., 1_int64, 0_int64))
       call capnp_set_root(msg, capnp_ptr_t(), err)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
       call check(error, err == CAPNP_OK .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 0_int64) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 8_int64) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 16_int64) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 24_int64) == 0_int64, &
+                 cp_get_i64(capnp__sb1, 0_int64) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb1, 8_int64) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb1, 16_int64) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb1, 24_int64) == 0_int64, &
                  'far-pad-zero: far-to-far chain is cleared')
       call capnp_message_free(msg)
       if (allocated(error)) return
@@ -950,17 +1039,27 @@ contains
       root = capnp_new_struct(msg, 70, 0, err)
       call capnp_set_root(msg, root, err)
       do i = 1, 65
-         call cp_put_i64(msg%segs(1)%bytes, int(i, int64)*8_int64, &
+         call capnp_message_table(msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+         call cp_put_i64(capnp__sb1, int(i, int64)*8_int64, &
                          wp_make_far(.false., int(i + 1, int64), 0_int64))
       end do
-      call cp_put_i64(msg%segs(1)%bytes, 66_int64*8_int64, &
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 66_int64*8_int64, &
                       wp_make_struct(0_int32, 1_int32, 0_int32))
-      call cp_put_i64(msg%segs(1)%bytes, 67_int64*8_int64, 99_int64)
-      call cp_put_i64(msg%segs(1)%bytes, 0_int64, wp_make_far(.false., 1_int64, 0_int64))
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 67_int64*8_int64, 99_int64)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 0_int64, wp_make_far(.false., 1_int64, 0_int64))
       call capnp_set_root(msg, capnp_ptr_t(), err)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
       call check(error, err == CAPNP_OK .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 66_int64*8_int64) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 67_int64*8_int64) == 0_int64, &
+                 cp_get_i64(capnp__sb1, 66_int64*8_int64) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb1, 67_int64*8_int64) == 0_int64, &
                  'far-pad-zero: every far hop reaches and zeroes the body')
       call capnp_message_free(msg)
       if (allocated(error)) return
@@ -969,12 +1068,18 @@ contains
       call capnp_message_init_builder(msg, err)
       root = capnp_new_struct(msg, 2, 0, err)
       call capnp_set_root(msg, root, err)
-      call cp_put_i64(msg%segs(1)%bytes, 8_int64, wp_make_far(.false., 1_int64, 0_int64))
-      call cp_put_i64(msg%segs(1)%bytes, 0_int64, wp_make_far(.false., 1_int64, 0_int64))
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 8_int64, wp_make_far(.false., 1_int64, 0_int64))
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 0_int64, wp_make_far(.false., 1_int64, 0_int64))
       call capnp_set_root(msg, capnp_ptr_t(), err)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
       call check(error, err == CAPNP_OK .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 0_int64) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 8_int64) == 0_int64, &
+                 cp_get_i64(capnp__sb1, 0_int64) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb1, 8_int64) == 0_int64, &
                  'far-pad-zero: self-looping far pad terminates cleanly')
       call capnp_message_free(msg)
       if (allocated(error)) return
@@ -982,14 +1087,22 @@ contains
       call capnp_message_init_builder(msg, err)
       root = capnp_new_struct(msg, 3, 0, err)
       call capnp_set_root(msg, root, err)
-      call cp_put_i64(msg%segs(1)%bytes, 8_int64, wp_make_far(.false., 2_int64, 0_int64))
-      call cp_put_i64(msg%segs(1)%bytes, 16_int64, wp_make_far(.false., 1_int64, 0_int64))
-      call cp_put_i64(msg%segs(1)%bytes, 0_int64, wp_make_far(.false., 1_int64, 0_int64))
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 8_int64, wp_make_far(.false., 2_int64, 0_int64))
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 16_int64, wp_make_far(.false., 1_int64, 0_int64))
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 0_int64, wp_make_far(.false., 1_int64, 0_int64))
       call capnp_set_root(msg, capnp_ptr_t(), err)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
       call check(error, err == CAPNP_OK .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 0_int64) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 8_int64) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 16_int64) == 0_int64, &
+                 cp_get_i64(capnp__sb1, 0_int64) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb1, 8_int64) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb1, 16_int64) == 0_int64, &
                  'far-pad-zero: two-pad far cycle terminates cleanly')
       call capnp_message_free(msg)
       if (allocated(error)) return
@@ -998,16 +1111,26 @@ contains
       call capnp_message_init_builder(msg, err)
       root = capnp_new_struct(msg, 5, 0, err)
       call capnp_set_root(msg, root, err)
-      call cp_put_i64(msg%segs(1)%bytes, 8_int64, wp_make_far(.true., 3_int64, 0_int64))
-      call cp_put_i64(msg%segs(1)%bytes, 16_int64, wp_make_struct(0_int32, 1_int32, 0_int32))
-      call cp_put_i64(msg%segs(1)%bytes, 24_int64, 55_int64)
-      call cp_put_i64(msg%segs(1)%bytes, 0_int64, wp_make_far(.true., 1_int64, 0_int64))
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 8_int64, wp_make_far(.true., 3_int64, 0_int64))
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 16_int64, wp_make_struct(0_int32, 1_int32, 0_int32))
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 24_int64, 55_int64)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, 0_int64, wp_make_far(.true., 1_int64, 0_int64))
       call capnp_set_root(msg, capnp_ptr_t(), err)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
       call check(error, err == CAPNP_OK .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 0_int64) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 8_int64) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 16_int64) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(1)%bytes, 24_int64) == 0_int64, &
+                 cp_get_i64(capnp__sb1, 0_int64) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb1, 8_int64) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb1, 16_int64) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb1, 24_int64) == 0_int64, &
                  'far-pad-zero: double-far pad word 0 ignores the double-far bit')
       call capnp_message_free(msg)
       if (allocated(error)) return
@@ -1026,20 +1149,28 @@ contains
       call capnp_set_i64(nxt, 0_int64, 77_int64, err)
       ! Place a valid single-far landing pad pointing to the 64th struct.
       call capnp_arena_alloc_in(msg, nxt%seg, 1_int64, pad_off, err)
-      call cp_put_i64(msg%segs(nxt%seg)%bytes, pad_off, &
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(nxt%seg), capnp__sb2, msg)
+      call cp_put_i64(capnp__sb2, pad_off, &
                       wp_make_struct(int((nxt%off - (pad_off + 8_int64))/8_int64, int32), &
                                      1_int32, 0_int32))
-      call cp_put_i64(msg%segs(cur%seg)%bytes, cur%off, &
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(cur%seg), capnp__sb3, msg)
+      call cp_put_i64(capnp__sb3, cur%off, &
                       wp_make_far(.false., pad_off/8_int64, int(nxt%seg - 1, int64)))
       call capnp_set_root(msg, capnp_ptr_t(), err)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(nxt%seg), capnp__sb2, msg)
       call check(error, err == CAPNP_OK .and. &
-                 cp_get_i64(msg%segs(nxt%seg)%bytes, nxt%off) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(nxt%seg)%bytes, pad_off) == 0_int64, &
+                 cp_get_i64(capnp__sb2, nxt%off) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb2, pad_off) == 0_int64, &
                  'far-pad-zero: valid single-far at max depth zeroes target')
       call capnp_message_free(msg)
    end subroutine test_far_landing_pad_zero
 
    subroutine test_cross_message_copy_clears_slot(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: dst, src, rsrc
       type(capnp_ptr_t) :: old_root, sroot, schild, rroot
@@ -1069,9 +1200,13 @@ contains
       end if
 
       call capnp_set_root(dst, rroot, err)
+      call capnp_message_table(dst, capnp__s1)
+      call capnp_seg_view(capnp__s1(old_root%seg), capnp__sb1, dst)
+      call capnp_message_table(dst, capnp__s1)
+      call capnp_seg_view(capnp__s1(1), capnp__sb2, dst)
       call check(error, err == CAPNP_ERR_DEPTH .and. &
-                 cp_get_i64(dst%segs(old_root%seg)%bytes, old_root%off) == 0_int64 .and. &
-                 cp_get_i64(dst%segs(1)%bytes, 0_int64) == 0_int64, &
+                 cp_get_i64(capnp__sb1, old_root%off) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb2, 0_int64) == 0_int64, &
                  'cross-copy-clear: failed cross-message copy leaves slot zeroed')
       call capnp_message_free(dst)
       call capnp_message_free(src)
@@ -1079,6 +1214,8 @@ contains
    end subroutine test_cross_message_copy_clears_slot
 
    subroutine test_overwrite_zeroing(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:), capnp__sb3(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root, old, child
@@ -1093,8 +1230,10 @@ contains
       call capnp_setp(root, 0, child, err)
       call capnp_set_root(msg, root, err)
       call capnp_set_root(msg, capnp_ptr_t(), err)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(child%seg), capnp__sb1, msg)
       call check(error, err == CAPNP_OK .and. &
-                 cp_get_i64(msg%segs(child%seg)%bytes, child%off) == 0_int64, &
+                 cp_get_i64(capnp__sb1, child%off) == 0_int64, &
                  'overwrite: recursive target is zeroed')
       if (allocated(error)) then
          call capnp_message_free(msg)
@@ -1141,7 +1280,9 @@ contains
       call capnp_set_i64(child, 0_int64, 789_int64, err)
       call capnp_setp(root, 0, child, err)
       slot = root%off + int(root%dwords, int64)*8_int64
-      far_w = cp_get_i64(msg%segs(root%seg)%bytes, slot)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(root%seg), capnp__sb2, msg)
+      far_w = cp_get_i64(capnp__sb2, slot)
       call check(error, wp_kind(far_w) == CAPNP_WK_FAR .and. .not. wp_far_two(far_w), &
                  'overwrite: cross-segment slot encodes single far pointer')
       if (allocated(error)) then
@@ -1162,13 +1303,19 @@ contains
       end if
 
       ! Overwriting far slot with null zeroes landing pad and remote body.
-      far_w = cp_get_i64(msg%segs(root%seg)%bytes, slot)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(root%seg), capnp__sb2, msg)
+      far_w = cp_get_i64(capnp__sb2, slot)
       pad_seg = int(wp_far_seg(far_w)) + 1
       pad_off = wp_far_off(far_w)*8_int64
       call capnp_setp(root, 0, capnp_ptr_t(), err)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(child%seg), capnp__sb1, msg)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(pad_seg), capnp__sb3, msg)
       call check(error, err == CAPNP_OK .and. &
-                 cp_get_i64(msg%segs(child%seg)%bytes, child%off) == 0_int64 .and. &
-                 cp_get_i64(msg%segs(pad_seg)%bytes, pad_off) == 0_int64, &
+                 cp_get_i64(capnp__sb1, child%off) == 0_int64 .and. &
+                 cp_get_i64(capnp__sb3, pad_off) == 0_int64, &
                  'overwrite: far overwrite zeroes target and landing pad')
       call capnp_message_free(msg)
    end subroutine test_overwrite_zeroing
@@ -1208,6 +1355,8 @@ contains
    subroutine test_double_far_e2e(error)
       use capnp_endian, only: cp_put_i64
       use capnp_arena, only: capnp_arena_alloc_in
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg, rmsg
       type(capnp_ptr_t) :: root, obj, junk, r, rk
@@ -1239,11 +1388,17 @@ contains
       ! Pad word 0: single far to object. Word 1: struct tag, offset 0.
       far_w = wp_make_far(.false., obj%off/8_int64, int(obj%seg - 1, int64))
       tag_w = wp_make_struct(0_int32, 1_int32, 0_int32)
-      call cp_put_i64(msg%segs(2)%bytes, pad_off, far_w)
-      call cp_put_i64(msg%segs(2)%bytes, pad_off + 8_int64, tag_w)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(2), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, pad_off, far_w)
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(2), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, pad_off + 8_int64, tag_w)
       ! Root pointer slot: double-far to the pad (segment id 1 = seg 2).
       slot = root%off + int(root%dwords, int64)*8_int64
-      call cp_put_i64(msg%segs(root%seg)%bytes, slot, &
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(root%seg), capnp__sb2, msg)
+      call cp_put_i64(capnp__sb2, slot, &
                       wp_make_far(.true., pad_off/8_int64, 1_int64))
       call capnp_serialize_bytes(msg, bytes, err)
       call check(error, err == CAPNP_OK, 'dfar: serializes')
@@ -1274,6 +1429,7 @@ contains
       cap%kind = CAPNP_PK_CAP
       cap%capidx = 7_int64
       cap%msg => msg
+      cap%live_gen = msg%live_gen
       call capnp_setp(root, 0, cap, err)
       call check(error, err == CAPNP_OK, 'capwire: setp cap')
       if (allocated(error)) return
@@ -2737,11 +2893,15 @@ contains
                  'builder: a small segment still doubles')
    end subroutine test_builder_options
 
-   pure function seg_words(msg, idx) result(n)
+   function seg_words(msg, idx) result(n)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(in) :: msg
       integer, intent(in) :: idx
       integer(int64) :: n
-      n = size(msg%segs(idx)%bytes, kind=int64)/CAPNP_WORD_BYTES
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(idx), capnp__sb1, msg)
+      n = size(capnp__sb1, kind=int64)/CAPNP_WORD_BYTES
    end function seg_words
 
    !> Flat deserialize and packed expansion both honor the traversal budget.
@@ -2898,16 +3058,44 @@ contains
    function reader_pid_path(tag) result(path)
       character(len=*), intent(in) :: tag
       character(len=:), allocatable :: path
+      path = wire_dir()//'/'//tag//'.bin'
+   end function reader_pid_path
+
+   !> One directory per process, under TMPDIR.
+   function wire_dir() result(dir)
+      character(len=:), allocatable :: dir
+      character(len=512) :: env
       character(len=16) :: buf
+      integer :: n, st, rc, cs
       interface
          function c_getpid() bind(c, name='getpid') result(pid)
             use iso_c_binding, only: c_int
             integer(c_int) :: pid
          end function c_getpid
       end interface
+      if (allocated(wire_root)) then
+         dir = wire_root
+         return
+      end if
+      call get_environment_variable('TMPDIR', env, length=n, status=st)
+      if (st /= 0 .or. n < 1) then
+         wire_root = '/tmp'
+      else
+         wire_root = env(1:n)
+         if (wire_root(len(wire_root):len(wire_root)) == '/') &
+            wire_root = wire_root(:len(wire_root) - 1)
+      end if
       write (buf, '(i0)') int(c_getpid())
-      path = '/tmp/capnpf-wire-'//trim(buf)//'-'//tag//'.bin'
-   end function reader_pid_path
+      wire_root = wire_root//'/capnpf-wire-'//trim(buf)
+      call execute_command_line('mkdir -p "'//wire_root//'"', exitstat=rc, cmdstat=cs)
+      dir = wire_root
+   end function wire_dir
+
+   subroutine release_wire_tmp()
+      integer :: rc, cs
+      if (.not. allocated(wire_root)) return
+      call execute_command_line('rm -rf "'//wire_root//'"', exitstat=rc, cmdstat=cs)
+   end subroutine release_wire_tmp
 
    subroutine close_delete(unit, path)
       integer, intent(in) :: unit
@@ -2920,6 +3108,7 @@ contains
    !> A non-empty segment must not grow by a negative count or by a count
    !> past the segment cap. The used length stays where it was.
    subroutine test_alloc_in_bounds(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: a
@@ -2929,26 +3118,63 @@ contains
       a = capnp_new_struct(msg, 1, 0, err)
       call check(error, err == CAPNP_OK .and. msg%nsegs >= 1, 'alloc-in: builder')
       if (allocated(error)) return
-      len0 = msg%segs(1)%len
+      call capnp_message_table(msg, capnp__s1)
+      len0 = capnp__s1(1)%len
       call capnp_arena_alloc_in(msg, 1, -1_int64, off, err)
-      call check(error, err == CAPNP_ERR_ARG .and. msg%segs(1)%len == len0, &
-                 'alloc-in: negative count')
+      call capnp_message_table(msg, capnp__s1)
+      call check(error, err == CAPNP_ERR_ARG .and. capnp__s1(1)%len == len0, 'alloc-in: negative count')
       if (allocated(error)) return
       call capnp_arena_alloc_in(msg, 1, 1152921504606846976_int64, off, err)
-      call check(error, err == CAPNP_ERR_ALLOC .and. msg%segs(1)%len == len0, &
-                 'alloc-in: word count past the segment cap')
+      call capnp_message_table(msg, capnp__s1)
+      call check(error, err == CAPNP_ERR_ALLOC .and. capnp__s1(1)%len == len0, 'alloc-in: word count past the segment cap')
       if (allocated(error)) return
-      ! One past the cap, and the cap itself beside an object already in
-      ! the segment. Both are refused before any multi-gigabyte allocate.
-      call capnp_arena_alloc_in(msg, 1, 536870913_int64, off, err)
-      call check(error, err == CAPNP_ERR_ALLOC .and. msg%segs(1)%len == len0, &
-                 'alloc-in: one past the segment cap')
-      if (allocated(error)) return
+      ! 536870912 is 1 past the cap. 536870911 is the cap when an object is
+      ! already in the segment. Both are refused before a 4 GiB allocation.
       call capnp_arena_alloc_in(msg, 1, 536870912_int64, off, err)
-      call check(error, err == CAPNP_ERR_ALLOC .and. msg%segs(1)%len == len0, &
-                 'alloc-in: full cap does not fit beside the object')
+      call capnp_message_table(msg, capnp__s1)
+      call check(error, err == CAPNP_ERR_ALLOC .and. capnp__s1(1)%len == len0, 'alloc-in: one past the segment cap')
+      if (allocated(error)) return
+      call capnp_arena_alloc_in(msg, 1, 536870911_int64, off, err)
+      call capnp_message_table(msg, capnp__s1)
+      call check(error, err == CAPNP_ERR_ALLOC .and. capnp__s1(1)%len == len0, 'alloc-in: full cap does not fit beside the object')
       call capnp_message_free(msg)
    end subroutine test_alloc_in_bounds
+
+   !> An object that does not fit needs one landing-pad word.
+   !> 536870912 words is past the 29-bit cap. 536870911 words would make
+   !> the padded segment 536870912 words, so allocate() refuses it
+   !> before any multi-gigabyte allocate. The used length stays put.
+   subroutine test_alloc_pad_cap(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: lst
+      integer(int64) :: off, len0
+      integer :: err, seg, nsegs0
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK, 'pad-cap: builder')
+      if (allocated(error)) return
+      call capnp_message_table(msg, capnp__s1)
+      len0 = capnp__s1(1)%len
+      nsegs0 = msg%nsegs
+      call capnp_arena_alloc(msg, 536870912_int64, seg, off, err)
+      call capnp_message_table(msg, capnp__s1)
+      call check(error, err == CAPNP_ERR_ARG .and. msg%nsegs == nsegs0 .and. &
+                 capnp__s1(1)%len == len0, 'pad-cap: 536870912 words is rejected')
+      if (allocated(error)) return
+      call capnp_arena_alloc(msg, 536870911_int64, seg, off, err)
+      call capnp_message_table(msg, capnp__s1)
+      call check(error, err == CAPNP_ERR_ALLOC .and. msg%nsegs == nsegs0 .and. &
+                 capnp__s1(1)%len == len0, &
+                 'pad-cap: 536870911 words is rejected before a new segment')
+      if (allocated(error)) return
+      lst = capnp_new_list(msg, CAPNP_SZ_EIGHT, 536870911_int64, err)
+      call capnp_message_table(msg, capnp__s1)
+      call check(error, err == CAPNP_ERR_ALLOC .and. msg%nsegs == nsegs0 .and. &
+                 capnp__s1(1)%len == len0 .and. capnp_list_len(lst) == 0_int64, &
+                 'pad-cap: 536870911 word elements are rejected')
+      call capnp_message_free(msg)
+   end subroutine test_alloc_pad_cap
 
    !> capnp_root must return CAPNP_ERR_BOUNDS on an uninitialized or empty
    !> message without indexing an unallocated segment table.
@@ -3040,6 +3266,7 @@ contains
       if (allocated(error)) return
       got = capnp_ptr_t()
       got%msg => rmsg
+      got%live_gen = rmsg%live_gen
       got%kind = CAPNP_PK_LIST
       got%esize = CAPNP_SZ_VOID
       got%nelem = 64_int64
@@ -3196,5 +3423,2161 @@ contains
       call capnp_message_free(msg)
       call capnp_message_free(rmsg)
    end subroutine test_total_size_alias
+
+   !> A 0 byte decode replaces the builder with a size 0 table.
+   !> A struct pointer from before that decode must not index the table.
+   !> The load returns the caller default. The store returns a bounds error.
+   !> The struct bit load returns the caller default, and the struct bit store returns a bounds error.
+   !> A 1 element bit list load returns false, and the bit list store returns a bounds error.
+   !> A copy of that struct, a word list, a bit list, or a composite list
+   !> returns a bounds error.
+   subroutine test_empty_deserialize_stale(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_message_t) :: copy_dst
+      type(capnp_ptr_t) :: root, bits, copied, byte_list, comp_list, plist, elem
+      integer(int8) :: none(0)
+      integer :: err
+      logical :: on
+      character(len=:), allocatable :: text
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%table_slot == 3 .and. &
+                 msg%bump_cap == 8192_int64, 'stale: default builder')
+      if (allocated(error)) return
+      root = capnp_new_struct(msg, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. root%seg == 1, 'stale: struct on segment 1')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(root, 0_int64) == 42_int64 .and. &
+                 capnp_get_bool(root, 1_int64), 'stale: live load is 42')
+      if (allocated(error)) return
+      bits = capnp_new_list(msg, CAPNP_SZ_BIT, 1_int64, err)
+      call check(error, err == CAPNP_OK .and. bits%seg == 1, 'stale: bit list on segment 1')
+      if (allocated(error)) return
+      call capnp_list_set_bool(bits, 0_int64, .true., err)
+      call check(error, err == CAPNP_OK, 'stale: live bit store')
+      if (allocated(error)) return
+      on = capnp_list_get_bool(bits, 0_int64, err)
+      call check(error, err == CAPNP_OK .and. on, 'stale: live bit is true')
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(none, msg, err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == 0 .and. &
+                 msg%table_slot == 1 .and. allocated(msg%slot_a) .and. &
+                 size(msg%slot_a) == 0, 'stale: empty decode leaves a size 0 table')
+      if (allocated(error)) return
+      call check(error, capnp_get_i64(root, 0_int64) == 0_int64, 'stale: load is the default')
+      if (allocated(error)) return
+      call check(error, capnp_get_i64(root, 0_int64, 7_int64) == 7_int64, &
+                 'stale: load keeps the caller default')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 99_int64, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: store is an error')
+      if (allocated(error)) return
+      call check(error, capnp_get_i64(root, 0_int64) == 0_int64, &
+                 'stale: failed store leaves the default')
+      if (allocated(error)) return
+      call check(error, .not. capnp_get_bool(root, 1_int64), 'stale: bool load is the default')
+      if (allocated(error)) return
+      call check(error, capnp_get_bool(root, 1_int64, .true.), &
+                 'stale: bool load keeps the caller default')
+      if (allocated(error)) return
+      call capnp_set_bool(root, 1_int64, .true., err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: bool store is an error')
+      if (allocated(error)) return
+      on = capnp_list_get_bool(bits, 0_int64, err)
+      call check(error, err == CAPNP_OK .and. .not. on, &
+                 'stale: bit list load is the default')
+      if (allocated(error)) return
+      call capnp_list_set_bool(bits, 0_int64, .true., err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: bit list store is an error')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      call check(error, err == CAPNP_OK, 'stale: copy destination')
+      if (allocated(error)) return
+      copied = capnp_copy(copy_dst, root, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: data struct copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK, 'stale copy: builder')
+      if (allocated(error)) return
+      root = capnp_new_struct(msg, 1, 1, err)
+      call check(error, err == CAPNP_OK .and. root%seg == 1, 'stale copy: struct')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      byte_list = capnp_new_list(msg, CAPNP_SZ_EIGHT, 1_int64, err)
+      call check(error, err == CAPNP_OK .and. byte_list%seg == 1, 'stale copy: word list')
+      if (allocated(error)) return
+      call capnp_list_set_i64(byte_list, 0_int64, 42_int64, err)
+      bits = capnp_new_list(msg, CAPNP_SZ_BIT, 1_int64, err)
+      call check(error, err == CAPNP_OK .and. bits%seg == 1, 'stale copy: bit list')
+      if (allocated(error)) return
+      comp_list = capnp_new_composite_list(msg, 1_int64, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. comp_list%seg == 1, &
+                 'stale copy: composite')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, root, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(copied, 0_int64) == 42_int64, &
+                 'stale copy: live struct copy is 42')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, byte_list, err)
+      call check(error, err == CAPNP_OK, 'stale copy: live word list copy')
+      if (allocated(error)) return
+      call check(error, capnp_list_get_i64(copied, 0_int64, err) == 42_int64 .and. &
+                 err == CAPNP_OK, 'stale copy: live word list value is 42')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_deserialize_bytes(none, msg, err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == 0, 'stale copy: empty decode')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, root, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: struct copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, byte_list, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: word list copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, bits, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: bit list copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, comp_list, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: composite copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK, 'stale ptr: builder')
+      if (allocated(error)) return
+      root = capnp_new_struct(msg, 0, 1, err)
+      call check(error, err == CAPNP_OK .and. root%seg == 1, 'stale ptr: struct')
+      if (allocated(error)) return
+      call capnp_set_text(root, 0, 'hi', err)
+      call check(error, err == CAPNP_OK, 'stale ptr: text store')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, root, err)
+      call capnp_get_text(copied, 0, text, err)
+      call check(error, err == CAPNP_OK .and. text == 'hi', 'stale ptr: live copy is hi')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_deserialize_bytes(none, msg, err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == 0, 'stale ptr: empty decode')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, root, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: pointer struct copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      plist = capnp_new_list(msg, CAPNP_SZ_PTR, 1_int64, err)
+      call check(error, err == CAPNP_OK .and. plist%seg == 1, 'stale ptr: pointer list')
+      if (allocated(error)) return
+      call capnp_set_text(plist, 0, 'zz', err)
+      call check(error, err == CAPNP_OK, 'stale ptr: pointer list text')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, plist, err)
+      call capnp_get_text(copied, 0, text, err)
+      call check(error, err == CAPNP_OK .and. text == 'zz', 'stale ptr: live pointer list is zz')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_deserialize_bytes(none, msg, err)
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, plist, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: pointer list copy is an error')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      comp_list = capnp_new_composite_list(msg, 1_int64, 0, 1, err)
+      call check(error, err == CAPNP_OK .and. comp_list%seg == 1, &
+                 'stale ptr: pointer composite')
+      if (allocated(error)) return
+      elem = capnp_list_get_struct(comp_list, 0, err)
+      call capnp_set_text(elem, 0, 'yo', err)
+      call check(error, err == CAPNP_OK, 'stale ptr: composite text')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, comp_list, err)
+      elem = capnp_list_get_struct(copied, 0, err)
+      call capnp_get_text(elem, 0, text, err)
+      call check(error, err == CAPNP_OK .and. text == 'yo', 'stale ptr: live composite is yo')
+      if (allocated(error)) return
+      call capnp_message_free(copy_dst)
+      call capnp_deserialize_bytes(none, msg, err)
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, comp_list, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'stale: pointer composite copy is an error')
+      call capnp_message_free(copy_dst)
+      call capnp_message_free(msg)
+   end subroutine test_empty_deserialize_stale
+
+   !> A default builder keeps 2 inline segment slots with nsegs 1.
+   !> A handle into segment 2 of the previous message names the second slot.
+   subroutine test_reinit_stale_segment(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_message_t) :: copy_dst
+      type(capnp_ptr_t) :: first, root, copied
+      integer(int8) :: raw(1)
+      integer(int64) :: before
+      integer :: err
+      call capnp_message_init_builder(msg, err, first_words=2_int64)
+      first = capnp_new_struct(msg, 1, 0, err)
+      root = capnp_new_struct(msg, 2, 1, err)
+      call check(error, err == CAPNP_OK .and. first%seg == 1 .and. root%seg == 2 .and. &
+                 msg%nsegs == 2, 'reinit: struct on segment 2')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      call capnp_set_bool(root, 64_int64, .true., err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(root, 0_int64) == 42_int64 .and. &
+                 capnp_get_bool(root, 64_int64), 'reinit: live segment 2 fields')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%table_slot == 3 .and. msg%nsegs == 1, &
+                 'reinit: default builder')
+      if (allocated(error)) return
+      call check(error, capnp_get_i64(root, 0_int64) == 0_int64 .and. &
+                 capnp_get_i64(root, 0_int64, 5_int64) == 5_int64, 'reinit: load is the default')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 7_int64, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'reinit: store is an error')
+      if (allocated(error)) return
+      call check(error, .not. capnp_get_bool(root, 64_int64), 'reinit: bool load is the default')
+      if (allocated(error)) return
+      call capnp_set_bool(root, 64_int64, .true., err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'reinit: bool store is an error')
+      if (allocated(error)) return
+      call capnp_set_text(root, 0, 'hi', err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'reinit: pointer store is an error')
+      if (allocated(error)) return
+      raw(1) = iachar('Q', int8)
+      before = msg%bump_len
+      call capnp_set_data(root, 0, raw, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == 1 .and. &
+                 msg%bump_len == before, 'reinit: data store is an error')
+      if (allocated(error)) return
+      call capnp_message_init_builder(copy_dst, err)
+      copied = capnp_copy(copy_dst, root, err)
+      call check(error, err == CAPNP_ERR_BOUNDS, 'reinit: copy is an error')
+      call capnp_message_free(copy_dst)
+      call capnp_message_free(msg)
+   end subroutine test_reinit_stale_segment
+
+   !> msg = msg on a default builder keeps table_slot 3, bump_cap 8192, bump_gen 1, and arena_a.
+   !> A decoded reader and a view keep assign_id, the segment object, and the byte pointer.
+   subroutine test_default_self_assign(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg, dst, fresh, reader, viewed
+      type(capnp_segment_t), pointer :: segs(:)
+      type(capnp_ptr_t) :: root, got
+      type(c_ptr) :: arena, dst_arena, fresh_arena, raw, seg_at
+      integer(int8), allocatable :: bytes(:)
+      integer(int8), allocatable, target :: owned(:)
+      integer(int8), pointer :: view(:)
+      integer(c_intptr_t) :: id, rid
+      integer :: err
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%table_slot == 3 .and. &
+                 msg%bump_cap == 8192_int64 .and. msg%bump_gen == 1_int64 .and. &
+                 msg%assign_id /= 0_c_intptr_t, 'self: default builder')
+      if (allocated(error)) return
+      root = capnp_new_struct(msg, 1, 0, err)
+      if (err /= CAPNP_OK) then
+         call check(error, .false., 'self: struct')
+         return
+      end if
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      call capnp_set_root(msg, root, err)
+      call check(error, err == CAPNP_OK, 'self: root')
+      if (allocated(error)) return
+      arena = c_loc(msg%arena_a)
+      id = msg%assign_id
+      msg = msg
+      got = capnp_root(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%table_slot == 3 .and. &
+                 msg%bump_cap == 8192_int64 .and. msg%bump_gen == 1_int64 .and. &
+                 msg%fix_a(1)%bump_at == 1_int64 .and. bump_fast(msg) .and. &
+                 msg%assign_id == id .and. &
+                 c_associated(arena, c_loc(msg%arena_a)) .and. &
+                 capnp_get_i64(got, 0_int64) == 42_int64, 'self: msg = msg')
+      if (allocated(error)) return
+      call capnp_message_init_builder(dst, err)
+      call check(error, err == CAPNP_OK .and. dst%assign_id /= id, &
+                 'self: second builder')
+      if (allocated(error)) return
+      dst = msg
+      got = capnp_root(dst, err)
+      call check(error, err == CAPNP_OK .and. &
+                 capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 msg%table_slot == 3 .and. msg%bump_cap == 8192_int64 .and. &
+                 c_associated(arena, c_loc(msg%arena_a)) .and. &
+                 .not. c_associated(c_loc(dst%arena_a), c_loc(msg%arena_a)), &
+                 'self: distinct messages copy')
+      if (allocated(error)) return
+      root = capnp_new_struct(dst, 1, 0, err)
+      call capnp_set_i64(root, 0_int64, 7_int64, err)
+      call capnp_set_root(dst, root, err)
+      got = capnp_root(dst, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 7_int64, &
+                 'self: dst holds 7')
+      if (allocated(error)) return
+      dst%assign_id = msg%assign_id
+      dst_arena = c_loc(dst%arena_a)
+      dst = msg
+      got = capnp_root(dst, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 .not. c_associated(dst_arena, c_loc(dst%arena_a)) .and. &
+                 .not. c_associated(c_loc(dst%arena_a), c_loc(msg%arena_a)), &
+                 'self: same id with different bytes still copies')
+      if (allocated(error)) return
+      got = capnp_root(msg, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 msg%table_slot == 3 .and. msg%bump_cap == 8192_int64, &
+                 'self: source stays')
+      if (allocated(error)) return
+      fresh = msg
+      got = capnp_root(fresh, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 allocated(fresh%arena_a) .and. fresh%assign_id /= 0_c_intptr_t .and. &
+                 fresh%assign_id /= msg%assign_id, 'self: fresh copy stamped')
+      if (allocated(error)) return
+      fresh_arena = c_loc(fresh%arena_a)
+      fresh = fresh
+      got = capnp_root(fresh, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 allocated(fresh%arena_a) .and. &
+                 c_associated(fresh_arena, c_loc(fresh%arena_a)), &
+                 'self: fresh msg = msg')
+      if (allocated(error)) return
+      call capnp_serialize_bytes(msg, bytes, err)
+      call check(error, err == CAPNP_OK .and. size(bytes) > 0, 'self: frame')
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(bytes, reader, err)
+      got = capnp_root(reader, err)
+      rid = reader%assign_id
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 rid /= 0_c_intptr_t .and. rid /= msg%assign_id, &
+                 'self: reader stamped')
+      if (allocated(error)) return
+      call capnp_message_table(reader, segs)
+      call check(error, associated(segs), 'self: reader table')
+      if (allocated(error)) return
+      seg_at = c_loc(segs(1))
+      call capnp_seg_view(segs(1), view, reader)
+      call check(error, associated(view), 'self: reader bytes')
+      if (allocated(error)) return
+      raw = c_loc(view(0))
+      reader = reader
+      got = capnp_root(reader, err)
+      call capnp_message_table(reader, segs)
+      call capnp_seg_view(segs(1), view, reader)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 reader%assign_id == rid .and. associated(segs) .and. associated(view) .and. &
+                 c_associated(seg_at, c_loc(segs(1))) .and. &
+                 c_associated(raw, c_loc(view(0))), 'self: reader msg = msg')
+      if (allocated(error)) return
+      owned = bytes
+      call capnp_deserialize_view(owned, viewed, err)
+      got = capnp_root(viewed, err)
+      rid = viewed%assign_id
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 rid /= 0_c_intptr_t .and. rid /= reader%assign_id, &
+                 'self: view stamped')
+      if (allocated(error)) return
+      call capnp_message_table(viewed, segs)
+      call check(error, associated(segs), 'self: view table')
+      if (allocated(error)) return
+      seg_at = c_loc(segs(1))
+      call capnp_seg_view(segs(1), view, viewed)
+      call check(error, associated(view), 'self: view bytes')
+      if (allocated(error)) return
+      raw = c_loc(view(0))
+      viewed = viewed
+      got = capnp_root(viewed, err)
+      call capnp_message_table(viewed, segs)
+      call capnp_seg_view(segs(1), view, viewed)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64 .and. &
+                 viewed%assign_id == rid .and. associated(segs) .and. associated(view) .and. &
+                 c_associated(seg_at, c_loc(segs(1))) .and. &
+                 c_associated(raw, c_loc(view(0))), 'self: view msg = msg')
+      call capnp_message_free(msg)
+      call capnp_message_free(dst)
+      call capnp_message_free(fresh)
+      call capnp_message_free(reader)
+      call capnp_message_free(viewed)
+   end subroutine test_default_self_assign
+
+   subroutine test_clear_assign_id(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: src, multi, fast, slow
+      type(capnp_message_t), target :: packed_r, zero_r, multi_r, refill
+      type(capnp_message_t), target :: file_r, unit_r, punit_r, arr(1)
+      type(capnp_message_t), target :: empty, trunc_r, short_r, missing, pkempty
+      integer(int8), allocatable :: bytes(:), packed(:)
+      integer(int8) :: none(0), zframe(0:7), tframe(0:7), sframe(0:3)
+      integer(c_intptr_t) :: id
+      integer :: err, unit
+      character(len=:), allocatable :: path, ppath, misspath
+      path = wire_dir()//'/clear-assign.bin'
+      ppath = wire_dir()//'/clear-assign.pk'
+      misspath = wire_dir()//'/clear-assign-missing.bin'
+      call capnp_message_init_builder(src, err)
+      if (err /= CAPNP_OK) then
+         call check(error, .false., 'clear: source')
+         return
+      end if
+      call put_clear_i64(src, err)
+      call capnp_serialize_bytes(src, bytes, err)
+      call check(error, err == CAPNP_OK .and. size(bytes) > 0, 'clear: frame')
+      if (allocated(error)) return
+      call capnp_serialize_packed_bytes(src, packed, err)
+      call check(error, err == CAPNP_OK .and. size(packed) > 0, 'clear: packed frame')
+      if (allocated(error)) return
+      call capnp_deserialize_packed_bytes(packed, packed_r, err)
+      call keep_clear(error, 'clear: packed', packed_r, err, .true.)
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(none, empty, err)
+      id = empty%assign_id
+      call check(error, err == CAPNP_OK .and. id /= 0_c_intptr_t .and. &
+                 empty%nsegs == 0 .and. empty%table_slot == 1 .and. &
+                 allocated(empty%slot_a) .and. size(empty%slot_a) == 0, &
+                 'clear: empty stamped')
+      if (allocated(error)) return
+      empty = empty
+      call check(error, empty%assign_id == id .and. empty%nsegs == 0 .and. &
+                 empty%table_slot == 1 .and. allocated(empty%slot_a) .and. &
+                 size(empty%slot_a) == 0, 'clear: empty msg = msg')
+      if (allocated(error)) return
+      zframe = 0_int8
+      call capnp_deserialize_bytes(zframe, zero_r, err)
+      call keep_clear(error, 'clear: zero segment', zero_r, err, .false.)
+      if (allocated(error)) return
+      tframe = 0_int8
+      tframe(4) = 2_int8
+      call capnp_deserialize_bytes(tframe, trunc_r, err)
+      call check(error, err == CAPNP_ERR_FRAMING .and. &
+                 trunc_r%assign_id /= 0_c_intptr_t .and. trunc_r%nsegs == 0 .and. &
+                 .not. allocated(trunc_r%slot_a), 'clear: truncated body')
+      if (allocated(error)) return
+      sframe = 0_int8
+      call capnp_deserialize_bytes(sframe, short_r, err)
+      call check(error, err == CAPNP_ERR_FRAMING .and. &
+                 short_r%assign_id /= 0_c_intptr_t .and. short_r%nsegs == 0 .and. &
+                 short_r%table_slot == 0, 'clear: short header')
+      if (allocated(error)) return
+      call capnp_deserialize_packed_bytes(none, pkempty, err)
+      call check(error, err == CAPNP_ERR_FRAMING .and. &
+                 pkempty%assign_id /= 0_c_intptr_t .and. pkempty%nsegs == 0, &
+                 'clear: empty packed')
+      if (allocated(error)) return
+      call capnp_message_init_builder(multi, err, first_words=1_int64)
+      if (err /= CAPNP_OK) then
+         call check(error, .false., 'clear: multi init')
+         return
+      end if
+      call put_clear_i64(multi, err)
+      call check(error, err == CAPNP_OK .and. multi%nsegs >= 2 .and. &
+                 multi%assign_id /= 0_c_intptr_t, 'clear: multi builder')
+      if (allocated(error)) return
+      call capnp_serialize_bytes(multi, bytes, err)
+      call capnp_deserialize_bytes(bytes, multi_r, err)
+      call check(error, err == CAPNP_OK .and. multi_r%nsegs >= 2, 'clear: multi reader')
+      if (allocated(error)) return
+      call keep_clear(error, 'clear: multi', multi_r, err, .true.)
+      if (allocated(error)) return
+      id = multi%assign_id
+      call capnp_message_free(multi)
+      call check(error, multi%assign_id == id .and. multi%nsegs == 0, &
+                 'clear: slow free')
+      if (allocated(error)) return
+      multi = multi
+      call check(error, multi%assign_id == id .and. multi%nsegs == 0, &
+                 'clear: slow free msg = msg')
+      if (allocated(error)) return
+      call capnp_message_init_builder(fast, err)
+      id = fast%assign_id
+      call check(error, err == CAPNP_OK .and. id /= 0_c_intptr_t .and. &
+                 fast%table_slot == 3, 'clear: fast builder')
+      if (allocated(error)) return
+      call capnp_message_free(fast)
+      call check(error, fast%assign_id == id .and. fast%nsegs == 0 .and. &
+                 fast%table_slot == 0, 'clear: fast free')
+      if (allocated(error)) return
+      fast = fast
+      call check(error, fast%assign_id == id .and. fast%nsegs == 0, &
+                 'clear: fast free msg = msg')
+      if (allocated(error)) return
+      call capnp_message_init_builder(slow, err, first_words=4_int64)
+      call put_clear_i64(slow, err)
+      id = slow%assign_id
+      call check(error, err == CAPNP_OK .and. id /= 0_c_intptr_t .and. &
+                 slow%nsegs == 1 .and. slow%table_slot /= 3, 'clear: options builder')
+      if (allocated(error)) return
+      call capnp_message_free(slow)
+      call check(error, slow%assign_id == id .and. slow%nsegs == 0, &
+                 'clear: options free')
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(bytes, refill, err)
+      call capnp_deserialize_bytes(bytes, refill, err)
+      call keep_clear(error, 'clear: refill', refill, err, .true.)
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(bytes, arr(1), err)
+      call keep_clear(error, 'clear: array', arr(1), err, .true.)
+      if (allocated(error)) return
+      call capnp_read_message(misspath, missing, err)
+      call check(error, err == CAPNP_ERR_IO .and. missing%assign_id /= 0_c_intptr_t .and. &
+                 missing%nsegs == 0, 'clear: missing file')
+      if (allocated(error)) return
+      call capnp_write_message(path, src, err)
+      call check(error, err == CAPNP_OK, 'clear: write')
+      if (allocated(error)) return
+      call capnp_read_message(path, file_r, err)
+      call keep_clear(error, 'clear: file', file_r, err, .true.)
+      if (allocated(error)) return
+      open (newunit=unit, file=path, access='stream', form='unformatted', status='old')
+      call capnp_read_message_unit(unit, unit_r, err)
+      close (unit)
+      call keep_clear(error, 'clear: unit', unit_r, err, .true.)
+      if (allocated(error)) return
+      call capnp_write_file(ppath, packed, err)
+      call check(error, err == CAPNP_OK, 'clear: write packed')
+      if (allocated(error)) return
+      open (newunit=unit, file=ppath, access='stream', form='unformatted', status='old')
+      call capnp_read_message_packed_unit(unit, punit_r, err)
+      close (unit)
+      call keep_clear(error, 'clear: packed unit', punit_r, err, .true.)
+      call capnp_message_free(src)
+      call capnp_message_free(multi)
+      call capnp_message_free(fast)
+      call capnp_message_free(slow)
+      call capnp_message_free(packed_r)
+      call capnp_message_free(zero_r)
+      call capnp_message_free(multi_r)
+      call capnp_message_free(refill)
+      call capnp_message_free(file_r)
+      call capnp_message_free(unit_r)
+      call capnp_message_free(punit_r)
+      call capnp_message_free(arr(1))
+      call capnp_message_free(empty)
+      call capnp_message_free(trunc_r)
+      call capnp_message_free(short_r)
+      call capnp_message_free(missing)
+      call capnp_message_free(pkempty)
+   end subroutine test_clear_assign_id
+
+   !> A parent copy shares assign_id. Two views of equal length then
+   !> differ only in the caller buffer they address.
+   subroutine test_parent_view_assign(error)
+      type(error_type), allocatable, intent(out) :: error
+      type :: holder_t
+         type(capnp_message_t) :: m
+      end type holder_t
+      type(holder_t), target :: h1, h2
+      type(capnp_message_t), target :: b
+      type(capnp_ptr_t) :: r
+      integer(int8), allocatable :: frame(:)
+      integer(int8), allocatable, target :: buf42(:), buf7(:)
+      integer :: err
+      call capnp_message_init_builder(b, err)
+      r = capnp_new_struct(b, 1, 0, err)
+      call capnp_set_i64(r, 0_int64, 42_int64, err)
+      call capnp_set_root(b, r, err)
+      call capnp_serialize_bytes(b, frame, err)
+      buf42 = frame
+      call capnp_message_init_builder(b, err)
+      r = capnp_new_struct(b, 1, 0, err)
+      call capnp_set_i64(r, 0_int64, 7_int64, err)
+      call capnp_set_root(b, r, err)
+      call capnp_serialize_bytes(b, frame, err)
+      buf7 = frame
+      call check(error, err == CAPNP_OK .and. size(buf42) == size(buf7), 'view assign: frames')
+      if (allocated(error)) return
+      call capnp_deserialize_view(buf42, h1%m, err)
+      h2 = h1
+      call capnp_deserialize_view(buf7, h2%m, err)
+      call check(error, err == CAPNP_OK .and. h1%m%assign_id == h2%m%assign_id, &
+                 'view assign: parent copy shares the id')
+      if (allocated(error)) return
+      h1%m = h2%m
+      r = capnp_root(h1%m, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(r, 0_int64) == 7_int64, &
+                 'view assign: destination views the source buffer')
+      if (allocated(error)) return
+      r = capnp_root(h2%m, err)
+      call check(error, err == CAPNP_OK .and. capnp_get_i64(r, 0_int64) == 7_int64, &
+                 'view assign: source stays')
+      call capnp_message_free(h1%m)
+      call capnp_message_free(h2%m)
+      call capnp_message_free(b)
+   end subroutine test_parent_view_assign
+
+   subroutine put_clear_i64(msg, err)
+      type(capnp_message_t), intent(inout), target :: msg
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: root
+      root = capnp_new_struct(msg, 1, 0, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_root(msg, root, err)
+   end subroutine put_clear_i64
+
+   subroutine keep_clear(error, tag, msg, err, want42)
+      type(error_type), allocatable, intent(out) :: error
+      character(len=*), intent(in) :: tag
+      type(capnp_message_t), intent(inout), target :: msg
+      integer, intent(in) :: err
+      logical, intent(in) :: want42
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), pointer :: view(:)
+      type(capnp_ptr_t) :: got
+      type(c_ptr) :: seg_at, seg2, raw
+      integer(c_intptr_t) :: id
+      integer :: err2, nsegs
+      logical :: has, has2, raw_has
+      id = msg%assign_id
+      nsegs = msg%nsegs
+      has = .false.
+      has2 = .false.
+      raw_has = .false.
+      call check(error, err == CAPNP_OK .and. id /= 0_c_intptr_t, tag // ' stamped')
+      if (allocated(error)) return
+      call capnp_message_table(msg, segs)
+      if (associated(segs)) then
+         if (size(segs) >= 1) then
+            has = .true.
+            seg_at = c_loc(segs(1))
+            call capnp_seg_view(segs(1), view, msg)
+            if (associated(view)) then
+               raw_has = .true.
+               raw = c_loc(view(0))
+            end if
+         end if
+         if (size(segs) >= 2) then
+            has2 = .true.
+            seg2 = c_loc(segs(2))
+         end if
+      end if
+      msg = msg
+      got = capnp_root(msg, err2)
+      call capnp_message_table(msg, segs)
+      call check(error, msg%assign_id == id .and. msg%nsegs == nsegs, tag // ' id')
+      if (allocated(error)) return
+      if (has) then
+         call check(error, associated(segs) .and. c_associated(seg_at, c_loc(segs(1))), &
+                    tag // ' segment')
+         if (allocated(error)) return
+         if (raw_has) then
+            call capnp_seg_view(segs(1), view, msg)
+            call check(error, associated(view) .and. c_associated(raw, c_loc(view(0))), &
+                       tag // ' bytes')
+            if (allocated(error)) return
+         end if
+      end if
+      if (has2) then
+         call check(error, associated(segs) .and. size(segs) >= 2 .and. &
+                    c_associated(seg2, c_loc(segs(2))), tag // ' segment 2')
+         if (allocated(error)) return
+      end if
+      if (want42) then
+         call check(error, err2 == CAPNP_OK .and. capnp_get_i64(got, 0_int64) == 42_int64, &
+                    tag // ' value')
+      end if
+   end subroutine keep_clear
+
+   subroutine test_reinit_stale_stores(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg, fresh, live
+      type(capnp_dyn_schema_t) :: schema
+      type(capnp_ptr_t) :: fill, host, plist, ilist, blist, comp, obj, built
+      type(capnp_ptr_t) :: field_t, elem
+      character(len=2), target :: texts(2)
+      integer(int32), target :: ivals(0:1)
+      integer(int64) :: nums(2), bump
+      logical :: bits(0:7)
+      integer(int8), allocatable :: stale_bytes(:), fresh_bytes(:), schema_bytes(:)
+      integer(int8) :: raw(1)
+      integer :: err, nsegs, sink_idx
+      call capnp_message_init_builder(msg, err, first_words=2_int64)
+      fill = capnp_new_struct(msg, 1, 0, err)
+      host = capnp_new_struct(msg, 1, 1, err)
+      plist = capnp_new_list(msg, CAPNP_SZ_PTR, 2_int64, err)
+      ilist = capnp_new_list(msg, CAPNP_SZ_FOUR, 2_int64, err)
+      blist = capnp_new_list(msg, CAPNP_SZ_BIT, 8_int64, err)
+      comp = capnp_new_composite_list(msg, 2_int64, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. host%seg > 1 .and. plist%seg > 1 .and. &
+                 ilist%seg > 1 .and. blist%seg > 1 .and. comp%seg > 1 .and. &
+                 msg%nsegs > 1, 'stale stores: segment 2')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == 1, 'stale stores: reinit')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      texts(1) = 'ab'
+      texts(2) = 'cd'
+      nums(1) = 3_int64
+      nums(2) = 4_int64
+      ivals(0) = 3_int32
+      ivals(1) = 4_int32
+      bits = .false.
+      call capnp_set_text(host, 0, 'hi', err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: text')
+      if (allocated(error)) return
+      raw(1) = iachar('Q', int8)
+      call capnp_set_data(host, 0, raw, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: data')
+      if (allocated(error)) return
+      obj = capnp_codec_new_struct(host, 1, 0, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: codec struct')
+      if (allocated(error)) return
+      call capnp_read_file('test/fixtures/kitchen.cgr.bin', schema_bytes, err)
+      call check(error, err == CAPNP_OK, 'stale stores: schema')
+      if (allocated(error)) return
+      call capnp_dyn_load(schema, schema_bytes, err)
+      sink_idx = capnp_dyn_find(schema, 'Sink', err)
+      field_t = capnp_dyn_field_schema(schema, sink_idx, 'scores', err)
+      elem = type_list_element(field_t, err)
+      call check(error, err == CAPNP_OK, 'stale stores: scores element')
+      if (allocated(error)) return
+      obj = capnp_codec_alloc_list(host, elem, 2, schema, err)
+      call capnp_dyn_free(schema)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: codec list')
+      if (allocated(error)) return
+      call capnp_list_set_text(plist, 0, 'hi', err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: list text')
+      if (allocated(error)) return
+      call capnp_list_set_texts(plist, texts, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: texts')
+      if (allocated(error)) return
+      call capnp_list_set_text_dec(plist, 0, 'n', 7_int64, 2, 'x', err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: text dec')
+      if (allocated(error)) return
+      call capnp_list_set_text_decs(plist, 'n', nums, 2, 'x', err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: text decs')
+      if (allocated(error)) return
+      call capnp_list_set_struct_i32(comp, 0_int64, ivals, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: struct i32')
+      if (allocated(error)) return
+      call capnp_list_set_slice_i32(ilist, 0_int64, 2_int64, ivals, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: slice i32')
+      if (allocated(error)) return
+      call capnp_list_set_items_i32(ilist, ivals, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: items i32')
+      if (allocated(error)) return
+      call capnp_list_set_all_i32(ilist, ivals, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: all i32')
+      if (allocated(error)) return
+      call capnp_list_set_slice_bool(blist, 0_int64, 8_int64, bits, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: slice bool')
+      if (allocated(error)) return
+      call capnp_list_set_items_bool(blist, bits, err)
+      call hold_store(error, err, msg, nsegs, bump, 'stale stores: items bool')
+      if (allocated(error)) return
+      obj = capnp_ptr_t()
+      obj%msg => msg
+      obj%live_gen = msg%live_gen
+      call capnp_upgrade(host, 0, obj, 1, 0, err)
+      call check(error, err == CAPNP_ERR_SEGMENT .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, 'stale stores: upgrade')
+      if (allocated(error)) return
+      call capnp_upgrade(host, -1, host, 2, 0, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, 'stale stores: upgrade struct -1')
+      if (allocated(error)) return
+      call capnp_upgrade(ilist, -1, ilist, 1, 0, err, as_list=.true.)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, 'stale stores: upgrade list -1')
+      if (allocated(error)) return
+      built = capnp_new_struct(msg, 1, 0, err)
+      call capnp_set_bool(built, 0_int64, .true., err)
+      call capnp_set_root(msg, built, err)
+      call capnp_serialize_bytes(msg, stale_bytes, err)
+      call capnp_message_init_builder(fresh, err)
+      built = capnp_new_struct(fresh, 1, 0, err)
+      call capnp_set_bool(built, 0_int64, .true., err)
+      call capnp_set_root(fresh, built, err)
+      call capnp_serialize_bytes(fresh, fresh_bytes, err)
+      call check(error, err == CAPNP_OK .and. size(stale_bytes) == size(fresh_bytes) .and. &
+                 all(stale_bytes == fresh_bytes), 'stale stores: later struct matches')
+      if (allocated(error)) return
+      call capnp_message_init_builder(live, err)
+      plist = capnp_new_list(live, CAPNP_SZ_PTR, 2_int64, err)
+      call capnp_list_set_texts(plist, texts, err)
+      call check(error, err == CAPNP_OK, 'stale stores: live texts')
+      call capnp_message_free(msg)
+      call capnp_message_free(fresh)
+      call capnp_message_free(live)
+   end subroutine test_reinit_stale_stores
+
+   !> A handle whose bytes sit past a truncated segment 1 is not live.
+   !> Stores, copies, and upgrades return before the builder grows.
+   !> An empty composite list on a dropped segment is the same.
+   subroutine test_reinit_trunc_segment(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg, fresh
+      type(capnp_ptr_t) :: host, second, built, copied
+      integer(int8) :: raw(1)
+      integer(int8), allocatable :: stale_bytes(:), fresh_bytes(:)
+      integer(int64) :: bump
+      integer :: err, nsegs
+      raw(1) = iachar('Q', int8)
+      call capnp_message_init_builder(msg, err)
+      host = capnp_new_struct(msg, 1, 1, err)
+      call check(error, err == CAPNP_OK .and. host%seg == 1, 'trunc: setup')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == 1, 'trunc: reinit')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call capnp_seg_live(host, err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: seg live')
+      if (allocated(error)) return
+      call capnp_set_data(host, 0, raw, err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: set data')
+      if (allocated(error)) return
+      call capnp_set_text(host, 0, 'hi', err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: set text')
+      if (allocated(error)) return
+      copied = capnp_copy(msg, host, err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: copy')
+      if (allocated(error)) return
+      call capnp_upgrade(host, -1, host, 2, 0, err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: upgrade')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      host = capnp_new_struct(msg, 2, 0, err)
+      call capnp_message_init_builder(msg, err)
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call capnp_upgrade(host, -1, host, 2, 0, err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: upgrade already wide')
+      if (allocated(error)) return
+      built = capnp_new_struct(msg, 1, 0, err)
+      call capnp_set_bool(built, 0_int64, .true., err)
+      call capnp_set_root(msg, built, err)
+      call capnp_serialize_bytes(msg, stale_bytes, err)
+      call capnp_message_init_builder(fresh, err)
+      built = capnp_new_struct(fresh, 1, 0, err)
+      call capnp_set_bool(built, 0_int64, .true., err)
+      call capnp_set_root(fresh, built, err)
+      call capnp_serialize_bytes(fresh, fresh_bytes, err)
+      call check(error, err == CAPNP_OK .and. allocated(stale_bytes) .and. &
+                 allocated(fresh_bytes) .and. size(stale_bytes) == size(fresh_bytes) .and. &
+                 all(stale_bytes == fresh_bytes), 'trunc: later struct matches fresh')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      call capnp_message_free(fresh)
+      call capnp_message_init_builder(msg, err, first_words=2_int64)
+      host = capnp_new_struct(msg, 1, 0, err)
+      second = capnp_new_composite_list(msg, 0_int64, 2, 1, err)
+      call check(error, err == CAPNP_OK .and. second%seg > 1, 'trunc: empty composite seg')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      copied = capnp_copy(msg, second, err)
+      call hold_store(error, err, msg, nsegs, bump, 'trunc: copy empty composite')
+      call capnp_message_free(msg)
+   end subroutine test_reinit_trunc_segment
+
+   !> Reinit truncates segment 1, then the next struct is allocated at the
+   !> old offset. The old handle stays stale. The new handle is live.
+   subroutine test_reinit_reuse_offset(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: old, fresh, copied, unread, ilist, plist, q, nil
+      type(capnp_dyn_schema_t) :: schema
+      type(message_t) :: old_msg, live_msg, made
+      type(payload_t) :: old_pay, live_pay
+      type(exception_t) :: old_exc, live_exc
+      integer(int8) :: raw(1)
+      integer(int8), allocatable :: schema_bytes(:)
+      integer(int32), target :: ivals(0:3)
+      integer(int64) :: bump, old_off
+      character(len=2), target :: texts(2)
+      integer :: err, nsegs, sink_idx
+      raw(1) = iachar('Q', int8)
+      call capnp_message_init_builder(msg, err)
+      old = capnp_new_struct(msg, 1, 1, err)
+      call check(error, err == CAPNP_OK, 'reuse: first struct')
+      if (allocated(error)) return
+      old_off = old%off
+      call capnp_seg_live(old, err)
+      call check(error, err == CAPNP_OK, 'reuse: first handle is live')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      fresh = capnp_new_struct(msg, 1, 1, err)
+      call check(error, err == CAPNP_OK .and. fresh%off == old_off, &
+                 'reuse: new struct takes the old offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call capnp_seg_live(old, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old handle')
+      if (allocated(error)) return
+      call capnp_set_data(old, 0, raw, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old set data')
+      if (allocated(error)) return
+      call capnp_set_text(old, 0, 'hi', err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old set text')
+      if (allocated(error)) return
+      copied = capnp_copy(msg, old, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old copy')
+      if (allocated(error)) return
+      call capnp_setp(old, 0, fresh, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old setp')
+      if (allocated(error)) return
+      copied = capnp_ptr_t()
+      copied%msg => msg
+      call capnp_upgrade(old, 0, copied, 1, 0, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old upgrade slot')
+      if (allocated(error)) return
+      call capnp_set_root(msg, old, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: old set root')
+      if (allocated(error)) return
+      unread = capnp_ptr_t()
+      unread%msg => msg
+      unread%live_gen = old%live_gen
+      unread%seg = old%seg
+      unread%off = old%off
+      unread%esize = -2
+      call capnp_set_i32(unread, 0_int64, 1_int32, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse: unread set')
+      if (allocated(error)) return
+      unread%seg = nsegs + 1
+      copied = capnp_ptr_t()
+      copied%msg => msg
+      call capnp_upgrade(unread, 0, copied, 1, 0, err)
+      call check(error, err == CAPNP_ERR_SEGMENT .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, 'reuse: unread dropped upgrade')
+      if (allocated(error)) return
+      call capnp_seg_live(fresh, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'reuse: new handle is live')
+      if (allocated(error)) return
+      call capnp_set_bool(fresh, 0_int64, .true., err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == nsegs, &
+                 'reuse: new handle stores')
+      if (allocated(error)) return
+      nil = capnp_ptr_t()
+      call capnp_set_root(msg, nil, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'reuse: null root has no message')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      ilist = capnp_new_list(msg, CAPNP_SZ_FOUR, 4_int64, err)
+      call check(error, err == CAPNP_OK, 'reuse bulk: i32 list')
+      if (allocated(error)) return
+      old_off = ilist%off
+      call capnp_message_init_builder(msg, err)
+      fresh = capnp_new_list(msg, CAPNP_SZ_FOUR, 4_int64, err)
+      call check(error, err == CAPNP_OK .and. fresh%off == old_off, &
+                 'reuse bulk: i32 offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      ivals = [9_int32, 8_int32, 7_int32, 6_int32]
+      call capnp_list_set_items_i32(ilist, ivals, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse bulk: i32 items')
+      if (allocated(error)) return
+      call capnp_list_set_items_i32(fresh, ivals, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'reuse bulk: live i32 items')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      plist = capnp_new_list(msg, CAPNP_SZ_PTR, 2_int64, err)
+      call check(error, err == CAPNP_OK, 'reuse bulk: pointer list')
+      if (allocated(error)) return
+      old_off = plist%off
+      call capnp_message_init_builder(msg, err)
+      fresh = capnp_new_list(msg, CAPNP_SZ_PTR, 2_int64, err)
+      call check(error, err == CAPNP_OK .and. fresh%off == old_off, &
+                 'reuse bulk: pointer offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      texts(1) = 'ab'
+      texts(2) = 'cd'
+      call capnp_list_set_texts(plist, texts, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse bulk: texts')
+      if (allocated(error)) return
+      call capnp_list_set_texts(fresh, texts, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > bump, &
+                 'reuse bulk: live texts grow')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      old_msg = message_new(msg, err)
+      call check(error, err == CAPNP_OK, 'reuse rpc: message')
+      if (allocated(error)) return
+      old_off = old_msg%p%off
+      call capnp_message_init_builder(msg, err)
+      live_msg = message_new(msg, err)
+      call check(error, err == CAPNP_OK .and. live_msg%p%off == old_off, &
+                 'reuse rpc: message offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      made = message_unimplemented_init(old_msg, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse rpc: unimplemented init')
+      if (allocated(error)) return
+      made = message_unimplemented_init(live_msg, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > bump, &
+                 'reuse rpc: live unimplemented init')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      old_pay = payload_new(msg, err)
+      call check(error, err == CAPNP_OK, 'reuse rpc: payload')
+      if (allocated(error)) return
+      old_off = old_pay%p%off
+      call capnp_message_init_builder(msg, err)
+      live_pay = payload_new(msg, err)
+      call check(error, err == CAPNP_OK .and. live_pay%p%off == old_off, &
+                 'reuse rpc: payload offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call payload_content_set(old_pay, nil, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse rpc: payload set')
+      if (allocated(error)) return
+      call payload_content_set(live_pay, nil, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'reuse rpc: live null payload')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      old_exc = exception_new(msg, err)
+      call check(error, err == CAPNP_OK, 'reuse rpc: exception')
+      if (allocated(error)) return
+      old_off = old_exc%p%off
+      call capnp_message_init_builder(msg, err)
+      live_exc = exception_new(msg, err)
+      call check(error, err == CAPNP_OK .and. live_exc%p%off == old_off, &
+                 'reuse rpc: exception offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call exception_reason_set(old_exc, 'no', err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse rpc: exception text')
+      if (allocated(error)) return
+      call exception_reason_set(live_exc, 'ok', err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > bump, &
+                 'reuse rpc: live exception text')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_read_file('test/fixtures/kitchen.cgr.bin', schema_bytes, err)
+      call check(error, err == CAPNP_OK, 'reuse dyn: schema')
+      if (allocated(error)) return
+      call capnp_dyn_load(schema, schema_bytes, err)
+      sink_idx = capnp_dyn_find(schema, 'Sink', err)
+      call check(error, err == CAPNP_OK .and. sink_idx > 0, 'reuse dyn: sink')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      old = capnp_dyn_new_root(schema, sink_idx, msg, err)
+      call check(error, err == CAPNP_OK, 'reuse dyn: root')
+      if (allocated(error)) return
+      old_off = old%off
+      call capnp_message_init_builder(msg, err)
+      fresh = capnp_dyn_new_root(schema, sink_idx, msg, err)
+      call check(error, err == CAPNP_OK .and. fresh%off == old_off, 'reuse dyn: offset')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call capnp_dyn_set_bool(schema, sink_idx, old, 'flag', .false., err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse dyn: bool')
+      if (allocated(error)) return
+      q = capnp_dyn_init_struct(schema, sink_idx, old, 'origin', err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse dyn: init struct')
+      if (allocated(error)) return
+      q = capnp_dyn_init_list(schema, sink_idx, old, 'tags', 1_int64, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse dyn: init list')
+      if (allocated(error)) return
+      call capnp_dyn_setp(schema, sink_idx, old, 'stuff', nil, err)
+      call hold_store(error, err, msg, nsegs, bump, 'reuse dyn: setp')
+      if (allocated(error)) return
+      call capnp_dyn_set_bool(schema, sink_idx, fresh, 'flag', .false., err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'reuse dyn: live bool')
+      if (allocated(error)) return
+      call capnp_dyn_setp(schema, sink_idx, fresh, 'stuff', nil, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'reuse dyn: live null setp')
+      call capnp_dyn_free(schema)
+      call capnp_message_free(msg)
+   end subroutine test_reinit_reuse_offset
+
+   !> Rewind, free plus deserialize, and assignment each replace the bytes.
+   !> The old handle is rejected before the builder grows. A new handle works.
+   subroutine test_replace_live_gen(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg, src
+      type(capnp_ptr_t) :: old, fresh, root
+      integer(int8) :: raw(1)
+      integer(int8), allocatable :: bytes(:)
+      integer(int64) :: bump, old_off
+      integer :: err, nsegs
+      logical :: bit
+      raw(1) = iachar('Z', int8)
+      call capnp_message_init_builder(msg, err)
+      old = capnp_new_struct(msg, 1, 1, err)
+      call check(error, err == CAPNP_OK, 'replace rewind: setup')
+      if (allocated(error)) return
+      old_off = old%off
+      call check(error, capnp_builder_rewind(msg), 'replace rewind: rewind')
+      if (allocated(error)) return
+      fresh = capnp_new_struct(msg, 1, 1, err)
+      call check(error, err == CAPNP_OK .and. fresh%off == old_off, &
+                 'replace rewind: offset reused')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call capnp_seg_live(old, err)
+      call hold_store(error, err, msg, nsegs, bump, 'replace rewind: old live')
+      if (allocated(error)) return
+      call capnp_set_data(old, 0, raw, err)
+      call hold_store(error, err, msg, nsegs, bump, 'replace rewind: old data')
+      if (allocated(error)) return
+      call capnp_set_bool(fresh, 0_int64, .true., err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, &
+                 'replace rewind: fresh store')
+      if (allocated(error)) return
+      call capnp_set_root(msg, fresh, err)
+      call capnp_serialize_bytes(msg, bytes, err)
+      call check(error, err == CAPNP_OK .and. allocated(bytes), 'replace free: bytes')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      call capnp_deserialize_bytes(bytes, msg, err)
+      call check(error, err == CAPNP_OK, 'replace free: deserialize')
+      if (allocated(error)) return
+      call capnp_seg_live(old, err)
+      call check(error, err /= CAPNP_OK, 'replace free: old handle')
+      if (allocated(error)) return
+      root = capnp_root(msg, err)
+      bit = capnp_get_bool(root, 0_int64)
+      call check(error, err == CAPNP_OK .and. bit, 'replace free: fresh read')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      old = capnp_new_struct(msg, 1, 1, err)
+      call capnp_set_bool(old, 0_int64, .true., err)
+      call capnp_message_init_builder(src, err)
+      fresh = capnp_new_struct(src, 1, 0, err)
+      call capnp_set_bool(fresh, 0_int64, .false., err)
+      call capnp_set_root(src, fresh, err)
+      msg = src
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      call capnp_set_data(old, 0, raw, err)
+      call hold_store(error, err, msg, nsegs, bump, 'replace assign: old data')
+      if (allocated(error)) return
+      fresh = capnp_new_struct(msg, 1, 0, err)
+      call capnp_set_bool(fresh, 0_int64, .true., err)
+      call check(error, err == CAPNP_OK, 'replace assign: fresh store')
+      call capnp_message_free(msg)
+      call capnp_message_free(src)
+   end subroutine test_replace_live_gen
+
+   !> A segment-1 handle is still inside 1..nsegs after builder init, and a
+   !> shortened segment 1 keeps the current generation. Those handles return
+   !> bounds before they allocate or write. A live handle still succeeds.
+   subroutine test_seg1_dead_span(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg, src
+      type(capnp_dyn_schema_t) :: schema, dyn
+      type(capnp_ptr_t) :: host, live, obj, ilist, flist, blist, elem, field_t
+      type(capnp_ptr_t) :: copied, grp, view, nil
+      type(message_t) :: old_msg, made
+      integer(int32), target :: ivals(0:1)
+      real(real64), target :: fvals(0:1)
+      logical :: bits(0:63)
+      integer(int8), allocatable :: schema_bytes(:)
+      integer(int64) :: bump, wide
+      integer :: err, nsegs, sink_idx, nest_idx, gidx
+      nil = capnp_ptr_t()
+      ivals = [3_int32, 4_int32]
+      fvals = [1.5_real64, 2.5_real64]
+      bits = .true.
+      call capnp_read_file('test/fixtures/kitchen.cgr.bin', schema_bytes, err)
+      call check(error, err == CAPNP_OK, 'seg1: kitchen schema')
+      if (allocated(error)) return
+      call capnp_dyn_load(schema, schema_bytes, err)
+      sink_idx = capnp_dyn_find(schema, 'Sink', err)
+      field_t = capnp_dyn_field_schema(schema, sink_idx, 'scores', err)
+      elem = type_list_element(field_t, err)
+      call check(error, err == CAPNP_OK .and. sink_idx > 0, 'seg1: scores element')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      host = capnp_new_struct(msg, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. host%seg == 1, 'seg1: host on segment 1')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. msg%nsegs == 1 .and. host%seg == 1, &
+                 'seg1: reinit keeps segment 1')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      nsegs = msg%nsegs
+      obj = capnp_codec_new_struct(nil, 1, 0, err)
+      call check(error, err == CAPNP_ERR_ARG .and. msg%bump_len == bump, 'seg1: null struct')
+      if (allocated(error)) return
+      obj = capnp_codec_new_struct(host, -1, 0, err)
+      call check(error, err == CAPNP_ERR_ARG .and. msg%bump_len == bump, 'seg1: bad struct size')
+      if (allocated(error)) return
+      obj = capnp_codec_new_struct(host, 1, 0, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, 'seg1: stale codec struct')
+      if (allocated(error)) return
+      obj = capnp_codec_alloc_list(nil, elem, 2, schema, err)
+      call check(error, err == CAPNP_ERR_ARG .and. msg%bump_len == bump, 'seg1: null list')
+      if (allocated(error)) return
+      obj = capnp_codec_alloc_list(host, elem, -1, schema, err)
+      call check(error, err == CAPNP_ERR_ARG .and. msg%bump_len == bump, 'seg1: bad list size')
+      if (allocated(error)) return
+      obj = capnp_codec_alloc_list(host, elem, 2, schema, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, 'seg1: stale codec list')
+      if (allocated(error)) return
+      live = capnp_new_struct(msg, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. live%seg == 1, 'seg1: live struct')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      obj = capnp_codec_new_struct(live, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > wide, 'seg1: live codec struct')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      obj = capnp_codec_alloc_list(live, elem, 2, schema, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > wide, 'seg1: live codec list')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      ilist = capnp_new_list(msg, CAPNP_SZ_FOUR, 4_int64, err)
+      flist = capnp_new_list(msg, CAPNP_SZ_EIGHT, 2_int64, err)
+      blist = capnp_new_list(msg, CAPNP_SZ_BIT, 64_int64, err)
+      call check(error, err == CAPNP_OK .and. ilist%seg == 1 .and. flist%seg == 1 .and. &
+                 blist%seg == 1 .and. msg%bump_len > 8_int64, 'seg1: slice lists')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      nsegs = msg%nsegs
+      msg%bump_len = 8_int64
+      call capnp_list_set_slice_i32(ilist, 0_int64, 2_int64, ivals, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == 8_int64 .and. &
+                 msg%nsegs == nsegs, 'seg1: i32 slice past live length')
+      if (allocated(error)) return
+      call capnp_list_set_slice_f64(flist, 0_int64, 2_int64, fvals, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == 8_int64, &
+                 'seg1: f64 slice past live length')
+      if (allocated(error)) return
+      call capnp_list_set_slice_bool(blist, 0_int64, 64_int64, bits, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == 8_int64, &
+                 'seg1: bool slice past live length')
+      if (allocated(error)) return
+      msg%bump_len = wide
+      call capnp_list_set_slice_i32(ilist, 0_int64, 2_int64, ivals, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == wide, 'seg1: live i32 slice')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      old_msg = message_new(msg, err)
+      call check(error, err == CAPNP_OK .and. old_msg%p%seg == 1 .and. msg%bump_len > 8_int64, &
+                 'seg1: union host')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      nsegs = msg%nsegs
+      msg%bump_len = 8_int64
+      made = message_unimplemented_init(old_msg, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == 8_int64, 'seg1: union init past live length')
+      if (allocated(error)) return
+      msg%bump_len = wide
+      made = message_unimplemented_init(old_msg, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > wide, 'seg1: live union init')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      host = capnp_dyn_new_root(schema, sink_idx, msg, err)
+      call check(error, err == CAPNP_OK .and. host%seg == 1 .and. msg%bump_len > 8_int64, &
+                 'seg1: sink root')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      nsegs = msg%nsegs
+      msg%bump_len = 8_int64
+      copied = capnp_dyn_getp(schema, sink_idx, host, 'label', err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == 8_int64, 'seg1: default copy past live length')
+      if (allocated(error)) return
+      msg%bump_len = wide
+      copied = capnp_dyn_getp(schema, sink_idx, host, 'label', err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > wide, 'seg1: live default copy')
+      if (allocated(error)) return
+      call capnp_dyn_free(schema)
+      call capnp_message_free(msg)
+
+      call capnp_read_file('test/fixtures/dynamic.cgr.bin', schema_bytes, err)
+      call check(error, err == CAPNP_OK, 'seg1: dynamic schema')
+      if (allocated(error)) return
+      call capnp_dyn_load(dyn, schema_bytes, err)
+      nest_idx = capnp_dyn_find(dyn, 'NestedUnion', err)
+      gidx = capnp_dyn_find(dyn, 'NestedUnion.g', err)
+      call check(error, err == CAPNP_OK .and. nest_idx > 0 .and. gidx > 0, 'seg1: nested group')
+      if (allocated(error)) return
+      call capnp_message_init_builder(src, err)
+      grp = capnp_dyn_new_root(dyn, nest_idx, src, err)
+      view = capnp_dyn_init_struct(dyn, nest_idx, grp, 'g', err)
+      call capnp_dyn_set_text(dyn, gidx, grp, 'y', 'hi', err)
+      call check(error, err == CAPNP_OK, 'seg1: source group text')
+      if (allocated(error)) return
+      view = capnp_dyn_getp(dyn, nest_idx, grp, 'g', err)
+      call capnp_message_init_builder(msg, err)
+      host = capnp_dyn_new_root(dyn, nest_idx, msg, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > 8_int64, 'seg1: dest group')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      nsegs = msg%nsegs
+      msg%bump_len = 8_int64
+      call capnp_dyn_setp(dyn, nest_idx, host, 'g', view, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == 8_int64, 'seg1: member copy past live length')
+      if (allocated(error)) return
+      msg%bump_len = wide
+      call capnp_dyn_setp(dyn, nest_idx, host, 'g', view, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len > wide, 'seg1: live member copy')
+      call capnp_dyn_free(dyn)
+      call capnp_message_free(msg)
+      call capnp_message_free(src)
+   end subroutine test_seg1_dead_span
+
+   subroutine test_short_live_store(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: host, ilist, root
+      type(prefix_t) :: cur
+      integer(int8) :: snap(0:31)
+      integer(int64) :: wide, bump
+      integer :: err
+      call capnp_message_init_builder(msg, err)
+      host = capnp_new_struct(msg, 1, 1, err)
+      ilist = capnp_new_list(msg, CAPNP_SZ_FOUR, 4_int64, err)
+      call check(error, err == CAPNP_OK .and. host%seg == 1 .and. ilist%seg == 1 .and. &
+                 msg%bump_len > 8_int64, 'short: setup')
+      if (allocated(error)) return
+      wide = msg%bump_len
+      call prefix_bind(msg, cur)
+      msg%bump_len = 8_int64
+      msg%fix_a(1)%len = 8_int64
+      bump = msg%bump_len
+      snap = msg%arena_a(0:31)
+      call capnp_set_i32(host, 0_int64, 7_int32, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:31) == snap), 'short: set i32')
+      if (allocated(error)) return
+      call capnp_list_set_i32(ilist, 0_int64, 7_int32, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:31) == snap), 'short: list i32')
+      if (allocated(error)) return
+      call capnp_set_which(host, 0, 1, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:31) == snap), 'short: which')
+      if (allocated(error)) return
+      call capnp_set_root(msg, host, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:31) == snap), 'short: root')
+      if (allocated(error)) return
+      call prefix_i64(msg, cur, host, 0_int64, 9_int64, 0_int64, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:31) == snap), 'short: prefix i64')
+      if (allocated(error)) return
+      msg%bump_len = wide
+      msg%fix_a(1)%len = wide
+      call capnp_set_i32(host, 0_int64, 7_int32, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == wide, 'short: live set i32')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      call capnp_message_init_builder(msg, err)
+      host = capnp_ptr_t()
+      host%msg => msg
+      host%live_gen = msg%live_gen
+      host%kind = CAPNP_PK_CAP
+      host%capidx = 0_int64
+      call capnp_set_root(msg, host, err)
+      call check(error, err == CAPNP_OK, 'short: cap root')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 2, 1, err)
+      call check(error, err == CAPNP_OK, 'short: prefix struct')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      bump = msg%bump_len
+      call prefix_struct(msg, cur, root, 0, 0, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump .and. root%off == bump, &
+                 'short: empty prefix struct')
+      call capnp_message_free(msg)
+   end subroutine test_short_live_store
+
+   !> A field that ends past the struct data section returns bounds before
+   !> any arena byte changes. A field that fits still stores.
+   subroutine test_prefix_field_span(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: root, extra, got
+      type(prefix_t) :: cur
+      type(capnp_plan_field_t) :: pf
+      integer(int8) :: snap(0:127), wide(0:255)
+      integer(int32), target :: vals(0:0)
+      integer(int64) :: bump, stale
+      integer :: err, gerr
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. size(msg%arena_a) >= 128, 'field: init')
+      if (allocated(error)) return
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. cur%live .and. root%dwords == 1 .and. &
+                 msg%bump_len == root%off + 8_int64, 'field: 1-word struct')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      snap = msg%arena_a(0:127)
+      call prefix_i64(msg, cur, root, 8_int64, 9_int64, 0_int64, err)
+      call field_hold(error, err, msg, bump, snap, 'field: i64 past 1 word')
+      if (allocated(error)) return
+      call prefix_f64(msg, cur, root, 8_int64, 1.5_real64, 0.0_real64, err)
+      call field_hold(error, err, msg, bump, snap, 'field: f64 past 1 word')
+      if (allocated(error)) return
+      call prefix_f32(msg, cur, root, 8_int64, 1.5_real32, 0.0_real32, err)
+      call field_hold(error, err, msg, bump, snap, 'field: f32 past 1 word')
+      if (allocated(error)) return
+      pf%tw = TYPE_INT64
+      pf%off = 1_int64
+      call prefix_put_int(msg, cur, root, pf, 9_int64, err)
+      call field_hold(error, err, msg, bump, snap, 'field: int64 offset 1')
+      if (allocated(error)) return
+      call prefix_bool(msg, cur, root, 64_int64, .true., .false., err)
+      call field_hold(error, err, msg, bump, snap, 'field: bool past 1 word')
+      if (allocated(error)) return
+      call prefix_i64(msg, cur, root, 0_int64, 9_int64, 0_int64, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump .and. &
+                 any(msg%arena_a(0:127) /= snap), 'field: i64 in range')
+      if (allocated(error)) return
+      call prefix_f64(msg, cur, root, 0_int64, 1.5_real64, 0.0_real64, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, 'field: f64 in range')
+      if (allocated(error)) return
+      call prefix_f32(msg, cur, root, 0_int64, 1.5_real32, 0.0_real32, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, 'field: f32 in range')
+      if (allocated(error)) return
+      pf%off = 0_int64
+      call prefix_put_int(msg, cur, root, pf, 4_int64, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, 'field: int64 offset 0')
+      if (allocated(error)) return
+      call prefix_bool(msg, cur, root, 0_int64, .true., .false., err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, 'field: bool in range')
+      if (allocated(error)) return
+      call prefix_root(msg, cur, root, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump, 'field: root in range')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 0, 0, err)
+      call check(error, err == CAPNP_OK .and. root%off == msg%bump_len .and. &
+                 root%dwords == 0, 'field: empty struct')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      snap = msg%arena_a(0:127)
+      call prefix_bool(msg, cur, root, 0_int64, .true., .false., err)
+      call field_hold(error, err, msg, bump, snap, 'field: bool on empty struct')
+      if (allocated(error)) return
+      call prefix_bool(msg, cur, root, -1_int64, .true., .false., err)
+      call field_hold(error, err, msg, bump, snap, 'field: negative bool')
+      if (allocated(error)) return
+      root%off = 0_int64
+      msg%bump_len = 0_int64
+      msg%fix_a(1)%len = 0_int64
+      bump = 0_int64
+      snap = msg%arena_a(0:127)
+      call prefix_root(msg, cur, root, err)
+      call field_hold(error, err, msg, bump, snap, 'field: root at bump 0')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 1, 0, err)
+      call check(error, err == CAPNP_OK, 'field: struct before reinit')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. size(msg%arena_a) >= 128, 'field: reinit')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      snap = msg%arena_a(0:127)
+      call prefix_i64(msg, cur, root, 0_int64, 9_int64, 0_int64, err)
+      call field_hold(error, err, msg, bump, snap, 'field: stale prefix i64')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      call check(error, err == CAPNP_OK .and. size(msg%arena_a) >= 256, 'field: list init')
+      if (allocated(error)) return
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 0, 0, err)
+      call check(error, err == CAPNP_OK .and. root%off == 8_int64 .and. root%pwords == 0 .and. &
+                 msg%bump_len == 8_int64, 'field: zero-pointer struct')
+      if (allocated(error)) return
+      msg%arena_a(8:255) = int(z'5A', int8)
+      bump = msg%bump_len
+      wide = msg%arena_a(0:255)
+      vals(0) = 7_int32
+      call prefix_i32_list(msg, cur, root, 0, 1_int64, vals, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 msg%fix_a(1)%len == bump .and. all(msg%arena_a(0:255) == wide), &
+                 'field: list slot past zero pointers')
+      if (allocated(error)) return
+      cur = prefix_t()
+      call prefix_i32_list(msg, cur, root, 0, 1_int64, vals, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:255) == wide), 'field: cold list slot')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 0, 1, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == 16_int64, 'field: one pointer')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      snap = msg%arena_a(0:127)
+      call prefix_i32_list(msg, cur, root, -1, 1_int64, vals, err)
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 msg%fix_a(1)%len == bump .and. all(msg%arena_a(0:127) == snap), &
+                 'field: negative list slot')
+      if (allocated(error)) return
+      call prefix_i32_list(msg, cur, root, 0, 1_int64, vals, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump + 8_int64, &
+                 'field: fitting list slot')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 0, 1, err)
+      cur = prefix_t()
+      bump = msg%bump_len
+      call prefix_i32_list(msg, cur, root, 0, 1_int64, vals, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == bump + 8_int64, &
+                 'field: cold fitting list slot')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      root = capnp_new_list(msg, CAPNP_SZ_FOUR, 1_int64, err)
+      call check(error, err == CAPNP_OK .and. root%kind /= CAPNP_PK_STRUCT, 'field: list host')
+      if (allocated(error)) return
+      call prefix_bind(msg, cur)
+      bump = msg%bump_len
+      snap = msg%arena_a(0:127)
+      call prefix_i32_list(msg, cur, root, 0, 1_int64, vals, err)
+      call check(error, err == CAPNP_ERR_KIND .and. msg%bump_len == bump .and. &
+                 msg%fix_a(1)%len == bump .and. all(msg%arena_a(0:127) == snap), &
+                 'field: list host rejected')
+      call capnp_message_free(msg)
+
+      call capnp_message_init_builder(msg, err)
+      call prefix_bind(msg, cur)
+      call prefix_struct(msg, cur, root, 0, 1, err)
+      call check(error, err == CAPNP_OK .and. root%off == 8_int64 .and. &
+                 msg%bump_len == 16_int64, 'field: list host before stale cursor')
+      if (allocated(error)) return
+      call prefix_struct(msg, cur, extra, 0, 1, err)
+      call check(error, err == CAPNP_OK .and. msg%bump_len == 24_int64 .and. &
+                 cur%len == 24_int64, 'field: cursor past the shortened end')
+      if (allocated(error)) return
+      msg%bump_len = 16_int64
+      msg%fix_a(1)%len = 16_int64
+      stale = cur%len
+      vals(0) = 0_int32
+      call prefix_i32_list(msg, cur, root, 0, 0_int64, vals, err)
+      got = capnp_getp(root, 0, gerr)
+      call check(error, err == CAPNP_OK .and. gerr == CAPNP_OK .and. &
+                 msg%bump_len == 16_int64 .and. msg%fix_a(1)%len == 16_int64 .and. &
+                 got%off <= msg%bump_len .and. got%off /= stale, &
+                 'field: stale zero-length list')
+      call capnp_message_free(msg)
+   end subroutine test_prefix_field_span
+
+   !> Each prefix store against the ordinary setter, live and cold.
+   subroutine test_prefix_contract(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: amsg, bmsg
+      type(capnp_ptr_t) :: aroot, broot, blst
+      type(prefix_t) :: acur, bcur
+      type(capnp_segment_t), pointer :: asegs(:), bsegs(:)
+      type(capnp_plan_field_t) :: pf
+      integer(int32), target :: vals(0:0)
+      integer(int8), target :: abuf(0:63), bbuf(0:63)
+      integer(int8), pointer :: aptr(:), bptr(:)
+      integer(int64) :: off
+      integer :: err, ea, eb
+      vals(0) = 7_int32
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. acur%live, 'contract: open')
+      if (allocated(error)) return
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live i64')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call prefix_i64(amsg, acur, aroot, 8_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 8_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: i64 past word')
+      if (allocated(error)) return
+      call prefix_f64(amsg, acur, aroot, 8_int64, 1.5_real64, 0.0_real64, ea)
+      call capnp_set_f64(broot, 8_int64, 1.5_real64, eb, default=0.0_real64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: f64 past word')
+      if (allocated(error)) return
+      call prefix_f32(amsg, acur, aroot, 8_int64, 1.5_real32, 0.0_real32, ea)
+      call capnp_set_f32(broot, 8_int64, 1.5_real32, eb, default=0.0_real32)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: f32 past word')
+      if (allocated(error)) return
+      call prefix_bool(amsg, acur, aroot, 64_int64, .true., .false., ea)
+      call capnp_set_bool(broot, 64_int64, .true., eb, default=.false.)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: bool past word')
+      if (allocated(error)) return
+      pf%tw = TYPE_INT64
+      pf%off = 1_int64
+      call prefix_put_int(amsg, acur, aroot, pf, 9_int64, ea)
+      call capnp_set_i64(broot, 8_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: put int64 past')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call prefix_f64(amsg, acur, aroot, 0_int64, 1.5_real64, 0.0_real64, ea)
+      call capnp_set_f64(broot, 0_int64, 1.5_real64, eb, default=0.0_real64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live f64')
+      if (allocated(error)) return
+      call prefix_f32(amsg, acur, aroot, 4_int64, 1.5_real32, 0.0_real32, ea)
+      call capnp_set_f32(broot, 4_int64, 1.5_real32, eb, default=0.0_real32)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live f32')
+      if (allocated(error)) return
+      call prefix_bool(amsg, acur, aroot, 0_int64, .true., .false., ea)
+      call capnp_set_bool(broot, 0_int64, .true., eb, default=.false.)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live bool')
+      if (allocated(error)) return
+      pf%off = 0_int64
+      call prefix_put_int(amsg, acur, aroot, pf, 4_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 4_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live put int64')
+      if (allocated(error)) return
+      call prefix_root(amsg, acur, aroot, ea)
+      call capnp_set_root(bmsg, broot, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live root')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 0, 1, err)
+      call check(error, err == CAPNP_OK, 'contract: text host')
+      if (allocated(error)) return
+      call prefix_text(amsg, acur, aroot, 0, 'Q', ea)
+      call capnp_set_text(broot, 0, 'Q', eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live text')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 0, 1, err)
+      vals(0) = 3_int32
+      call prefix_i32_list(amsg, acur, aroot, 0, 1_int64, vals, ea)
+      blst = capnp_new_list(bmsg, CAPNP_SZ_FOUR, 1_int64, eb, zero=.false.)
+      if (eb == CAPNP_OK) call capnp_setp(broot, 0, blst, eb)
+      if (eb == CAPNP_OK) call capnp_list_set_slice_i32(blst, 0_int64, 1_int64, vals, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: live list')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call capnp_message_init_builder(amsg, err)
+      call capnp_message_init_builder(bmsg, err)
+      aroot = capnp_new_composite_list(amsg, 1_int64, 0, 1, err)
+      broot = capnp_new_composite_list(bmsg, 1_int64, 0, 1, err)
+      call check(error, err == CAPNP_OK .and. aroot%kind /= CAPNP_PK_STRUCT, &
+                 'contract: composite host')
+      if (allocated(error)) return
+      call prefix_bind(amsg, acur)
+      call prefix_bind(bmsg, bcur)
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: composite i64')
+      if (allocated(error)) return
+      call prefix_text(amsg, acur, aroot, 0, 'Q', ea)
+      call capnp_set_text(broot, 0, 'Q', eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: composite text')
+      if (allocated(error)) return
+      blst = capnp_ptr_t()
+      call prefix_i32_list(amsg, acur, aroot, 0, 1_int64, vals, ea)
+      call capnp_setp(broot, 0, blst, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: composite list')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 0, 1, err)
+      call capnp_message_init_builder(amsg, err)
+      call capnp_message_init_builder(bmsg, err)
+      acur = prefix_t()
+      bcur = prefix_t()
+      blst = capnp_ptr_t()
+      call prefix_i32_list(amsg, acur, aroot, 0, 1_int64, vals, ea)
+      call capnp_setp(broot, 0, blst, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: cold stale list')
+      if (allocated(error)) return
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: cold stale i64')
+      if (allocated(error)) return
+      call prefix_text(amsg, acur, aroot, 0, 'ab', ea)
+      call capnp_set_text(broot, 0, 'ab', eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: cold stale text')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 0, 2, err)
+      call check(error, err == CAPNP_OK .and. amsg%bump_len == 24_int64, &
+                 'contract: two pointers')
+      if (allocated(error)) return
+      amsg%bump_len = 16_int64
+      amsg%fix_a(1)%len = 16_int64
+      bmsg%bump_len = 16_int64
+      bmsg%fix_a(1)%len = 16_int64
+      acur = prefix_t()
+      ! Slot 0 still fits in 16 bytes, so capnp_setp accepts it. Placing the
+      ! list would grow 16 to 24. capnp_seg_live rejects the short struct
+      ! first, and the prefix list does too.
+      call capnp_seg_live(aroot, ea)
+      call prefix_i32_list(amsg, acur, aroot, 0, 1_int64, vals, eb)
+      call check(error, ea == CAPNP_ERR_BOUNDS .and. eb == ea .and. &
+                 amsg%bump_len == 16_int64 .and. amsg%fix_a(1)%len == 16_int64 .and. &
+                 bmsg%bump_len == 16_int64, 'contract: cold short list')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      amsg%nsegs = 0
+      bmsg%nsegs = 0
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: nsegs 0')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      amsg%fix_a(1)%bump_at = 0_int64
+      amsg%fix_a(1)%len = 8_int64
+      bmsg%fix_a(1)%bump_at = 0_int64
+      bmsg%fix_a(1)%len = 8_int64
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: cleared bump')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call capnp_arena_alloc_in(amsg, 1, 1_int64, off, ea)
+      call capnp_arena_alloc_in(bmsg, 1, 1_int64, off, eb)
+      call check(error, ea == CAPNP_OK .and. eb == CAPNP_OK, 'contract: alloc in seg 1')
+      if (allocated(error)) return
+      call prefix_i64(amsg, acur, aroot, 0_int64, 11_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 11_int64, eb, default=0_int64)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: after alloc in')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call capnp_message_init_builder(amsg, err)
+      call capnp_message_init_builder(bmsg, err)
+      aroot = capnp_new_composite_list(amsg, 1_int64, 0, 1, err)
+      broot = capnp_new_composite_list(bmsg, 1_int64, 0, 1, err)
+      call capnp_message_init_builder(amsg, err)
+      call capnp_message_init_builder(bmsg, err)
+      acur = prefix_t()
+      blst = capnp_ptr_t()
+      call prefix_i32_list(amsg, acur, aroot, 0, 1_int64, vals, ea)
+      call capnp_setp(broot, 0, blst, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: stale composite')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 0, 1, err)
+      aroot%frozen = .true.
+      broot%frozen = .true.
+      blst = capnp_ptr_t()
+      call prefix_i32_list(amsg, acur, aroot, 0, 1_int64, vals, ea)
+      call capnp_setp(broot, 0, blst, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: frozen list')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call capnp_message_init_builder(amsg, err)
+      call capnp_message_init_builder(bmsg, err)
+      call prefix_bind(amsg, acur)
+      call prefix_struct(amsg, acur, aroot, 1, 0, ea)
+      call capnp_place_struct(broot, bmsg, 1, 0, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: struct vs place')
+      if (allocated(error)) return
+      call prefix_struct(amsg, acur, aroot, -1, 0, ea)
+      call capnp_place_struct(broot, bmsg, -1, 0, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: struct arg')
+      if (allocated(error)) return
+      acur = prefix_t()
+      call prefix_struct(amsg, acur, aroot, 1, 1, ea)
+      call capnp_place_struct(broot, bmsg, 1, 1, eb)
+      call contract_same(error, ea, eb, amsg, bmsg, 'contract: cold struct')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call capnp_message_table(amsg, asegs)
+      call capnp_message_table(bmsg, bsegs)
+      ! Bytes past the live prefix are uninitialized. The view starts from
+      ! that prefix and a shared sentinel, so a wild store is visible.
+      abuf = int(z'A5', int8)
+      bbuf = int(z'A5', int8)
+      off = amsg%fix_a(1)%len
+      abuf(0:off - 1) = amsg%arena_a(0:off - 1)
+      bbuf(0:off - 1) = bmsg%arena_a(0:off - 1)
+      aptr => abuf
+      bptr => bbuf
+      call capnp_segment_view(asegs(1), aptr, 64_int64)
+      call capnp_segment_view(bsegs(1), bptr, 64_int64)
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call check(error, ea == eb .and. ea == CAPNP_OK .and. all(abuf == bbuf), &
+                 'contract: segment view')
+      if (allocated(error)) return
+      call prefix_bind(amsg, acur)
+      call check(error, .not. acur%live, 'contract: view is not a prefix')
+      if (allocated(error)) return
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call capnp_message_table(amsg, asegs)
+      call capnp_message_table(bmsg, bsegs)
+      abuf = int(z'A5', int8)
+      bbuf = int(z'A5', int8)
+      off = amsg%fix_a(1)%len
+      abuf(0:off - 1) = amsg%arena_a(0:off - 1)
+      bbuf(0:off - 1) = bmsg%arena_a(0:off - 1)
+      aptr => abuf
+      bptr => bbuf
+      call capnp_segment_view(asegs(1), aptr, 8_int64)
+      call capnp_segment_view(bsegs(1), bptr, 8_int64)
+      call prefix_i64(amsg, acur, aroot, 0_int64, 9_int64, 0_int64, ea)
+      call capnp_set_i64(broot, 0_int64, 9_int64, eb, default=0_int64)
+      call check(error, ea == eb .and. ea == CAPNP_ERR_BOUNDS .and. all(abuf == bbuf), &
+                 'contract: short segment view')
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+   end subroutine test_prefix_contract
+
+   !> A handle on another message takes the ordinary setter, not the cursor.
+   subroutine test_prefix_foreign_root(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: amsg, bmsg, cmsg, dmsg
+      type(capnp_ptr_t) :: aroot, broot, croot, droot, lst, dlst
+      type(prefix_t) :: acur, bcur, ccur, dcur
+      type(capnp_plan_field_t) :: pf
+      integer(int8), allocatable :: snap(:)
+      integer(int32) :: vals(0:1), i0, i1, j0, j1
+      integer :: err, ea, eb
+      logical :: list_ok
+      vals = [5_int32, 6_int32]
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 1, err)
+      call pair_open(cmsg, dmsg, ccur, dcur, croot, droot, 1, 1, err)
+      call check(error, err == CAPNP_OK, 'foreign: open')
+      if (allocated(error)) return
+      snap = amsg%arena_a(0:amsg%fix_a(1)%len - 1)
+      call prefix_i64(amsg, acur, broot, 0_int64, 77_int64, 0_int64, ea)
+      call capnp_set_i64(droot, 0_int64, 77_int64, eb, default=0_int64)
+      call check(error, ea == eb .and. ea == CAPNP_OK .and. wire_same(bmsg, dmsg) .and. &
+                 capnp_get_i64(broot, 0_int64) == 77_int64 .and. foreign_quiet(amsg, snap), &
+                 'foreign: i64')
+      if (allocated(error)) return
+      ! Bit 64 is past a 1-word struct. A later text store overwrites that
+      ! pointer word, so this result has to be checked before that store.
+      call prefix_bool(amsg, acur, broot, 64_int64, .true., .false., ea)
+      call capnp_set_bool(droot, 64_int64, .true., eb, default=.false.)
+      call check(error, ea == eb .and. ea == CAPNP_ERR_BOUNDS .and. &
+                 capnp_get_i64(broot, 0_int64) == 77_int64 .and. &
+                 wire_same(bmsg, dmsg) .and. foreign_quiet(amsg, snap), &
+                 'foreign: bool bit 64')
+      if (allocated(error)) return
+      call prefix_f64(amsg, acur, broot, 0_int64, 1.5_real64, 0.0_real64, ea)
+      call capnp_set_f64(droot, 0_int64, 1.5_real64, eb, default=0.0_real64)
+      call check(error, ea == eb .and. ea == CAPNP_OK .and. wire_same(bmsg, dmsg) .and. &
+                 capnp_get_f64(broot, 0_int64) == 1.5_real64 .and. foreign_quiet(amsg, snap), &
+                 'foreign: f64')
+      if (allocated(error)) return
+      call prefix_f32(amsg, acur, broot, 4_int64, 2.5_real32, 0.0_real32, ea)
+      call capnp_set_f32(droot, 4_int64, 2.5_real32, eb, default=0.0_real32)
+      call check(error, ea == eb .and. ea == CAPNP_OK .and. wire_same(bmsg, dmsg) .and. &
+                 capnp_get_f32(broot, 4_int64) == 2.5_real32 .and. foreign_quiet(amsg, snap), &
+                 'foreign: f32')
+      if (allocated(error)) return
+      pf%tw = TYPE_INT64
+      pf%off = 0_int64
+      call prefix_put_int(amsg, acur, broot, pf, 78_int64, ea)
+      call capnp_set_i64(droot, 0_int64, 78_int64, eb, default=0_int64)
+      call check(error, ea == eb .and. ea == CAPNP_OK .and. wire_same(bmsg, dmsg) .and. &
+                 capnp_get_i64(broot, 0_int64) == 78_int64 .and. foreign_quiet(amsg, snap), &
+                 'foreign: put int')
+      if (allocated(error)) return
+      call prefix_text(amsg, acur, broot, 0, 'hi', ea)
+      call capnp_set_text(droot, 0, 'hi', eb)
+      call check(error, ea == eb .and. ea == CAPNP_OK .and. wire_same(bmsg, dmsg) .and. &
+                 foreign_quiet(amsg, snap), 'foreign: text')
+      if (allocated(error)) return
+      call prefix_i32_list(amsg, acur, broot, 0, 2_int64, vals, ea)
+      dlst = capnp_new_list(cmsg, CAPNP_SZ_FOUR, 2_int64, eb, zero=.false.)
+      if (eb == CAPNP_OK) call capnp_list_set_slice_i32(dlst, 0_int64, 2_int64, vals, eb)
+      if (eb == CAPNP_OK) call capnp_setp(droot, 0, dlst, eb)
+      i0 = 0_int32
+      i1 = 0_int32
+      j0 = 0_int32
+      j1 = 0_int32
+      if (ea == CAPNP_OK) then
+         lst = capnp_getp(broot, 0, err)
+         if (err == CAPNP_OK) i0 = capnp_list_get_i32(lst, 0_int64, err)
+         if (err == CAPNP_OK) i1 = capnp_list_get_i32(lst, 1_int64, err)
+         if (err /= CAPNP_OK) ea = err
+      end if
+      if (eb == CAPNP_OK) then
+         dlst = capnp_getp(droot, 0, err)
+         if (err == CAPNP_OK) j0 = capnp_list_get_i32(dlst, 0_int64, err)
+         if (err == CAPNP_OK) j1 = capnp_list_get_i32(dlst, 1_int64, err)
+         if (err /= CAPNP_OK) eb = err
+      end if
+      list_ok = ea == eb .and. ea == CAPNP_OK
+      if (list_ok) list_ok = capnp_list_len(lst) == 2_int64 .and. &
+         capnp_list_len(dlst) == 2_int64 .and. i0 == 5_int32 .and. i1 == 6_int32 .and. &
+         j0 == 5_int32 .and. j1 == 6_int32
+      call check(error, list_ok .and. all(amsg%arena_a(0:23) == snap), &
+                 'foreign: list values')
+      if (allocated(error)) return
+      call prefix_root(amsg, acur, broot, ea)
+      call capnp_set_root(cmsg, droot, eb)
+      croot = capnp_root(amsg, err)
+      droot = capnp_root(cmsg, err)
+      call check(error, ea == eb .and. ea == CAPNP_OK .and. err == CAPNP_OK .and. &
+                 capnp_get_i64(croot, 0_int64) == 78_int64 .and. &
+                 capnp_get_i64(droot, 0_int64) == 78_int64, 'foreign: root copies')
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+      call capnp_message_free(cmsg)
+      call capnp_message_free(dmsg)
+   end subroutine test_prefix_foreign_root
+
+   !> A cursor kept across a segment view does not place past the view.
+   subroutine test_prefix_struct_view(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: amsg, bmsg
+      type(capnp_ptr_t) :: aroot, broot
+      type(prefix_t) :: acur, bcur
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), target :: abuf(0:15), bbuf(0:15)
+      integer(int8), pointer :: aptr(:), bptr(:)
+      integer :: err, ea, eb
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. amsg%fix_a(1)%len == 16_int64, 'view: open')
+      if (allocated(error)) return
+      abuf = amsg%arena_a(0:15)
+      bbuf = bmsg%arena_a(0:15)
+      aptr => abuf
+      bptr => bbuf
+      call capnp_message_table(amsg, segs)
+      call capnp_segment_view(segs(1), aptr, 16_int64)
+      call capnp_message_table(bmsg, segs)
+      call capnp_segment_view(segs(1), bptr, 16_int64)
+      call prefix_struct(amsg, acur, aroot, 4, 0, ea)
+      call capnp_place_struct(broot, bmsg, 4, 0, eb)
+      call check(error, ea == eb .and. aroot%seg == broot%seg .and. &
+                 amsg%nsegs == bmsg%nsegs .and. amsg%fix_a(1)%len == 16_int64, &
+                 'view: struct placed like capnp_place_struct')
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+   end subroutine test_prefix_struct_view
+
+   !> A cursor bound while segment 1 is the arena must not write that arena
+   !> after the segment moves to loose storage and the builder is rewound.
+   subroutine test_prefix_rewind_loose(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: amsg, bmsg
+      type(prefix_t) :: acur
+      type(capnp_ptr_t) :: aroot, broot
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), pointer :: abytes(:), bbytes(:)
+      integer :: err, ea, eb
+      integer(int64) :: n, cap
+      logical :: same
+      nullify (abytes, bbytes)
+      call capnp_message_init_builder(amsg, err)
+      call capnp_message_init_builder(bmsg, ea)
+      call check(error, err == CAPNP_OK .and. ea == CAPNP_OK, 'loose: open')
+      if (allocated(error)) return
+      call prefix_bind(amsg, acur)
+      call capnp_message_table(amsg, segs)
+      cap = segs(1)%cap
+      call capnp_seg_reserve(segs(1), cap + 64_int64, err)
+      call capnp_message_table(bmsg, segs)
+      call capnp_seg_reserve(segs(1), cap + 64_int64, ea)
+      call check(error, acur%live .and. acur%len == 8_int64 .and. &
+                 err == CAPNP_OK .and. ea == CAPNP_OK, 'loose: detached')
+      if (allocated(error)) then
+         call capnp_message_free(amsg)
+         call capnp_message_free(bmsg)
+         return
+      end if
+      call check(error, capnp_builder_rewind(amsg) .and. capnp_builder_rewind(bmsg), &
+                 'loose: rewind')
+      if (allocated(error)) then
+         call capnp_message_free(amsg)
+         call capnp_message_free(bmsg)
+         return
+      end if
+      call prefix_struct(amsg, acur, aroot, 1, 0, ea)
+      call prefix_i64(amsg, acur, aroot, 0_int64, 77_int64, 0_int64, eb)
+      call capnp_place_struct(broot, bmsg, 1, 0, err)
+      if (err == CAPNP_OK) call capnp_set_i64(broot, 0_int64, 77_int64, err, default=0_int64)
+      call capnp_message_table(amsg, segs)
+      call capnp_seg_view(segs(1), abytes, amsg)
+      call capnp_message_table(bmsg, segs)
+      call capnp_seg_view(segs(1), bbytes, bmsg)
+      same = associated(abytes) .and. associated(bbytes)
+      n = amsg%fix_a(1)%len
+      if (same) same = n == bmsg%fix_a(1)%len .and. n >= 16_int64
+      if (same) same = n <= size(abytes, kind=int64)
+      if (same) same = n <= size(bbytes, kind=int64)
+      if (same) same = all(abytes(0:n - 1) == bbytes(0:n - 1))
+      call check(error, ea == CAPNP_OK .and. eb == CAPNP_OK .and. err == CAPNP_OK .and. &
+                 same .and. capnp_get_i64(aroot, 0_int64) == 77_int64, &
+                 'loose: store is in the segment')
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+   end subroutine test_prefix_rewind_loose
+
+   subroutine pair_open(amsg, bmsg, acur, bcur, aroot, broot, dw, pw, err)
+      type(capnp_message_t), intent(inout), target :: amsg, bmsg
+      type(prefix_t), intent(out) :: acur, bcur
+      type(capnp_ptr_t), intent(out) :: aroot, broot
+      integer, intent(in) :: dw, pw
+      integer, intent(out) :: err
+      integer :: eb
+      call capnp_message_init_builder(amsg, err)
+      if (err /= CAPNP_OK) return
+      call capnp_message_init_builder(bmsg, eb)
+      if (eb /= CAPNP_OK) then
+         err = eb
+         return
+      end if
+      call prefix_bind(amsg, acur)
+      call prefix_bind(bmsg, bcur)
+      call prefix_struct(amsg, acur, aroot, dw, pw, err)
+      if (err /= CAPNP_OK) return
+      call prefix_struct(bmsg, bcur, broot, dw, pw, eb)
+      err = eb
+   end subroutine pair_open
+
+   subroutine contract_same(error, ea, eb, amsg, bmsg, tag)
+      type(error_type), allocatable, intent(inout) :: error
+      integer, intent(in) :: ea, eb
+      type(capnp_message_t), intent(in) :: amsg, bmsg
+      character(len=*), intent(in) :: tag
+      if (allocated(error)) return
+      ! The used prefix is the wire image. Capacity past len is not.
+      call check(error, ea == eb .and. amsg%bump_len == bmsg%bump_len .and. &
+                 amsg%fix_a(1)%len == bmsg%fix_a(1)%len .and. &
+                 amsg%fix_a(1)%len >= 0_int64 .and. &
+                 amsg%fix_a(1)%len <= size(amsg%arena_a, kind=int64) .and. &
+                 bmsg%fix_a(1)%len <= size(bmsg%arena_a, kind=int64) .and. &
+                 (amsg%fix_a(1)%len == 0_int64 .or. &
+                  all(amsg%arena_a(0:amsg%fix_a(1)%len - 1) == &
+                      bmsg%arena_a(0:bmsg%fix_a(1)%len - 1))), tag)
+   end subroutine contract_same
+
+   subroutine field_hold(error, err, msg, bump, snap, tag)
+      type(error_type), allocatable, intent(inout) :: error
+      integer, intent(in) :: err
+      type(capnp_message_t), intent(in) :: msg
+      integer(int64), intent(in) :: bump
+      integer(int8), intent(in) :: snap(0:127)
+      character(len=*), intent(in) :: tag
+      if (allocated(error)) return
+      call check(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                 all(msg%arena_a(0:127) == snap), tag)
+   end subroutine field_hold
+
+   logical function foreign_quiet(msg, snap) result(ok)
+      type(capnp_message_t), intent(in) :: msg
+      integer(int8), intent(in) :: snap(:)
+      integer(int64) :: n
+      n = size(snap, kind=int64)
+      ok = msg%fix_a(1)%len == n .and. n > 0_int64 .and. &
+           all(msg%arena_a(0:n - 1) == snap)
+   end function foreign_quiet
+
+   logical function wire_same(a, b) result(ok)
+      type(capnp_message_t), intent(in) :: a, b
+      integer(int64) :: n
+      n = a%fix_a(1)%len
+      ok = a%bump_len == b%bump_len .and. n == b%fix_a(1)%len .and. n >= 0_int64 .and. &
+           n <= size(a%arena_a, kind=int64) .and. n <= size(b%arena_a, kind=int64) .and. &
+           (n == 0_int64 .or. all(a%arena_a(0:n - 1) == b%arena_a(0:n - 1)))
+   end function wire_same
+
+   subroutine hold_store(error, err, msg, nsegs, bump, tag)
+      type(error_type), allocatable, intent(inout) :: error
+      integer, intent(in) :: err, nsegs
+      type(capnp_message_t), intent(in) :: msg
+      integer(int64), intent(in) :: bump
+      character(len=*), intent(in) :: tag
+      if (allocated(error)) return
+      call check(error, err /= CAPNP_OK .and. msg%nsegs == nsegs .and. &
+                 msg%bump_len == bump, tag)
+   end subroutine hold_store
 
 end module test_wire

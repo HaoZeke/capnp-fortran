@@ -1,0 +1,174 @@
+#+title: Performance
+#+options: toc:2 num:t
+
+You copy a primitive list with 1 procedure call. A per-element loop
+calls =capnp_list_get_<T>= or =capnp_list_set_<T>= once per element, and
+each call checks that element. The bulk procedures check the list once,
+then copy.
+
+* Procedures
+
+| Call | What it copies |
+|------+----------------|
+| =capnp_list_set_items_<T>= / =capnp_list_get_items_<T>= | the whole list, into an array you allocate |
+| =capnp_list_set_slice_<T>= / =capnp_list_get_slice_<T>= | =count= elements from =offset= |
+| =capnp_list_set_all_<U>= | the whole list, after a length check, through the slice copy |
+| =capnp_list_get_all_<U>= | allocates =arr=, then reads 1 element at a time |
+
+=<T>= is =i8=, =i16=, =i32=, =i64=, =f32=, =f64=, or =bool=.
+=<U>= is =i8=, =i16=, =i32=, =i64=, or =bool=. =f32= and =f64= use
+=capnp_list_get_items_f32= or =capnp_list_get_items_f64=.
+
+For =set_items=, =get_items=, and =set_all=, =size(arr)= equals
+=capnp_list_len=. For a slice, =size(arr)= is at least =count=. The
+dummy array is declared =arr(0:)=. You can pass a 1-based array. The
+procedure uses =size(arr)=, not the lower bound you declared.
+
+That dummy array slice returns before the element-kind check.
+The length is 0. A negative slice count returns =CAPNP_ERR_ARG=.
+A slice outside the list returns
+=CAPNP_ERR_BOUNDS=. The wrong element kind returns =CAPNP_ERR_KIND=.
+A frozen handle returns =CAPNP_ERR_ARG= on a write.
+
+You allocate a primitive list with =capnp_new_list(msg, esize, count, err)=.
+
+| Fortran kind | =esize= |
+|--------------+---------|
+| =integer(int8)= | =CAPNP_SZ_BYTE= |
+| =integer(int16)= | =CAPNP_SZ_TWO= |
+| =integer(int32)= and =real(real32)= | =CAPNP_SZ_FOUR= |
+| =integer(int64)= and =real(real64)= | =CAPNP_SZ_EIGHT= |
+| =logical= | =CAPNP_SZ_BIT= |
+
+On a little-endian host, the slice procedures for =i8=, =i16=, =i32=,
+=i64=, =f32=, and =f64= call =capnp_memcpy=.
+That call runs when the stride equals the kind width and the array is contiguous.
+=capnp_list_get_slice_bool= and =capnp_list_set_slice_bool= walk the bit
+list after that single bounds check. The bulk copy states no timings.
+
+* Run the 4-element copy
+
+The program is =example/bulk_list/bulk_list.f90=. It writes 4 =Int32=
+values with =capnp_list_set_items_i32= and reads them with
+=capnp_list_get_all_i32=. Run this from the repository root after the
+tutorial build, in 1 shell. The =moddir= and =lib= lines are the same
+ones the tutorial uses.
+
+#+begin_src console
+$ pixi install
+$ pixi run build
+$ moddir=$(dirname "$(find build/gfortran_* -name capnp.mod -print -quit)")
+$ lib=$(find build/gfortran_* -name libcapnp.a -print -quit)
+$ test -f "$moddir/capnp.mod"
+$ test -f "$lib"
+$ work=$(mktemp -d)
+$ pixi run gfortran -I"$moddir" example/bulk_list/bulk_list.f90 "$lib" -lpthread -o "$work/bulk_list"
+$ "$work/bulk_list"
+#+end_src
+
+The program prints:
+
+#+begin_src text
+11
+#+end_src
+
+* Compact text and JSON
+
+=capnp_text_encode= and =capnp_json_encode= with ~pretty=.false.~ write
+one line. =capnp_text_decode= and =capnp_json_decode= read that line.
+The record has =id= 42, =score= 1.5, =flag= true, =name= =ada=, and
+=xs= holding 4, 256, or 4096 =int32= values.
+
+The times are nanoseconds. Each round reports the median of 31 samples.
+The table is the median of 5 interleaved rounds on one machine.
+The compiler is gfortran 13.3.0 with the release profile,
+=-O3 -march=native=, and the process is pinned to 1 core.
+develop, capnp-fortran, and c-capnproto ran in the same rounds.
+Each round rotated the order of the programs.
+c-capnproto is its CMake Release build with =-march=native=.
+That build uses =-O3 -DNDEBUG=, C99, and position-independent code.
+The c-capnproto bench sets =traversal_used= and =decode_err= to 0
+before each text encode and each JSON encode.
+Every c-capnproto encode wrote the full message.
+4 text elements occupy 68 bytes.
+1228 bytes hold 256 text elements.
+23525 bytes hold 4096 text elements.
+4 JSON elements occupy 63 bytes.
+971 bytes hold 256 JSON elements.
+19428 bytes hold 4096 JSON elements.
+
+| Row | N | develop | capnp-fortran | c-capnproto |
+|-----+---+---------+---------------+-------------|
+| text decode | 4 | 11764 | 564 | 1634 |
+| text decode | 256 | 129120 | 2014 | 25327 |
+| text decode | 4096 | 2081179 | 25158 | 380159 |
+| JSON decode | 4 | 11386 | 583 | 2296 |
+| JSON decode | 256 | 59307 | 2097 | 31008 |
+| JSON decode | 4096 | 815559 | 26687 | 476166 |
+| text encode | 4 | 8225 | 389 | 818 |
+| text encode | 256 | 39857 | 1948 | 12890 |
+| text encode | 4096 | 509897 | 34410 | 197983 |
+| JSON encode | 4 | 15112 | 543 | 1250 |
+| JSON encode | 256 | 47023 | 1992 | 15585 |
+| JSON encode | 4096 | 582918 | 33823 | 235239 |
+
+Decode of 4096 text elements takes 25158 ns, which is 0.066 of
+c-capnproto and 0.012 of develop.
+JSON decode at 4096 elements takes 26687 ns, 0.056 of c-capnproto,
+0.033 of develop.
+Encoding 4096 text elements takes 34410 ns, 0.174 of c-capnproto,
+0.067 of develop.
+The 4096 JSON encode takes 33823 ns, 0.144 of c-capnproto, 0.058 of
+develop.
+The 4-element rows are 564 ns, 583 ns, 389 ns, and 543 ns.
+Each is below the c-capnproto time.
+
+The table includes these 0.5.0 checks.
+=capnp_codec_new_struct= and =capnp_codec_alloc_list= return =CAPNP_ERR_BOUNDS= before they allocate.
+=capnp_list_set_slice= returns that error before it writes.
+Union pointer init does the same before it allocates.
+=dyn_copy_default= and =dyn_copy_member= do the same before they allocate.
+=capnp_set= and =capnp_list_set= do the same before they write.
+=capnp_set_which= and =capnp_set_root= do the same before they write.
+=prefix_bool= and =prefix_i64= compare the field end with the data section.
+=prefix_f64= and =prefix_f32= do the same.
+=prefix_put_int= does the same.
+=prefix_root= requires its 8-byte word inside the live length.
+=prefix_text= and =prefix_i32_list= require the pointer word to end inside the struct.
+=prefix_i32_list= checks the slot before =capnp_place_list=.
+A slot outside the pointer section returns =CAPNP_ERR_BOUNDS= before that call.
+A host whose kind differs from a struct returns =CAPNP_ERR_KIND= before that call.
+The compare is inlined in each of those routines.
+Each compare requires the struct to end inside the live length.
+The compare returns =CAPNP_ERR_BOUNDS= before the call writes.
+A rejected call leaves the bump length and the arena bytes unchanged.
+A field that fits still stores.
+A =prefix_struct= whose cursor length differs from the live length uses =capnp_place_struct=.
+A zero-size =prefix_struct= keeps its offset inside the live length.
+The bump length stays the same on that zero-size call.
+A zero-length =prefix_i32_list= keeps its landing inside the live length.
+The bump length stays the same on that zero-length call.
+A cursor length of 24 with a live length of 16 does the same.
+A live handle on those calls still returns =CAPNP_OK=.
+A live struct on segment 1 uses the fast path.
+The bump generation must still name that segment.
+Every other call uses the ordinary setter.
+The fast path still reads the bump length before each store.
+A handle on another message uses the ordinary setter.
+A cold =prefix_i32_list= calls =capnp_seg_live= before =capnp_place_list=.
+A composite list host returns =CAPNP_ERR_KIND= before any write.
+A message with 0 segments returns =CAPNP_ERR_BOUNDS= before a prefix store writes.
+A public segment view shorter than the field returns =CAPNP_ERR_BOUNDS= before a write.
+=capnp_arena_alloc_in= on segment 1 drops the prefix.
+=capnp_segment_view= on segment 1 does the same.
+Rewind drops the prefix when segment 1 is loose storage.
+A cursor from before that rewind uses the ordinary setter.
+The stored bytes are in that segment.
+The next store uses the ordinary setter.
+
+#+include: "../../example/bulk_list/bulk_list.f90" src fortran
+
+#+begin_export rst
+The message round trip is :doc:`tutorial`. Field accessors for generated
+structs are :doc:`codegen`.
+#+end_export

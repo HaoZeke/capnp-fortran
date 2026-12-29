@@ -28,8 +28,21 @@ contains
       if (allocated(tmp)) return
       pid = c_getpid()
       write (buf, '(i0)') pid
-      tmp = '/tmp/capnpf-limits-'//trim(buf)
+      tmp = tmp_parent()//'/capnpf-limits-'//trim(buf)
    end subroutine init_tmp
+
+   function tmp_parent() result(parent)
+      character(len=:), allocatable :: parent
+      character(len=512) :: env
+      integer :: n, st
+      call get_environment_variable('TMPDIR', env, length=n, status=st)
+      if (st /= 0 .or. n < 1) then
+         parent = '/tmp'
+         return
+      end if
+      parent = env(1:n)
+      if (parent(len(parent):len(parent)) == '/') parent = parent(:len(parent) - 1)
+   end function tmp_parent
 
    subroutine release_limits_tmp()
       if (.not. allocated(tmp)) return
@@ -164,7 +177,7 @@ contains
       type(capnp_dyn_schema_t), target :: schema
       type(capnp_message_t) :: msg
       type(capnp_ptr_t) :: root
-      character(len=:), allocatable :: src, body, out, num
+      character(len=:), allocatable :: src, out, num
       character(len=8) :: buf
       integer(int8), allocatable :: bytes(:)
       integer :: err, idx, i, n
@@ -174,21 +187,16 @@ contains
          return
       end if
       src = '@0xc1d2e3f405162738;'//achar(10)//'struct DeepG {'//achar(10)
-      body = '('
       do i = 0, n - 1
          write (buf, '(i0)') i
          num = trim(buf)
          src = src//'  g'//num//' :group {'//achar(10)
-         body = body//'g'//num//' = ('
       end do
       src = src//'  v @0 :UInt32;'//achar(10)
-      body = body//'v = 1'
       do i = 1, n
          src = src//'}'//achar(10)
-         body = body//')'
       end do
       src = src//'}'//achar(10)
-      body = body//')'
       call load_src(error, schema, src, 'deepg.capnp', 'deepg')
       if (allocated(error)) return
       idx = capnp_dyn_find(schema, 'DeepG', err)
@@ -197,8 +205,12 @@ contains
          call capnp_dyn_free(schema)
          return
       end if
-      call capnp_text_decode(schema, idx, body, msg, err)
-      call check_(error, err == CAPNP_OK, 'group text decode')
+      ! 70 groups share 1 data word. Text for those 70 groups is a 1.6.1
+      ! parse error, so the value is written on the struct.
+      call capnp_message_init_builder(msg, err)
+      if (err == CAPNP_OK) root = capnp_dyn_new_root(schema, idx, msg, err)
+      if (err == CAPNP_OK) call capnp_set_u32(root, 0_int64, 1_int64, err)
+      call check_(error, err == CAPNP_OK, 'group set')
       if (allocated(error)) then
          call capnp_message_free(msg)
          call capnp_dyn_free(schema)

@@ -112,6 +112,7 @@ contains
       if (err /= CAPNP_OK) return
       cap = capnp_ptr_t()
       cap%msg => msg
+      cap%live_gen = msg%live_gen
       cap%kind = CAPNP_PK_CAP
       call capnp_setp(root, 1, cap, err)
    end subroutine cap_message

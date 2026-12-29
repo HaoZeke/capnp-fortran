@@ -10,7 +10,7 @@ program smoke
    integer :: err
    integer(int8), allocatable :: bytes(:)
    type(rpc_conn_t), target :: conn
-   class(rpc_server_t), pointer :: none => null()
+   type(rpc_server_t), pointer :: none => null()
    integer :: fa, fb
 
    call capnp_message_init_builder(msg, err)

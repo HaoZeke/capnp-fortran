@@ -1,7 +1,7 @@
 project(
   'capnp-fortran',
   ['fortran', 'c'],
-  version: '0.4.5',
+  version: '0.5.0',
   license: 'MIT',
   default_options: ['warning_level=2', 'c_std=c11'],
 )
@@ -13,7 +13,7 @@ capnp_fsrc = files(
   'src/capnp_kinds.f90',
   'src/capnp_endian.F90',
   'src/capnp_pointer.f90',
-  'src/capnp_arena.f90',
+  'src/capnp_arena.F90',
   'src/capnp_message.f90',
   'src/capnp_any.f90',
   'src/capnp_packed.f90',
@@ -28,11 +28,13 @@ capnp_fsrc = files(
   'src/rpc_capnp.f90',
   'src/rpc_twoparty_capnp.f90',
   'src/rpc_threeparty_capnp.f90',
-  'src/capnp_rpc.f90',
+  'src/capnp_rpc.F90',
   'src/capnp_schema.f90',
   'src/capnp_dynamic.f90',
   'src/capnp_codec.f90',
+  'src/capnp_text_i32.f90',
   'src/capnp_text.f90',
+  'src/capnp_json_i32.f90',
   'src/capnp_json.f90',
   'src/stream_capnp.f90',
 )
@@ -67,7 +69,7 @@ meson.override_dependency('capnp-fortran', capnp_fortran_dep)
 # installed package rather than only from a build tree.
 capnpc_fortran = executable(
   'capnpc-fortran',
-  ['app/capnpc_emit.f90', 'app/main.f90'],
+  ['app/cmdline.c', 'app/capnpc_emit.f90', 'app/main.f90'],
   link_with: capnp_flib,
   link_language: 'fortran',
   install: true,
@@ -75,7 +77,7 @@ capnpc_fortran = executable(
 
 capnpf = executable(
   'capnpf',
-  ['app/os_errno.c', 'app/os_errno.f90', 'app/capnpf.f90'],
+  ['app/cmdline.c', 'app/os_errno.c', 'app/os_errno.f90', 'app/capnpf.f90'],
   link_with: capnp_flib,
   link_language: 'fortran',
   install: true,

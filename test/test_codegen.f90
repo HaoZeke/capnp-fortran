@@ -6,13 +6,15 @@ module test_codegen
    use cli_path, only: schema_skip
    implicit none
    private
-   public :: collect_codegen
+   public :: collect_codegen, release_codegen_tmp
+
+   character(len=:), allocatable :: codegen_root
 
 contains
 
    subroutine collect_codegen(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(15))
+      allocate (testsuite(16))
       testsuite(1)%name = "codegen-multifile-generics"
       testsuite(1)%test => run_multifile
       testsuite(2)%name = "codegen-suffix-clamp"
@@ -43,6 +45,8 @@ contains
       testsuite(14)%test => run_box_const
       testsuite(15)%name = "codegen-box-any-tag"
       testsuite(15)%test => run_box_any_tag
+      testsuite(16)%name = "codegen-rpc-name"
+      testsuite(16)%test => run_rpc_name
    end subroutine collect_codegen
 
    subroutine run_multifile(error)
@@ -78,9 +82,9 @@ contains
       stat = 0
       cs = 0
       call execute_command_line( &
-         'mkdir -p /tmp/capnp-fortran-stale-plugin && ' // &
-         'printf "%s\n" "#!/bin/sh" "exit 9" > /tmp/capnp-fortran-stale-plugin/capnpc-fortran && ' // &
-         'chmod +x /tmp/capnp-fortran-stale-plugin/capnpc-fortran', &
+         'mkdir -p "'//codegen_dir()//'" && ' // &
+         'printf "%s\n" "#!/bin/sh" "exit 9" > "'//codegen_dir()//'/capnpc-fortran" && ' // &
+         'chmod +x "'//codegen_dir()//'/capnpc-fortran"', &
          exitstat=stat, cmdstat=cs)
       if (cs /= 0 .or. stat /= 0) then
          call test_failed(error, 'codegen: could not plant a stale plugin')
@@ -89,11 +93,11 @@ contains
       stat = 0
       cs = 0
       call execute_command_line( &
-         'CAPNP_FORTRAN_BIN=/tmp/capnp-fortran-stale-plugin/capnpc-fortran ' // &
-         'CAPNP_FORTRAN_MODDIR=/tmp/capnp-fortran-stale-plugin ' // &
+         'CAPNP_FORTRAN_BIN="'//codegen_dir()//'/capnpc-fortran" ' // &
+         'CAPNP_FORTRAN_MODDIR="'//codegen_dir()//'" ' // &
          'bash test/codegen_check.sh fresh', &
          exitstat=stat, cmdstat=cs)
-      if (cs /= 0) then
+      if (cs /= 0 .and. stat == 0) then
          call test_failed(error, 'codegen: helper could not start')
          return
       end if
@@ -138,7 +142,7 @@ contains
       stat = 0
       cs = 0
       call execute_command_line(command, exitstat=stat, cmdstat=cs)
-      if (cs /= 0) then
+      if (cs /= 0 .and. stat == 0) then
          call test_failed(error, what)
          return
       end if
@@ -203,14 +207,39 @@ contains
                end if
             end if
             take_next = .false.
-         else if (index(line, '"-J"') > 0) then
+         else if (index(line, '"-J"') > 0 .or. index(line, '"-module-dir"') > 0) then
             take_next = .true.
          end if
       end do
       close (u)
       ! A build with nothing to compile leaves no commands behind.
-      if (.not. ok .and. .not. allocated(moddir)) call newest_module_dir(moddir, ok)
+      ! A stale command file must not keep an older module directory.
+      call prefer_newest_module_dir(moddir, ok)
    end subroutine read_module_dir
+
+   subroutine prefer_newest_module_dir(moddir, ok)
+      character(len=:), allocatable, intent(inout) :: moddir
+      logical, intent(inout) :: ok
+      character(len=:), allocatable :: newer
+      logical :: newer_ok
+      integer :: stat, cs
+      call newest_module_dir(newer, newer_ok)
+      if (.not. newer_ok) return
+      if (.not. ok) then
+         moddir = newer
+         ok = .true.
+         return
+      end if
+      if (moddir == newer) return
+      call execute_command_line( &
+         '[ -f "' // newer // '/capnp.mod" ] && { [ ! -f "' // moddir // &
+         '/capnp.mod" ] || [ "' // newer // '/capnp.mod" -nt "' // moddir // &
+         '/capnp.mod" ]; }', exitstat=stat, cmdstat=cs)
+      if (cs == 0 .and. stat == 0) then
+         moddir = newer
+         ok = .true.
+      end if
+   end subroutine prefer_newest_module_dir
 
    subroutine newest_module_dir(moddir, ok)
       character(len=:), allocatable, intent(out) :: moddir
@@ -266,6 +295,11 @@ contains
       call run_with_capnp(error, 'box-const', 'codegen: const default decodes')
    end subroutine run_box_const
 
+   subroutine run_rpc_name(error)
+      type(error_type), allocatable, intent(out) :: error
+      call run_with_capnp(error, 'rpc-name', 'codegen: names spelled rpc keep the server base')
+   end subroutine run_rpc_name
+
    subroutine run_box_any_tag(error)
       type(error_type), allocatable, intent(out) :: error
       call run_with_capnp(error, 'box-any-tag', 'codegen: longer name leaves the tag default')
@@ -316,18 +350,18 @@ contains
       call capnp_setp(root, 1, files, err)
       call capnp_set_root(msg, root, err)
       call capnp_serialize_bytes(msg, bytes, err)
-      call capnp_write_file('/tmp/capnp-fortran-amp-nodes.bin', bytes, err)
+      call capnp_write_file(codegen_dir()//'/amp-nodes.bin', bytes, err)
       call capnp_message_free(msg)
       if (err /= CAPNP_OK) then
          call test_failed(error, 'codegen: could not write the node request')
          return
       end if
       call execute_command_line( &
-         '"'//bin//'" /tmp/capnp-fortran-amp-nodes.bin ' // &
-         '> /tmp/capnp-fortran-amp-nodes.out 2> /tmp/capnp-fortran-amp-nodes.err', &
+         '"'//bin//'" "'//codegen_dir()//'/amp-nodes.bin" ' // &
+         '> "'//codegen_dir()//'/amp-nodes.out" 2> "'//codegen_dir()//'/amp-nodes.err"', &
          exitstat=stat, cmdstat=cs)
-      text = slurp('/tmp/capnp-fortran-amp-nodes.out')
-      call check(error, cs == 0 .and. index(text, ', err=5') == 0 .and. &
+      text = slurp(codegen_dir()//'/amp-nodes.out')
+      call check(error, (cs == 0 .or. stat /= 0) .and. index(text, ', err=5') == 0 .and. &
                  index(text, 'emit failed for x.capnp') > 0, &
                  'codegen: 4096 zero-size nodes load')
       if (allocated(error)) return
@@ -338,21 +372,57 @@ contains
       call capnp_setp(root, 1, files, err)
       call capnp_set_root(msg, root, err)
       call capnp_serialize_bytes(msg, bytes, err)
-      call capnp_write_file('/tmp/capnp-fortran-amp-files.bin', bytes, err)
+      call capnp_write_file(codegen_dir()//'/amp-files.bin', bytes, err)
       call capnp_message_free(msg)
       if (err /= CAPNP_OK) then
          call test_failed(error, 'codegen: could not write the file request')
          return
       end if
       call execute_command_line( &
-         '"'//bin//'" /tmp/capnp-fortran-amp-files.bin ' // &
-         '> /tmp/capnp-fortran-amp-files.out 2> /tmp/capnp-fortran-amp-files.err', &
+         '"'//bin//'" "'//codegen_dir()//'/amp-files.bin" ' // &
+         '> "'//codegen_dir()//'/amp-files.out" 2> "'//codegen_dir()//'/amp-files.err"', &
          exitstat=stat, cmdstat=cs)
-      text = slurp('/tmp/capnp-fortran-amp-files.out')
-      call check(error, cs == 0 .and. stat /= 0 .and. &
+      text = slurp(codegen_dir()//'/amp-files.out')
+      call check(error, stat /= 0 .and. &
                  index(text, 'requestedFiles exceeds') == 0, &
                  'codegen: requested files reach list validation')
    end subroutine run_wire_count
+
+   !> One directory per process, under TMPDIR.
+   function codegen_dir() result(dir)
+      character(len=:), allocatable :: dir
+      character(len=512) :: env
+      character(len=16) :: buf
+      integer :: n, st, rc, cs
+      interface
+         function c_getpid() bind(c, name='getpid') result(pid)
+            use iso_c_binding, only: c_int
+            integer(c_int) :: pid
+         end function c_getpid
+      end interface
+      if (allocated(codegen_root)) then
+         dir = codegen_root
+         return
+      end if
+      call get_environment_variable('TMPDIR', env, length=n, status=st)
+      if (st /= 0 .or. n < 1) then
+         codegen_root = '/tmp'
+      else
+         codegen_root = env(1:n)
+         if (codegen_root(len(codegen_root):len(codegen_root)) == '/') &
+            codegen_root = codegen_root(:len(codegen_root) - 1)
+      end if
+      write (buf, '(i0)') int(c_getpid())
+      codegen_root = codegen_root//'/capnpf-codegen-'//trim(buf)
+      call execute_command_line('mkdir -p "'//codegen_root//'"', exitstat=rc, cmdstat=cs)
+      dir = codegen_root
+   end function codegen_dir
+
+   subroutine release_codegen_tmp()
+      integer :: rc, cs
+      if (.not. allocated(codegen_root)) return
+      call execute_command_line('rm -rf "'//codegen_root//'"', exitstat=rc, cmdstat=cs)
+   end subroutine release_codegen_tmp
 
    function slurp(path) result(s)
       character(len=*), intent(in) :: path

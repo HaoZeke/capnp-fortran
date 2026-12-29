@@ -55,6 +55,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, PERSON_DWORDS, &
          PERSON_PWORDS, err)
    end function person_read_root
@@ -142,6 +143,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, PERSON_PHONE_NUMBER_DWORDS, PERSON_PHONE_NUMBER_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 2, l, err)
    end function person_phones_init
@@ -249,6 +252,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, PERSON_PHONE_NUMBER_DWORDS, &
          PERSON_PHONE_NUMBER_PWORDS, err)
    end function person_phone_number_read_root
@@ -309,6 +313,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, ADDRESS_BOOK_DWORDS, &
          ADDRESS_BOOK_PWORDS, err)
    end function address_book_read_root
@@ -343,6 +348,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, PERSON_DWORDS, PERSON_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function address_book_people_init

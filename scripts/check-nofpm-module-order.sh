@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.."
 SCRIPT=scripts/build-nofpm.sh
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+# The edited script sources fortran-modflag.sh from its own directory.
+cp scripts/fortran-modflag.sh "$WORK/"
 fail=0
 
 # expect_reject name message sed-expression
@@ -39,8 +41,8 @@ expect_reject drop-depth \
   "test/tester.f90 uses test_depth but no compiled file defines test_depth" \
   '\#^  test/test_depth.f90$#d'
 expect_reject arena-after-message \
-  "src/capnp_message.f90 uses capnp_arena but src/capnp_arena.f90 defines it later" \
-  '\#^  src/capnp_arena.f90$#d; \#^  src/capnp_message.f90$#a\  src/capnp_arena.f90'
+  "src/capnp_message.f90 uses capnp_arena but src/capnp_arena.F90 defines it later" \
+  '\#^  src/capnp_arena.F90$#d; \#^  src/capnp_message.f90$#a\  src/capnp_arena.F90'
 expect_reject kitchen-before-common \
   "uses schema__common_capnp but test/generated/common_capnp.f90 defines it later" \
   '\#^  test/generated/kitchen_capnp.f90$#d; \#^  test/generated/common_capnp.f90$#i\  test/generated/kitchen_capnp.f90'

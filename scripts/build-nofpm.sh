@@ -16,6 +16,9 @@
 # Defaults favour reliability: -O0, no -fcheck, and per-unit retries.
 set -euo pipefail
 
+# shellcheck source=fortran-modflag.sh
+. "$(dirname "$0")/fortran-modflag.sh"
+
 FC=${FC:-gfortran}
 CC=${CC:-gcc}
 AR=${AR:-ar}
@@ -31,7 +34,7 @@ LIB_SOURCES=(
   src/capnp_kinds.f90
   src/capnp_endian.F90
   src/capnp_pointer.f90
-  src/capnp_arena.f90
+  src/capnp_arena.F90
   src/capnp_message.f90
   src/capnp_any.f90
   src/capnp_serialize.f90
@@ -46,11 +49,14 @@ LIB_SOURCES=(
   src/rpc_capnp.f90
   src/rpc_twoparty_capnp.f90
   src/rpc_threeparty_capnp.f90
-  src/capnp_rpc.f90
+  src/capnp_rpc.F90
+  src/capnp_rpc_link.f90
   src/capnp_schema.f90
   src/capnp_dynamic.f90
   src/capnp_codec.f90
+  src/capnp_text_i32.f90
   src/capnp_text.f90
+  src/capnp_json_i32.f90
   src/capnp_json.f90
   src/stream_capnp.f90
 )
@@ -93,6 +99,7 @@ TEST_MODULES=(
   test/test_interop.f90
   test/test_kitchen.f90
   test/test_parity.f90
+  test/test_parity161.f90
   test/test_rpc.f90
   test/test_rpc_handoff.f90
   test/test_rpc_typed.f90
@@ -116,6 +123,10 @@ TEST_MODULES=(
 # Standalone test programs, run after the suites.
 TEST_PROGRAMS=(
   test/reentrancy.f90
+  test/rpc_extend_echo.F90
+  test/scratch_state.f90
+  test/scratch_worker.f90
+  test/scratch_threads.f90
 )
 
 # Run one command with retries (qemu/gfortran occasional SIGSEGV).
@@ -141,8 +152,10 @@ with_retries() {
 
 compile_unit() {
   local f=$1 o=$2
+  local modflag
+  modflag=$(fortran_modflag "$FC")
   echo "compile: $f"
-  with_retries "$FC" $FFLAGS -J "$OUT" -c "$f" -o "$o"
+  with_retries "$FC" $FFLAGS "$modflag" "$OUT" -c "$f" -o "$o"
 }
 
 link_exe() {
@@ -263,7 +276,9 @@ rm -f "$OUT/libcapnp.a"
 
 echo "compile: app/os_errno.c"
 with_retries "$CC" -O0 -g -c app/os_errno.c -o "$OUT/os_errno_c.o"
-APP_OBJS=("$OUT/os_errno_c.o")
+echo "compile: app/cmdline.c"
+with_retries "$CC" -O0 -g -c app/cmdline.c -o "$OUT/cmdline.o"
+APP_OBJS=("$OUT/os_errno_c.o" "$OUT/cmdline.o")
 for f in "${APP_MODULES[@]}"; do
   o="$OUT/$(basename "${f%.*}").o"
   compile_unit "$f" "$o"
@@ -280,10 +295,17 @@ for f in "${TEST_MODULES[@]}"; do
   compile_unit "$f" "$o"
   TEST_OBJS+=("$o")
 done
-# fpm links every C file under test/ into each test program; rpc_frame_io.c defines rpc_frame_* and needs pthread.
-echo "compile: test/rpc_frame_io.c"
-with_retries "$CC" -O0 -g -c test/rpc_frame_io.c -o "$OUT/rpc_frame_io.o"
-TEST_OBJS+=("$OUT/rpc_frame_io.o")
+# fpm links every C file under test/ into each test program.
+# rpc_frame_io.c defines rpc_frame_* and needs pthread.
+# fresh_stack.c defines capnp_test_call_on_stack for parity161.
+TEST_C_OBJS=()
+for c in test/*.c; do
+  echo "compile: $c"
+  o="$OUT/$(basename "${c%.c}").o"
+  with_retries "$CC" -O0 -g -c "$c" -o "$o"
+  TEST_C_OBJS+=("$o")
+done
+TEST_OBJS+=("${TEST_C_OBJS[@]}")
 link_exe "$OUT/test/tester" test/tester.f90 "${TEST_OBJS[@]}" "${LIB_OBJS[@]}" -lpthread
 
 status=0
@@ -295,13 +317,21 @@ for suite in "${SUITES[@]}"; do
   fi
 done
 
+prog_objs=("${TEST_C_OBJS[@]}")
 for prog in "${TEST_PROGRAMS[@]}"; do
-  name=$(basename "${prog%.f90}")
-  link_exe "$OUT/test/$name" "$prog" "$OUT/rpc_frame_io.o" "${LIB_OBJS[@]}" -lpthread
-  echo "== $name"
-  if ! "$OUT/test/$name"; then
-    echo "test program failed: $name" >&2
-    status=3
+  name=$(basename "$prog")
+  name="${name%.f90}"
+  name="${name%.F90}"
+  if grep -Eq '^[[:space:]]*program[[:space:]]' "$prog"; then
+    link_exe "$OUT/test/$name" "$prog" "${prog_objs[@]}" "${LIB_OBJS[@]}" -lpthread
+    echo "== $name"
+    if ! "$OUT/test/$name"; then
+      echo "test program failed: $name" >&2
+      status=3
+    fi
+  else
+    compile_unit "$prog" "$OUT/$name.o"
+    prog_objs+=("$OUT/$name.o")
   fi
 done
 exit $status

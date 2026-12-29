@@ -19,6 +19,35 @@
     (memq (org-element-type node)
           (if (listp types) types (list types)))))
 
+;; ox-rst also calls org-element-parent, added in Org 9.7.
+(unless (fboundp 'org-element-parent)
+  (defun org-element-parent (node)
+    (org-element-property :parent node)))
+
+;; Org 9.7 renamed org-element-extract-element to org-element-extract.
+(unless (fboundp 'org-element-extract)
+  (defalias 'org-element-extract 'org-element-extract-element))
+
+(unless (fboundp 'org-element-begin)
+  (defun org-element-begin (node)
+    (org-element-property :begin node)))
+
+(unless (fboundp 'org-element-parent-element)
+  (defun org-element-parent-element (node)
+    (let ((parent (org-element-parent node)))
+      (while (and parent
+                  (not (org-element-type-p parent org-element-all-elements)))
+        (setq parent (org-element-parent parent)))
+      parent)))
+
+;; ox-rst calls (org-element-lineage node 'table). Org 9.6 accepts a list only.
+(defun capnp-fortran--lineage-types (orig datum &optional types with-self)
+  (when (and types (symbolp types))
+    (setq types (list types)))
+  (funcall orig datum types with-self))
+(advice-remove 'org-element-lineage #'capnp-fortran--lineage-types)
+(advice-add 'org-element-lineage :around #'capnp-fortran--lineage-types)
+
 ;; Prefer Sphinx-friendly RST (no auto section numbers; titles from #+title)
 (setq org-export-with-section-numbers nil)
 (setq org-export-with-toc nil)

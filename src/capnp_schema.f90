@@ -373,7 +373,29 @@ contains
       type(capnp_ptr_t), intent(in) :: p
       character(len=:), allocatable, intent(out) :: s
       integer, intent(out) :: err
-      call capnp_get_text(p, 0, s, err)
+      integer(int8), pointer :: view(:)
+      integer :: i, n, lb, stat
+      view => null()
+      call capnp_get_text_view(p, 0, view, err)
+      if (err /= CAPNP_OK .or. .not. associated(view)) then
+         s = ''
+         return
+      end if
+      n = size(view)
+      if (n <= 0) then
+         s = ''
+         return
+      end if
+      allocate (character(len=n) :: s, stat=stat)
+      if (stat /= 0) then
+         s = ''
+         err = CAPNP_ERR_ALLOC
+         return
+      end if
+      lb = lbound(view, 1)
+      do i = 1, n
+         s(i:i) = achar(iand(int(view(lb + i - 1)), 255))
+      end do
    end subroutine field_name
 
    function field_code_order(p) result(v)

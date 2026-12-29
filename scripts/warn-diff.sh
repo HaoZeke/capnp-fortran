@@ -13,6 +13,8 @@
 # A warning is new when that warning text is more common on the tip.
 # Test warnings count as new.
 set -eu
+# shellcheck source=fortran-modflag.sh
+. "$(dirname "$0")/fortran-modflag.sh"
 TIP=${1:?tip source}
 DEV=${2:?develop source}
 OUT=${3:?output directory}
@@ -72,7 +74,7 @@ for comp in 12 13 15; do
     if [[ -f $DEV/test/$base ]] && cmp -s "$src" "$DEV/test/$base"; then
       continue
     fi
-    "$fc" $FLAGS -I "$mod" -J "$OUT/c${comp}-tests" -c "$src" \
+    "$fc" $FLAGS -I "$mod" "$(fortran_modflag "$fc")" "$OUT/c${comp}-tests" -c "$src" \
       -o "$OUT/c${comp}-tests/${base}.o" >> "$OUT/c${comp}-tests/tests.log" 2>&1 || true
   done
 done

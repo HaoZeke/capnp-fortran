@@ -6,11 +6,33 @@
 !>   (u32 pad to an 8-byte boundary when count is even)
 !>   segments, concatenated
 module capnp_serialize
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated, c_int
    use capnp_kinds
    use capnp_endian, only: cp_get_i32, cp_put_i32
-   use capnp_arena, only: capnp_message_t, capnp_segment_t, capnp_message_free
+   use capnp_arena, only: capnp_message_t, capnp_segment_t, &
+                          capnp_message_free, capnp_message_table, &
+                          capnp_seg_bytes, capnp_seg_view, capnp_seg_reserve, &
+                          capnp_seg_len
    implicit none
    private
+
+   interface
+      subroutine capnp_bytes_free(p) bind(c, name="capnp_bytes_free")
+         import :: c_ptr
+         type(c_ptr), value :: p
+      end subroutine capnp_bytes_free
+
+      function capnp_empty_count() bind(c, name="capnp_empty_count") result(n)
+         import :: c_int
+         integer(c_int) :: n
+      end function capnp_empty_count
+
+      subroutine capnp_unit_lock() bind(c, name="capnp_unit_lock")
+      end subroutine capnp_unit_lock
+
+      subroutine capnp_unit_unlock() bind(c, name="capnp_unit_unlock")
+      end subroutine capnp_unit_unlock
+   end interface
 
    public :: capnp_serialize_bytes, capnp_deserialize_bytes
    public :: capnp_deserialize_view
@@ -20,6 +42,8 @@ contains
 
    !> Frame a message into a flat byte buffer.
    subroutine capnp_serialize_bytes(msg, bytes, err)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(in) :: msg
       integer(int8), allocatable, intent(out) :: bytes(:)
       integer, intent(out) :: err
@@ -34,7 +58,7 @@ contains
       header_bytes = ((nsegs64 + 1_int64)*4_int64 + 7_int64)/8_int64*8_int64
       total = header_bytes
       do i = 1, msg%nsegs
-         n = msg%segs(i)%len
+         n = capnp_seg_len(msg, i)
          if (n < 0_int64 .or. mod(n, CAPNP_WORD_BYTES) /= 0_int64) then
             err = CAPNP_ERR_ARG
             return
@@ -44,9 +68,11 @@ contains
             return
          end if
          if (n > 0_int64) then
-            if (.not. associated(msg%segs(i)%bytes) .or. &
-                lbound(msg%segs(i)%bytes, 1, kind=int64) > 0_int64 .or. &
-                ubound(msg%segs(i)%bytes, 1, kind=int64) < n - 1_int64) then
+            call capnp_message_table(msg, capnp__s1)
+            call capnp_seg_view(capnp__s1(i), capnp__sb1, msg)
+            if (.not. associated(capnp__sb1) .or. &
+                lbound(capnp__sb1, 1, kind=int64) > 0_int64 .or. &
+                ubound(capnp__sb1, 1, kind=int64) < n - 1_int64) then
                err = CAPNP_ERR_ARG
                return
             end if
@@ -69,12 +95,14 @@ contains
       call cp_put_i32(bytes, 0_int64, u32_wire(nsegs64 - 1_int64))
       do i = 1, msg%nsegs
          call cp_put_i32(bytes, int(i, int64)*4_int64, &
-                         u32_wire(msg%segs(i)%len/CAPNP_WORD_BYTES))
+                         u32_wire(capnp_seg_len(msg, i)/CAPNP_WORD_BYTES))
       end do
       pos = header_bytes
       do i = 1, msg%nsegs
-         n = msg%segs(i)%len
-         if (n > 0_int64) bytes(pos:pos + n - 1) = msg%segs(i)%bytes(0:n - 1)
+         n = capnp_seg_len(msg, i)
+         call capnp_message_table(msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(i), capnp__sb1, msg)
+         if (n > 0_int64) bytes(pos:pos + n - 1) = capnp__sb1(0:n - 1)
          pos = pos + n
       end do
    end subroutine capnp_serialize_bytes
@@ -83,6 +111,8 @@ contains
    !> options sets the traversal budget and nesting limit. Explicit
    !> traversal_words and depth_limit override the matching field.
    subroutine capnp_deserialize_bytes(bytes, msg, err, traversal_words, depth_limit, options)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       integer(int8), intent(in) :: bytes(0:)
       type(capnp_message_t), intent(inout) :: msg
       integer, intent(out) :: err
@@ -91,6 +121,7 @@ contains
       type(capnp_reader_options_t), intent(in), optional :: options
       integer(int64) :: pos, n, nwords
       integer :: i, nsegs, stat
+      integer(c_int) :: n_empty
       call capnp_message_free(msg)
       if (size(bytes, kind=int64) == 0_int64) then
          if (present(options)) then
@@ -102,8 +133,18 @@ contains
          if (present(depth_limit)) msg%depth_limit = depth_limit
          msg%is_builder = .false.
          msg%nsegs = 0
-         allocate (msg%segs(0), stat=stat)
-         if (stat /= 0) then
+         n_empty = capnp_empty_count()
+         allocate (msg%slot_a(n_empty), stat=stat)
+         ! A failed zero-length allocate can leave the table
+         ! unallocated and still report stat 0.
+         if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         msg%table_slot = 1
+         call bind_live_table(msg)
+         call capnp_message_table(msg, capnp__s1)
+         if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_ALLOC
             return
          end if
@@ -121,10 +162,18 @@ contains
       if (present(depth_limit)) msg%depth_limit = depth_limit
       msg%is_builder = .false.
       msg%nsegs = nsegs
-      allocate (msg%segs(nsegs), stat=stat)
-      if (stat /= 0) then
+      allocate (msg%slot_a(nsegs), stat=stat)
+      if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
          err = CAPNP_ERR_ALLOC
          msg%nsegs = 0
+         return
+      end if
+      msg%table_slot = 1
+      call bind_live_table(msg)
+      call capnp_message_table(msg, capnp__s1)
+      if (.not. associated(capnp__s1)) then
+         err = CAPNP_ERR_ALLOC
+         call release_partial(msg, 0)
          return
       end if
       do i = 1, nsegs
@@ -135,18 +184,34 @@ contains
             call release_partial(msg, i - 1)
             return
          end if
-         allocate (msg%segs(i)%bytes(0:max(n, 8_int64) - 1), stat=stat)
-         if (stat /= 0) then
-            err = CAPNP_ERR_ALLOC
+         call capnp_message_table(msg, capnp__s1)
+         call capnp_seg_reserve(capnp__s1(i), max(n, 8_int64), err, msg)
+         if (err /= CAPNP_OK) then
             call release_partial(msg, i - 1)
             return
          end if
-         msg%segs(i)%owned = .true.
-         msg%segs(i)%bytes = 0_int8
-         if (n > 0_int64) msg%segs(i)%bytes(0:n - 1) = bytes(pos:pos + n - 1)
-         msg%segs(i)%len = n
+         call capnp_message_table(msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(i), capnp__sb1, msg)
+         capnp__sb1 = 0_int8
+         call capnp_message_table(msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(i), capnp__sb1, msg)
+         if (n > 0_int64) capnp__sb1(0:n - 1) = bytes(pos:pos + n - 1)
+         call capnp_message_table(msg, capnp__s1)
+         capnp__s1(i)%len = n
          pos = pos + n
       end do
+      ! A single owned prefix is the same arena word the builder fast path uses.
+      call capnp_message_table(msg, capnp__s1)
+      if (associated(capnp__s1) .and. msg%nsegs >= 1 .and. msg%arena_slot == 1 .and. &
+          allocated(msg%arena_a)) then
+         if (capnp__s1(1)%owned .and. capnp__s1(1)%pool_chunk == 0 .and. &
+             capnp__s1(1)%pool_at == 0_int64) then
+            msg%bump_cap = capnp__s1(1)%cap
+            msg%bump_len = capnp__s1(1)%len
+            msg%bump_gen = 1_int64
+            capnp__s1(1)%bump_at = 1_int64
+         end if
+      end if
    end subroutine capnp_deserialize_bytes
 
    !> Zero-copy variant (capn_init_mem parity): segments alias slices of the
@@ -155,6 +220,7 @@ contains
    !> leaves the segment pointers undefined on return (Fortran 2018 15.5.2.4).
    !> The message is a reader; builders always own their storage.
    subroutine capnp_deserialize_view(bytes, msg, err, traversal_words, depth_limit, options)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), intent(in), target :: bytes(0:)
       type(capnp_message_t), intent(inout) :: msg
       integer, intent(out) :: err
@@ -163,6 +229,7 @@ contains
       type(capnp_reader_options_t), intent(in), optional :: options
       integer(int64) :: pos, n, nwords
       integer :: i, nsegs, stat
+      integer(c_int) :: n_empty
       call capnp_message_free(msg)
       if (size(bytes, kind=int64) == 0_int64) then
          if (present(options)) then
@@ -174,8 +241,18 @@ contains
          if (present(depth_limit)) msg%depth_limit = depth_limit
          msg%is_builder = .false.
          msg%nsegs = 0
-         allocate (msg%segs(0), stat=stat)
-         if (stat /= 0) then
+         n_empty = capnp_empty_count()
+         allocate (msg%slot_a(n_empty), stat=stat)
+         ! A failed zero-length allocate can leave the table
+         ! unallocated and still report stat 0.
+         if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         msg%table_slot = 1
+         call bind_live_table(msg)
+         call capnp_message_table(msg, capnp__s1)
+         if (.not. associated(capnp__s1)) then
             err = CAPNP_ERR_ALLOC
             return
          end if
@@ -193,10 +270,18 @@ contains
       if (present(depth_limit)) msg%depth_limit = depth_limit
       msg%is_builder = .false.
       msg%nsegs = nsegs
-      allocate (msg%segs(nsegs), stat=stat)
-      if (stat /= 0) then
+      allocate (msg%slot_a(nsegs), stat=stat)
+      if (stat /= 0 .or. .not. allocated(msg%slot_a)) then
          err = CAPNP_ERR_ALLOC
          msg%nsegs = 0
+         return
+      end if
+      msg%table_slot = 1
+      call bind_live_table(msg)
+      call capnp_message_table(msg, capnp__s1)
+      if (.not. associated(capnp__s1)) then
+         err = CAPNP_ERR_ALLOC
+         call release_partial(msg, 0)
          return
       end if
       do i = 1, nsegs
@@ -208,12 +293,20 @@ contains
             return
          end if
          if (n > 0_int64) then
-            msg%segs(i)%bytes(0:n - 1) => bytes(pos:pos + n - 1)
+            call capnp_message_table(msg, capnp__s1)
+            capnp__s1(i)%raw = c_loc(bytes(pos))
+            call capnp_message_table(msg, capnp__s1)
+            capnp__s1(i)%cap = n
          else
-            msg%segs(i)%bytes => null()
+            call capnp_message_table(msg, capnp__s1)
+            capnp__s1(i)%raw = c_null_ptr
+            call capnp_message_table(msg, capnp__s1)
+            capnp__s1(i)%cap = 0_int64
          end if
-         msg%segs(i)%owned = .false.
-         msg%segs(i)%len = n
+         call capnp_message_table(msg, capnp__s1)
+         capnp__s1(i)%owned = .false.
+         call capnp_message_table(msg, capnp__s1)
+         capnp__s1(i)%len = n
          pos = pos + n
       end do
    end subroutine capnp_deserialize_view
@@ -251,14 +344,17 @@ contains
       integer, intent(out) :: err
       integer :: unit, ios
       err = CAPNP_OK
+      call capnp_unit_lock()
       open (newunit=unit, file=path, access='stream', form='unformatted', &
             status='replace', action='write', iostat=ios)
       if (ios /= 0) then
          err = CAPNP_ERR_IO
+         call capnp_unit_unlock()
          return
       end if
       write (unit, iostat=ios) bytes
       close (unit)
+      call capnp_unit_unlock()
       if (ios /= 0) err = CAPNP_ERR_IO
    end subroutine capnp_write_file
 
@@ -270,26 +366,31 @@ contains
       integer(int64) :: sz
       integer :: stat
       err = CAPNP_OK
+      call capnp_unit_lock()
       open (newunit=unit, file=path, access='stream', form='unformatted', &
             status='old', action='read', iostat=ios)
       if (ios /= 0) then
          err = CAPNP_ERR_IO
+         call capnp_unit_unlock()
          return
       end if
       inquire (unit=unit, size=sz, iostat=ios)
       if (ios /= 0 .or. sz < 0_int64) then
          close (unit)
          err = CAPNP_ERR_IO
+         call capnp_unit_unlock()
          return
       end if
       allocate (bytes(0:max(sz, 0_int64) - 1), stat=stat)
       if (stat /= 0) then
          close (unit)
          err = CAPNP_ERR_ALLOC
+         call capnp_unit_unlock()
          return
       end if
       if (sz > 0_int64) read (unit, iostat=ios) bytes(0:sz - 1)
       close (unit)
+      call capnp_unit_unlock()
       if (ios /= 0) then
          deallocate (bytes)
          err = CAPNP_ERR_IO
@@ -298,21 +399,45 @@ contains
 
    !> Drop a half-built reader. Pointer segments are nullified, not freed.
    subroutine release_partial(msg, nfilled)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_message_t), intent(inout) :: msg
       integer, intent(in) :: nfilled
       integer :: k
-      if (allocated(msg%segs)) then
+      call capnp_message_table(msg, capnp__s1)
+      if (associated(capnp__s1)) then
          do k = 1, nfilled
-            if (msg%segs(k)%owned .and. associated(msg%segs(k)%bytes)) then
-               deallocate (msg%segs(k)%bytes)
-            else
-               nullify (msg%segs(k)%bytes)
+            call capnp_message_table(msg, capnp__s1)
+            if (allocated(capnp__s1(k)%loose)) deallocate (capnp__s1(k)%loose)
+            call capnp_message_table(msg, capnp__s1)
+            if (capnp__s1(k)%owned .and. capnp__s1(k)%pool_at < 0_int64 .and. &
+                capnp__s1(k)%pool_chunk == 0 .and. c_associated(capnp__s1(k)%raw)) then
+               call capnp_message_table(msg, capnp__s1)
+               call capnp_bytes_free(capnp__s1(k)%raw)
             end if
-            msg%segs(k)%owned = .false.
-            msg%segs(k)%len = 0_int64
+            call capnp_message_table(msg, capnp__s1)
+            capnp__s1(k)%raw = c_null_ptr
+            call capnp_message_table(msg, capnp__s1)
+            capnp__s1(k)%cap = 0_int64
+            call capnp_message_table(msg, capnp__s1)
+            capnp__s1(k)%owned = .false.
+            call capnp_message_table(msg, capnp__s1)
+            capnp__s1(k)%len = 0_int64
+            call capnp_message_table(msg, capnp__s1)
+            capnp__s1(k)%pool_at = -1_int64
+            call capnp_message_table(msg, capnp__s1)
+            capnp__s1(k)%pool_chunk = 0
          end do
-         deallocate (msg%segs)
       end if
+      call capnp_message_table(msg, capnp__s1)
+      nullify (capnp__s1)
+      if (allocated(msg%slot_a)) deallocate (msg%slot_a)
+      if (allocated(msg%slot_b)) deallocate (msg%slot_b)
+      msg%table_slot = 0
+      if (allocated(msg%arena_a)) deallocate (msg%arena_a)
+      if (allocated(msg%arena_b)) deallocate (msg%arena_b)
+      if (allocated(msg%overflow_spare)) deallocate (msg%overflow_spare)
+      msg%arena_slot = 0
+      msg%arena_end = 0_int64
       msg%nsegs = 0
    end subroutine release_partial
 
@@ -332,5 +457,11 @@ contains
       if (x > 2147483647_int64) x = x - 4294967296_int64
       v = int(x, int32)
    end function u32_wire
+
+
+   subroutine bind_live_table(msg)
+      type(capnp_message_t), intent(inout) :: msg
+      if (msg%table_slot < 0) msg%table_slot = 0
+   end subroutine bind_live_table
 
 end module capnp_serialize

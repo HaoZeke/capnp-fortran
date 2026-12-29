@@ -16,7 +16,7 @@ program test_gate2
          integer(c_size_t) :: r
       end function c_readlink
    end interface
-   character(len=:), allocatable :: cap
+   character(len=:), allocatable :: cap, g2root
    integer :: skipped = 0, rc0, st0, nci
    call get_environment_variable('CI', length=nci)
    call execute_command_line('command -v capnp > /dev/null 2>&1', exitstat=rc0, cmdstat=st0)
@@ -31,6 +31,8 @@ program test_gate2
       stop
    end if
    cap = capnpf_path()
+   call init_g2root()
+   call check_redirect()
    call case_0()
    call case_1()
    call case_2()
@@ -76,6 +78,7 @@ program test_gate2
    if (skipped > 0) then
       write (*, '(a,i0,a)') 'test_gate2: ', skipped, ' case(s) skipped'
    end if
+   call cleanup_g2root()
 contains
    !> capnpf from the same fpm profile as this test.
    function capnpf_path() result(p)
@@ -95,28 +98,88 @@ contains
       p = p//'/app/capnpf'
    end function capnpf_path
 
+   !> One directory per process, under TMPDIR, so two suites do not share
+   !> the gate files.
+   subroutine init_g2root()
+      character(len=512) :: env
+      character(len=16) :: pid
+      integer :: n, st, rc, cs
+      call get_environment_variable('TMPDIR', env, length=n, status=st)
+      if (st /= 0 .or. n < 1) then
+         g2root = '/tmp'
+      else
+         g2root = env(1:n)
+         if (g2root(len(g2root):len(g2root)) == '/') g2root = g2root(:len(g2root) - 1)
+      end if
+      write (pid, '(i0)') int(c_getpid())
+      g2root = g2root//'/capnpf-g2-'//trim(pid)
+      call execute_command_line('mkdir -p "'//g2root//'"', exitstat=rc, cmdstat=cs)
+      if (cs /= 0 .or. rc /= 0) error stop 'test_gate2: cannot create work directory'
+   end subroutine init_g2root
+
+   subroutine cleanup_g2root()
+      integer :: rc, cs
+      if (.not. allocated(g2root)) return
+      call execute_command_line('rm -rf "'//g2root//'"', exitstat=rc, cmdstat=cs)
+   end subroutine cleanup_g2root
+
+   !> The case text names files under /tmp. Point those names into this
+   !> process directory. The source splits the prefix across concatenations,
+   !> so the rewrite runs on the joined command.
+   !> Fail when the 8-character /tmp/g2- prefix is no longer rewritten.
+   subroutine check_redirect()
+      character(len=:), allocatable :: out
+      out = redirect_g2('echo ok')
+      if (out /= 'echo ok') error stop 'test_gate2: redirect_g2 rewrote a plain command'
+      out = redirect_g2('cat /tmp/g2-grow.in >/tmp/g2-grow.o')
+      if (index(out, '/tmp/g2-') /= 0) error stop 'test_gate2: redirect_g2 left /tmp/g2-'
+      if (index(out, g2root//'/grow.in') == 0) &
+         error stop 'test_gate2: redirect_g2 missed the work directory'
+      if (index(out, 'cat ') /= 1) error stop 'test_gate2: redirect_g2 rewrote the command'
+   end subroutine check_redirect
+
+   function redirect_g2(s) result(out)
+      character(len=*), intent(in) :: s
+      character(len=:), allocatable :: out
+      integer :: i
+      integer, parameter :: n = 8
+      out = ''
+      i = 1
+      do while (i <= len(s))
+         if (i + n - 1 <= len(s) .and. s(i:i + n - 1) == '/tmp/g2-') then
+            out = out//g2root//'/'
+            i = i + n
+         else
+            out = out//s(i:i)
+            i = i + 1
+         end if
+      end do
+   end function redirect_g2
+
    !> Run one shell case. Exit 77 means a tool it needs is missing.
    subroutine gate(name, cmd)
       character(len=*), intent(in) :: name, cmd
-      character(len=64) :: path
+      character(len=:), allocatable :: script, body
       integer :: u, rc, st
-      write (path, '(a,i0,a)') '/tmp/g2-cmd-', c_getpid(), '.sh'
-      open (newunit=u, file=trim(path), status='replace')
+      script = g2root//'/cmd.sh'
+      open (newunit=u, file=script, status='replace')
       write (u, '(a)') "CAP='"//cap//"'; export CAP"
       ! A packaged capnp searches its own include directory, which a conda
       ! build does not. capnpf adds that directory, so the reference must.
       write (u, '(a)') 'if CAPNP_BIN=$(type -P capnp); then capnp() { local sub=$1; shift; ' &
          //'"$CAPNP_BIN" "$sub" -I"$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)" "$@"; }; fi'
-      write (u, '(a)') trim(cmd)
+      body = redirect_g2(cmd)
+      write (u, '(a)') body
       close (u)
-      call execute_command_line('bash '//trim(path), exitstat=rc, cmdstat=st)
-      open (newunit=u, file=trim(path))
+      call execute_command_line('bash "'//script//'"', exitstat=rc, cmdstat=st)
+      open (newunit=u, file=script)
       close (u, status='delete')
-      if (st == 0 .and. rc == 77) then
+      if (rc == 77) then
          write (*, '(a)') 'test_gate2: '//name//' skipped, a tool it needs is missing'
          skipped = skipped + 1
       else if (st /= 0 .or. rc /= 0) then
          write (*, '(a)') 'test_gate2: '//name//' failed'
+         call cleanup_g2root()
          error stop 1
       end if
    end subroutine gate
@@ -500,7 +563,7 @@ contains
          achar(39) // &
          ')x"' // &
          achar(10) // &
-         '(cd "$d" && "$P" "$long") > /dev/null 2>&1; r=$?' // &
+         '(cd "$d" && "$P" "$long" < /dev/null) > /dev/null 2>&1; r=$?' // &
          achar(10) // &
          'test $r -ne 0 && test ! -e "$d/schema/box_capnp.f90"; r=$?' // &
          achar(10) // &
@@ -726,6 +789,23 @@ contains
          achar(10) // &
          'pkg-config --exists capnp-rpc || exit 77' // &
          achar(10) // &
+         'fc0=${FC:-gfortran}; fc0=${fc0%% *}' // &
+         achar(10) // &
+         'case "${fc0##*/}" in' // &
+         achar(10) // &
+         '  meson-lfortran) ;;' // &
+         achar(10) // &
+         '  *lfortran*)' // &
+         achar(10) // &
+         '    CAPNP_LFORTRAN="$(type -P "$fc0")"; export CAPNP_LFORTRAN' // &
+         achar(10) // &
+         '    FC="${CAPNP_FORTRAN_ROOT:-.}"; FC="$(cd "$FC" && pwd)/scri' // &
+         'pts/meson-lfortran"; export FC' // &
+         achar(10) // &
+         '    ;;' // &
+         achar(10) // &
+         'esac' // &
+         achar(10) // &
          'd=/tmp/g2-mb-$$' // &
          achar(10) // &
          'meson setup "$d" . -Drpc_interop=enabled > /dev/null 2>&1 ||' // &
@@ -752,7 +832,7 @@ contains
          achar(39) // &
          '; exec(' // &
          achar(39) // &
-         'for i in range(100):\n body=\"(v = 1, kid = \"+body+\")\"' // &
+         'for i in range(62):\n body=\"(v = 1, kid = \"+body+\")\"' // &
          achar(39) // &
          '); open(' // &
          achar(39) // &

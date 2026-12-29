@@ -30,6 +30,47 @@ if [ ! -d "$moddir" ]; then
   echo "module directory is missing: $moddir" >&2
   exit 2
 fi
+# A .mod file is readable only by the compiler that wrote it. fpm names
+# the profile directory after that compiler.
+fc=gfortran
+fstd="-std=f2018 -ffree-line-length-none"
+fsyntax="-fsyntax-only"
+mflag=-J
+tag=$(basename "$moddir")
+tag=${tag%%_*}
+case "$tag" in
+  lfortran*)
+    fc=$tag
+    fstd="--separate-compilation --cpp --realloc-lhs-arrays"
+    fsyntax="-c"
+    ;;
+  flang*)
+    fc=$tag
+    fstd="-std=f2018"
+    mflag=-module-dir
+    if ! command -v "$fc" >/dev/null 2>&1 && command -v flang-new-18 >/dev/null 2>&1; then
+      fc=flang-new-18
+    fi
+    ;;
+  gfortran*)
+    fc=$tag
+    ;;
+  *)
+    if [ -n "${FPM_FC:-${FC:-}}" ]; then
+      fc=$(basename "${FPM_FC:-$FC}")
+    fi
+    case "$fc" in
+      lfortran*)
+        fstd="--separate-compilation --cpp --realloc-lhs-arrays"
+        fsyntax="-c"
+        ;;
+      flang*)
+        fstd="-std=f2018"
+        mflag=-module-dir
+        ;;
+    esac
+    ;;
+esac
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 cd "$out"
@@ -119,8 +160,8 @@ program drv
    call capnp_message_free(msg)
 end program drv
 EOF
-  gfortran $san $cov -std=f2018 -ffree-line-length-none \
-    -J"$out/rt-$stem" -I"$out/rt-$stem" -I"$moddir" \
+  "$fc" $san $cov $fstd \
+    "$mflag" "$out/rt-$stem" -I"$out/rt-$stem" -I"$moddir" \
     "$gen" "$out/rt-$stem/drv.f90" "$lib" -o "$out/rt-$stem/roundtrip"
   "$out/rt-$stem/roundtrip"
 }
@@ -152,8 +193,8 @@ run_codegen_drv() {
   mod=$(sed -n 's/^module //p' "$gen" | head -1)
   test -n "$mod"
   mkdir -p "$out/rt-$stem"
-  gfortran $san $cov -std=f2018 -ffree-line-length-none \
-    -J"$out/rt-$stem" -I"$out/rt-$stem" -I"$moddir" \
+  "$fc" $san $cov $fstd \
+    "$mflag" "$out/rt-$stem" -I"$out/rt-$stem" -I"$moddir" \
     "$gen" "$out/rt-$stem/drv.f90" "$lib" -o "$out/rt-$stem/roundtrip"
   "$out/rt-$stem/roundtrip"
 }
@@ -184,7 +225,7 @@ if len(set(held)) < 2:
     sys.stderr.write("instantiations collided: %s\n" % held)
     sys.exit(1)
 PY
-  gfortran -std=f2018 -ffree-line-length-none -fsyntax-only -I"$moddir" \
+  "$fc" $fstd $fsyntax -I"$moddir" \
     "$out/schema/longinst_capnp.f90"
   ;;
 annot)
@@ -217,7 +258,11 @@ wide = [n for n, l in enumerate(text.splitlines(), 1) if len(l) > 132]
 if wide:
     sys.exit("lines over 132 columns: %s" % wide[:10])
 PY
-  (cd "$out" && gfortran -c -I"$moddir" "$f")
+  if [ "$fc" = lfortran ]; then
+    (cd "$out" && "$fc" $fstd -c -I"$moddir" "$f")
+  else
+    (cd "$out" && "$fc" $fstd -c -I"$moddir" "$f")
+  fi
   ;;
 fresh)
   "$bin" "$root/test/fixtures/dynamic.cgr.bin"
@@ -240,7 +285,7 @@ program drv
    if (x /= 0) stop 1
 end program
 EOF
-  gfortran -std=f2018 -fsyntax-only -I"$moddir" -J"$out" \
+  "$fc" $fstd $fsyntax -I"$moddir" "$mflag" "$out" \
     "$out/schema/voidconst_capnp.f90" "$out/drv.f90"
   ;;
 implicit-golden)
@@ -359,7 +404,7 @@ implicit-roundtrip)
   load_runtime
   mkdir -p "$out/rt"
   cp "$root/test/fixtures/implicit_driver.f90.in" "$out/rt/implicit_driver.f90"
-  gfortran $san $cov -std=f2018 -ffree-line-length-none -J"$out/rt" -I"$out/rt" -I"$moddir" \
+  "$fc" $san $cov $fstd "$mflag" "$out/rt" -I"$out/rt" -I"$moddir" \
     "$gen" "$out/rt/implicit_driver.f90" "$lib" -o "$out/rt/roundtrip"
   "$out/rt/roundtrip"
   ;;
@@ -552,8 +597,106 @@ end program drv
 EOF
   run_codegen_drv box_any_tag
   ;;
+rpc-name)
+  need_capnp
+  load_runtime
+  cat > "$out/rpc_name.capnp" << 'EOS'
+@0xc4e81a57d2b0936f;
+interface Adder {
+  rpc @0 () -> (sum :Int32);
+  dispatch @1 () -> (sum :Int32);
+}
+interface Rpc {
+  ping @0 () -> (sum :Int32);
+}
+EOS
+  mkdir -p "$out/rt-rpc_name"
+  cat > "$out/rt-rpc_name/drv.f90" << 'EOF'
+program drv
+   use, intrinsic :: iso_c_binding, only: c_associated
+   use capnp
+   use rpc_name_capnp
+   implicit none
+   type(adder_server_t) :: srv
+   type(rpc_server_t) :: own
+   if (c_associated(srv%rpc%dispatch_fp)) error stop 1
+   if (c_associated(srv%adder_rpc)) error stop 2
+   if (c_associated(srv%adder_dispatch)) error stop 3
+   if (c_associated(own%rpc%dispatch_fp)) error stop 4
+   if (c_associated(own%ping)) error stop 5
+   print '(a)', 'rpc-name ok'
+end program drv
+EOF
+  run_codegen_drv rpc_name
+  cat > "$out/rpc_side.capnp" << 'EOS'
+@0xa17c3e90b54d2f61;
+interface Rpc {
+  ping @0 () -> (sum :Int32);
+}
+struct RpcServer {
+  n @0 :Int32;
+}
+interface Foo {
+  ping @0 () -> (sum :Int32);
+}
+struct FooClient {
+  n @0 :Int32;
+}
+struct Holder {
+  rpc @0 :Rpc;
+  foo @1 :Foo;
+}
+EOS
+  cat > "$out/rpc_side_use.capnp" << 'EOS'
+@0xb28d4fa1c65e3072;
+using Side = import "rpc_side.capnp";
+struct Wrap {
+  rpc @0 :Side.Rpc;
+  foo @1 :Side.Foo;
+}
+EOS
+  mkdir -p "$out/rt-rpc_side"
+  cat > "$out/rt-rpc_side/drv.f90" << 'EOF'
+program drv
+   use, intrinsic :: iso_c_binding, only: c_associated
+   use capnp
+   use rpc_side_capnp
+   use rpc_side_use_capnp
+   implicit none
+   type(rpc_server_iface_t) :: srv
+   type(rpc_server_t) :: handle
+   type(foo_client_iface_t) :: cli
+   type(foo_client_t) :: other
+   type(holder_t) :: holder
+   type(wrap_t) :: wrap
+   if (c_associated(srv%rpc%dispatch_fp)) error stop 1
+   if (c_associated(srv%ping)) error stop 2
+   handle%p = capnp_ptr_t()
+   other%p = capnp_ptr_t()
+   holder%p = capnp_ptr_t()
+   wrap%p = capnp_ptr_t()
+   cli%cap%id = 0_int64
+   print '(a)', 'rpc-side ok'
+end program drv
+EOF
+  (cd "$out" && capnp compile -o- rpc_side.capnp rpc_side_use.capnp) > "$out/rpc_side.cgr"
+  "$bin" "$out/rpc_side.cgr"
+  side=$(find "$out" -name rpc_side_capnp.f90 | head -1)
+  side_use=$(find "$out" -name rpc_side_use_capnp.f90 | head -1)
+  test -n "$side"
+  test -n "$side_use"
+  test "$(grep -c 'type :: rpc_server_iface_t$' "$side")" -eq 1
+  test "$(grep -c 'type :: rpc_server_t$' "$side")" -eq 1
+  test "$(grep -c 'type :: foo_client_iface_t$' "$side")" -eq 1
+  test "$(grep -c 'type :: foo_client_t$' "$side")" -eq 1
+  test "$(grep -c 'type(foo_client_iface_t)' "$side_use")" -ge 1
+  "$fc" $san $cov $fstd \
+    "$mflag" "$out/rt-rpc_side" -I"$out/rt-rpc_side" -I"$moddir" \
+    "$side" "$side_use" "$out/rt-rpc_side/drv.f90" "$lib" -o "$out/rt-rpc_side/roundtrip"
+  "$out/rt-rpc_side/roundtrip"
+  ;;
 *)
-  echo "usage: codegen_check.sh multifile|suffix|annot|longann|fresh|voidconst|implicit-golden|implicit-roundtrip|box-plain|box-default|box-const|box-any-tag" >&2
+  echo "usage: codegen_check.sh multifile|suffix|annot|longann|fresh|voidconst|implicit-golden|implicit-roundtrip|box-plain|box-default|box-const|box-any-tag|rpc-name" >&2
   exit 2
   ;;
 esac

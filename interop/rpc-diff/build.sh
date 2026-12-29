@@ -40,16 +40,19 @@ cxxlibs="$(pkg-config --libs capnp-rpc) -Wl,-rpath,$libdir"
 
 # Library modules in dependency order, as in scripts/build-nofpm.sh.
 LIB_SOURCES=(
-  capnp_kinds.f90 capnp_endian.F90 capnp_pointer.f90 capnp_arena.f90
+  capnp_kinds.f90 capnp_endian.F90 capnp_pointer.f90 capnp_arena.F90
   capnp_message.f90 capnp_any.f90 capnp_serialize.f90 capnp_packed.f90
   capnp_union.f90 capnp_stream.f90 capnp_canonical.f90 capnp.f90
   capnp_cabi.f90
   capnp_posix.f90 capnp_rpc_transport.f90 rpc_capnp.f90
-  rpc_twoparty_capnp.f90 rpc_threeparty_capnp.f90 capnp_rpc.f90
+  rpc_twoparty_capnp.f90 rpc_threeparty_capnp.f90 capnp_rpc.F90
 )
 for f in "$SRC"/src/*.f90; do
   b=$(basename "$f")
-  case " ${LIB_SOURCES[*]} capnp_schema.f90 capnp_dynamic.f90 capnp_codec.f90 capnp_text.f90 capnp_json.f90 stream_capnp.f90 " in
+  known="${LIB_SOURCES[*]} capnp_schema.f90 capnp_dynamic.f90 capnp_codec.f90"
+  known="$known capnp_text_i32.f90 capnp_text.f90 capnp_json_i32.f90"
+  known="$known capnp_json.f90 stream_capnp.f90"
+  case " $known " in
     *" $b "*) ;;
     *) echo "build.sh: $b is not in LIB_SOURCES; add it in dependency order" >&2; exit 1 ;;
   esac

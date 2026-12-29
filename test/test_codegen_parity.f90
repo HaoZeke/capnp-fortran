@@ -137,7 +137,7 @@ contains
       integer :: stat, cs
       call execute_command_line('bash test/codegen_parity.sh '//gap, &
          exitstat=stat, cmdstat=cs)
-      if (cs == 0 .and. stat == 77) then
+      if (stat == 77) then
          call skip_test(error, 'Cap''n Proto development files are not installed')
          return
       end if

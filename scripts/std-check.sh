@@ -3,6 +3,9 @@
 # gfortran -std=f2018 with no extensions. Syntax-only; no objects.
 set -euo pipefail
 
+# shellcheck source=fortran-modflag.sh
+. "$(dirname "$0")/fortran-modflag.sh"
+
 FC=${FC:-gfortran}
 OUT=build/stdcheck
 mkdir -p "$OUT"
@@ -11,7 +14,7 @@ SOURCES=(
   src/capnp_kinds.f90
   src/capnp_endian.F90
   src/capnp_pointer.f90
-  src/capnp_arena.f90
+  src/capnp_arena.F90
   src/capnp_message.f90
   src/capnp_any.f90
   src/capnp_serialize.f90
@@ -26,11 +29,13 @@ SOURCES=(
   src/rpc_capnp.f90
   src/rpc_twoparty_capnp.f90
   src/rpc_threeparty_capnp.f90
-  src/capnp_rpc.f90
+  src/capnp_rpc.F90
   src/capnp_schema.f90
   src/capnp_dynamic.f90
   src/capnp_codec.f90
+  src/capnp_text_i32.f90
   src/capnp_text.f90
+  src/capnp_json_i32.f90
   src/capnp_json.f90
   src/stream_capnp.f90
   app/capnpc_emit.f90
@@ -53,6 +58,7 @@ SOURCES=(
   test/rpc_adder_impl.f90
   test/rpc_writer_impl.f90
   test/reentrancy.f90
+  test/rpc_extend_echo.F90
   interop/rpc_client.f90
 )
 
@@ -60,7 +66,8 @@ SOURCES=(
 # in dependency order, but discard objects.
 status=0
 for f in "${SOURCES[@]}"; do
-  if ! "$FC" -std=f2018 -Wall -Wextra -fmax-errors=5 -J "$OUT" \
+  modflag=$(fortran_modflag "$FC")
+  if ! "$FC" -std=f2018 -Wall -Wextra -fmax-errors=5 "$modflag" "$OUT" \
        -c "$f" -o "$OUT/stdcheck.o" 2> "$OUT/err.txt"; then
     echo "== $f"
     cat "$OUT/err.txt"
@@ -75,4 +82,4 @@ echo "All sources conform to -std=f2018."
 
 # The unit suites use fpm's default flags. No extra line-length switch.
 root=$(cd "$(dirname "$0")/.." && pwd)
-(cd "$root" && fpm test)
+(cd "$root" && fpm test < /dev/null)

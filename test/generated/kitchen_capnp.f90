@@ -102,6 +102,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, SINK_DWORDS, &
          SINK_PWORDS, err)
    end function sink_read_root
@@ -239,6 +240,8 @@ contains
       type(sink_t), intent(in) :: h
       integer, intent(out) :: err
       type(vec3_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, VEC3_DWORDS, VEC3_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 2, o%p, err)
    end function sink_origin_init
@@ -248,6 +251,8 @@ contains
       type(vec3_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 2, c, err)
    end subroutine sink_origin_set
@@ -303,6 +308,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_list(h%p%msg, 6, n, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 3, l, err)
    end function sink_tags_init
@@ -345,6 +352,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_list(h%p%msg, 6, n, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 4, l, err)
    end function sink_blobs_init
@@ -386,6 +395,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_list(h%p%msg, 6, n, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 5, l, err)
    end function sink_grid_init
@@ -440,6 +451,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, VEC3_DWORDS, VEC3_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 7, l, err)
    end function sink_spots_init
@@ -504,6 +517,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_list(h%p%msg, 5, n, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 8, l, err)
    end function sink_scores_init

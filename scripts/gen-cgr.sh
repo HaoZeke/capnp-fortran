@@ -46,7 +46,7 @@ done
 compile_root kitchen "$SCHEMA/kitchen.capnp" "$SCHEMA/common.capnp"
 compile_root rpc "$SCHEMA/rpc.capnp" "$SCHEMA/rpc-twoparty.capnp"
 compile_root rpc-threeparty "$SCHEMA/rpc-threeparty.capnp"
-( cd "$SCHEMA" && capnp compile -o- box.capnp >"$OUT/box.cgr.bin" )
+capnp compile -o- "$SCHEMA/box.capnp" >"$OUT/box.cgr.bin"
 ( cd "$CAPNP_INC/capnp" && capnp compile -I"$CAPNP_INC" -o- schema.capnp >"$OUT/schema.cgr.bin" )
 
 if [[ $CHECK -eq 1 ]]; then

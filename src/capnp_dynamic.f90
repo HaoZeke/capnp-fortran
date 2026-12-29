@@ -22,6 +22,7 @@ module capnp_dynamic
    public :: capnp_dyn_get_any_struct, capnp_dyn_get_any_list
    public :: capnp_dyn_select, capnp_dyn_which, capnp_dyn_has, capnp_dyn_field_type
    public :: CAPNP_HAS_NON_NULL, CAPNP_HAS_NON_DEFAULT
+   public :: CAPNP_PLAN_FILLED, CAPNP_PLAN_NOT_STRUCT
    public :: capnp_dyn_brand_t, capnp_dyn_brand_scope_t, capnp_dyn_brand_binding_t
    public :: capnp_dyn_field_schema, capnp_dyn_load_brand
    public :: capnp_dyn_annotation_t, capnp_dyn_node_annotations
@@ -33,16 +34,19 @@ module capnp_dynamic
    ! compiles chains of hundreds. Stop only before a cyclic graph in a
    ! corrupt schema exhausts the stack.
    integer, parameter :: SCHEMA_WALK_LIMIT = 4096
-   integer(int64), parameter :: U32_MASK = 4294967295_int64
 
    !> Ids referenced by a request that are not nodes in it, and the kind
    !> the first reference required. A later reference of another kind is
    !> the same failure as SchemaLoader::validateTypeId.
+   !> grp_id(i) is a group node and grp_parent(i) is the one struct that
+   !> references it. A second struct is the 1.6.1 scope failure.
    type :: dyn_check_t
       type(capnp_ptr_t), pointer :: nodes(:) => null()
       integer(int64), allocatable :: unk_id(:)
       integer, allocatable :: unk_kind(:)
       integer :: nunk = 0
+      integer(int64), allocatable :: grp_id(:), grp_parent(:)
+      integer :: ngrp = 0
    end type dyn_check_t
 
    !> HasMode from DynamicStruct::has. NON_NULL is the default.
@@ -52,6 +56,59 @@ module capnp_dynamic
    type :: dyn_nm
       character(len=:), allocatable :: s
    end type dyn_nm
+
+   !> capnp_plan_node_t%state. 0 means the node is not prepared.
+   integer, parameter :: CAPNP_PLAN_FILLED = 1
+   integer, parameter :: CAPNP_PLAN_NOT_STRUCT = 2
+
+   !> One struct field, decoded once from the schema node.
+   type, public :: capnp_plan_field_t
+      integer :: name_at = 1
+      integer :: name_n = 0
+      integer :: disc = 65535
+      integer :: fwhich = 0
+      integer :: tw = -1
+      integer :: etw = -1
+      integer :: node_idx = 0
+      integer(int64) :: off = 0
+      type(capnp_ptr_t) :: field
+      type(capnp_ptr_t) :: def
+      !> Scalar default, decoded once. Later encodes do not reread the value.
+      logical :: def_bool = .false.
+      integer(int8) :: def_i8 = 0_int8
+      integer(int16) :: def_i16 = 0_int16
+      integer(int32) :: def_i32 = 0_int32
+      integer(int64) :: def_i64 = 0_int64
+      integer(int16) :: def_u8 = 0_int16
+      integer(int32) :: def_u16 = 0_int32
+      integer(int64) :: def_u32 = 0_int64
+      real(real32) :: def_f32 = 0.0_real32
+      real(real64) :: def_f64 = 0.0_real64
+      logical :: ptr = .false.
+      logical :: json_num = .false.
+      logical :: json_str = .false.
+      !> Struct slot whose type has a nonempty brand. Encode enters it.
+      !> An unbranded struct field keeps the call with no brand lookup.
+      logical :: branded = .false.
+   end type capnp_plan_field_t
+
+   !> Decoded fields of one struct node. names holds every field name.
+   type, public :: capnp_plan_node_t
+      integer :: state = 0
+      integer :: disc_off = 0
+      integer :: disc_count = 0
+      integer :: nf = 0
+      logical :: json_plain = .false.
+      !> Compact JSON can append this struct. Nested structs and lists stay
+      !> on this writer. Groups, unions, and annotations do not.
+      logical :: json_walk = .false.
+      type(capnp_plan_field_t), allocatable :: fields(:)
+      character(len=:), allocatable :: names
+   end type capnp_plan_node_t
+
+   type, public :: capnp_plan_t
+      type(capnp_plan_node_t), allocatable :: nodes(:)
+   end type capnp_plan_t
 
    !> A loaded compiled schema: the CGR message plus a node index.
    type :: capnp_dyn_schema_t
@@ -72,6 +129,12 @@ module capnp_dynamic
       integer(int64), allocatable :: ro_slot(:), ro_foff(:)
       type(capnp_ptr_t), allocatable :: ro_view(:)
       integer :: n_ro = 0
+      !> Result of the last JSON name audit for json_audit_root.
+      logical :: json_audited = .false.
+      integer :: json_audit_root = 0
+      integer :: json_audit_err = 0
+      !> Decoded field plans. Allocated by capnp_dyn_load. Encode fills a node once.
+      type(capnp_plan_t), pointer :: field_plan => null()
    end type capnp_dyn_schema_t
 
    !> An annotation use as exposed by the C++ schema API. `value` and
@@ -161,6 +224,18 @@ contains
          call capnp_dyn_free(schema)
          return
       end if
+      allocate (schema%field_plan, stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         call capnp_dyn_free(schema)
+         return
+      end if
+      allocate (schema%field_plan%nodes(n), stat=stat)
+      if (stat /= 0) then
+         err = CAPNP_ERR_ALLOC
+         call capnp_dyn_free(schema)
+         return
+      end if
       schema%loaded = .true.
    end subroutine capnp_dyn_load
 
@@ -177,6 +252,11 @@ contains
       if (allocated(schema%ro_view)) deallocate (schema%ro_view)
       if (allocated(schema%nodes)) deallocate (schema%nodes)
       schema%loaded = .false.
+      schema%json_audited = .false.
+      schema%json_audit_root = 0
+      schema%json_audit_err = 0
+      if (associated(schema%field_plan)) deallocate (schema%field_plan)
+      schema%field_plan => null()
    end subroutine capnp_dyn_free
 
    !> A host array sized from a wire count. A reader charged a zero-size
@@ -549,6 +629,15 @@ contains
       end select
    end subroutine dyn_resolve_anyptr
 
+   !> CAPNP_ERR_BOUNDS when p was bound to an older message generation.
+   subroutine dyn_reject_stale(p, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(out) :: err
+      err = CAPNP_OK
+      if (.not. associated(p%msg)) return
+      if (p%live_gen /= p%msg%live_gen) err = CAPNP_ERR_BOUNDS
+   end subroutine dyn_reject_stale
+
    !> Zero one slot. Wire zero reads back as the field's default.
    subroutine dyn_zero_slot(p, f, err)
       type(capnp_ptr_t), intent(in) :: p, f
@@ -765,6 +854,7 @@ contains
    !> zero past dataSize, and layout.c++ (800) rejects a struct that does
    !> not lie in its segment.
    subroutine dyn_bits_readable(p, bit_off, bit_len, err)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: bit_off, bit_len
       integer, intent(out) :: err
@@ -788,19 +878,21 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (.not. allocated(p%msg%segs) .or. p%seg < 1 .or. p%seg > p%msg%nsegs) then
+      call capnp_message_table(p%msg, capnp__s1)
+      if (.not. associated(capnp__s1) .or. p%seg < 1 .or. p%seg > p%msg%nsegs) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
       byte_off = p%off + bit_off/8_int64
       nbytes = (bit_off + bit_len + 7_int64)/8_int64 - bit_off/8_int64
-      if (p%off < 0_int64 .or. byte_off < 0_int64 .or. &
-          byte_off + nbytes > p%msg%segs(p%seg)%len) err = CAPNP_ERR_BOUNDS
+      call capnp_message_table(p%msg, capnp__s1)
+      if (p%off < 0_int64 .or. byte_off < 0_int64 .or. byte_off + nbytes > capnp__s1(p%seg)%len) err = CAPNP_ERR_BOUNDS
    end subroutine dyn_bits_readable
 
    !> A pointer field beyond a struct's pointer section is null. A field
    !> inside that section must name bytes in a message segment.
    subroutine dyn_pointer_readable(p, slot, err)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: slot
       integer, intent(out) :: err
@@ -820,13 +912,14 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      if (.not. allocated(p%msg%segs) .or. p%seg < 1 .or. p%seg > p%msg%nsegs) then
+      call capnp_message_table(p%msg, capnp__s1)
+      if (.not. associated(capnp__s1) .or. p%seg < 1 .or. p%seg > p%msg%nsegs) then
          err = CAPNP_ERR_BOUNDS
          return
       end if
       byte_off = p%off + int(p%dwords + slot, int64)*8_int64
-      if (p%off < 0_int64 .or. byte_off < 0_int64 .or. &
-          byte_off + 8_int64 > p%msg%segs(p%seg)%len) err = CAPNP_ERR_BOUNDS
+      call capnp_message_table(p%msg, capnp__s1)
+      if (p%off < 0_int64 .or. byte_off < 0_int64 .or. byte_off + 8_int64 > capnp__s1(p%seg)%len) err = CAPNP_ERR_BOUNDS
    end subroutine dyn_pointer_readable
 
    !> C++ DynamicStruct::get rejects a union arm that is not selected.
@@ -1475,6 +1568,8 @@ contains
       if (.not. associated(host%msg) .or. .not. associated(q%msg)) return
       if (associated(q%msg, host%msg)) return
       if (.not. host%msg%is_builder) return
+      call capnp_seg_live(host, err)
+      if (err /= CAPNP_OK) return
       copied = capnp_copy(host%msg, q, err)
       if (err /= CAPNP_OK) return
       q = copied
@@ -1586,6 +1681,8 @@ contains
    !> is absent.
    subroutine capnp_dyn_has(schema, idx, p, fname, has, err, mode)
       use capnp_union, only: capnp_which
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p
@@ -1639,7 +1736,9 @@ contains
          if (err /= CAPNP_OK) return
          if (p%kind /= CAPNP_PK_STRUCT) return
          if (int(off) < 0 .or. int(off) >= p%pwords) return
-         has = cp_get_i64(p%msg%segs(p%seg)%bytes, &
+         call capnp_message_table(p%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+         has = cp_get_i64(capnp__sb1, &
                           p%off + (int(p%dwords, int64) + off)*8_int64) /= 0_int64
       case default
          has = .false.
@@ -2101,17 +2200,25 @@ contains
       end select
    end function any_accepts
 
-   subroutine capnp_dyn_setp(schema, idx, p, fname, value, err)
+   subroutine capnp_dyn_setp(schema, idx, p, fname, value, err, adopt)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p, value
       character(len=*), intent(in) :: fname
       integer, intent(out) :: err
+      !> JSON group adopt. A null struct arm uses the schema size.
+      !> A null text, data, or list arm stays null.
+      logical, intent(in), optional :: adopt
       type(capnp_ptr_t) :: f, t, elem, stored
+      logical :: do_adopt
+      do_adopt = .false.
+      if (present(adopt)) do_adopt = adopt
       call dyn_field(schema, idx, fname, f, err)
       if (err /= CAPNP_OK) return
+      call dyn_reject_stale(p, err)
+      if (err /= CAPNP_OK) return
       if (field_which(f) == FIELD_GROUP) then
-         call dyn_set_group(schema, idx, p, f, value, err)
+         call dyn_set_group(schema, idx, p, f, value, do_adopt, err)
          return
       end if
       t = field_slot_type(f, err)
@@ -2178,6 +2285,8 @@ contains
          stored = value
          if (stored%kind /= CAPNP_PK_NULL .and. stored%kind /= CAPNP_PK_CAP) then
             if (associated(p%msg) .and. associated(stored%msg, p%msg)) then
+               call capnp_seg_live(p, err)
+               if (err /= CAPNP_OK) return
                stored = capnp_copy(p%msg, stored, err)
                if (err /= CAPNP_OK) return
             end if
@@ -2238,10 +2347,11 @@ contains
    !> the group as init does, then copy the active union member and every
    !> other member that has a value. value is a struct handle that holds
    !> the group, as capnp_dyn_getp returns it.
-   subroutine dyn_set_group(schema, idx, p, f, value, err)
+   subroutine dyn_set_group(schema, idx, p, f, value, adopt, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p, f, value
+      logical, intent(in) :: adopt
       integer, intent(out) :: err
       integer :: gidx
       call dyn_init_target(schema, idx, p, f, capnp_ptr_t(), TYPE_STRUCT, err)
@@ -2265,7 +2375,7 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      call dyn_copy_group(schema, gidx, value, p, 0, err)
+      call dyn_copy_group(schema, gidx, value, p, 0, adopt, err)
    end subroutine dyn_set_group
 
    !> A group value is addressed through the struct that contains it, so
@@ -2287,12 +2397,13 @@ contains
       end do
    end function dyn_group_value_ok
 
-   recursive subroutine dyn_copy_group(schema, gidx, src, dst, depth, err)
+   recursive subroutine dyn_copy_group(schema, gidx, src, dst, depth, adopt, err)
       use capnp_union, only: capnp_which
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: gidx
       type(capnp_ptr_t), intent(in) :: src, dst
       integer, intent(in) :: depth
+      logical, intent(in) :: adopt
       integer, intent(out) :: err
       type(capnp_ptr_t) :: fl, f
       integer(int64) :: i
@@ -2313,7 +2424,7 @@ contains
          if (err /= CAPNP_OK) return
          if (field_discriminant(f) == NO_DISCRIMINANT) cycle
          if (field_discriminant(f) /= disc) cycle
-         call dyn_copy_member(schema, gidx, f, src, dst, .true., depth, err)
+         call dyn_copy_member(schema, gidx, f, src, dst, .true., depth, adopt, err)
          if (err /= CAPNP_OK) return
          exit
       end do
@@ -2321,24 +2432,33 @@ contains
          f = capnp_list_get_struct(fl, int(i), err)
          if (err /= CAPNP_OK) return
          if (field_discriminant(f) /= NO_DISCRIMINANT) cycle
-         call dyn_copy_member(schema, gidx, f, src, dst, .false., depth, err)
+         call dyn_copy_member(schema, gidx, f, src, dst, .false., depth, adopt, err)
          if (err /= CAPNP_OK) return
       end do
    end subroutine dyn_copy_group
 
    !> One dst.set(field, src.get(field)) of the group copy. Data bits are
    !> copied raw: both sides share the field default. A null pointer is
-   !> skipped unless it is the active arm, which C++ sets from the read
-   !> default: the schema default, or an empty Text, Data, List or struct.
-   recursive subroutine dyn_copy_member(schema, gidx, f, src, dst, active, depth, err)
+   !> skipped unless it is the active arm. set() then writes the schema
+   !> default, or an empty Text, Data, List, or 0-word struct. adopt()
+   !> writes that default too. A null struct with no default is allocated
+   !> at the schema size. A null text, data, or list stays null.
+   recursive subroutine dyn_copy_member(schema, gidx, f, src, dst, active, depth, &
+                                         adopt, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: gidx, depth
       type(capnp_ptr_t), intent(in) :: f, src, dst
-      logical, intent(in) :: active
+      logical, intent(in) :: active, adopt
       integer, intent(out) :: err
       type(capnp_ptr_t) :: t, q, elem
       integer(int64) :: off
       integer :: cidx, slot
+      if (associated(dst%msg)) then
+         call capnp_seg_live(dst, err)
+         if (err /= CAPNP_OK) return
+      end if
+      call dyn_reject_stale(dst, err)
+      if (err /= CAPNP_OK) return
       call dyn_set_in_union(schema, gidx, dst, f, err)
       if (err /= CAPNP_OK) return
       if (field_which(f) == FIELD_GROUP) then
@@ -2349,7 +2469,7 @@ contains
          end if
          call dyn_clear_slots(schema, cidx, dst, depth + 1, .false., err)
          if (err /= CAPNP_OK) return
-         call dyn_copy_group(schema, cidx, src, dst, depth + 1, err)
+         call dyn_copy_group(schema, cidx, src, dst, depth + 1, adopt, err)
          return
       end if
       t = field_slot_type(f, err)
@@ -2376,6 +2496,19 @@ contains
             if (err /= CAPNP_OK) return
          end if
          if (q%kind == CAPNP_PK_NULL .and. active) then
+            if (adopt) then
+               if (type_which(t) /= TYPE_STRUCT) return
+               cidx = dyn_node_by_id(schema, type_type_id(t))
+               if (cidx == 0) then
+                  q = capnp_new_struct(dst%msg, 0, 0, err)
+               else
+                  q = capnp_new_struct(dst%msg, &
+                     node_struct_data_words(schema%nodes(cidx)), &
+                     node_struct_pointer_count(schema%nodes(cidx)), err)
+                  if (err == CAPNP_OK) q%schema_id = node_id(schema%nodes(cidx))
+               end if
+               if (err /= CAPNP_OK) return
+            else
             select case (type_which(t))
             case (TYPE_TEXT)
                q = capnp_new_list(dst%msg, CAPNP_SZ_BYTE, 1_int64, err)
@@ -2398,6 +2531,7 @@ contains
                end if
             end select
             if (err /= CAPNP_OK) return
+            end if
          else if (q%kind /= CAPNP_PK_NULL .and. q%kind /= CAPNP_PK_CAP) then
             q = capnp_copy(dst%msg, q, err)
             if (err /= CAPNP_OK) return
@@ -2463,7 +2597,10 @@ contains
          return
       end if
       value = capnp_ptr_t()
-      if (associated(p%msg)) value%msg => p%msg
+      if (associated(p%msg)) then
+         value%msg => p%msg
+         value%live_gen = p%live_gen
+      end if
       value%kind = CAPNP_PK_CAP
       value%capidx = capidx
       if (present(interface_id)) value%schema_id = interface_id
@@ -2544,6 +2681,8 @@ contains
       if (err /= CAPNP_OK) return
       call dyn_init_target(schema, idx, p, f, t, TYPE_STRUCT, err)
       if (err /= CAPNP_OK) return
+      call dyn_reject_stale(p, err)
+      if (err /= CAPNP_OK) return
       ! dynamic.c++ init (672-706) runs setInUnion before any check.
       call dyn_set_in_union(schema, idx, p, f, err)
       if (err /= CAPNP_OK) return
@@ -2575,6 +2714,8 @@ contains
          err = CAPNP_ERR_ARG
          return
       end if
+      call capnp_seg_live(p, err)
+      if (err /= CAPNP_OK) return
       value = capnp_new_struct(p%msg, node_struct_data_words(schema%nodes(nidx)), &
                                node_struct_pointer_count(schema%nodes(nidx)), err)
       if (err /= CAPNP_OK) return
@@ -2600,6 +2741,8 @@ contains
       if (err /= CAPNP_OK) return
       call dyn_init_target(schema, idx, p, f, t, TYPE_LIST, err)
       if (err /= CAPNP_OK) return
+      call dyn_reject_stale(p, err)
+      if (err /= CAPNP_OK) return
       ! dynamic.c++ init(field, size) (708-752) runs setInUnion before any
       ! check, so a failed init still selects the arm.
       call dyn_set_in_union(schema, idx, p, f, err)
@@ -2623,6 +2766,8 @@ contains
          ! A zeroed blob of n bytes, as initBlob makes. Text adds its NUL.
          nb = n
          if (type_which(t) == TYPE_TEXT .and. n < huge(n)) nb = n + 1_int64
+         call capnp_seg_live(p, err)
+         if (err /= CAPNP_OK) return
          value = capnp_new_list(p%msg, CAPNP_SZ_BYTE, nb, err)
          if (err == CAPNP_OK) call capnp_setp(p, slot, value, err)
          if (err /= CAPNP_OK) value = capnp_ptr_t()
@@ -2636,10 +2781,14 @@ contains
             err = CAPNP_ERR_ARG
             return
          end if
+         call capnp_seg_live(p, err)
+         if (err /= CAPNP_OK) return
          value = capnp_new_composite_list(p%msg, n, node_struct_data_words(schema%nodes(nidx)), &
                                           node_struct_pointer_count(schema%nodes(nidx)), err)
          value%schema_id = type_type_id(elem)
       else
+         call capnp_seg_live(p, err)
+         if (err /= CAPNP_OK) return
          value = capnp_new_list(p%msg, dyn_list_esize(type_which(elem)), n, err)
       end if
       if (err /= CAPNP_OK) then
@@ -2780,8 +2929,7 @@ contains
             return
          end if
          doff = node_struct_discriminant_offset(node)
-         off1 = iand(doff + 1_int64, U32_MASK)
-         prod = iand(off1*16_int64, U32_MASK)
+         prod = (doff + 1_int64)*16_int64
          if (prod > dbits) then
             err = CAPNP_ERR_ARG
             return
@@ -2843,8 +2991,8 @@ contains
             if (err /= CAPNP_OK) return
             call dyn_check_typed_value(chk, typ, val, bits, is_ptr, err)
             if (err /= CAPNP_OK) return
-            off1 = iand(field_slot_offset(f) + 1_int64, U32_MASK)
-            prod = iand(int(bits, int64)*off1, U32_MASK)
+            off1 = field_slot_offset(f) + 1_int64
+            prod = int(bits, int64)*off1
             if (prod > dbits) then
                err = CAPNP_ERR_ARG
                return
@@ -2856,7 +3004,7 @@ contains
                return
             end if
          case (FIELD_GROUP)
-            call dyn_note_kind(chk, field_group_type_id(f), NODE_STRUCT, err)
+            call dyn_bind_group(chk, field_group_type_id(f), node_id(node), err)
             if (err /= CAPNP_OK) return
          end select
       end do
@@ -2868,7 +3016,104 @@ contains
          return
       end if
       call dyn_note_kind(chk, node_scope_id(node), NODE_STRUCT, err)
+      if (err /= CAPNP_OK) return
+      call dyn_require_struct_size(chk%nodes, node_scope_id(node), &
+                                   node_struct_data_words(node), &
+                                   node_struct_pointer_count(node), err)
    end subroutine dyn_check_struct
+
+   !> One struct may reference a group, and that struct must be the group's
+   !> scope. A missing node stays an unknown struct until it loads.
+   subroutine dyn_bind_group(chk, group_id, parent_id, err)
+      type(dyn_check_t), intent(inout) :: chk
+      integer(int64), intent(in) :: group_id, parent_id
+      integer, intent(out) :: err
+      integer :: i, n, stat
+      integer(int64), allocatable :: new_id(:), new_parent(:)
+      err = CAPNP_OK
+      if (parent_id == 0_int64 .or. group_id == parent_id) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      do i = 1, chk%ngrp
+         if (chk%grp_id(i) == group_id) then
+            if (chk%grp_parent(i) /= parent_id) err = CAPNP_ERR_ARG
+            return
+         end if
+      end do
+      if (associated(chk%nodes)) then
+         do i = 1, size(chk%nodes)
+            if (node_id(chk%nodes(i)) /= group_id) cycle
+            if (node_which(chk%nodes(i)) /= NODE_STRUCT .or. &
+                .not. node_struct_is_group(chk%nodes(i)) .or. &
+                node_scope_id(chk%nodes(i)) /= parent_id) then
+               err = CAPNP_ERR_ARG
+               return
+            end if
+            exit
+         end do
+      end if
+      call dyn_note_kind(chk, group_id, NODE_STRUCT, err)
+      if (err /= CAPNP_OK) return
+      if (.not. allocated(chk%grp_id)) then
+         allocate (chk%grp_id(8), chk%grp_parent(8), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+      else if (chk%ngrp >= size(chk%grp_id)) then
+         n = size(chk%grp_id)
+         allocate (new_id(n*2), new_parent(n*2), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         new_id(1:n) = chk%grp_id
+         new_parent(1:n) = chk%grp_parent
+         deallocate (chk%grp_id, chk%grp_parent)
+         allocate (chk%grp_id(n*2), chk%grp_parent(n*2), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         chk%grp_id(1:n) = new_id(1:n)
+         chk%grp_parent(1:n) = new_parent(1:n)
+      end if
+      chk%ngrp = chk%ngrp + 1
+      chk%grp_id(chk%ngrp) = group_id
+      chk%grp_parent(chk%ngrp) = parent_id
+   end subroutine dyn_bind_group
+
+   !> Raise a struct to at least these data-word and pointer counts. A
+   !> group applies the same counts to its scope, so each nested group
+   !> raises the struct that stores the words.
+   recursive subroutine dyn_require_struct_size(nodes, id, dwords, pwords, err)
+      type(capnp_ptr_t), intent(in) :: nodes(:)
+      integer(int64), intent(in) :: id
+      integer, intent(in) :: dwords, pwords
+      integer, intent(out) :: err
+      integer :: i, dw, pw, nd, np
+      err = CAPNP_OK
+      do i = 1, size(nodes)
+         if (node_id(nodes(i)) /= id) cycle
+         if (node_which(nodes(i)) /= NODE_STRUCT) return
+         dw = node_struct_data_words(nodes(i))
+         pw = node_struct_pointer_count(nodes(i))
+         nd = dw
+         np = pw
+         if (dwords > nd) nd = dwords
+         if (pwords > np) np = pwords
+         if (nd == dw .and. np == pw) return
+         call capnp_set_u16(nodes(i), 14_int64, int(nd, int32), err)
+         if (err /= CAPNP_OK) return
+         call capnp_set_u16(nodes(i), 24_int64, int(np, int32), err)
+         if (err /= CAPNP_OK) return
+         if (node_struct_is_group(nodes(i))) then
+            call dyn_require_struct_size(nodes, node_scope_id(nodes(i)), nd, np, err)
+         end if
+         return
+      end do
+   end subroutine dyn_require_struct_size
 
    subroutine dyn_check_enum(node, err)
       type(capnp_ptr_t), intent(in) :: node

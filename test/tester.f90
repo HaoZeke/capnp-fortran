@@ -5,7 +5,7 @@ program tester
    use testdrive, only: run_testsuite, testsuite_type, &
         select_suite, run_selected, get_argument, unittest_type, &
         error_type, collect_interface
-   use test_wire, only: collect_wire
+   use test_wire, only: collect_wire, release_wire_tmp
    use test_addressbook, only: collect_addressbook
    use test_canonical, only: collect_canonical
    use test_codecs, only: collect_codecs, release_codecs_tmp
@@ -23,7 +23,7 @@ program tester
    use test_stream, only: collect_stream
    use test_codegen_parity, only: collect_codegen_parity
    use test_idents, only: collect_idents
-   use test_codegen, only: collect_codegen
+   use test_codegen, only: collect_codegen, release_codegen_tmp
    use test_rpc_lifetime, only: collect_rpc_lifetime
    use test_rpc_callback, only: collect_rpc_callback
    use test_net, only: collect_net
@@ -36,18 +36,32 @@ program tester
    use test_membrane_redirect, only: collect_membrane_redirect
    use test_upgrade, only: collect_upgrade
    use test_depth, only: collect_depth
+   use test_parity161, only: collect_parity161
    use cli_path, only: publish_cli_paths
    implicit none
-   integer :: stat, is
+   integer :: stat, is, stack_rc
    character(len=:), allocatable :: suite_name, test_name
    type(testsuite_type), allocatable :: testsuites(:)
    character(len=*), parameter :: fmt = '("#", *(1x, a))'
+
+   interface
+      function capnp_raise_stack_limit() bind(c, name="capnp_raise_stack_limit") result(rc)
+         import :: c_int
+         integer(c_int) :: rc
+      end function capnp_raise_stack_limit
+   end interface
+
+   ! LFortran's recursive JSON encode overflows the default 8192 KiB stack
+   ! at depth 1600. Raising the soft limit to the hard limit lets that
+   ! encode finish. A failure to raise it is not itself a test failure.
+   stack_rc = capnp_raise_stack_limit()
+   if (stack_rc < 0) stack_rc = 0
 
    call publish_cli_paths()
    stat = 0
    ! Each name is allocated in the element that owns it. A constructor
    ! of new_testsuite() leaks those strings on this compiler.
-   allocate (testsuites(30))
+   allocate (testsuites(31))
    testsuites(1)%name = "wire"
    testsuites(1)%collect => collect_wire
    testsuites(2)%name = "addressbook"
@@ -108,6 +122,8 @@ program tester
    testsuites(29)%collect => collect_upgrade
    testsuites(30)%name = "depth"
    testsuites(30)%collect => collect_depth
+   testsuites(31)%name = "parity161"
+   testsuites(31)%collect => collect_parity161
 
    call get_argument(1, suite_name)
    call get_argument(2, test_name)
@@ -176,6 +192,8 @@ contains
       call release_regress_tmp()
       call release_edges_tmp()
       call release_limits_tmp()
+      call release_wire_tmp()
+      call release_codegen_tmp()
    end subroutine release_temps
 
    !> True for the RPC suites. Each of their tests runs under a deadline.
@@ -229,6 +247,9 @@ contains
                   write (unit, "(a)") "  Message: "//error%message
                end if
             end if
+            ! The finalizer escalates a nonzero stat. The failure is
+            ! already recorded, so clear it before the object dies.
+            error%stat = 0
             deallocate (error)
          else
             write (unit, "(a)") "       ... "//tests(it)%name//" [PASSED]"

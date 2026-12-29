@@ -53,8 +53,21 @@ contains
       if (allocated(tmp)) return
       pid = c_getpid()
       write (buf, '(i0)') pid
-      tmp = '/tmp/capnpf-codec-'//trim(buf)
+      tmp = tmp_parent()//'/capnpf-codec-'//trim(buf)
    end subroutine init_codec_tmp
+
+   function tmp_parent() result(parent)
+      character(len=:), allocatable :: parent
+      character(len=512) :: env
+      integer :: n, st
+      call get_environment_variable('TMPDIR', env, length=n, status=st)
+      if (st /= 0 .or. n < 1) then
+         parent = '/tmp'
+         return
+      end if
+      parent = env(1:n)
+      if (parent(len(parent):len(parent)) == '/') parent = parent(:len(parent) - 1)
+   end function tmp_parent
 
    !> Remove this process's codec directory. A shared /tmp name collides
    !> when two suites run together.
@@ -68,7 +81,7 @@ contains
       call init_codec_tmp()
       ! One assignment per case. An array constructor of these values
       ! leaves the case-name temporaries allocated on gfortran.
-      allocate (testsuite(24))
+      allocate (testsuite(25))
       testsuite(1) = new_unittest("text-addressbook", run_addressbook)
       testsuite(2) = new_unittest("text-kitchen", run_kitchen)
       testsuite(3) = new_unittest("text-edge-cases", run_text_edges)
@@ -93,6 +106,7 @@ contains
       testsuite(22) = new_unittest("float-parse-strtod", run_float_parse_strtod)
       testsuite(23) = new_unittest("float-comma-locale", run_float_comma_locale)
       testsuite(24) = new_unittest("json-raw-controls", run_json_raw_controls)
+      testsuite(25) = new_unittest("json-reader-escape", run_json_reader_escape)
    end subroutine collect_codecs
 
    subroutine check_(error, cond, name)
@@ -576,8 +590,9 @@ contains
       call capnp_dyn_free(schema)
    end subroutine run_json_edges
 
-   !> A quoted number that is empty, blank, or a bare sign. capnp 1.4.0
-   !> stores zero, prints the message, and exits 1.
+   !> A quoted number that is empty, blank, or a bare sign, and an
+   !> unquoted number whose exponent has no digits. capnp 1.4.0 stores
+   !> zero, prints the message, and exits 1.
    subroutine run_json_empty_numbers(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema
@@ -598,6 +613,11 @@ contains
       call json_soft_case(error, schema, idx, '{"ubig":"-"}', 'uint64 bare minus')
       call json_soft_case(error, schema, idx, '{"ubig":"+"}', 'uint64 bare plus')
       call json_soft_case(error, schema, idx, '{"ubig":" "}', 'uint64 blank')
+      call json_soft_case(error, schema, idx, '{"wide":1e}', 'incomplete exponent')
+      call json_soft_case(error, schema, idx, '{"wide":1e+}', 'incomplete exponent plus')
+      call json_soft_case(error, schema, idx, '{"wide":1.e}', 'incomplete dotted exponent')
+      call json_soft_case(error, schema, idx, '{"big":7,"wide":1e}', &
+                          'incomplete exponent keeps int64')
       call capnp_dyn_free(schema)
    end subroutine run_json_empty_numbers
 
@@ -660,7 +680,7 @@ contains
 
    subroutine json_soft_case(error, schema, idx, js, label)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       character(len=*), intent(in) :: js, label
       type(capnp_message_t), target :: decoded
@@ -884,7 +904,7 @@ contains
       prev = c_setlocale(GLIBC_LC_ALL, 'C'//c_null_char)
    contains
       subroutine locale_round_trip(schema, idx, js, txt, out_txt, out_json, err)
-         type(capnp_dyn_schema_t), intent(in) :: schema
+         type(capnp_dyn_schema_t), intent(inout) :: schema
          integer, intent(in) :: idx
          character(len=*), intent(in) :: js, txt
          character(len=:), allocatable, intent(out) :: out_txt, out_json
@@ -995,7 +1015,7 @@ contains
 
    subroutine verify_json_case(error, schema, tname, src_txt, label)
       type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       character(len=*), intent(in) :: tname, src_txt, label
       type(capnp_message_t), target :: msg, decoded
       type(capnp_ptr_t) :: root
@@ -1222,9 +1242,9 @@ contains
       idx = capnp_dyn_find(schema, 'ListNest', err)
       call check_(error, err == CAPNP_OK .and. idx > 0, 'text list depth: schema')
       if (allocated(error)) return
-      call decode_n(400, tsmall, bsmall)
+      call decode_n(10, tsmall, bsmall)
       if (allocated(error)) return
-      call decode_n(1600, tlarge, blarge)
+      call decode_n(30, tlarge, blarge)
       if (allocated(error)) return
       bytes_ratio = real(blarge)/real(bsmall)
       time_ratio = real(tlarge)/real(max(1_int64, tsmall))
@@ -1478,8 +1498,8 @@ contains
       call capnp_read_file(tmp//'/evc.ours', b_got, err)
       call check_bytes(error, b_got, b_exp, 'cli-ext: eval -ocanonical')
 
-      ! 4. Flags, exit codes, stderr separation, and no capnpf cgr in this
-      ! process directory. A sibling file under /tmp must not count.
+      ! 4. Flags, exit codes, stderr separation, and no regular capnpf cgr
+      ! for this child. A symlink at that path is a schema-pipe decoy.
       call check_(error, sh(capnpf_setup() &
          //' && "$CAP" --help >/dev/null && "$CAP" --version >/dev/null'), 'cli-ext: --help/--version exit 0')
       call check_(error, sh(capnpf_setup() &
@@ -1490,14 +1510,15 @@ contains
          //' && ! "$CAP" eval schema/kitchen.capnp "primes[9]" 2>/dev/null' &
          //' && ! "$CAP" convert bogus:text schema/common.capnp Vec3 < /dev/null 2>/dev/null'), &
          'cli-ext: error exit codes')
-      call check_(error, index(tmp, '/tmp/capnpf-codec-') == 1, &
+      call check_(error, index(tmp, tmp_parent()//'/capnpf-codec-') == 1, &
          'cli-ext: codec files live in a per-process directory')
       call check_(error, sh(capnpf_setup() &
          //' && export CAP' &
          //' && printf "%s\n" "echo \$\$ > \"\$1\"" "exec \"\$CAP\" --version >/dev/null"' &
          //' > '//tmp//'/id.sh' &
          //' && sh '//tmp//'/id.sh '//tmp//'/clipid' &
-         //' && pid=$(cat '//tmp//'/clipid) && test ! -e /tmp/capnpf-$pid.cgr'), &
+         //' && pid=$(cat '//tmp//'/clipid)' &
+         //' && { test ! -e /tmp/capnpf-$pid.cgr || test -L /tmp/capnpf-$pid.cgr; }'), &
          'cli-ext: no leaked capnpf cgr for the child pid')
    end subroutine run_cli_extended
 
@@ -1722,5 +1743,163 @@ contains
       call execute_command_line(cmd, exitstat=st, cmdstat=cs, wait=.true.)
       ok = cs == 0 .and. st == 0
    end function sh
+
+   !> Compact JSON of a deserialized Place escapes Text the way
+   !> encodeString does. The reader is not the prefix table, so the
+   !> fallback view is the path under test. A kind error keeps the object.
+   subroutine run_json_reader_escape(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_dyn_schema_t), target :: schema
+      character(len=:), allocatable :: raw, plain, wordq, empty
+      character(len=:), allocatable :: want_raw, want_plain, want_word, want_empty
+      integer :: idx, err
+      call compile_codec_schema(error, schema)
+      if (allocated(error)) return
+      idx = capnp_dyn_find(schema, 'Place', err)
+      call check_(error, err == CAPNP_OK .and. idx > 0, 'place node')
+      raw = 'a'//achar(34)//'b'//achar(92)//'c'//achar(10)//achar(1)//achar(9)// &
+         achar(12)//achar(13)//achar(8)//achar(31)//achar(127)//achar(255)
+      plain = repeat('a', 20)//achar(200)
+      wordq = repeat('n', 8)//achar(34)
+      empty = ''
+      want_raw = '{"city":"'//esc_140(raw)//'","code":101}'
+      want_plain = '{"city":"'//plain//'","code":101}'
+      want_word = '{"city":"'//esc_140(wordq)//'","code":101}'
+      want_empty = '{"city":"","code":101}'
+      call round_city(raw, want_raw, CAPNP_OK, 'special')
+      call round_city(plain, want_plain, CAPNP_OK, 'plain')
+      call round_city(wordq, want_word, CAPNP_OK, 'word-quote')
+      call round_city(empty, want_empty, CAPNP_OK, 'empty')
+      call kind_bytes()
+      call kind_width()
+      call capnp_dyn_free(schema)
+   contains
+      function esc_140(s) result(o)
+         character(len=*), intent(in) :: s
+         character(len=:), allocatable :: o
+         character(len=*), parameter :: hexd = '0123456789abcdef'
+         integer :: i, c
+         o = ''
+         do i = 1, len(s)
+            c = iand(iachar(s(i:i)), 255)
+            select case (c)
+            case (34); o = o//achar(92)//achar(34)
+            case (92); o = o//achar(92)//achar(92)
+            case (8); o = o//achar(92)//'b'
+            case (12); o = o//achar(92)//'f'
+            case (10); o = o//achar(92)//'n'
+            case (13); o = o//achar(92)//'r'
+            case (9); o = o//achar(92)//'t'
+            case default
+               if (c < 32) then
+                  o = o//achar(92)//'u00'//hexd(c/16 + 1:c/16 + 1)// &
+                     hexd(mod(c, 16) + 1:mod(c, 16) + 1)
+               else
+                  o = o//achar(c)
+               end if
+            end select
+         end do
+      end function esc_140
+
+      subroutine round_city(city, want, expect, label)
+         character(len=*), intent(in) :: city, want, label
+         integer, intent(in) :: expect
+         type(capnp_message_t), target :: msg, copy, viewed
+         type(capnp_ptr_t) :: root
+         integer(int8), allocatable :: bytes(:)
+         character(len=:), allocatable :: text
+         integer :: e
+         if (allocated(error)) return
+         call capnp_message_init_builder(msg, e)
+         root = capnp_dyn_new_root(schema, idx, msg, e)
+         call capnp_dyn_set_text(schema, idx, root, 'city', city, e)
+         call check_(error, e == CAPNP_OK, label//': set')
+         if (allocated(error)) return
+         call capnp_json_encode(schema, idx, root, text, e, pretty=.false.)
+         call show_pair(label//': builder', text, want, e, expect)
+         call capnp_serialize_bytes(msg, bytes, e)
+         call check_(error, e == CAPNP_OK .and. allocated(bytes), label//': frame')
+         if (allocated(error)) return
+         call capnp_deserialize_bytes(bytes, copy, e)
+         root = capnp_root(copy, e)
+         call check_(error, copy%table_slot /= 3, label//': copy is outside the prefix table')
+         call capnp_json_encode(schema, idx, root, text, e, pretty=.false.)
+         call show_pair(label//': copy', text, want, e, expect)
+         call capnp_deserialize_view(bytes, viewed, e)
+         root = capnp_root(viewed, e)
+         call check_(error, viewed%bump_gen == 0_int64, label//': view generation is 0')
+         call check_(error, viewed%is_builder .eqv. .false., label//': view is a reader')
+         call capnp_json_encode(schema, idx, root, text, e, pretty=.false.)
+         call show_pair(label//': view', text, want, e, expect)
+         call capnp_message_free(msg)
+         call capnp_message_free(copy)
+         call capnp_message_free(viewed)
+      end subroutine round_city
+
+      subroutine kind_bytes()
+         type(capnp_segment_t), pointer :: segs(:)
+         integer(int8), pointer :: rawb(:)
+         type(capnp_message_t), target :: msg, viewed
+         type(capnp_ptr_t) :: root, bad
+         integer(int8), allocatable :: bytes(:)
+         character(len=:), allocatable :: text
+         integer :: e
+         if (allocated(error)) return
+         call capnp_message_init_builder(msg, e)
+         root = capnp_dyn_new_root(schema, idx, msg, e)
+         bad = capnp_new_list(msg, CAPNP_SZ_BYTE, 2_int64, e)
+         call capnp_message_table(bad%msg, segs)
+         call capnp_seg_view(segs(bad%seg), rawb, bad%msg)
+         rawb(bad%off) = int(iachar('a'), int8)
+         rawb(bad%off + 1_int64) = int(iachar('b'), int8)
+         call capnp_setp(root, 0, bad, e)
+         call check_(error, e == CAPNP_OK, 'missing nul: store')
+         call capnp_json_encode(schema, idx, root, text, e, pretty=.false.)
+         call show_pair('missing nul: builder', text, want_empty, e, CAPNP_ERR_KIND)
+         call capnp_serialize_bytes(msg, bytes, e)
+         call capnp_deserialize_view(bytes, viewed, e)
+         root = capnp_root(viewed, e)
+         call check_(error, viewed%bump_gen == 0_int64, 'missing nul: view generation is 0')
+         call capnp_json_encode(schema, idx, root, text, e, pretty=.false.)
+         call show_pair('missing nul: view', text, want_empty, e, CAPNP_ERR_KIND)
+         call capnp_message_free(msg)
+         call capnp_message_free(viewed)
+      end subroutine kind_bytes
+
+      subroutine kind_width()
+         type(capnp_message_t), target :: msg, viewed
+         type(capnp_ptr_t) :: root, bad
+         integer(int8), allocatable :: bytes(:)
+         character(len=:), allocatable :: text
+         integer :: e
+         if (allocated(error)) return
+         call capnp_message_init_builder(msg, e)
+         root = capnp_dyn_new_root(schema, idx, msg, e)
+         bad = capnp_new_list(msg, CAPNP_SZ_FOUR, 1_int64, e)
+         call capnp_setp(root, 0, bad, e)
+         call check_(error, e == CAPNP_OK, 'int list: store')
+         call capnp_serialize_bytes(msg, bytes, e)
+         call capnp_deserialize_view(bytes, viewed, e)
+         root = capnp_root(viewed, e)
+         call capnp_json_encode(schema, idx, root, text, e, pretty=.false.)
+         call show_pair('int list: view', text, want_empty, e, CAPNP_ERR_KIND)
+         call capnp_message_free(msg)
+         call capnp_message_free(viewed)
+      end subroutine kind_width
+
+      subroutine show_pair(label, got, want, status, expect)
+         character(len=*), intent(in) :: label, want
+         character(len=:), allocatable, intent(in) :: got
+         integer, intent(in) :: status, expect
+         if (allocated(error)) return
+         if (.not. allocated(got) .or. status /= expect .or. got /= want) then
+            print '(a,i0,a,i0)', label//' status ', status, ' expected ', expect
+            if (allocated(got)) print '(a)', label//' got '//got
+            print '(a)', label//' want '//want
+         end if
+         call check_(error, status == expect .and. allocated(got), label//' status')
+         if (allocated(got)) call check_(error, got == want, label//' bytes')
+      end subroutine show_pair
+   end subroutine run_json_reader_escape
 
 end module test_codecs

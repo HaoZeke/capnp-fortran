@@ -52,7 +52,7 @@ contains
 
    subroutine collect_depth(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(26))
+      allocate (testsuite(30))
       testsuite(1)%name = "chain-totals"
       testsuite(1)%test => test_chain_totals
       testsuite(2)%name = "chain-copy"
@@ -105,6 +105,14 @@ contains
       testsuite(25)%test => test_pad_facts
       testsuite(26)%name = "cycle-stack"
       testsuite(26)%test => test_cycle_stack
+      testsuite(27)%name = "assign-unpooled"
+      testsuite(27)%test => test_assign_unpooled
+      testsuite(28)%name = "prefix-detach"
+      testsuite(28)%test => test_prefix_detach
+      testsuite(29)%name = "view-bump"
+      testsuite(29)%test => test_view_bump
+      testsuite(30)%name = "from-seg-cap"
+      testsuite(30)%test => test_from_seg_cap
    end subroutine collect_depth
 
    subroutine check_(error, cond, name)
@@ -707,6 +715,7 @@ contains
       if (err == CAPNP_OK) then
          cap = capnp_ptr_t()
          cap%msg => msg
+         cap%live_gen = msg%live_gen
          cap%kind = CAPNP_PK_CAP
          cap%capidx = 0_int64
          call capnp_setp(root, 0, cap, err)
@@ -1030,6 +1039,7 @@ contains
       if (err == CAPNP_OK) then
          cap = capnp_ptr_t()
          cap%msg => msg
+         cap%live_gen = msg%live_gen
          cap%kind = CAPNP_PK_CAP
          cap%capidx = 0_int64
          call capnp_setp(mid, 0, cap, err)
@@ -1113,6 +1123,7 @@ contains
       if (err /= CAPNP_OK) return
       cap = capnp_ptr_t()
       cap%msg => msg
+      cap%live_gen = msg%live_gen
       cap%kind = CAPNP_PK_CAP
       cap%capidx = 0_int64
       call capnp_set_root(msg, cap, err)
@@ -1811,6 +1822,8 @@ contains
    !> The copy of a double-far capability is a one-pointer struct whose
    !> pointer word is capability 0. That is the 1.4.0 wire image.
    subroutine check_copied_cap(error, dst, copied, tag)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(error_type), allocatable, intent(inout) :: error
       type(capnp_message_t), intent(in) :: dst
       type(capnp_ptr_t), intent(in) :: copied
@@ -1821,7 +1834,9 @@ contains
       call check_(error, copied%kind == CAPNP_PK_STRUCT .and. copied%dwords == 0 .and. &
                   copied%pwords == 1, tag // ': copied struct')
       if (allocated(error)) return
-      word = cp_get_i64(dst%segs(copied%seg)%bytes, copied%off)
+      call capnp_message_table(dst, capnp__s1)
+      call capnp_seg_view(capnp__s1(copied%seg), capnp__sb1, dst)
+      word = cp_get_i64(capnp__sb1, copied%off)
       call check_(error, word == wp_make_cap(0_int64), tag // ': cap word')
       if (allocated(error)) return
       child = capnp_getp(copied, 0, err)
@@ -2883,6 +2898,8 @@ contains
    !> The in-hand list copy is a different path. The source tail bits are
    !> ones; the copy clears them.
    subroutine test_deep_bit_mask(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: src, dst
       type(capnp_ptr_t) :: root, cur, nxt, lst, copied, p
@@ -2906,7 +2923,9 @@ contains
       end do
       lst = capnp_new_list(src, CAPNP_SZ_BIT, 3_int64, err)
       if (err == CAPNP_OK) then
-         src%segs(lst%seg)%bytes(lst%off:lst%off + 7_int64) = -1_int8
+         call capnp_message_table(src, capnp__s1)
+         call capnp_seg_view(capnp__s1(lst%seg), capnp__sb1, src)
+         capnp__sb1(lst%off:lst%off + 7_int64) = -1_int8
          call capnp_setp(cur, 0, lst, err)
       end if
       call check_(error, err == CAPNP_OK, 'deep-bit: build')
@@ -2937,7 +2956,9 @@ contains
          end do
       end if
       if (.not. allocated(error)) then
-         tail = cp_u8(dst%segs(p%seg)%bytes(p%off))
+         call capnp_message_table(dst, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb2, dst)
+         tail = cp_u8(capnp__sb2(p%off))
          bits = 0
          do i = 3, 7
             if (btest(tail, i)) bits = bits + 1
@@ -2952,6 +2973,8 @@ contains
    !> The source tail bits are ones. The copy clears them. A wrong mask
    !> in that walk leaves one of bits 3 through 7 set.
    subroutine test_walk_bit_mask(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:), capnp__sb2(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: src, dst
       type(capnp_ptr_t) :: root, cur, nxt, lst, copied, p
@@ -2975,7 +2998,9 @@ contains
       end do
       lst = capnp_new_list(src, CAPNP_SZ_BIT, 3_int64, err)
       if (err == CAPNP_OK) then
-         src%segs(lst%seg)%bytes(lst%off:lst%off + 7_int64) = -1_int8
+         call capnp_message_table(src, capnp__s1)
+         call capnp_seg_view(capnp__s1(lst%seg), capnp__sb1, src)
+         capnp__sb1(lst%off:lst%off + 7_int64) = -1_int8
          call capnp_setp(cur, 0, lst, err)
       end if
       call check_(error, err == CAPNP_OK, 'walk-bit: build')
@@ -3006,7 +3031,9 @@ contains
          end do
       end if
       if (.not. allocated(error)) then
-         tail = cp_u8(dst%segs(p%seg)%bytes(p%off))
+         call capnp_message_table(dst, capnp__s1)
+         call capnp_seg_view(capnp__s1(p%seg), capnp__sb2, dst)
+         tail = cp_u8(capnp__sb2(p%off))
          bits = 0
          do i = 3, 7
             if (btest(tail, i)) bits = bits + 1
@@ -3287,10 +3314,11 @@ contains
    !> while the walk follows a pointer into the cycle. A cycle taken only as
    !> the last slot of that struct or list stays within 12000 KiB. An
    !> instrumented allocator can add several megabytes on that flat walk.
-   !> A growing walk passes once it has risen by more than 15000 KiB, sampled
-   !> every 50 ms for up to 5 s, so a slow runner only takes longer. A flat
-   !> walk is sampled after half a second. Each walk is then killed. A missing
-   !> VmRSS fails this check, and so does a walk that ends.
+   !> Both walks are sampled every 50 ms for up to 5 s from the lowest sample,
+   !> after a child releases memory it inherited. A growing walk passes once
+   !> the rise is more than 15000 KiB. A flat walk fails once the rise reaches
+   !> 12000 KiB. A slow host only takes longer. Each walk is then killed. A
+   !> missing VmRSS fails this check, and so does a walk that ends.
    subroutine test_cycle_stack(error)
       type(error_type), allocatable, intent(out) :: error
       integer(int8), allocatable :: bytes(:)
@@ -3483,16 +3511,14 @@ contains
       end if
       call c_usleep(80000_c_int)
       call read_rss(pid, before)
-      if (grow) then
-         do k = 1, 100
-            call c_usleep(50000_c_int)
-            call read_rss(pid, after)
-            if (after <= 0 .or. after - before > 15000) exit
-         end do
-      else
-         call c_usleep(500000_c_int)
+      do k = 1, 100
+         call c_usleep(50000_c_int)
          call read_rss(pid, after)
-      end if
+         if (after <= 0) exit
+         if (after < before) before = after
+         if (grow .and. after - before > 15000) exit
+         if (.not. grow .and. after - before >= 12000) exit
+      end do
       rc = c_kill(pid, 9_c_int)
       rc = c_waitpid(pid, c_loc(st), 0_c_int)
    end subroutine sample_cycle
@@ -3500,6 +3526,8 @@ contains
    !> A builder root struct with two pointers. Root slot `slot` points back
    !> at the root and the other slot points at a one-word data struct.
    subroutine builder_cycle(msg, slot, root, err)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(in) :: slot
       type(capnp_ptr_t), intent(out) :: root
@@ -3512,7 +3540,9 @@ contains
       if (err == CAPNP_OK) child = capnp_new_struct(msg, 1, 0, err)
       if (err == CAPNP_OK) call capnp_setp(root, 1 - slot, child, err)
       if (err /= CAPNP_OK) return
-      call cp_put_i64(msg%segs(root%seg)%bytes, root%off + int(slot, int64)*8_int64, &
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(root%seg), capnp__sb1, msg)
+      call cp_put_i64(capnp__sb1, root%off + int(slot, int64)*8_int64, &
                       wp_make_struct(-1_int32 - int(slot, int32), 0_int32, 2_int32))
    end subroutine builder_cycle
 
@@ -3537,5 +3567,266 @@ contains
       end do
       close (u)
    end subroutine read_rss
+
+   !> An unpooled owned segment is duplicated. Freeing the copy leaves the
+   !> source byte in place, and the copy does not alias the source.
+   subroutine test_assign_unpooled(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t) :: src, dst
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), target :: storage(0:7)
+      integer(int8), pointer :: view(:), bytes(:)
+      integer :: err
+      integer(int8) :: mark
+
+      storage = 7_int8
+      view => storage
+      call capnp_message_init_builder(src, err, first_words=1_int64)
+      call check_(error, err == CAPNP_OK, 'assign-unpooled: builder starts')
+      if (allocated(error)) return
+      call capnp_message_table(src, segs)
+      call check_(error, associated(segs), 'assign-unpooled: table')
+      if (allocated(error)) return
+      call capnp_segment_view(segs(1), view, 8_int64)
+      call capnp_seg_reserve(segs(1), 16_int64, err)
+      call check_(error, err == CAPNP_OK, 'assign-unpooled: reserve')
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         return
+      end if
+      call capnp_message_table(src, segs)
+      call check_(error, segs(1)%owned, 'assign-unpooled: owned')
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         return
+      end if
+      call check_(error, segs(1)%pool_at < 0_int64, 'assign-unpooled: not pooled')
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         return
+      end if
+      call capnp_seg_view(segs(1), bytes, src)
+      call check_(error, associated(bytes), 'assign-unpooled: source has bytes')
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         return
+      end if
+      bytes(0) = 21_int8
+      dst = src
+      call capnp_message_table(dst, segs)
+      call capnp_seg_view(segs(1), bytes, dst)
+      call check_(error, associated(bytes), 'assign-unpooled: copy has bytes')
+      if (allocated(error)) then
+         call capnp_message_free(dst)
+         call capnp_message_free(src)
+         return
+      end if
+      bytes(0) = 22_int8
+      call capnp_message_table(src, segs)
+      call capnp_seg_view(segs(1), bytes, src)
+      call check_(error, associated(bytes), 'assign-unpooled: source view after copy write')
+      if (allocated(error)) then
+         call capnp_message_free(dst)
+         call capnp_message_free(src)
+         return
+      end if
+      mark = bytes(0)
+      call check_(error, mark == 21_int8, 'assign-unpooled: copy does not alias')
+      call capnp_message_free(dst)
+      call capnp_message_table(src, segs)
+      call capnp_seg_view(segs(1), bytes, src)
+      call check_(error, associated(bytes), 'assign-unpooled: source view after free')
+      if (allocated(error)) then
+         call capnp_message_free(src)
+         return
+      end if
+      mark = bytes(0)
+      call check_(error, mark == 21_int8, 'assign-unpooled: source survives free of the copy')
+      dst = src
+      dst = dst
+      call capnp_message_table(dst, segs)
+      call capnp_seg_view(segs(1), bytes, dst)
+      call check_(error, associated(bytes), 'assign-unpooled: direct self has bytes')
+      if (allocated(error)) then
+         call capnp_message_free(dst)
+         call capnp_message_free(src)
+         return
+      end if
+      mark = bytes(0)
+      call check_(error, mark == 21_int8, 'assign-unpooled: direct self keeps the byte')
+      call capnp_message_free(dst)
+      call capnp_message_free(src)
+   end subroutine test_assign_unpooled
+
+   subroutine test_prefix_detach(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: root
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), target :: storage(0:15)
+      integer(int8), pointer :: buf(:), view(:)
+      integer(int8), allocatable :: framed(:)
+      integer :: err, seg
+      integer(int64) :: off, n, got
+      storage = 7_int8
+      buf => storage
+      call capnp_message_init_builder(msg, err)
+      call check_(error, err == CAPNP_OK, 'prefix: builder')
+      if (allocated(error)) return
+      root = capnp_new_struct(msg, 1, 0, err)
+      call check_(error, err == CAPNP_OK .and. root%seg == 1 .and. &
+                  root%off == 8_int64, 'prefix: struct sits at byte 8')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      got = capnp_get_i64(root, 0_int64)
+      call check_(error, err == CAPNP_OK .and. got == 42_int64, &
+                  'prefix: fast store reads back')
+      if (allocated(error)) return
+      n = capnp_seg_len(msg, 1)
+      call check_(error, n == 16_int64, 'prefix: used length is 16 bytes')
+      if (allocated(error)) return
+      call capnp_message_table(msg, segs)
+      call capnp_segment_view(segs(1), buf, 8_int64)
+      n = capnp_seg_len(msg, 1)
+      call check_(error, n == 8_int64, 'prefix: view length is 8 bytes')
+      if (allocated(error)) return
+      call capnp_arena_alloc(msg, 1_int64, seg, off, err)
+      call check_(error, err == CAPNP_OK .and. seg == 1 .and. off == 8_int64, &
+                  'prefix: next word uses the view tail')
+      if (allocated(error)) return
+      n = capnp_seg_len(msg, 1)
+      call check_(error, n == 16_int64, 'prefix: view used length is 16 bytes')
+      call check_(error, buf(0) == 7_int8 .and. all(buf(8:15) == 0_int8), &
+                  'prefix: the new word is zeroed in the view')
+      call capnp_message_free(msg)
+      if (allocated(error)) return
+
+      call capnp_message_init_builder(msg, err)
+      root = capnp_new_struct(msg, 1, 0, err)
+      call capnp_set_i64(root, 0_int64, 42_int64, err)
+      call capnp_message_table(msg, segs)
+      call capnp_seg_reserve(segs(1), 64_int64, err)
+      call check_(error, err == CAPNP_OK, 'prefix: unpooled reserve')
+      call capnp_message_table(msg, segs)
+      call check_(error, segs(1)%bump_at == 0_int64, &
+                  'prefix: reserve clears the arena prefix')
+      if (allocated(error)) return
+      call capnp_set_i64(root, 0_int64, 99_int64, err)
+      got = capnp_get_i64(root, 0_int64)
+      call check_(error, err == CAPNP_OK .and. got == 99_int64, &
+                  'prefix: store after reserve')
+      if (allocated(error)) return
+      call capnp_message_table(msg, segs)
+      call capnp_seg_view(segs(1), view, msg)
+      call check_(error, associated(view), 'prefix: loose view')
+      if (allocated(error)) return
+      call check_(error, view(8) == 99_int8 .and. all(view(9:15) == 0_int8), &
+                  'prefix: reserved bytes hold 99')
+      if (allocated(error)) return
+      call capnp_serialize_bytes(msg, framed, err)
+      call check_(error, err == CAPNP_OK .and. size(framed, kind=int64) >= 24_int64 &
+                  .and. framed(16) == 99_int8, 'prefix: framed byte 16 is 99')
+      call capnp_message_free(msg)
+   end subroutine test_prefix_detach
+
+   subroutine test_view_bump(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_segment_t), pointer :: segs(:)
+      type(capnp_ptr_t) :: p
+      integer(int8), target :: storage(0:31)
+      integer(int8), pointer :: view(:)
+      integer :: err
+      integer(int32) :: got
+
+      storage = 9_int8
+      view => storage
+      call capnp_message_init_builder(msg, err)
+      call check_(error, err == CAPNP_OK, "view-bump: builder")
+      if (allocated(error)) return
+      call capnp_message_table(msg, segs)
+      call check_(error, associated(segs), "view-bump: table")
+      if (allocated(error)) return
+      call capnp_segment_view(segs(1), view, 16_int64)
+      call check_(error, segs(1)%bump_at == 0_int64, &
+                  "view-bump: view clears the prefix")
+      call check_(error, segs(1)%len == 16_int64, "view-bump: descriptor length")
+      call check_(error, capnp_seg_len(msg, 1) == 16_int64, &
+                  "view-bump: length follows the view")
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+
+      storage = 9_int8
+      call capnp_message_init_builder(msg, err)
+      call check_(error, err == CAPNP_OK, "view-bump: second builder")
+      if (allocated(error)) return
+      call capnp_message_table(msg, segs)
+      call check_(error, associated(segs), "view-bump: second table")
+      if (allocated(error)) return
+      call capnp_segment_view(segs(1), view, 8_int64)
+      p = capnp_new_struct(msg, 1, 0, err)
+      call check_(error, err == CAPNP_OK, "view-bump: struct")
+      if (allocated(error)) return
+      call capnp_set_i32(p, 0_int64, 42_int32, err)
+      call check_(error, err == CAPNP_OK, "view-bump: store")
+      if (allocated(error)) return
+      got = capnp_get_i32(p, 0_int64)
+      call check_(error, got == 42_int32, "view-bump: load")
+      call check_(error, storage(8) == 42_int8, "view-bump: byte landed in the view")
+      call check_(error, storage(9) == 0_int8, &
+                  "view-bump: the rest of the word was cleared")
+      call capnp_message_free(msg)
+   end subroutine test_view_bump
+
+   !> A from-segment fill stops at 536870911 words when the buffer is larger.
+   !> A zero-word request does not move that length. One more word opens
+   !> another segment and leaves the view bytes alone.
+   subroutine test_from_seg_cap(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), target :: storage(0:15)
+      integer(int8), pointer :: buf(:)
+      integer :: err, seg
+      integer(int64) :: off, n
+      integer(int64), parameter :: max_bytes = 536870911_int64*8_int64
+
+      storage = 7_int8
+      buf => storage
+      call capnp_message_init_builder(msg, err)
+      call check_(error, err == CAPNP_OK, 'from-seg-cap: builder')
+      if (allocated(error)) return
+      call capnp_arena_alloc(msg, 1_int64, seg, off, err, from_seg=1)
+      call check_(error, err == CAPNP_OK .and. seg == 1, &
+                  'from-seg-cap: one word fits')
+      if (allocated(error)) return
+      n = capnp_seg_len(msg, 1)
+      call check_(error, n == 16_int64, 'from-seg-cap: used length is 16 bytes')
+      call capnp_message_free(msg)
+      if (allocated(error)) return
+
+      storage = 7_int8
+      call capnp_message_init_builder(msg, err)
+      call check_(error, err == CAPNP_OK, 'from-seg-cap: second builder')
+      if (allocated(error)) return
+      call capnp_message_table(msg, segs)
+      call capnp_segment_view(segs(1), buf, 8_int64)
+      segs(1)%len = max_bytes
+      segs(1)%cap = max_bytes + 8_int64
+      call capnp_arena_alloc(msg, 0_int64, seg, off, err, from_seg=1)
+      call capnp_message_table(msg, segs)
+      call check_(error, err == CAPNP_OK .and. seg == 1 .and. &
+                  segs(1)%len == max_bytes, &
+                  'from-seg-cap: zero words stay on the full segment')
+      if (allocated(error)) return
+      call capnp_arena_alloc(msg, 1_int64, seg, off, err, from_seg=1)
+      call capnp_message_table(msg, segs)
+      call check_(error, err == CAPNP_OK .and. seg == 2 .and. &
+                  segs(1)%len == max_bytes, &
+                  'from-seg-cap: one word opens another segment')
+      call check_(error, all(storage == 7_int8), &
+                  'from-seg-cap: the view is not written')
+      call capnp_message_free(msg)
+   end subroutine test_from_seg_cap
 
 end module test_depth

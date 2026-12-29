@@ -79,9 +79,23 @@ contains
       integer(int64) :: u
       integer :: i
 #:if W == 64
-#ifdef __OPTIMIZE__
+#if defined(__OPTIMIZE__) || defined(__flang__)
       if (cp_host_le .and. is_contiguous(buf)) then
          v = cp_oct_i64(buf(off:off + ${NB - 1}$_int64))
+         return
+      end if
+#endif
+#:elif W == 32
+#if defined(__OPTIMIZE__) || defined(__flang__)
+      if (cp_host_le .and. is_contiguous(buf)) then
+         v = cp_oct_i32(buf(off:off + ${NB - 1}$_int64))
+         return
+      end if
+#endif
+#:elif W == 16
+#if defined(__OPTIMIZE__) || defined(__flang__)
+      if (cp_host_le .and. is_contiguous(buf)) then
+         v = cp_oct_i16(buf(off:off + ${NB - 1}$_int64))
          return
       end if
 #endif
@@ -101,8 +115,22 @@ contains
       integer(int64), intent(in) :: off
       integer(int${W}$), intent(in) :: v
       integer :: i
-#:if W == 64
-#ifdef __OPTIMIZE__
+#:if W == 32 or W == 16
+#if defined(__OPTIMIZE__) || defined(__flang__)
+      if (cp_host_le .and. is_contiguous(buf)) then
+         block
+            type :: cp_w
+               integer(int8) :: b(${NB}$)
+            end type cp_w
+            type(cp_w) :: word
+            word = transfer(v, word)
+            buf(off:off + ${NB - 1}$_int64) = word%b
+         end block
+         return
+      end if
+#endif
+#:elif W == 64
+#if defined(__OPTIMIZE__) || defined(__flang__)
       if (cp_host_le) then
          if (is_contiguous(buf)) then
             block
@@ -155,7 +183,7 @@ contains
       integer(int64), intent(in) :: off
       real(${R}$) :: x
 #:if W == 64
-#ifdef __OPTIMIZE__
+#if defined(__OPTIMIZE__) || defined(__flang__)
       if (cp_host_le) then
          if (is_contiguous(buf)) then
             x = transfer(cp_oct_i64(buf(off:off + ${NB - 1}$_int64)), x)
@@ -184,7 +212,7 @@ contains
       integer(int64), intent(in) :: off
       real(${R}$), intent(in) :: x
 #:if W == 64
-#ifdef __OPTIMIZE__
+#if defined(__OPTIMIZE__) || defined(__flang__)
       if (cp_host_le) then
          if (is_contiguous(buf)) then
             block
@@ -217,7 +245,7 @@ contains
    end subroutine cp_put_f${W}$
 
 #:endfor
-#ifdef __OPTIMIZE__
+#if defined(__OPTIMIZE__) || defined(__flang__)
    !> Reinterpret eight contiguous little-endian bytes as an int64.
    !> An explicit-shape dummy lets -O1 load the word at once; a copy
    !> into a local array stores single bytes and stalls the wide load.
@@ -226,6 +254,18 @@ contains
       integer(int64) :: v
       v = transfer(b, v)
    end function cp_oct_i64
+
+   pure function cp_oct_i32(b) result(v)
+      integer(int8), intent(in) :: b(4)
+      integer(int32) :: v
+      v = transfer(b, v)
+   end function cp_oct_i32
+
+   pure function cp_oct_i16(b) result(v)
+      integer(int8), intent(in) :: b(2)
+      integer(int16) :: v
+      v = transfer(b, v)
+   end function cp_oct_i16
 
 #endif
 end module capnp_endian

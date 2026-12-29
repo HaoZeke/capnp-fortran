@@ -147,6 +147,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, OLD_DWORDS, &
          OLD_PWORDS, err)
    end function old_read_root
@@ -207,6 +208,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, NEW_DWORDS, &
          NEW_PWORDS, err)
    end function new_read_root
@@ -306,6 +308,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, INNER_DWORDS, &
          INNER_PWORDS, err)
    end function inner_read_root
@@ -346,6 +349,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, HOST_DWORDS, &
          HOST_PWORDS, err)
    end function host_read_root
@@ -369,6 +373,8 @@ contains
       type(host_t), intent(in) :: h
       integer, intent(out) :: err
       type(inner_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, INNER_DWORDS, INNER_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function host_p_init
@@ -378,6 +384,8 @@ contains
       type(inner_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine host_p_set
@@ -424,6 +432,8 @@ contains
       type(host_t), intent(in) :: h
       integer, intent(out) :: err
       type(inner_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, INNER_DWORDS, INNER_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 1, o%p, err)
    end function host_q_init
@@ -433,6 +443,8 @@ contains
       type(inner_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 1, c, err)
    end subroutine host_q_set
@@ -460,6 +472,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, EL_DWORDS, &
          EL_PWORDS, err)
    end function el_read_root
@@ -513,6 +526,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, OLD_WRAP_DWORDS, &
          OLD_WRAP_PWORDS, err)
    end function old_wrap_read_root
@@ -558,6 +572,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_list(h%p%msg, 4, n, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function old_wrap_xs_init
@@ -585,6 +601,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, NEW_WRAP_DWORDS, &
          NEW_WRAP_PWORDS, err)
    end function new_wrap_read_root
@@ -619,6 +636,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, EL_DWORDS, EL_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function new_wrap_xs_init
@@ -646,6 +665,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, VOID_WRAP_DWORDS, &
          VOID_WRAP_PWORDS, err)
    end function void_wrap_read_root
@@ -668,6 +688,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_list(h%p%msg, 0, n, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function void_wrap_xs_init
@@ -695,6 +717,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, EL_WRAP_DWORDS, &
          EL_WRAP_PWORDS, err)
    end function el_wrap_read_root
@@ -729,6 +752,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, EL_DWORDS, EL_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function el_wrap_xs_init
@@ -756,6 +781,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, TINY_DWORDS, &
          TINY_PWORDS, err)
    end function tiny_read_root
@@ -796,6 +822,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, WIDE_DWORDS, &
          WIDE_PWORDS, err)
    end function wide_read_root
@@ -862,6 +889,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, TINY_LIST_DWORDS, &
          TINY_LIST_PWORDS, err)
    end function tiny_list_read_root
@@ -896,6 +924,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, TINY_DWORDS, TINY_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function tiny_list_xs_init
@@ -923,6 +953,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, WIDE_LIST_DWORDS, &
          WIDE_LIST_PWORDS, err)
    end function wide_list_read_root
@@ -957,6 +988,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, WIDE_DWORDS, WIDE_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function wide_list_xs_init
@@ -984,6 +1017,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, SHARE_DWORDS, &
          SHARE_PWORDS, err)
    end function share_read_root
@@ -1051,6 +1085,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, SHARE_WIDE_DWORDS, &
          SHARE_WIDE_PWORDS, err)
    end function share_wide_read_root
@@ -1131,6 +1166,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, LOOP_DWORDS, &
          LOOP_PWORDS, err)
    end function loop_read_root
@@ -1167,6 +1203,8 @@ contains
       type(loop_t), intent(in) :: h
       integer, intent(out) :: err
       type(loop_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, LOOP_DWORDS, LOOP_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function loop_next_init
@@ -1176,6 +1214,8 @@ contains
       type(loop_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine loop_next_set
@@ -1203,6 +1243,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, LOOP_WIDE_DWORDS, &
          LOOP_WIDE_PWORDS, err)
    end function loop_wide_read_root
@@ -1239,6 +1280,8 @@ contains
       type(loop_wide_t), intent(in) :: h
       integer, intent(out) :: err
       type(loop_wide_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, LOOP_WIDE_DWORDS, LOOP_WIDE_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function loop_wide_next_init
@@ -1248,6 +1291,8 @@ contains
       type(loop_wide_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine loop_wide_next_set
@@ -1288,6 +1333,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, CYCLE_DWORDS, &
          CYCLE_PWORDS, err)
    end function cycle_read_root
@@ -1335,6 +1381,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, HOP_DWORDS, HOP_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function cycle_xs_init
@@ -1362,6 +1410,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, HOP_DWORDS, &
          HOP_PWORDS, err)
    end function hop_read_root
@@ -1385,6 +1434,8 @@ contains
       type(hop_t), intent(in) :: h
       integer, intent(out) :: err
       type(cycle_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, CYCLE_DWORDS, CYCLE_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function hop_p_init
@@ -1394,6 +1445,8 @@ contains
       type(cycle_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine hop_p_set

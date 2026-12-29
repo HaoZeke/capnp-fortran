@@ -107,6 +107,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_DWORDS, &
          BOX_PWORDS, err)
    end function box_read_root
@@ -174,6 +175,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, NEST_DWORDS, &
          NEST_PWORDS, err)
    end function nest_read_root
@@ -197,6 +199,8 @@ contains
       type(nest_t), intent(in) :: h
       integer, intent(out) :: err
       type(box_any_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, BOX_ANY_DWORDS, BOX_ANY_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function nest_inner_init
@@ -206,6 +210,8 @@ contains
       type(box_any_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine nest_inner_set
@@ -240,6 +246,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, BOX_ANY_DWORDS, BOX_ANY_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 1, l, err)
    end function nest_boxes_init
@@ -267,6 +275,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_USE_DWORDS, &
          BOX_USE_PWORDS, err)
    end function box_use_read_root
@@ -290,6 +299,8 @@ contains
       type(box_use_t), intent(in) :: h
       integer, intent(out) :: err
       type(box_text_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, BOX_TEXT_DWORDS, BOX_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function box_use_text_box_init
@@ -299,6 +310,8 @@ contains
       type(box_text_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine box_use_text_box_set
@@ -322,6 +335,8 @@ contains
       type(box_use_t), intent(in) :: h
       integer, intent(out) :: err
       type(box_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, BOX_DWORDS, BOX_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 1, o%p, err)
    end function box_use_any_box_init
@@ -331,6 +346,8 @@ contains
       type(box_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 1, c, err)
    end subroutine box_use_any_box_set
@@ -365,6 +382,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, BOX_TEXT_DWORDS, BOX_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 2, l, err)
    end function box_use_boxes_init
@@ -388,6 +407,8 @@ contains
       type(box_use_t), intent(in) :: h
       integer, intent(out) :: err
       type(box_list_text_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, BOX_LIST_TEXT_DWORDS, BOX_LIST_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 3, o%p, err)
    end function box_use_list_box_init
@@ -397,6 +418,8 @@ contains
       type(box_list_text_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 3, c, err)
    end subroutine box_use_list_box_set
@@ -420,6 +443,8 @@ contains
       type(box_use_t), intent(in) :: h
       integer, intent(out) :: err
       type(nest_text_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, NEST_TEXT_DWORDS, NEST_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 4, o%p, err)
    end function box_use_nest_init
@@ -429,6 +454,8 @@ contains
       type(nest_text_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 4, c, err)
    end subroutine box_use_nest_set
@@ -456,6 +483,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, Q_DWORDS, &
          Q_PWORDS, err)
    end function q_read_root
@@ -523,6 +551,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, Q_USE_DWORDS, &
          Q_USE_PWORDS, err)
    end function q_use_read_root
@@ -546,6 +575,8 @@ contains
       type(q_use_t), intent(in) :: h
       integer, intent(out) :: err
       type(q_text_text_text_text_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, Q_TEXT_TEXT_TEXT_TEXT_DWORDS, Q_TEXT_TEXT_TEXT_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function q_use_q_init
@@ -555,6 +586,8 @@ contains
       type(q_text_text_text_text_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine q_use_q_set
@@ -582,6 +615,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, ITEM_DWORDS, &
          ITEM_PWORDS, err)
    end function item_read_root
@@ -622,6 +656,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BAG_USE_DWORDS, &
          BAG_USE_PWORDS, err)
    end function bag_use_read_root
@@ -645,6 +680,8 @@ contains
       type(bag_use_t), intent(in) :: h
       integer, intent(out) :: err
       type(box_list_item_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, BOX_LIST_ITEM_DWORDS, BOX_LIST_ITEM_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function bag_use_bag_init
@@ -654,6 +691,8 @@ contains
       type(box_list_item_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine bag_use_bag_set
@@ -673,6 +712,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_ANY_DWORDS, &
          BOX_ANY_PWORDS, err)
    end function box_any_read_root
@@ -732,6 +772,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_TEXT_DWORDS, &
          BOX_TEXT_PWORDS, err)
    end function box_text_read_root
@@ -791,6 +832,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_LIST_TEXT_DWORDS, &
          BOX_LIST_TEXT_PWORDS, err)
    end function box_list_text_read_root
@@ -833,6 +875,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_list(h%p%msg, 6, n, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function box_list_text_value_init
@@ -872,6 +916,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, NEST_TEXT_DWORDS, &
          NEST_TEXT_PWORDS, err)
    end function nest_text_read_root
@@ -895,6 +940,8 @@ contains
       type(nest_text_t), intent(in) :: h
       integer, intent(out) :: err
       type(box_text_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, BOX_TEXT_DWORDS, BOX_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function nest_text_inner_init
@@ -904,6 +951,8 @@ contains
       type(box_text_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine nest_text_inner_set
@@ -938,6 +987,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, BOX_TEXT_DWORDS, BOX_TEXT_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 1, l, err)
    end function nest_text_boxes_init
@@ -957,6 +1008,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, Q_TEXT_TEXT_TEXT_TEXT_DWORDS, &
          Q_TEXT_TEXT_TEXT_TEXT_PWORDS, err)
    end function q_text_text_text_text_read_root
@@ -1016,6 +1068,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, BOX_LIST_ITEM_DWORDS, &
          BOX_LIST_ITEM_PWORDS, err)
    end function box_list_item_read_root
@@ -1050,6 +1103,8 @@ contains
       integer(int64), intent(in) :: n
       integer, intent(out) :: err
       type(capnp_ptr_t) :: l
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       l = capnp_new_composite_list(h%p%msg, n, ITEM_DWORDS, ITEM_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, l, err)
    end function box_list_item_value_init

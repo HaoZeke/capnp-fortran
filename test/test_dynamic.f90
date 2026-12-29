@@ -7,6 +7,7 @@ module test_dynamic
    use cli_path, only: schema_skip
    use capnp
    use capnp_dynamic
+   use capnp_codec, only: capnp_codec_new_struct, capnp_codec_alloc_list
    use capnp_schema, only: TYPE_TEXT, TYPE_DATA, TYPE_LIST, TYPE_VOID, TYPE_INT64, &
                                 TYPE_INT32, TYPE_STRUCT, TYPE_ANY_POINTER, NODE_STRUCT, &
                                 FIELD_SLOT, type_which, &
@@ -15,7 +16,8 @@ module test_dynamic
                                 value_which, value_text, node_id, &
                                 node_struct_discriminant_offset, node_struct_data_words, &
                                 node_struct_pointer_count
-   use kitchen_capnp, only: sink_t, sink_new_root, SCHEMA__KITCHEN_CAPNP_NOTE_ANNOTATION_ID
+   use kitchen_capnp, only: sink_t, sink_new_root, vec3_t, sink_origin_init, &
+                                sink_origin_set, SCHEMA__KITCHEN_CAPNP_NOTE_ANNOTATION_ID
    use addressbook_capnp, only: person_t, person_employment_which, &
                                 person_employment_employer_set, &
                                 PERSON_EMPLOYMENT_SCHOOL_TAG
@@ -36,7 +38,7 @@ contains
 
    subroutine collect_dynamic(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(54))
+      allocate (testsuite(55))
       testsuite(1)%name = "dynamic"
       testsuite(1)%test => run_dynamic
       testsuite(2)%name = "dynamic-default-isolation"
@@ -145,6 +147,8 @@ contains
       testsuite(53)%test => run_dyn_has
       testsuite(54)%name = "dyn-text-default"
       testsuite(54)%test => run_dyn_text_default
+      testsuite(55)%name = "dynamic-stale-init"
+      testsuite(55)%test => run_stale_init
    end subroutine collect_dynamic
 
    subroutine check_(error, cond, name)
@@ -156,6 +160,7 @@ contains
    end subroutine check_
 
    subroutine run_load_cleanup(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t) :: schema
       integer(int8) :: bytes(0:7)
@@ -163,8 +168,9 @@ contains
       bytes = 0_int8
       bytes(4) = 1_int8
       call capnp_dyn_load(schema, bytes, err)
-      call check_(error, err == CAPNP_ERR_FRAMING .and. .not. allocated(schema%cgr%segs) .and. &
-                  .not. allocated(schema%nodes), 'dynamic load: failed request is released')
+      call capnp_message_table(schema%cgr, capnp__s1)
+      call check_(error, err == CAPNP_ERR_FRAMING .and. .not. associated(capnp__s1) .and. .not. allocated(schema%nodes), &
+         'dynamic load: failed request is released')
       call capnp_dyn_free(schema)
    end subroutine run_load_cleanup
 
@@ -552,6 +558,8 @@ contains
 
    !> Text whose last byte is not NUL is malformed, not a truncated string.
    subroutine run_malformed_text(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema
       type(capnp_message_t), target :: msg
@@ -563,14 +571,20 @@ contains
       call capnp_message_init_builder(msg, err)
       person = capnp_new_struct(msg, 0, 1, err)
       raw = capnp_new_list(msg, CAPNP_SZ_BYTE, 2_int64, err)
-      raw%msg%segs(raw%seg)%bytes(raw%off) = int(iachar('a'), int8)
-      raw%msg%segs(raw%seg)%bytes(raw%off + 1_int64) = int(iachar('b'), int8)
+      call capnp_message_table(raw%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(raw%seg), capnp__sb1, raw%msg)
+      capnp__sb1(raw%off) = int(iachar('a'), int8)
+      call capnp_message_table(raw%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(raw%seg), capnp__sb1, raw%msg)
+      capnp__sb1(raw%off + 1_int64) = int(iachar('b'), int8)
       call capnp_setp(person, 0, raw, err)
       call capnp_get_text(person, 0, s, err)
       call check_(error, err == CAPNP_ERR_KIND, 'text: missing NUL is rejected')
 
       raw = capnp_new_list(msg, CAPNP_SZ_BYTE, 1_int64, err)
-      raw%msg%segs(raw%seg)%bytes(raw%off) = int(iachar('Z'), int8)
+      call capnp_message_table(raw%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(raw%seg), capnp__sb1, raw%msg)
+      capnp__sb1(raw%off) = int(iachar('Z'), int8)
       call capnp_setp(person, 0, raw, err)
       call capnp_get_text(person, 0, s, err)
       call check_(error, err == CAPNP_ERR_KIND, 'text: lone non-NUL byte is rejected')
@@ -585,8 +599,12 @@ contains
       person_idx = capnp_dyn_find(schema, 'Person', err)
       person = capnp_new_struct(msg, 1, 4, err)
       raw = capnp_new_list(msg, CAPNP_SZ_BYTE, 2_int64, err)
-      raw%msg%segs(raw%seg)%bytes(raw%off) = int(iachar('a'), int8)
-      raw%msg%segs(raw%seg)%bytes(raw%off + 1_int64) = int(iachar('b'), int8)
+      call capnp_message_table(raw%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(raw%seg), capnp__sb1, raw%msg)
+      capnp__sb1(raw%off) = int(iachar('a'), int8)
+      call capnp_message_table(raw%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(raw%seg), capnp__sb1, raw%msg)
+      capnp__sb1(raw%off + 1_int64) = int(iachar('b'), int8)
       call capnp_dyn_setp(schema, person_idx, person, 'name', raw, err)
       call check_(error, err == CAPNP_ERR_KIND, 'text: dynamic store rejects missing NUL')
       call capnp_setp(person, 0, raw, err)
@@ -1110,6 +1128,7 @@ contains
 
    !> A second read of a defaulted pointer must not grow the reader arena.
    subroutine run_default_arena(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema
       type(capnp_message_t), target :: built, reader
@@ -1137,14 +1156,15 @@ contains
       call check_(error, err == CAPNP_OK .and. schema%ro_ready .and. schema%ro_arena%nsegs >= 1, &
                   'arena: first read copies once')
       n1 = schema%ro_arena%nsegs
-      len1 = schema%ro_arena%segs(1)%len
+      call capnp_message_table(schema%ro_arena, capnp__s1)
+      len1 = capnp__s1(1)%len
       do i = 1, 32
          origin = capnp_dyn_getp(schema, sink_idx, root, 'origin', err)
          if (err /= CAPNP_OK) exit
       end do
-      call check_(error, err == CAPNP_OK .and. schema%ro_arena%nsegs == n1 .and. &
-                  schema%ro_arena%segs(1)%len == len1 .and. len1 > 8_int64, &
-                  'arena: later reads do not allocate')
+      call capnp_message_table(schema%ro_arena, capnp__s1)
+      call check_(error, err == CAPNP_OK .and. schema%ro_arena%nsegs == n1 .and. capnp__s1(1)%len == len1 .and. len1 > 8_int64, &
+         'arena: later reads do not allocate')
       x = capnp_dyn_get_f64(schema, vec_idx, origin, 'x', err)
       call check_(error, err == CAPNP_OK .and. abs(x - 1.5_real64) < 1.0e-15_real64, &
                   'arena: cached default still reads 1.5')
@@ -1644,7 +1664,7 @@ contains
    !> Bind the parameter of Box to List(...List(Text)) nested n deep and
    !> return the resolved type, or -1 with the error left in the check.
    function brand_chain_type(schema, box_idx, brand, scope_id, n) result(tw)
-      type(capnp_dyn_schema_t), intent(in) :: schema
+      type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: box_idx, n
       type(capnp_dyn_brand_t), intent(inout) :: brand
       integer(int64), intent(in) :: scope_id
@@ -1806,12 +1826,12 @@ contains
    end subroutine run_deep_groups
 
    !> Clearing a union group arm resets any inner union discriminant as well
-   !> as the slots, and a cyclic group schema terminates with CAPNP_ERR_DEPTH.
+   !> as the slots. A group field that names its own node is rejected.
    subroutine run_nested_union_clear(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema, cschema
-      type(capnp_message_t), target :: msg, cgr, cmsg
-      type(capnp_ptr_t) :: root, croot, nodes, n0, n1, fl0, fl1, f, sroot
+      type(capnp_message_t), target :: msg, cgr
+      type(capnp_ptr_t) :: root, croot, nodes, n0, n1, fl0, fl1, f
       integer(int8), allocatable :: bytes(:)
       character(len=:), allocatable :: s
       integer(int64) :: v
@@ -1897,16 +1917,8 @@ contains
 
       call capnp_serialize_bytes(cgr, bytes, err)
       call capnp_dyn_load(cschema, bytes, err)
-      idx = capnp_dyn_find(cschema, 'Cyclic', err)
-      call check_(error, err == CAPNP_OK .and. idx > 0, 'nested-union: cyclic schema loaded')
-      call capnp_message_init_builder(cmsg, err)
-      sroot = capnp_dyn_new_root(cschema, idx, cmsg, err)
-      call capnp_dyn_select(cschema, idx, sroot, 'g', err)
-      call check_(error, err == CAPNP_OK, 'nested-union: select cyclic group arm')
-      call capnp_dyn_select(cschema, idx, sroot, 'a', err)
-      call check_(error, err == CAPNP_ERR_DEPTH, &
-                  'nested-union: cyclic group terminates with CAPNP_ERR_DEPTH')
-      call capnp_message_free(cmsg)
+      call check_(error, err == CAPNP_ERR_ARG .and. .not. cschema%loaded, &
+                  'nested-union: self-group rejected')
       call capnp_dyn_free(cschema)
       call capnp_message_free(cgr)
    end subroutine run_nested_union_clear
@@ -2669,7 +2681,10 @@ contains
                   capnp_get_i32(choice, 0_int64) == 7_int32, &
                   'init-blob: text of 3 bytes plus NUL selects label')
       call capnp_dyn_get_text(schema, cidx, choice, 'label', s, err)
-      call check_(error, err == CAPNP_OK .and. s == repeat(achar(0), 3), &
+      ! repeat() of a NUL truncates under LFortran, so compare the
+      ! three zero bytes by concatenation instead.
+      call check_(error, err == CAPNP_OK .and. len(s) == 3 .and. &
+                  s == achar(0)//achar(0)//achar(0), &
                   'init-blob: text bytes are zero')
 
       root = capnp_dyn_new_root(schema, idx, msg, err)
@@ -3056,6 +3071,7 @@ contains
       root = capnp_dyn_new_root(schema, hidx, msg, err)
       v = capnp_ptr_t()
       v%msg => msg
+      v%live_gen = msg%live_gen
       v%kind = CAPNP_PK_CAP
       v%capidx = 3_int64
 
@@ -3167,6 +3183,7 @@ contains
       root = capnp_dyn_new_root(schema, hidx, msg, err)
       v = capnp_ptr_t()
       v%msg => msg
+      v%live_gen = msg%live_gen
       v%kind = CAPNP_PK_CAP
       v%capidx = 7_int64
 
@@ -3701,5 +3718,81 @@ contains
          if (same_bytes .and. size(a) > 0) same_bytes = all(a == b)
       end function same_bytes
    end subroutine run_dyn_text_default
+
+   subroutine run_stale_init(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_dyn_schema_t), target :: schema
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: pad, q, made, elem, field_t
+      type(sink_t) :: stale, live
+      type(vec3_t) :: origin
+      integer(int8), allocatable :: bytes(:)
+      integer(int64) :: bump
+      integer :: err, sink_idx
+
+      call capnp_read_file('test/fixtures/kitchen.cgr.bin', bytes, err)
+      if (err /= CAPNP_OK) then
+         call skip_test(error, 'fixtures not found (run from project root)')
+         return
+      end if
+      call capnp_dyn_load(schema, bytes, err)
+      sink_idx = capnp_dyn_find(schema, 'Sink', err)
+      call check_(error, err == CAPNP_OK .and. sink_idx > 0, 'stale init: sink node')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err, first_words=2_int64)
+      pad = capnp_new_struct(msg, 1, 0, err)
+      stale = sink_new_root(msg, err)
+      call check_(error, err == CAPNP_OK .and. stale%p%seg > 1, 'stale init: segment 2')
+      if (allocated(error)) return
+      call capnp_message_init_builder(msg, err)
+      bump = msg%bump_len
+      origin = sink_origin_init(stale, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%nsegs == 1 .and. &
+                  msg%bump_len == bump, 'stale init: origin init')
+      if (allocated(error)) return
+      q = capnp_dyn_init_struct(schema, sink_idx, stale%p, 'origin', err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                  q%kind == CAPNP_PK_NULL, 'stale init: dyn struct')
+      if (allocated(error)) return
+      q = capnp_dyn_init_list(schema, sink_idx, stale%p, 'tags', 1_int64, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump, &
+                  'stale init: dyn text list')
+      if (allocated(error)) return
+      q = capnp_dyn_init_list(schema, sink_idx, stale%p, 'scores', 2_int64, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump, &
+                  'stale init: dyn i32 list')
+      if (allocated(error)) return
+      q = capnp_codec_new_struct(stale%p, 1, 0, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump .and. &
+                  q%kind == CAPNP_PK_NULL, 'stale init: codec struct')
+      if (allocated(error)) return
+      field_t = capnp_dyn_field_schema(schema, sink_idx, 'scores', err)
+      elem = type_list_element(field_t, err)
+      call check_(error, err == CAPNP_OK, 'stale init: scores element')
+      if (allocated(error)) return
+      q = capnp_codec_alloc_list(stale%p, elem, 2, schema, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump, &
+                  'stale init: codec list')
+      if (allocated(error)) return
+      live = sink_new_root(msg, err)
+      origin = sink_origin_init(live, err)
+      call check_(error, err == CAPNP_OK .and. origin%p%kind == CAPNP_PK_STRUCT, &
+                  'stale init: live origin')
+      if (allocated(error)) return
+      bump = msg%bump_len
+      call sink_origin_set(stale, origin, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump, &
+                  'stale init: origin set')
+      if (allocated(error)) return
+      call capnp_dyn_setp(schema, sink_idx, stale%p, 'origin', origin%p, err)
+      call check_(error, err == CAPNP_ERR_BOUNDS .and. msg%bump_len == bump, &
+                  'stale init: dyn setp')
+      if (allocated(error)) return
+      made = capnp_dyn_init_struct(schema, sink_idx, live%p, 'origin', err)
+      call check_(error, err == CAPNP_OK .and. made%kind == CAPNP_PK_STRUCT, &
+                  'stale init: live dyn struct')
+      call capnp_message_free(msg)
+      call capnp_dyn_free(schema)
+   end subroutine run_stale_init
 
 end module test_dynamic

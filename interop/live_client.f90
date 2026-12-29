@@ -11,7 +11,7 @@ program live_client
    integer, parameter :: WAIT_TRIES = 80
 
    type(rpc_conn_t), target :: conn
-   class(rpc_server_t), pointer :: nosrv
+   type(rpc_server_t), pointer :: nosrv => null()
    type(rpc_cap_t) :: boot, promised
    type(capnp_message_t), target :: m
    type(payload_t) :: params
@@ -22,7 +22,6 @@ program live_client
    logical :: back
 
    nfail = 0
-   nosrv => null()
    port = 43118
    call get_command_argument(1, arg)
    if (len_trim(arg) > 0) read (arg, *) port

@@ -125,18 +125,26 @@ contains
    end subroutine expect_framed
 
    function ptr_word(p, slot) result(w)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: slot
       integer(int64) :: w, off
       off = p%off + int(p%dwords, int64)*8_int64 + int(slot, int64)*8_int64
-      w = cp_get_i64(p%msg%segs(p%seg)%bytes, off)
+      call capnp_message_table(p%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      w = cp_get_i64(capnp__sb1, off)
    end function ptr_word
 
    function byte_at(p, i) result(v)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64), intent(in) :: i
       integer :: v
-      v = iand(int(p%msg%segs(p%seg)%bytes(p%off + i), int32), 255)
+      call capnp_message_table(p%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      v = iand(int(capnp__sb1(p%off + i), int32), 255)
    end function byte_at
 
    subroutine t_struct(error)
@@ -312,6 +320,7 @@ contains
    end subroutine t_default
 
    subroutine t_far(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
       type(old_t) :: old
@@ -329,7 +338,8 @@ contains
       child = capnp_getp(old%p, 0, err)
       seg = child%seg
       off = child%off
-      len1 = msg%segs(1)%len
+      call capnp_message_table(msg, capnp__s1)
+      len1 = capnp__s1(1)%len
       call check_(error, wp_kind(w) == CAPNP_WK_FAR .and. .not. wp_far_two(w), &
                   'far: text starts far')
       neu = new_read_root(msg, err)
@@ -337,7 +347,8 @@ contains
       w = ptr_word(neu%p, 0)
       call check_(error, err == CAPNP_OK, 'far: upgrade')
       call check_(error, child%seg == seg .and. child%off == off, 'far: text stayed')
-      call check_(error, msg%segs(1)%len == len1, 'far: source segment stayed')
+      call capnp_message_table(msg, capnp__s1)
+      call check_(error, capnp__s1(1)%len == len1, 'far: source segment stayed')
       call check_(error, wp_kind(w) == CAPNP_WK_FAR .and. .not. wp_far_two(w), &
                   'far: pointer copied')
       call new_b_set(neu, 5_int64, err)
@@ -347,6 +358,7 @@ contains
    end subroutine t_far
 
    subroutine t_dfar(error)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_message_t), target :: msg
       type(old_t) :: old
@@ -365,13 +377,15 @@ contains
       seg = child%seg
       off = child%off
       call check_(error, wp_kind(w) /= CAPNP_WK_FAR, 'dfar: text starts near')
-      call check_(error, msg%segs(1)%len == 32_int64, 'dfar: segment is full')
+      call capnp_message_table(msg, capnp__s1)
+      call check_(error, capnp__s1(1)%len == 32_int64, 'dfar: segment is full')
       neu = new_read_root(msg, err)
       child = capnp_getp(neu%p, 0, err)
       w = ptr_word(neu%p, 0)
       call check_(error, err == CAPNP_OK, 'dfar: upgrade')
       call check_(error, child%seg == seg .and. child%off == off, 'dfar: text stayed')
-      call check_(error, msg%segs(1)%len == 32_int64, 'dfar: source segment stayed')
+      call capnp_message_table(msg, capnp__s1)
+      call check_(error, capnp__s1(1)%len == 32_int64, 'dfar: source segment stayed')
       call check_(error, wp_kind(w) == CAPNP_WK_FAR .and. wp_far_two(w), &
                   'dfar: landing pad is double-far')
       call new_b_set(neu, 5_int64, err)
@@ -606,6 +620,8 @@ contains
    !> A far landing pad is cleared only when its segment is owned.
    !> Cap'n Proto 1.4.0 zeroPointerAndFars skips a pad that is not writable.
    subroutine pad_case(error, owned_pad, name)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(error_type), allocatable, intent(inout) :: error
       logical, intent(in) :: owned_pad
       character(len=*), intent(in) :: name
@@ -641,25 +657,35 @@ contains
          call capnp_message_free(msg)
          return
       end if
-      if (poff < 0_int64 .or. poff + 8_int64 > msg%segs(pseg)%len) then
+      call capnp_message_table(msg, capnp__s1)
+      if (poff < 0_int64 .or. poff + 8_int64 > capnp__s1(pseg)%len) then
          call note(error, name//': pad span')
          call capnp_message_free(msg)
          return
       end if
-      msg%segs(pseg)%bytes(poff:poff + 7_int64) = mark
-      was_owned = msg%segs(pseg)%owned
-      msg%segs(pseg)%owned = owned_pad
+      call capnp_message_table(msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(pseg), capnp__sb1, msg)
+      capnp__sb1(poff:poff + 7_int64) = mark
+      call capnp_message_table(msg, capnp__s1)
+      was_owned = capnp__s1(pseg)%owned
+      call capnp_message_table(msg, capnp__s1)
+      capnp__s1(pseg)%owned = owned_pad
       call capnp_upgrade(host%p, 0, child, 2, 0, err)
       if (owned_pad) then
+         call capnp_message_table(msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(pseg), capnp__sb1, msg)
          call check_(error, err == CAPNP_OK .and. &
-                     all(msg%segs(pseg)%bytes(poff:poff + 7_int64) == 0_int8), &
+                     all(capnp__sb1(poff:poff + 7_int64) == 0_int8), &
                      name//': pad cleared')
       else
+         call capnp_message_table(msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(pseg), capnp__sb1, msg)
          call check_(error, err == CAPNP_OK .and. &
-                     all(msg%segs(pseg)%bytes(poff:poff + 7_int64) == mark), &
+                     all(capnp__sb1(poff:poff + 7_int64) == mark), &
                      name//': pad kept')
       end if
-      msg%segs(pseg)%owned = was_owned
+      call capnp_message_table(msg, capnp__s1)
+      capnp__s1(pseg)%owned = was_owned
       call capnp_message_free(msg)
    end subroutine pad_case
 

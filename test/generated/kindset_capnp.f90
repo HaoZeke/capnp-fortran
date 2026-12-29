@@ -39,6 +39,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, INPUT_STANZA_DWORDS, &
          INPUT_STANZA_PWORDS, err)
    end function input_stanza_read_root

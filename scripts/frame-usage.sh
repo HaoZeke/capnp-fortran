@@ -18,6 +18,8 @@
 # flags, and the source hashes. A reused OUT_DIR rebuilds a directory
 # whose stamp differs, so a stale stack-usage file is not reported.
 set -eu
+# shellcheck source=fortran-modflag.sh
+. "$(dirname "$0")/fortran-modflag.sh"
 TIP=${1:?tip source}
 DEV=${2:?develop source}
 OUT=${3:?output directory}
@@ -71,26 +73,32 @@ source_stamp() {
       "$src/src/capnp_kinds.f90" \
       "$src/src/capnp_endian.F90" \
       "$src/src/capnp_pointer.f90" \
-      "$src/src/capnp_arena.f90" \
+      "$src/src/capnp_arena.F90" \
       "$src/src/capnp_message.f90"
   } | sha256sum | awk '{print $1}'
 }
 
 compile_one() {
   local fc=$1 opt=$2 src=$3 dest=$4
+  local modflag
+  modflag=$(fortran_modflag "$fc")
   mkdir -p "$dest"
   (
     cd "$dest"
-    "$fc" "${FPM_FLAGS[@]}" "$opt" -g -fstack-usage -fcallgraph-info=su -J . \
-      -c "$src/src/capnp_kinds.f90" -o capnp_kinds.o
-    "$fc" "${FPM_FLAGS[@]}" "$opt" -g -fstack-usage -fcallgraph-info=su -J . \
-      -c "$src/src/capnp_endian.F90" -o capnp_endian.o
-    "$fc" "${FPM_FLAGS[@]}" "$opt" -g -fstack-usage -fcallgraph-info=su -J . \
-      -c "$src/src/capnp_pointer.f90" -o capnp_pointer.o
-    "$fc" "${FPM_FLAGS[@]}" "$opt" -g -fstack-usage -fcallgraph-info=su -J . \
-      -c "$src/src/capnp_arena.f90" -o capnp_arena.o
     "$fc" "${FPM_FLAGS[@]}" "$opt" -g -fstack-usage -fcallgraph-info=su \
-      -fopt-info-inline-optimized-missed=inline.txt -I . -J . \
+      "$modflag" . \
+      -c "$src/src/capnp_kinds.f90" -o capnp_kinds.o
+    "$fc" "${FPM_FLAGS[@]}" "$opt" -g -fstack-usage -fcallgraph-info=su \
+      "$modflag" . \
+      -c "$src/src/capnp_endian.F90" -o capnp_endian.o
+    "$fc" "${FPM_FLAGS[@]}" "$opt" -g -fstack-usage -fcallgraph-info=su \
+      "$modflag" . \
+      -c "$src/src/capnp_pointer.f90" -o capnp_pointer.o
+    "$fc" "${FPM_FLAGS[@]}" "$opt" -g -fstack-usage -fcallgraph-info=su \
+      "$modflag" . \
+      -c "$src/src/capnp_arena.F90" -o capnp_arena.o
+    "$fc" "${FPM_FLAGS[@]}" "$opt" -g -fstack-usage -fcallgraph-info=su \
+      -fopt-info-inline-optimized-missed=inline.txt -I . "$modflag" . \
       -c "$src/src/capnp_message.f90" -o capnp_message.o
   )
 }

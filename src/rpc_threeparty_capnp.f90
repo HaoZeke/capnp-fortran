@@ -84,6 +84,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, VAT_ID_DWORDS, &
          VAT_ID_PWORDS, err)
    end function vat_id_read_root
@@ -144,6 +145,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, PROVISION_ID_DWORDS, &
          PROVISION_ID_PWORDS, err)
    end function provision_id_read_root
@@ -184,6 +186,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, RECIPIENT_ID_DWORDS, &
          RECIPIENT_ID_PWORDS, err)
    end function recipient_id_read_root
@@ -207,6 +210,8 @@ contains
       type(recipient_id_t), intent(in) :: h
       integer, intent(out) :: err
       type(vat_id_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, VAT_ID_DWORDS, VAT_ID_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function recipient_id_vat_init
@@ -216,6 +221,8 @@ contains
       type(vat_id_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine recipient_id_vat_set
@@ -256,6 +263,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, THIRD_PARTY_CAP_ID_DWORDS, &
          THIRD_PARTY_CAP_ID_PWORDS, err)
    end function third_party_cap_id_read_root
@@ -279,6 +287,8 @@ contains
       type(third_party_cap_id_t), intent(in) :: h
       integer, intent(out) :: err
       type(vat_id_t) :: o
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       o%p = capnp_new_struct(h%p%msg, VAT_ID_DWORDS, VAT_ID_PWORDS, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, o%p, err)
    end function third_party_cap_id_vat_init
@@ -288,6 +298,8 @@ contains
       type(vat_id_t), intent(in) :: src
       integer, intent(out) :: err
       type(capnp_ptr_t) :: c
+      call capnp_seg_live(h%p, err)
+      if (err /= CAPNP_OK) return
       c = capnp_copy(h%p%msg, src%p, err)
       if (err == CAPNP_OK) call capnp_setp(h%p, 0, c, err)
    end subroutine third_party_cap_id_vat_set
@@ -328,6 +340,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, JOIN_KEY_PART_DWORDS, &
          JOIN_KEY_PART_PWORDS, err)
    end function join_key_part_read_root
@@ -394,6 +407,7 @@ contains
       h%p = capnp_root(msg, err)
       if (err /= CAPNP_OK) return
       host%msg => msg
+      host%live_gen = msg%live_gen
       call capnp_upgrade(host, -1, h%p, JOIN_RESULT_DWORDS, &
          JOIN_RESULT_PWORDS, err)
    end function join_result_read_root

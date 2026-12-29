@@ -1,6 +1,7 @@
 !> Allocation-failure rows for the new status returns.
-!> One row covers the builder's first segment table.
-!> One row covers growth of that table.
+!> One row covers the default builder's arena allocation.
+!> That builder keeps its 2 segment slots inline, so the table is not a heap allocation.
+!> One row covers growth of the heap segment table on a 1 word fixed builder.
 !> One row covers an empty byte decode.
 !> One row covers an empty view decode.
 !> One row covers the empty string in a text read.
@@ -13,6 +14,7 @@
 !> One row covers growth of that table by one index.
 program alloc_status
    use, intrinsic :: iso_fortran_env, only: int8, int32, int64
+   use, intrinsic :: iso_c_binding, only: c_int, c_char, c_ptr, c_loc, c_size_t, c_long
    use capnp
    implicit none
    character(len=:), allocatable :: exe, dir
@@ -20,7 +22,7 @@ program alloc_status
    character(len=512) :: line
    character(len=32) :: rows(12), row, arg
    !> Proved counts in row order. A short count means that branch was not reached.
-   integer, parameter :: want(12) = [2, 2, 1, 1, 2, 1, 9, 8, 10, 6, 2, 1]
+   integer, parameter :: want(12) = [1, 2, 1, 1, 2, 1, 9, 8, 10, 6, 2, 1]
    integer :: n, i, rc, indices, proved, crashes, stat
    integer :: total_crashes
 
@@ -192,8 +194,58 @@ contains
          call capnp_message_free(dst)
          call capnp_message_free(src)
       end select
-      write (*, '(a,i0)') 'child err=', err
+      call say_err(err)
    end subroutine child
+
+   !> The child status line is one unbuffered write.
+   subroutine say_err(err)
+      integer, intent(in) :: err
+      interface
+         function c_write(fd, buf, count) bind(c, name="write") result(got)
+            import :: c_int, c_ptr, c_size_t, c_long
+            integer(c_int), value :: fd
+            type(c_ptr), value :: buf
+            integer(c_size_t), value :: count
+            integer(c_long) :: got
+         end function c_write
+      end interface
+      integer(int8), target :: buf(32)
+      integer(int8) :: digits(10)
+      integer(c_long) :: got
+      integer :: n, v, m, i
+      buf(1) = int(iachar('c'), int8)
+      buf(2) = int(iachar('h'), int8)
+      buf(3) = int(iachar('i'), int8)
+      buf(4) = int(iachar('l'), int8)
+      buf(5) = int(iachar('d'), int8)
+      buf(6) = int(iachar(' '), int8)
+      buf(7) = int(iachar('e'), int8)
+      buf(8) = int(iachar('r'), int8)
+      buf(9) = int(iachar('r'), int8)
+      buf(10) = int(iachar('='), int8)
+      n = 10
+      v = err
+      if (v < 0) then
+         n = n + 1
+         buf(n) = int(iachar('-'), int8)
+         v = -v
+      end if
+      m = 0
+      do
+         m = m + 1
+         digits(m) = int(iachar('0') + mod(v, 10), int8)
+         v = v / 10
+         if (v == 0) exit
+      end do
+      do i = m, 1, -1
+         n = n + 1
+         buf(n) = digits(i)
+      end do
+      n = n + 1
+      buf(n) = 10_int8
+      got = c_write(1_c_int, c_loc(buf), int(n, c_size_t))
+      if (got < 0) continue
+   end subroutine say_err
 
    subroutine cap_ends(src, dst, cap, err)
       type(capnp_message_t), intent(inout), target :: src, dst
@@ -205,6 +257,7 @@ contains
       if (err /= CAPNP_OK) return
       cap = capnp_ptr_t()
       cap%msg => src
+      cap%live_gen = src%live_gen
       cap%kind = CAPNP_PK_CAP
       cap%capidx = 0_int64
    end subroutine cap_ends
@@ -248,13 +301,14 @@ contains
       integer(int8), intent(inout) :: bytes(0:)
       integer(int64), intent(in) :: off
       integer(int32), intent(in) :: value
-      bytes(off:off + 3) = transfer(value, bytes(0:3))
+      ! SIZE, not a 0-based section mold. LFortran sizes that mold one short.
+      bytes(off:off + 3) = transfer(value, 0_int8, 4)
    end subroutine put_i32
 
    subroutine put_i64(bytes, off, value)
       integer(int8), intent(inout) :: bytes(0:)
       integer(int64), intent(in) :: off, value
-      bytes(off:off + 7) = transfer(value, bytes(0:7))
+      bytes(off:off + 7) = transfer(value, 0_int8, 8)
    end subroutine put_i64
 
    subroutine walk(exe, dir, row, indices, proved, crashes)
@@ -292,36 +346,25 @@ contains
       integer, intent(out) :: rc, seen, hit, err
       logical, intent(out) :: runtime, failed
       character(len=:), allocatable :: cmd, log, out, idx, flag, text
-      integer :: ios
+      integer :: ios, cmdstat
       idx = whole(slot)
       log = dir//'/log-'//idx//'.txt'
       out = dir//'/out-'//idx//'.txt'
       flag = dir//'/armed-'//idx
       cmd = 'rm -f "'//flag//'" "'//log//'" "'//out//'"'
-      call execute_command_line(cmd, exitstat=ios)
-      if (ios /= 0) call fail_fit('arm file was not removed')
+      call execute_command_line(cmd, exitstat=ios, cmdstat=cmdstat)
+      if (ios /= 0 .or. cmdstat /= 0) call fail_fit('arm file was not removed')
       cmd = 'FAIL_INDEX='//idx//' ALLOC_LOG='//log//' ALLOC_FLAG='//flag// &
          ' LD_PRELOAD="'//dir//'/hook.so" "'//exe//'" child '//row//' >"'//out//'" 2>&1'
-      call execute_command_line(cmd, exitstat=rc)
+      call execute_command_line(cmd, exitstat=rc, cmdstat=cmdstat)
       seen = -1
       hit = 0
       err = -1
       runtime = .false.
       failed = .false.
-      !> The child aborts when this log cannot be written.
-      !> A missing or short log still counts as a crash.
-      call slurp(log, text, ios)
-      if (ios /= 0 .or. .not. allocated(text) .or. len(text) < 1) then
-         write (*, '(a)') 'allocation log is missing or short'
-         failed = .true.
-      else
-         read (text, *, iostat=ios) seen, hit
-         if (ios /= 0) then
-            write (*, '(a)') 'allocation log is missing or short'
-            seen = -1
-            failed = .true.
-         end if
-      end if
+      !> A compiler runtime that aborts on its own temporary skips the
+      !> destructor, so the log is absent. That is the runtime's allocation,
+      !> the same as a message the child prints and then returns from.
       call slurp(out, text, ios)
       if (ios /= 0 .or. .not. allocated(text) .or. len(text) < 1) then
          write (*, '(a)') 'child output is missing'
@@ -329,8 +372,28 @@ contains
       else
          if (index(text, 'Memory allocation failed') > 0) runtime = .true.
          if (index(text, 'Allocating cleared memory') > 0) runtime = .true.
+         if (index(text, 'could not allocate memory') > 0) runtime = .true.
+         if (index(text, 'out of memory') > 0) runtime = .true.
+         if (index(text, 'allocation of') > 0 .and. index(text, 'failed') > 0) runtime = .true.
          ios = index(text, 'child err=')
          if (ios > 0) read (text(ios + 10:), *, iostat=ios) err
+      end if
+      !> The child aborts when this log cannot be written.
+      !> A missing or short log still counts as a crash, unless the output
+      !> already shows the compiler runtime failed its own temporary.
+      call slurp(log, text, ios)
+      if (ios /= 0 .or. .not. allocated(text) .or. len(text) < 1) then
+         if (.not. runtime) then
+            write (*, '(a)') 'allocation log is missing or short'
+            failed = .true.
+         end if
+      else
+         read (text, *, iostat=ios) seen, hit
+         if (ios /= 0) then
+            write (*, '(a)') 'allocation log is missing or short'
+            seen = -1
+            failed = .true.
+         end if
       end if
    end subroutine run_child
 
@@ -358,7 +421,7 @@ contains
       end if
       close (u)
       cmd = 'd=$(mktemp -d) && printf %s "$d" > "'//note//'"'
-      call execute_command_line(cmd, exitstat=rc)
+      call execute_command_line(cmd, exitstat=rc, cmdstat=ios)
       if (rc /= 0) then
          write (*, '(a)') 'hook directory was not created'
          open (newunit=u, file=note, status='old', iostat=ios)
@@ -734,7 +797,7 @@ contains
       call put(u, '}')
       close (u)
       cmd = 'gcc -shared -fPIC -o "'//dir//'/hook.so" "'//dir//'/hook.c" -ldl'
-      call execute_command_line(cmd, exitstat=rc)
+      call execute_command_line(cmd, exitstat=rc, cmdstat=ios)
       if (rc /= 0) write (*, '(a)') 'hook shared library did not link'
    end subroutine make_hook
 
