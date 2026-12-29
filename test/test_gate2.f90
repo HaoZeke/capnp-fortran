@@ -817,7 +817,7 @@ contains
          'ninja -C "$d" -t query interop/rpc_client_rebuild.f90 2>/dev' // &
          '/null | grep -q ' // &
          achar(39) // &
-         '| .*src/capnp_message.f90' // &
+         '| .*src/capnp_message.F90' // &
          achar(39) // &
          '; r=$?' // &
          achar(10) // &

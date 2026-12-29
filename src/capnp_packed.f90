@@ -8,7 +8,8 @@
 module capnp_packed
    use capnp_kinds
    use capnp_endian, only: cp_u8, cp_i8b
-   use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_associated, c_f_pointer, c_int64_t
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_associated, c_f_pointer, &
+      c_int64_t, c_loc, c_size_t
    implicit none
    private
 
@@ -23,6 +24,11 @@ module capnp_packed
          import :: c_ptr
          type(c_ptr), value :: p
       end subroutine capnp_bytes_free
+      subroutine capnp_memcpy(dst, src, n) bind(c, name="memcpy")
+         import :: c_ptr, c_size_t
+         type(c_ptr), value :: dst, src
+         integer(c_size_t), value :: n
+      end subroutine capnp_memcpy
    end interface
 
    public :: capnp_pack, capnp_unpack, capnp_pack_regions
@@ -169,13 +175,13 @@ contains
 
    !> Unpack into a word-aligned buffer.
    subroutine capnp_unpack(inb, outb, err, max_words)
-      integer(int8), intent(in) :: inb(0:)
-      integer(int8), allocatable, intent(out) :: outb(:)
+      integer(int8), intent(in), target :: inb(0:)
+      integer(int8), allocatable, intent(out), target :: outb(:)
       integer, intent(out) :: err
       integer(int64), intent(in), optional :: max_words
       integer(int8), pointer :: buf(:)
       type(c_ptr) :: raw
-      integer(int64) :: ipos, opos, cap, want, n, j, limit
+      integer(int64) :: ipos, opos, cap, want, n, limit
       integer :: tag, k, cnt, stat
       err = CAPNP_OK
       n = size(inb, kind=int64)
@@ -215,10 +221,12 @@ contains
             call capnp_bytes_free(raw)
             return
          end if
-         call grow_bytes(raw, buf, cap, opos + 8_int64, err)
-         if (err /= CAPNP_OK) then
-            call capnp_bytes_free(raw)
-            return
+         if (opos + 8_int64 > cap) then
+            call grow_bytes(raw, buf, cap, opos + 8_int64, err)
+            if (err /= CAPNP_OK) then
+               call capnp_bytes_free(raw)
+               return
+            end if
          end if
          do k = 0, 7
             if (btest(tag, k)) then
@@ -247,10 +255,12 @@ contains
                call capnp_bytes_free(raw)
                return
             end if
-            call grow_bytes(raw, buf, cap, opos + int(cnt, int64)*8_int64, err)
-            if (err /= CAPNP_OK) then
-               call capnp_bytes_free(raw)
-               return
+            if (opos + int(cnt, int64)*8_int64 > cap) then
+               call grow_bytes(raw, buf, cap, opos + int(cnt, int64)*8_int64, err)
+               if (err /= CAPNP_OK) then
+                  call capnp_bytes_free(raw)
+                  return
+               end if
             end if
             buf(opos:opos + int(cnt, int64)*8_int64 - 1) = 0_int8
             opos = opos + int(cnt, int64)*8_int64
@@ -272,14 +282,21 @@ contains
                call capnp_bytes_free(raw)
                return
             end if
-            call grow_bytes(raw, buf, cap, opos + int(cnt, int64)*8_int64, err)
-            if (err /= CAPNP_OK) then
-               call capnp_bytes_free(raw)
-               return
+            if (opos + int(cnt, int64)*8_int64 > cap) then
+               call grow_bytes(raw, buf, cap, opos + int(cnt, int64)*8_int64, err)
+               if (err /= CAPNP_OK) then
+                  call capnp_bytes_free(raw)
+                  return
+               end if
             end if
-            do j = 0_int64, int(cnt, int64)*8_int64 - 1_int64
-               buf(opos + j) = inb(ipos + j)
-            end do
+            if (cnt > 0) then
+               if (is_contiguous(inb)) then
+                  call capnp_memcpy(c_loc(buf(opos)), c_loc(inb(ipos)), &
+                     int(int(cnt, int64)*8_int64, c_size_t))
+               else
+                  buf(opos:opos + int(cnt, int64)*8_int64 - 1) = inb(ipos:ipos + int(cnt, int64)*8_int64 - 1)
+               end if
+            end if
             ipos = ipos + int(cnt, int64)*8_int64
             opos = opos + int(cnt, int64)*8_int64
          end if
@@ -290,7 +307,8 @@ contains
          call capnp_bytes_free(raw)
          return
       end if
-      if (opos > 0_int64) outb(0:opos - 1) = buf(0:opos - 1)
+      if (opos > 0_int64) call capnp_memcpy(c_loc(outb(0)), c_loc(buf(0)), &
+         int(opos, c_size_t))
       if (opos == 0_int64) then
          deallocate (outb)
          allocate (outb(0), stat=stat)
@@ -599,6 +617,7 @@ contains
       if (u%state /= US_TAG) err = CAPNP_ERR_PACKED
    end subroutine capnp_unpack_finish
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure integer function word_zero_count(word) result(z)
       integer(int8), intent(in) :: word(:)
       integer :: k

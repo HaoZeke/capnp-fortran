@@ -120,6 +120,9 @@ module capnp_arena
       !> assignment, so these bytes have to be an allocatable component.
       !> Intrinsic assignment then copies them. raw stays null for this case,
       !> and a C block is not shared with the source.
+      !> Every writer allocates loose with lower bound 0 and keeps
+      !> size(loose) >= len. The direct list and field paths index it
+      !> without testing either.
       integer(int8), allocatable :: loose(:)
       ! Follows loose so the loose descriptor can be found from this scalar.
       integer(c_int64_t) :: loose_tail = 0_c_int64_t
@@ -153,6 +156,8 @@ module capnp_arena
       ! bump_gen is the generation of that prefix.
       ! The fast path is live only while bump_gen is not 0 and segment 1's
       ! bump_at equals bump_gen. Any storage change clears one of them.
+      ! A stamp requires arena_slot 1 and size(arena_a) >= bump_cap with
+      ! lower bound 0. The direct paths index arena_a without testing it.
       integer(int64) :: bump_len = -1_int64
       integer(int64) :: bump_cap = -1_int64
       integer(int64) :: bump_gen = 0_int64
@@ -245,7 +250,7 @@ contains
       integer :: stat
       err = CAPNP_OK
       ! A fresh message has nothing to release. Freeing it stamps assign_id
-      ! and then runs the noinline release before this builder exists.
+      ! and then runs release before this builder exists.
       if (.not. (msg%assign_id == 0_c_intptr_t .and. msg%nsegs == 0 .and. &
                  .not. msg%is_builder .and. .not. allocated(msg%arena_a) .and. &
                  .not. allocated(msg%arena_b) .and. .not. allocated(msg%slot_a) .and. &
@@ -1264,7 +1269,7 @@ contains
          return
       end if
       cap = next_segment_bytes(msg, need + CAPNP_WORD_BYTES)
-      call msg_append_segment(msg, cap, err, reused)
+      call msg_append_segment(msg, cap, err, reused, clear=do_zero)
       if (err /= CAPNP_OK) return
       if (msg%alloc_strategy /= CAPNP_ALLOC_FIXED_SIZE) then
          call bump_next_words(msg, cap/CAPNP_WORD_BYTES)
@@ -1285,7 +1290,6 @@ contains
          return
       end if
       byte_off = CAPNP_WORD_BYTES
-      ! A fresh overflow block is already cleared. A parked segment is not.
       if (reused) then
          if (do_zero) then
             call capnp_memset(c_loc(capnp__sb2(0_int64)), 0_c_int, &
@@ -1294,6 +1298,13 @@ contains
             call capnp_memset(c_loc(capnp__sb2(0_int64)), 0_c_int, &
                                int(CAPNP_WORD_BYTES, c_size_t))
          end if
+      else if (.not. do_zero) then
+         call capnp_memset(c_loc(capnp__sb2(0_int64)), 0_c_int, &
+                           int(CAPNP_WORD_BYTES, c_size_t))
+         if (size(capnp__sb2, kind=int64) > need + CAPNP_WORD_BYTES) &
+            call capnp_memset(c_loc(capnp__sb2(need + CAPNP_WORD_BYTES)), 0_c_int, &
+                              int(size(capnp__sb2, kind=int64) - need - CAPNP_WORD_BYTES, &
+                                  c_size_t))
       end if
       capnp__s1(seg_idx)%len = need + CAPNP_WORD_BYTES
       capnp__s1(seg_idx)%far_pad = .true.
@@ -1434,12 +1445,13 @@ contains
       call capnp_memset(c_loc(bytes(off)), 0_c_int, int(nbytes, c_size_t))
    end subroutine zero_indexed
 
-   subroutine msg_append_segment(msg, cap_bytes, err, reused)
+   subroutine msg_append_segment(msg, cap_bytes, err, reused, clear)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_message_t), intent(inout) :: msg
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
       logical, intent(out), optional :: reused
+      logical, intent(in), optional :: clear
       integer :: stat
       logical :: kept
       err = CAPNP_OK
@@ -1466,7 +1478,7 @@ contains
       end if
       msg%nsegs = msg%nsegs + 1
       call capnp_message_table(msg, capnp__s1)
-      call seg_reserve(capnp__s1(msg%nsegs), cap_bytes, err, msg)
+      call seg_reserve(capnp__s1(msg%nsegs), cap_bytes, err, msg, clear)
       if (err /= CAPNP_OK) then
          msg%nsegs = msg%nsegs - 1
          kept = .false.
@@ -1481,6 +1493,7 @@ contains
    !> previous capacity, and at least the request, and never past the
    !> segment cap. The doubling is done in capnp_grown_segment_bytes so a
    !> large previous segment cannot overflow the signed size.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function next_segment_bytes(msg, need) result(cap)
       type(capnp_message_t), intent(in) :: msg
       integer(int64), intent(in) :: need
@@ -1499,6 +1512,7 @@ contains
    !> Bytes for the next heuristic segment. preferred_words is the running
    !> nextSize; need is the request in bytes. The allocated size is the
    !> larger of the two, and it never passes the segment cap.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function heuristic_segment_bytes(preferred_words, need) result(cap)
       integer(int64), intent(in) :: preferred_words, need
       integer(int64) :: cap, words, req
@@ -1537,6 +1551,7 @@ contains
    !> need fits in a segment, and it never exceeds the segment cap. The
    !> doubling is skipped when prev_bytes is already more than half the
    !> cap, which is the overflow case for a signed 64-bit size.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_grown_segment_bytes(prev_bytes, need) result(cap)
       integer(int64), intent(in) :: prev_bytes, need
       integer(int64) :: cap, doubled, max_bytes, prev
@@ -1560,13 +1575,14 @@ contains
    !> contents. Indices stay valid: offsets are array indices, not addresses.
    !> Growing a view copies it into owned storage first. A failed allocate
    !> leaves the previous storage in place and returns CAPNP_ERR_ALLOC.
-   subroutine seg_reserve(seg, cap_bytes, err, msg)
+   subroutine seg_reserve(seg, cap_bytes, err, msg, clear)
       type(capnp_segment_t), intent(inout), target :: seg
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
       type(capnp_message_t), intent(inout), optional :: msg
+      logical, intent(in), optional :: clear
       if (present(msg)) then
-         call arena_reserve(msg, seg, cap_bytes, err)
+         call arena_reserve(msg, seg, cap_bytes, err, clear)
       else
          call seg_set_storage(seg, cap_bytes, err)
       end if
@@ -1713,6 +1729,7 @@ contains
    end function capnp_arena_take_pad
 
    ! True when segment 1 still carries this message's prefix generation.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function bump_fast(msg) result(ok)
       type(capnp_message_t), intent(in) :: msg
       logical :: ok
@@ -1735,6 +1752,7 @@ contains
 
    ! True when segment 1 is still arena_a at byte 0 with this length
    ! and capacity. A view or a loose block is not that prefix.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function bump_live(msg) result(ok)
       type(capnp_message_t), intent(in) :: msg
       logical :: ok
@@ -1775,6 +1793,7 @@ contains
    end function bump_live
 
    !> Sum of segment lengths. Saturates at huge(int64) if the sum overflows.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_seg_len(msg, seg) result(n)
       type(capnp_message_t), intent(in) :: msg
       integer, intent(in) :: seg
@@ -1801,6 +1820,7 @@ contains
       end if
    end function capnp_seg_len
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_message_nbytes(msg) result(n)
       type(capnp_message_t), intent(in) :: msg
       integer(int64) :: n, piece
@@ -1820,6 +1840,7 @@ contains
 
    !> True when n is a count that can be stored. A real element is at least
    !> one byte, so a count past the message size is zero-size amplification.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_host_count_ok(n, nbytes) result(ok)
       integer(int64), intent(in) :: n, nbytes
       logical :: ok
@@ -1983,6 +2004,7 @@ contains
    end subroutine seg_set_storage
 
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function round_words(nbytes) result(n)
       integer(int64), intent(in) :: nbytes
       integer(int64) :: n
@@ -2281,18 +2303,21 @@ contains
                         int(n, c_size_t))
    end subroutine copy_span
 
-   subroutine overflow_place(msg, seg, cap_bytes, need, view, view_len, err)
+   subroutine overflow_place(msg, seg, cap_bytes, need, view, view_len, err, clear)
       type(capnp_message_t), intent(inout), target :: msg
       type(capnp_segment_t), intent(inout), target :: seg
       integer(int64), intent(in) :: cap_bytes, need, view_len
       logical, intent(in) :: view
       integer, intent(out) :: err
+      logical, intent(in), optional :: clear
       type(c_ptr) :: grown
       type(spare_fields_t) :: snap
       integer(int64) :: nw, copy_n, nbytes
       integer :: stat
-      logical :: ok
+      logical :: ok, do_clear
       err = CAPNP_OK
+      do_clear = .true.
+      if (present(clear)) do_clear = clear
       nw = round_words(need)
       if (nw < 1_int64) nw = 1_int64
       call overflow_drop(msg)
@@ -2312,8 +2337,6 @@ contains
          err = CAPNP_ERR_ALLOC
          return
       end if
-      call capnp_memset(c_loc(msg%overflow_spare(0_int64)), 0_c_int, &
-                        int(8_int64*nw, c_size_t))
       copy_n = 0_int64
       if (seg%owned .and. seg%pool_at >= 0_int64) then
          copy_n = min(seg%cap, 8_int64*nw)
@@ -2332,6 +2355,9 @@ contains
       else if (seg%owned .and. c_associated(seg%raw)) then
          copy_n = min(seg%cap, 8_int64*nw)
       end if
+      if (do_clear .or. copy_n > 0_int64) &
+         call capnp_memset(c_loc(msg%overflow_spare(0_int64)), 0_c_int, &
+                           int(8_int64*nw, c_size_t))
       if (copy_n > 0_int64) then
          if (seg%owned .and. seg%pool_at >= 0_int64) then
             call pooled_base(msg, seg%pool_chunk, grown, nbytes)
@@ -2455,12 +2481,13 @@ contains
    !> Once the arena exists, a segment that needs new storage gets its own
    !> overflow chunk.
    !> Earlier segments stay where they are.
-   subroutine arena_reserve(msg, seg, cap_bytes, err)
+   subroutine arena_reserve(msg, seg, cap_bytes, err, clear)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_message_t), intent(inout) :: msg
       type(capnp_segment_t), intent(inout), target :: seg
       integer(int64), intent(in) :: cap_bytes
       integer, intent(out) :: err
+      logical, intent(in), optional :: clear
       integer :: i, stat
       integer(int64) :: need, live, pos, old_off, copy_n, cap_i, view_len
       integer(int64) :: nw
@@ -2520,7 +2547,7 @@ contains
       if (c_associated(old_base)) then
          if (.not. (seg%owned .and. seg%pool_at >= 0_int64 .and. seg%pool_chunk == 0)) then
             if (reserves_seg1(msg, seg)) call drop_prefix(msg)
-            call overflow_place(msg, seg, cap_bytes, need, view, view_len, err)
+            call overflow_place(msg, seg, cap_bytes, need, view, view_len, err, clear)
             return
          end if
       end if
@@ -2550,7 +2577,7 @@ contains
 
       if (c_associated(old_base)) then
          if (reserves_seg1(msg, seg)) call drop_prefix(msg)
-         call overflow_place(msg, seg, cap_bytes, need, view, view_len, err)
+         call overflow_place(msg, seg, cap_bytes, need, view, view_len, err, clear)
          return
       end if
 

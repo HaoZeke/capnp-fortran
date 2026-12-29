@@ -35,7 +35,7 @@ LIB_SOURCES=(
   src/capnp_endian.F90
   src/capnp_pointer.f90
   src/capnp_arena.F90
-  src/capnp_message.f90
+  src/capnp_message.F90
   src/capnp_any.f90
   src/capnp_serialize.f90
   src/capnp_packed.f90
@@ -118,6 +118,7 @@ TEST_MODULES=(
   test/test_membrane_redirect.f90
   test/test_upgrade.f90
   test/test_depth.f90
+  test/test_fastpath.f90
 )
 
 # Standalone test programs, run after the suites.

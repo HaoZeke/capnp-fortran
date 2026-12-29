@@ -5,12 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 for tpl in src/*.fypp; do
    out="${tpl%.fypp}.f90"
-   # capnp_endian.F90 is preprocessed by gfortran.
-   # Under __OPTIMIZE__, a contiguous little-endian 64-bit
-   # store transfers the value and assigns the resulting bytes.
-   # A 64-bit store into a buffer that is not contiguous
-   # assigns one byte on each loop trip.
-   if [[ "$tpl" == src/capnp_endian.fypp ]]; then
+   # .F90 is preprocessed by the compiler. capnp_endian selects the
+   # little-endian store. capnp_message keeps defined assignment on flang.
+   if [[ "$tpl" == src/capnp_endian.fypp || "$tpl" == src/capnp_message.fypp ]]; then
       out="${tpl%.fypp}.F90"
    fi
    fypp "$tpl" "$out"
