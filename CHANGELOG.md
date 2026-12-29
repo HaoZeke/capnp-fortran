@@ -8,6 +8,19 @@ Pre-1.0 minor releases may include breaking API changes.
 
 <!-- towncrier release notes start -->
 
+## [0.5.1] - 2026-12-29
+
+### Fixed
+
+- `capnp_text_decode` returns at a `)` or `]` with no open bracket instead of reading element 0 of its bracket stack.
+
+### Changed
+
+- A primitive list element get or set reads or writes the word in place. This holds in a builder message of 1 or 2 segments on a little-endian host. A 262144-element `int32` list builds in 2559105 ns, against 7373606 ns in 0.5.0.
+- `capnp_set_data` copies a contiguous byte array with 1 `memcpy`. A 262144-byte Data field builds in 8734 ns, against 112762 ns in 0.5.0.
+- Framing a message takes 130 ns, against 544 ns in 0.5.0.
+- Canonicalization skips a null pointer word and charges no traversal budget for it. It takes 4402 ns, against 11082 ns in 0.5.0.
+
 ## [0.5.0] - 2026-12-28
 
 ### Breaking
@@ -1298,6 +1311,7 @@ It has the `capnpc-fortran` schema plugin, an optional C ABI and two-party RPC.
   Both need system Cap'n Proto and C++ tooling.
   The `interop/` notes document that tooling.
 
+[0.5.1]: https://github.com/HaoZeke/capnp-fortran/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.5...v0.5.0
 [0.4.5]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.3...v0.4.4

@@ -2,9 +2,10 @@
 """Check that project metadata matches a release tag.
 
 fpm, capnpf and CMake ``project(VERSION)`` are compared to ``major.minor.patch``.
-Meson, the citation, and Sphinx keep a prerelease suffix. The README
-install pins, the CMake fetch example, and ``docs/orgmode/install.org``
-use the full tag.
+Meson, the citation, Sphinx, and the BibTeX entry in
+``docs/source/llms.txt`` keep a prerelease suffix. The README install
+pins, the CMake fetch example, and ``docs/orgmode/install.org`` use the
+full tag.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ def metadata_versions() -> dict[str, str]:
     sphinx_text = (ROOT / "docs/source/conf.py").read_text(encoding="utf-8")
     readme_text = (ROOT / "README.md").read_text(encoding="utf-8")
     install_text = (ROOT / "docs/orgmode/install.org").read_text(encoding="utf-8")
+    llms_text = (ROOT / "docs/source/llms.txt").read_text(encoding="utf-8")
     meson = re.search(r"^\s*version:\s*'([^']+)'", meson_text, re.MULTILINE)
     cmake = re.search(
         r"project\(\s*capnp_fortran.*?^\s*VERSION\s+([^\s)]+)",
@@ -47,6 +49,7 @@ def metadata_versions() -> dict[str, str]:
     readme_cmake = re.search(r"^  GIT_TAG\s+(v\S+)", readme_text, re.MULTILINE)
     cmake_example = re.search(r"^#\s+GIT_TAG\s+(v\S+)", cmake_text, re.MULTILINE)
     install_cmake = re.search(r"^\s+GIT_TAG\s+(v\S+)", install_text, re.MULTILINE)
+    llms = re.search(r"^\s*version\s*=\s*\{([^}]+)\}", llms_text, re.MULTILINE)
     found = {
         "fpm": fpm.get("version"),
         "capnpf": None if cli is None else cli.group(1),
@@ -59,6 +62,7 @@ def metadata_versions() -> dict[str, str]:
         "readme_cmake": None if readme_cmake is None else readme_cmake.group(1),
         "cmake_example": None if cmake_example is None else cmake_example.group(1),
         "install_cmake": None if install_cmake is None else install_cmake.group(1),
+        "llms": None if llms is None else llms.group(1),
     }
     missing = [name for name, version in found.items() if not version]
     if missing:
@@ -81,6 +85,7 @@ def expected_versions(version: str) -> dict[str, str]:
         "readme_cmake": tag,
         "cmake_example": tag,
         "install_cmake": tag,
+        "llms": version,
     }
 
 

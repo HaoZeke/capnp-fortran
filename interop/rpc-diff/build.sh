@@ -41,7 +41,7 @@ cxxlibs="$(pkg-config --libs capnp-rpc) -Wl,-rpath,$libdir"
 # Library modules in dependency order, as in scripts/build-nofpm.sh.
 LIB_SOURCES=(
   capnp_kinds.f90 capnp_endian.F90 capnp_pointer.f90 capnp_arena.F90
-  capnp_message.f90 capnp_any.f90 capnp_serialize.f90 capnp_packed.f90
+  capnp_message.F90 capnp_any.f90 capnp_serialize.f90 capnp_packed.f90
   capnp_union.f90 capnp_stream.f90 capnp_canonical.f90 capnp.f90
   capnp_cabi.f90
   capnp_posix.f90 capnp_rpc_transport.f90 rpc_capnp.f90

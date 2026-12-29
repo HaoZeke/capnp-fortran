@@ -358,6 +358,7 @@ contains
 
    !> True when a zero or literal run extends past the read it started in
    !> (C++ PackedInputStream bounds each read by its own end).
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure logical function run_pending(st)
       type(pk_source_t), intent(in) :: st
       run_pending = st%zero_left > 0 .or. st%raw_left > 0
@@ -491,6 +492,7 @@ contains
    !> Add one segment's word count, rejecting a total above the reader
    !> traversal limit before any body allocation. limit overrides the
    !> default eight mebiword budget; omitting it keeps that default.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure subroutine capnp_add_segment_words(total, n, err, limit)
       integer(int64), intent(inout) :: total
       integer(int64), intent(in) :: n
@@ -513,6 +515,7 @@ contains
 
    !> Traversal budget from an explicit word count, else reader options,
    !> else the eight mebiword default. Explicit wins, matching deserialize.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function reader_word_limit(traversal_words, options) result(limit)
       integer(int64), intent(in), optional :: traversal_words
       type(capnp_reader_options_t), intent(in), optional :: options
@@ -525,6 +528,7 @@ contains
    !> Most words still available from a packed tail. zero_left words are
    !> already tagged. raw_left words still cost 8 bytes each. Every
    !> remaining pair of bytes expands to at most 256 zero words.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure subroutine capnp_packed_room(rem_bytes, zero_left, raw_left, room, err)
       integer(int64), intent(in) :: rem_bytes
       integer, intent(in) :: zero_left, raw_left
@@ -552,6 +556,7 @@ contains
 
    !> Length of the first bytes of a buffer, at most cap. Both counts stay
    !> 64-bit, so a buffer above 2 GiB does not wrap a default integer.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    elemental function capnp_prefix_bytes(total, cap) result(n)
       integer(int64), intent(in) :: total, cap
       integer(int64) :: n
@@ -560,6 +565,7 @@ contains
 
    !> Bytes to pass to one write(2) call. Some systems reject a count above
    !> INT_MAX, so a larger buffer goes out in 1 GiB pieces.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    elemental function capnp_write_chunk_bytes(left) result(n)
       integer(int64), intent(in) :: left
       integer(int64) :: n

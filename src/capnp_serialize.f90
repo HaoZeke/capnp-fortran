@@ -6,7 +6,8 @@
 !>   (u32 pad to an 8-byte boundary when count is even)
 !>   segments, concatenated
 module capnp_serialize
-   use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated, c_int
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_loc, c_null_ptr, c_associated, c_int, &
+                                         c_size_t
    use capnp_kinds
    use capnp_endian, only: cp_get_i32, cp_put_i32
    use capnp_arena, only: capnp_message_t, capnp_segment_t, &
@@ -32,6 +33,12 @@ module capnp_serialize
 
       subroutine capnp_unit_unlock() bind(c, name="capnp_unit_unlock")
       end subroutine capnp_unit_unlock
+
+      subroutine capnp_memcpy(dst, src, n) bind(c, name="memcpy")
+         import :: c_ptr, c_size_t
+         type(c_ptr), value :: dst, src
+         integer(c_size_t), value :: n
+      end subroutine capnp_memcpy
    end interface
 
    public :: capnp_serialize_bytes, capnp_deserialize_bytes
@@ -45,7 +52,7 @@ contains
       type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(in) :: msg
-      integer(int8), allocatable, intent(out) :: bytes(:)
+      integer(int8), allocatable, intent(out), target :: bytes(:)
       integer, intent(out) :: err
       integer(int64) :: header_bytes, total, pos, n, nsegs64
       integer :: i, stat
@@ -102,7 +109,9 @@ contains
          n = capnp_seg_len(msg, i)
          call capnp_message_table(msg, capnp__s1)
          call capnp_seg_view(capnp__s1(i), capnp__sb1, msg)
-         if (n > 0_int64) bytes(pos:pos + n - 1) = capnp__sb1(0:n - 1)
+         if (n > 0_int64) &
+            call capnp_memcpy(c_loc(bytes(pos)), c_loc(capnp__sb1(0_int64)), &
+                              int(n, c_size_t))
          pos = pos + n
       end do
    end subroutine capnp_serialize_bytes
@@ -442,6 +451,7 @@ contains
    end subroutine release_partial
 
    !> Unsigned u32 wire value from a signed int32 container.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wire_u32(v) result(u)
       integer(int32), intent(in) :: v
       integer(int64) :: u
@@ -449,6 +459,7 @@ contains
    end function wire_u32
 
    !> Signed int32 container for an unsigned u32 wire value.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function u32_wire(u) result(v)
       integer(int64), intent(in) :: u
       integer(int32) :: v

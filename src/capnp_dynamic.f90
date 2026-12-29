@@ -1876,6 +1876,7 @@ contains
 
    !> True when v round-trips through the field width. Matches
    !> DynamicValue::Reader::as in dynamic.c++.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function dyn_int_fits(tw, v) result(ok)
       integer, intent(in) :: tw
       integer(int64), intent(in) :: v
@@ -2801,6 +2802,7 @@ contains
 
    !> Wire element size of a non-struct list element type, as dynamic.c++
    !> elementSizeFor (70-97) maps it.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function dyn_list_esize(tw) result(esize)
       integer, intent(in) :: tw
       integer :: esize
@@ -3393,6 +3395,7 @@ contains
       end if
    end subroutine struct_or_null
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function dyn_bytes_eq(a, b) result(y)
       character(len=*), intent(in) :: a, b
       logical :: y
@@ -3400,6 +3403,7 @@ contains
       if (y) y = a == b
    end function dyn_bytes_eq
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function dyn_bytes_gt(a, b) result(y)
       character(len=*), intent(in) :: a, b
       logical :: y

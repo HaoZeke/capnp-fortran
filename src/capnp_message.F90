@@ -16,7 +16,8 @@ module capnp_message
                           capnp_arena_take_pad, &
                           capnp_message_table, capnp_seg_len, bump_fast, &
                           capnp_seg_bytes, capnp_seg_view, MAX_SEGMENT_WORDS
-   use, intrinsic :: iso_c_binding, only: c_ptr, c_int, c_size_t, c_loc, c_f_pointer
+   use, intrinsic :: iso_c_binding, only: c_ptr, c_int, c_size_t, c_loc, c_f_pointer, &
+                                         c_intptr_t
    implicit none
    private
 
@@ -203,13 +204,15 @@ module capnp_message
       integer :: live_gen = 0
    end type capnp_ptr_t
 
+#if defined(__flang__)
    !> Copy the handle fields and the message pointer. Intrinsic assignment
-   !> on flang 20 follows that pointer and assigns the message, which walks
+   !> on flang follows that pointer and assigns the message, which walks
    !> the same handle again.
    interface assignment(=)
       module procedure assign_capnp_ptr
    end interface assignment(=)
    public :: assignment(=)
+#endif
 
 
    !> Integer context for one failure sentence. The public entry owns the
@@ -488,8 +491,10 @@ module capnp_message
       end subroutine capnp_list_copy_tail
    end interface
 
+
 contains
 
+#if defined(__flang__)
    !> Handle assignment copies the message pointer and does not walk it.
    subroutine assign_capnp_ptr(dst, src)
       type(capnp_ptr_t), intent(out) :: dst
@@ -509,6 +514,7 @@ contains
       dst%msg => src%msg
       dst%live_gen = src%live_gen
    end subroutine assign_capnp_ptr
+#endif
 
    ! ------------------------------------------------------------------
    ! Pointer resolution
@@ -890,6 +896,7 @@ contains
    end subroutine check_row
 
    !> totalSize counts the object in hand, then the child. A builder is not capped. huge(0) stays huge(0).
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function size_blocked(msg, depth) result(blocked)
       type(capnp_message_t), intent(in) :: msg
       integer, intent(in) :: depth
@@ -905,6 +912,7 @@ contains
 
    !> totalSize requires nestingLimit > 0 before the kind switch, including a capability.
    !> A null word has already returned.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function pointer_nest_blocked(msg, depth) result(blocked)
       type(capnp_message_t), intent(in) :: msg
       integer, intent(in) :: depth
@@ -1504,6 +1512,7 @@ contains
    !> A target outside its segment becomes the segment's end, so only an
    !> object of size zero can survive the bounds check that follows (C++
    !> `SegmentReader::checkOffset`).
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function clamp_target(msg, seg, base) result(r)
       type(capnp_message_t), intent(in) :: msg
       integer, intent(in) :: seg
@@ -1579,6 +1588,7 @@ contains
       call open_pending(p, q, err)
    end function opened
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function word_round(nbytes) result(r)
       integer(int64), intent(in) :: nbytes
       integer(int64) :: r
@@ -1587,6 +1597,7 @@ contains
 
    !> Accessible data-section size in bits: the synthetic-view limit when
    !> set, the full section otherwise.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function data_bits(p) result(b)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64) :: b
@@ -1710,6 +1721,7 @@ contains
    end function root_located
 
    !> Data bits one list element carries. A pointer element carries none.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function elem_data_bits(es) result(n)
       integer, intent(in) :: es
       integer(int64) :: n
@@ -1724,6 +1736,7 @@ contains
    end function elem_data_bits
 
    !> Pointers one list element carries.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function elem_ptr_count(es) result(n)
       integer, intent(in) :: es
       integer(int64) :: n
@@ -1982,18 +1995,21 @@ contains
       integer, intent(in), optional :: want_kind
       !> Byte blob read: do not consume a nesting level.
       logical, intent(in), optional :: blob
-      type(capnp_ptr_t) :: q, r
+      type(capnp_ptr_t) :: q
       integer(int64) :: slot
       integer :: child_depth
       logical :: type_read, as_blob
       if (p%esize == unread_esize) then
-         call open_pending(p, r, err, charged=charged, note=note, budget=budget, far_first=far_first, size_text=size_text)
-         if (err /= CAPNP_OK) then
-            q = r
-            return
-         end if
-         q = getp_impl(r, i, err, charged, note, budget, far_first, &
-                       size_text, want_kind, blob)
+         block
+            type(capnp_ptr_t) :: r
+            call open_pending(p, r, err, charged=charged, note=note, budget=budget, far_first=far_first, size_text=size_text)
+            if (err /= CAPNP_OK) then
+               q = r
+            else
+               q = getp_impl(r, i, err, charged, note, budget, far_first, &
+                             size_text, want_kind, blob)
+            end if
+         end block
          return
       end if
       err = CAPNP_OK
@@ -2067,19 +2083,21 @@ contains
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
       integer, intent(out) :: err
-      type(capnp_ptr_t) :: q, r
+      type(capnp_ptr_t) :: q
       integer :: sb, dstep
       if (p%esize == unread_esize) then
-         call open_pending(p, r, err)
-         if (err /= CAPNP_OK) then
-            q = r
-            return
-         end if
-         q = capnp_list_get_struct(r, i, err)
+         block
+            type(capnp_ptr_t) :: r
+            call open_pending(p, r, err)
+            if (err /= CAPNP_OK) then
+               q = r
+            else
+               q = capnp_list_get_struct(r, i, err)
+            end if
+         end block
          return
       end if
       err = CAPNP_OK
-      q = capnp_ptr_t()
       if (.not. associated(p%msg)) return
       q%msg => p%msg
       q%live_gen = p%live_gen
@@ -2477,6 +2495,7 @@ contains
 
    !> First word of the object as referenced by a pointer: composite lists
    !> are referenced through their tag word.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function object_start_word(q) result(w)
       type(capnp_ptr_t), intent(in) :: q
       integer(int64) :: w
@@ -2485,6 +2504,7 @@ contains
    end function object_start_word
 
    !> Pointer word describing q as seen from the word after loc_word.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function local_ptr_word(q, loc_word) result(w)
       type(capnp_ptr_t), intent(in) :: q
       integer(int64), intent(in) :: loc_word
@@ -2511,6 +2531,7 @@ contains
    end function local_ptr_word
 
    !> True when [base, base+nbytes) lies inside segment seg.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function span_ok(msg, seg, base, nbytes) result(ok)
       type(capnp_message_t), intent(in) :: msg
       integer, intent(in) :: seg
@@ -2613,6 +2634,7 @@ contains
    end subroutine zero_bytes
 
    !> Bytes occupied by a list body. Composite includes the tag word.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function list_payload_bytes(w) result(n)
       integer(int64), intent(in) :: w
       integer(int64) :: n
@@ -3627,6 +3649,7 @@ contains
 
    !> Byte stride, in bits, of a data element that can widen. Zero when
    !> the size is void, bit, pointer, or composite.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wider_data_step(esize) result(bits)
       integer, intent(in) :: esize
       integer :: bits
@@ -3639,6 +3662,7 @@ contains
    end function wider_data_step
 
    !> True when the host stores multi-byte integers little-endian.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function host_little() result(le)
       logical :: le
       integer(int16) :: one
@@ -3649,6 +3673,7 @@ contains
    end function host_little
 
    !> Byte stride of a primitive element, or -1 when the list cannot hold one.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function list_data_stride(p, want_bits) result(step)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: want_bits
@@ -3665,6 +3690,7 @@ contains
    end function list_data_stride
 
    !> True when [offset, offset + count) sits inside a list of nelem elements.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function slice_in_range(nelem, offset, count) result(ok)
       integer(int64), intent(in) :: nelem, offset, count
       logical :: ok
@@ -3723,6 +3749,7 @@ contains
    end function list_seg_ok
 
    !> True when bool element reads accept this list.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function bool_list_readable(p) result(ok)
       type(capnp_ptr_t), intent(in) :: p
       logical :: ok
@@ -3757,7 +3784,147 @@ contains
    ! ------------------------------------------------------------------
 
 
-   recursive function capnp_get_i8 (p, off, default) result(v)
+   subroutine capnp_word_cold(msg, seg, off, nbytes, raw, base, hit)
+      type(capnp_message_t), intent(in), target :: msg
+      integer, intent(in) :: seg
+      integer(int64), intent(in) :: off, nbytes
+      integer(int8), pointer, intent(out) :: raw(:)
+      integer(int64), intent(out) :: base
+      logical, intent(out) :: hit
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), pointer :: bytes(:)
+      integer(int64) :: nlen, nview
+      integer(c_intptr_t) :: addr
+      hit = .false.
+      raw => null()
+      base = 0_int64
+      if (seg < 1 .or. seg > msg%nsegs) return
+      if (off < 0_int64 .or. nbytes < 0_int64) return
+      if (seg == 1 .and. msg%table_slot == 3) then
+         if (msg%bump_gen /= 0_int64 .and. msg%bump_len >= 0_int64) then
+            if (msg%fix_a(1)%bump_at == msg%bump_gen) then
+               nlen = msg%bump_len
+            else
+               nlen = capnp_seg_len(msg, seg)
+            end if
+         else
+            nlen = capnp_seg_len(msg, seg)
+         end if
+      else
+         nlen = capnp_seg_len(msg, seg)
+      end if
+      if (off > nlen) return
+      if (nbytes > nlen - off) return
+      call capnp_message_table(msg, segs)
+      if (.not. associated(segs)) return
+      if (seg > size(segs)) return
+      call capnp_seg_view(segs(seg), bytes, msg)
+      if (.not. associated(bytes)) return
+      if (lbound(bytes, 1) /= 0) return
+      nview = size(bytes, kind=int64)
+      if (nview < 1_int64) return
+      if (off > nview) return
+      if (nbytes > nview - off) return
+      if (iand(off, 7_int64) /= 0_int64) return
+      addr = transfer(c_loc(bytes(0_int64)), 0_c_intptr_t)
+      if (iand(addr, 7_c_intptr_t) /= 0) return
+      raw => bytes
+      base = off
+      hit = .true.
+   end subroutine capnp_word_cold
+
+
+
+
+
+   function capnp_get_i8 (p, off, default) result(v)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int8), intent(in), optional :: default
+      integer(int8) :: v, d, w
+      integer(int64) :: nb, nlen, at
+      d = 0_int8
+      if (present(default)) d = default
+      v = d
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         v = capnp_get_i8_slow(p, off, default)
+         return
+      end if
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
+      if (off < 0_int64) return
+      if (p%live_gen /= p%msg%live_gen .or. p%frozen) then
+         v = capnp_get_i8_slow(p, off, default)
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 1_int64*8_int64 .or. &
+             off > (p%dbits - 1_int64*8_int64)/8_int64) return
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 1_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 1_int64*8_int64)/8_int64) &
+            return
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(1, int64)) then
+                                 if (at <= nlen - int(1, int64)) then
+                                    if (iand(at, int(1 - 1, int64)) == 0_int64) then
+                                       w = p%msg%fix_a(p%seg)%loose(at)
+                                       v = ieor(w, d)
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(1, int64)) then
+                                    if (at <= nlen - int(1, int64)) then
+                                       if (iand(at, int(1 - 1, int64)) == 0_int64) then
+                                          w = p%msg%arena_a(at)
+                                          v = ieor(w, d)
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+            if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
+          p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+         w = cp_get_i8 (p%msg%arena_a, p%off + off)
+      else
+         call wire_load_i8 (p%msg, p%seg, p%off + off, w)
+      end if
+      v = ieor(w, d)
+   end function capnp_get_i8
+
+   recursive function capnp_get_i8_slow (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -3765,8 +3932,11 @@ contains
       integer(int64), intent(in) :: off
       integer(int8), intent(in), optional :: default
       integer(int8) :: v, d, capnp__w
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
       if (p%esize == unread_esize) then
-         v = capnp_get_i8 (opened(p), off, default)
+         v = capnp_get_i8_slow(opened(p), off, default)
          return
       end if
       d = 0_int8
@@ -3780,6 +3950,64 @@ contains
          if (int(p%dwords, int64)*64_int64 < 1_int64*8_int64 .or. &
              off > (int(p%dwords, int64)*64_int64 - 1_int64*8_int64)/8_int64) return
       end if
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(1 - 1, int64)) == 0_int64) then
+                     if (int(1, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        v = ieor(capnp__raw(capnp__at), d)
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -3788,9 +4016,105 @@ contains
          call wire_load_i8 (p%msg, p%seg, p%off + off, capnp__w)
       end if
       v = ieor(capnp__w, d)
-   end function capnp_get_i8
+   end function capnp_get_i8_slow
 
-   recursive subroutine capnp_set_i8 (p, off, v, err, default)
+   subroutine capnp_set_i8 (p, off, v, err, default)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int8), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int8), intent(in), optional :: default
+      integer(int8) :: d, w
+      integer(int64) :: nb, nlen, at
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         call capnp_set_i8_slow(p, off, v, err, default)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      d = 0_int8
+      if (present(default)) d = default
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 1_int64*8_int64 .or. &
+             off > (p%dbits - 1_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 1_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 1_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      w = ieor(v, d)
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(1, int64)) then
+                                 if (at <= nlen - int(1, int64)) then
+                                    if (iand(at, int(1 - 1, int64)) == 0_int64) then
+                                       p%msg%fix_a(p%seg)%loose(at) = w
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(1, int64)) then
+                                    if (at <= nlen - int(1, int64)) then
+                                       if (iand(at, int(1 - 1, int64)) == 0_int64) then
+                                          p%msg%arena_a(at) = w
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      call capnp_set_i8_slow(p, off, v, err, default)
+   end subroutine capnp_set_i8
+
+   recursive subroutine capnp_set_i8_slow (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -3800,12 +4124,15 @@ contains
       integer, intent(out) :: err
       integer(int8), intent(in), optional :: default
       integer(int8) :: d, capnp__w
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
       if (p%esize == unread_esize) then
          if (stale_handle(p)) then
             err = CAPNP_ERR_BOUNDS
             return
          end if
-         call capnp_set_i8 (opened(p), off, v, err, default)
+         call capnp_set_i8_slow(opened(p), off, v, err, default)
          return
       end if
       err = CAPNP_OK
@@ -3839,6 +4166,64 @@ contains
          return
       end if
       capnp__w = ieor(v, d)
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(1 - 1, int64)) == 0_int64) then
+                     if (int(1, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        capnp__raw(capnp__at) = capnp__w
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
       call store_live(p, err)
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
@@ -3848,9 +4233,157 @@ contains
       else
          call wire_store_i8 (p%msg, p%seg, p%off + off, capnp__w, err)
       end if
-   end subroutine capnp_set_i8
+   end subroutine capnp_set_i8_slow
 
-   recursive function capnp_list_get_i8 (p, i, err) result(v)
+
+
+   function capnp_list_get_i8 (p, i, err) result(v)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: i
+      integer, intent(out) :: err
+      integer(int8) :: v
+      integer(int64) :: span, nlen, el, at
+      err = CAPNP_OK
+      v = 0_int8
+      if (associated(p%msg)) then
+         if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
+            if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_BYTE) then
+               if (i >= 0_int64 .and. i < p%nelem) then
+                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(1, int64)) then
+                           span = ((p%nelem*int(1, int64) + 7_int64)/8_int64)*8_int64
+                           el = i*int(1, int64)
+                           if (p%seg > 1) then
+                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                                    nlen = p%msg%fix_a(p%seg)%len
+                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                       if (span <= nlen - p%off) then
+                                          if (p%off <= huge(1_int64) - el) then
+                                             at = p%off + el
+                                             if (nlen >= int(1, int64)) then
+                                                if (at <= nlen - int(1, int64)) then
+                                                   if (cp_host_le) then
+                                                      v = p%msg%fix_a(p%seg)%loose(at)
+                                                      return
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                       nlen = p%msg%bump_len
+                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                          if (span <= nlen - p%off) then
+                                             if (p%off <= huge(1_int64) - el) then
+                                                at = p%off + el
+                                                if (nlen >= int(1, int64)) then
+                                                   if (at <= nlen - int(1, int64)) then
+                                                      if (cp_host_le) then
+                                                         v = p%msg%arena_a(at)
+                                                         return
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      v = capnp_list_get_i8_slow(p, i, err)
+   end function capnp_list_get_i8
+
+   subroutine capnp_list_set_i8 (p, i, v, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: i
+      integer(int8), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int64) :: span, nlen, el, at
+      err = CAPNP_OK
+      if (associated(p%msg)) then
+         if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
+            if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_BYTE) then
+               if (i >= 0_int64 .and. i < p%nelem) then
+                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(1, int64)) then
+                           span = ((p%nelem*int(1, int64) + 7_int64)/8_int64)*8_int64
+                           el = i*int(1, int64)
+                           if (p%seg > 1) then
+                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                                    nlen = p%msg%fix_a(p%seg)%len
+                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                       if (span <= nlen - p%off) then
+                                          if (p%off <= huge(1_int64) - el) then
+                                             at = p%off + el
+                                             if (nlen >= int(1, int64)) then
+                                                if (at <= nlen - int(1, int64)) then
+                                                   if (cp_host_le) then
+                                                      p%msg%fix_a(p%seg)%loose(at) = v
+                                                      return
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                       nlen = p%msg%bump_len
+                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                          if (span <= nlen - p%off) then
+                                             if (p%off <= huge(1_int64) - el) then
+                                                at = p%off + el
+                                                if (nlen >= int(1, int64)) then
+                                                   if (at <= nlen - int(1, int64)) then
+                                                      if (cp_host_le) then
+                                                         p%msg%arena_a(at) = v
+                                                         return
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      call capnp_list_set_i8_slow(p, i, v, err)
+   end subroutine capnp_list_set_i8
+
+   recursive function capnp_list_get_i8_slow(p, i, err) result(v)
+#if defined(__GNUC__) && (__GNUC__ >= 13)
+      !GCC$ ATTRIBUTES NOINLINE :: capnp_list_get_i8_slow
+#endif
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -3860,7 +4393,7 @@ contains
       integer(int8) :: v
       integer(int64) :: base
       if (p%esize == unread_esize) then
-         v = capnp_list_get_i8 (opened(p), i, err)
+         v = capnp_list_get_i8_slow(opened(p), i, err)
          return
       end if
       err = CAPNP_OK
@@ -3874,9 +4407,12 @@ contains
       else
          call wire_load_i8 (p%msg, p%seg, base, v)
       end if
-   end function capnp_list_get_i8
+   end function capnp_list_get_i8_slow
 
-   recursive subroutine capnp_list_set_i8 (p, i, v, err)
+   recursive subroutine capnp_list_set_i8_slow(p, i, v, err)
+#if defined(__GNUC__) && (__GNUC__ >= 13)
+      !GCC$ ATTRIBUTES NOINLINE :: capnp_list_set_i8_slow
+#endif
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -3890,7 +4426,7 @@ contains
             err = CAPNP_ERR_BOUNDS
             return
          end if
-         call capnp_list_set_i8 (opened(p), i, v, err)
+         call capnp_list_set_i8_slow(opened(p), i, v, err)
          return
       end if
       if (stale_handle(p)) then
@@ -3913,7 +4449,7 @@ contains
       else
          call wire_store_i8 (p%msg, p%seg, base, v, err)
       end if
-   end subroutine capnp_list_set_i8
+   end subroutine capnp_list_set_i8_slow
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
    recursive subroutine capnp_list_get_all_i8 (p, arr, err)
@@ -4067,7 +4603,97 @@ contains
    end subroutine capnp_list_set_all_i8
 
 
-   recursive function capnp_get_i16 (p, off, default) result(v)
+   function capnp_get_i16 (p, off, default) result(v)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int16), intent(in), optional :: default
+      integer(int16) :: v, d, w
+      integer(int64) :: nb, nlen, at
+      integer(int16), pointer :: wv
+      d = 0_int16
+      if (present(default)) d = default
+      v = d
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         v = capnp_get_i16_slow(p, off, default)
+         return
+      end if
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
+      if (off < 0_int64) return
+      if (p%live_gen /= p%msg%live_gen .or. p%frozen) then
+         v = capnp_get_i16_slow(p, off, default)
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 2_int64*8_int64 .or. &
+             off > (p%dbits - 2_int64*8_int64)/8_int64) return
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 2_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 2_int64*8_int64)/8_int64) &
+            return
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(2, int64)) then
+                                 if (at <= nlen - int(2, int64)) then
+                                    if (iand(at, int(2 - 1, int64)) == 0_int64) then
+                                       call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                       w = wv
+                                       v = ieor(w, d)
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(2, int64)) then
+                                    if (at <= nlen - int(2, int64)) then
+                                       if (iand(at, int(2 - 1, int64)) == 0_int64) then
+                                          call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                          w = wv
+                                          v = ieor(w, d)
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+            if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
+          p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+         w = cp_get_i16 (p%msg%arena_a, p%off + off)
+      else
+         call wire_load_i16 (p%msg, p%seg, p%off + off, w)
+      end if
+      v = ieor(w, d)
+   end function capnp_get_i16
+
+   recursive function capnp_get_i16_slow (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -4075,8 +4701,12 @@ contains
       integer(int64), intent(in) :: off
       integer(int16), intent(in), optional :: default
       integer(int16) :: v, d, capnp__w
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
+      integer(int16), pointer :: capnp__wv
       if (p%esize == unread_esize) then
-         v = capnp_get_i16 (opened(p), off, default)
+         v = capnp_get_i16_slow(opened(p), off, default)
          return
       end if
       d = 0_int16
@@ -4090,6 +4720,65 @@ contains
          if (int(p%dwords, int64)*64_int64 < 2_int64*8_int64 .or. &
              off > (int(p%dwords, int64)*64_int64 - 2_int64*8_int64)/8_int64) return
       end if
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(2 - 1, int64)) == 0_int64) then
+                     if (int(2, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        call c_f_pointer(c_loc(capnp__raw(capnp__at)), capnp__wv)
+                        v = ieor(capnp__wv, d)
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -4098,9 +4787,108 @@ contains
          call wire_load_i16 (p%msg, p%seg, p%off + off, capnp__w)
       end if
       v = ieor(capnp__w, d)
-   end function capnp_get_i16
+   end function capnp_get_i16_slow
 
-   recursive subroutine capnp_set_i16 (p, off, v, err, default)
+   subroutine capnp_set_i16 (p, off, v, err, default)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int16), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int16), intent(in), optional :: default
+      integer(int16) :: d, w
+      integer(int64) :: nb, nlen, at
+      integer(int16), pointer :: wv
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         call capnp_set_i16_slow(p, off, v, err, default)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      d = 0_int16
+      if (present(default)) d = default
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 2_int64*8_int64 .or. &
+             off > (p%dbits - 2_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 2_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 2_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      w = ieor(v, d)
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(2, int64)) then
+                                 if (at <= nlen - int(2, int64)) then
+                                    if (iand(at, int(2 - 1, int64)) == 0_int64) then
+                                       call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                       wv = w
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(2, int64)) then
+                                    if (at <= nlen - int(2, int64)) then
+                                       if (iand(at, int(2 - 1, int64)) == 0_int64) then
+                                          call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                          wv = w
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      call capnp_set_i16_slow(p, off, v, err, default)
+   end subroutine capnp_set_i16
+
+   recursive subroutine capnp_set_i16_slow (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -4110,12 +4898,16 @@ contains
       integer, intent(out) :: err
       integer(int16), intent(in), optional :: default
       integer(int16) :: d, capnp__w
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
+      integer(int16), pointer :: capnp__wv
       if (p%esize == unread_esize) then
          if (stale_handle(p)) then
             err = CAPNP_ERR_BOUNDS
             return
          end if
-         call capnp_set_i16 (opened(p), off, v, err, default)
+         call capnp_set_i16_slow(opened(p), off, v, err, default)
          return
       end if
       err = CAPNP_OK
@@ -4149,6 +4941,65 @@ contains
          return
       end if
       capnp__w = ieor(v, d)
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(2 - 1, int64)) == 0_int64) then
+                     if (int(2, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        call c_f_pointer(c_loc(capnp__raw(capnp__at)), capnp__wv)
+                        capnp__wv = capnp__w
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
       call store_live(p, err)
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
@@ -4158,9 +5009,171 @@ contains
       else
          call wire_store_i16 (p%msg, p%seg, p%off + off, capnp__w, err)
       end if
-   end subroutine capnp_set_i16
+   end subroutine capnp_set_i16_slow
 
-   recursive function capnp_list_get_i16 (p, i, err) result(v)
+
+
+   function capnp_list_get_i16 (p, i, err) result(v)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: i
+      integer, intent(out) :: err
+      integer(int16) :: v
+      integer(int64) :: span, nlen, el, at
+      integer(int16), pointer :: wv
+      err = CAPNP_OK
+      v = 0_int16
+      if (associated(p%msg)) then
+         if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
+            if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_TWO) then
+               if (i >= 0_int64 .and. i < p%nelem) then
+                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(2, int64)) then
+                           span = ((p%nelem*int(2, int64) + 7_int64)/8_int64)*8_int64
+                           el = i*int(2, int64)
+                           if (p%seg > 1) then
+                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                                    nlen = p%msg%fix_a(p%seg)%len
+                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                       if (span <= nlen - p%off) then
+                                          if (p%off <= huge(1_int64) - el) then
+                                             at = p%off + el
+                                             if (nlen >= int(2, int64)) then
+                                                if (at <= nlen - int(2, int64)) then
+                                                   if (cp_host_le) then
+                                                      if (iand(at, int(2 - 1, int64)) == 0_int64) then
+                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                                         v = wv
+                                                         return
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                       nlen = p%msg%bump_len
+                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                          if (span <= nlen - p%off) then
+                                             if (p%off <= huge(1_int64) - el) then
+                                                at = p%off + el
+                                                if (nlen >= int(2, int64)) then
+                                                   if (at <= nlen - int(2, int64)) then
+                                                      if (cp_host_le) then
+                                                         if (iand(at, int(2 - 1, int64)) == 0_int64) then
+                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                                            v = wv
+                                                            return
+                                                         end if
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      v = capnp_list_get_i16_slow(p, i, err)
+   end function capnp_list_get_i16
+
+   subroutine capnp_list_set_i16 (p, i, v, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: i
+      integer(int16), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int64) :: span, nlen, el, at
+      integer(int16), pointer :: wv
+      err = CAPNP_OK
+      if (associated(p%msg)) then
+         if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
+            if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_TWO) then
+               if (i >= 0_int64 .and. i < p%nelem) then
+                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(2, int64)) then
+                           span = ((p%nelem*int(2, int64) + 7_int64)/8_int64)*8_int64
+                           el = i*int(2, int64)
+                           if (p%seg > 1) then
+                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                                    nlen = p%msg%fix_a(p%seg)%len
+                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                       if (span <= nlen - p%off) then
+                                          if (p%off <= huge(1_int64) - el) then
+                                             at = p%off + el
+                                             if (nlen >= int(2, int64)) then
+                                                if (at <= nlen - int(2, int64)) then
+                                                   if (cp_host_le) then
+                                                      if (iand(at, int(2 - 1, int64)) == 0_int64) then
+                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                                         wv = v
+                                                         return
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                       nlen = p%msg%bump_len
+                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                          if (span <= nlen - p%off) then
+                                             if (p%off <= huge(1_int64) - el) then
+                                                at = p%off + el
+                                                if (nlen >= int(2, int64)) then
+                                                   if (at <= nlen - int(2, int64)) then
+                                                      if (cp_host_le) then
+                                                         if (iand(at, int(2 - 1, int64)) == 0_int64) then
+                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                                            wv = v
+                                                            return
+                                                         end if
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      call capnp_list_set_i16_slow(p, i, v, err)
+   end subroutine capnp_list_set_i16
+
+   recursive function capnp_list_get_i16_slow(p, i, err) result(v)
+#if defined(__GNUC__) && (__GNUC__ >= 13)
+      !GCC$ ATTRIBUTES NOINLINE :: capnp_list_get_i16_slow
+#endif
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -4170,7 +5183,7 @@ contains
       integer(int16) :: v
       integer(int64) :: base
       if (p%esize == unread_esize) then
-         v = capnp_list_get_i16 (opened(p), i, err)
+         v = capnp_list_get_i16_slow(opened(p), i, err)
          return
       end if
       err = CAPNP_OK
@@ -4184,9 +5197,12 @@ contains
       else
          call wire_load_i16 (p%msg, p%seg, base, v)
       end if
-   end function capnp_list_get_i16
+   end function capnp_list_get_i16_slow
 
-   recursive subroutine capnp_list_set_i16 (p, i, v, err)
+   recursive subroutine capnp_list_set_i16_slow(p, i, v, err)
+#if defined(__GNUC__) && (__GNUC__ >= 13)
+      !GCC$ ATTRIBUTES NOINLINE :: capnp_list_set_i16_slow
+#endif
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -4200,7 +5216,7 @@ contains
             err = CAPNP_ERR_BOUNDS
             return
          end if
-         call capnp_list_set_i16 (opened(p), i, v, err)
+         call capnp_list_set_i16_slow(opened(p), i, v, err)
          return
       end if
       if (stale_handle(p)) then
@@ -4223,7 +5239,7 @@ contains
       else
          call wire_store_i16 (p%msg, p%seg, base, v, err)
       end if
-   end subroutine capnp_list_set_i16
+   end subroutine capnp_list_set_i16_slow
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
    recursive subroutine capnp_list_get_all_i16 (p, arr, err)
@@ -4369,7 +5385,97 @@ contains
    end subroutine capnp_list_set_all_i16
 
 
-   recursive function capnp_get_i32 (p, off, default) result(v)
+   function capnp_get_i32 (p, off, default) result(v)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int32), intent(in), optional :: default
+      integer(int32) :: v, d, w
+      integer(int64) :: nb, nlen, at
+      integer(int32), pointer :: wv
+      d = 0_int32
+      if (present(default)) d = default
+      v = d
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         v = capnp_get_i32_slow(p, off, default)
+         return
+      end if
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
+      if (off < 0_int64) return
+      if (p%live_gen /= p%msg%live_gen .or. p%frozen) then
+         v = capnp_get_i32_slow(p, off, default)
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 4_int64*8_int64 .or. &
+             off > (p%dbits - 4_int64*8_int64)/8_int64) return
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 4_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 4_int64*8_int64)/8_int64) &
+            return
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(4, int64)) then
+                                 if (at <= nlen - int(4, int64)) then
+                                    if (iand(at, int(4 - 1, int64)) == 0_int64) then
+                                       call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                       w = wv
+                                       v = ieor(w, d)
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(4, int64)) then
+                                    if (at <= nlen - int(4, int64)) then
+                                       if (iand(at, int(4 - 1, int64)) == 0_int64) then
+                                          call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                          w = wv
+                                          v = ieor(w, d)
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+            if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
+          p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+         w = cp_get_i32 (p%msg%arena_a, p%off + off)
+      else
+         call wire_load_i32 (p%msg, p%seg, p%off + off, w)
+      end if
+      v = ieor(w, d)
+   end function capnp_get_i32
+
+   recursive function capnp_get_i32_slow (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -4377,8 +5483,12 @@ contains
       integer(int64), intent(in) :: off
       integer(int32), intent(in), optional :: default
       integer(int32) :: v, d, capnp__w
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
+      integer(int32), pointer :: capnp__wv
       if (p%esize == unread_esize) then
-         v = capnp_get_i32 (opened(p), off, default)
+         v = capnp_get_i32_slow(opened(p), off, default)
          return
       end if
       d = 0_int32
@@ -4392,6 +5502,65 @@ contains
          if (int(p%dwords, int64)*64_int64 < 4_int64*8_int64 .or. &
              off > (int(p%dwords, int64)*64_int64 - 4_int64*8_int64)/8_int64) return
       end if
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(4 - 1, int64)) == 0_int64) then
+                     if (int(4, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        call c_f_pointer(c_loc(capnp__raw(capnp__at)), capnp__wv)
+                        v = ieor(capnp__wv, d)
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -4400,9 +5569,108 @@ contains
          call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
       end if
       v = ieor(capnp__w, d)
-   end function capnp_get_i32
+   end function capnp_get_i32_slow
 
-   recursive subroutine capnp_set_i32 (p, off, v, err, default)
+   subroutine capnp_set_i32 (p, off, v, err, default)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int32), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int32), intent(in), optional :: default
+      integer(int32) :: d, w
+      integer(int64) :: nb, nlen, at
+      integer(int32), pointer :: wv
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         call capnp_set_i32_slow(p, off, v, err, default)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      d = 0_int32
+      if (present(default)) d = default
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 4_int64*8_int64 .or. &
+             off > (p%dbits - 4_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 4_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 4_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      w = ieor(v, d)
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(4, int64)) then
+                                 if (at <= nlen - int(4, int64)) then
+                                    if (iand(at, int(4 - 1, int64)) == 0_int64) then
+                                       call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                       wv = w
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(4, int64)) then
+                                    if (at <= nlen - int(4, int64)) then
+                                       if (iand(at, int(4 - 1, int64)) == 0_int64) then
+                                          call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                          wv = w
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      call capnp_set_i32_slow(p, off, v, err, default)
+   end subroutine capnp_set_i32
+
+   recursive subroutine capnp_set_i32_slow (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -4412,12 +5680,16 @@ contains
       integer, intent(out) :: err
       integer(int32), intent(in), optional :: default
       integer(int32) :: d, capnp__w
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
+      integer(int32), pointer :: capnp__wv
       if (p%esize == unread_esize) then
          if (stale_handle(p)) then
             err = CAPNP_ERR_BOUNDS
             return
          end if
-         call capnp_set_i32 (opened(p), off, v, err, default)
+         call capnp_set_i32_slow(opened(p), off, v, err, default)
          return
       end if
       err = CAPNP_OK
@@ -4451,6 +5723,65 @@ contains
          return
       end if
       capnp__w = ieor(v, d)
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(4 - 1, int64)) == 0_int64) then
+                     if (int(4, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        call c_f_pointer(c_loc(capnp__raw(capnp__at)), capnp__wv)
+                        capnp__wv = capnp__w
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
       call store_live(p, err)
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
@@ -4460,9 +5791,171 @@ contains
       else
          call wire_store_i32 (p%msg, p%seg, p%off + off, capnp__w, err)
       end if
-   end subroutine capnp_set_i32
+   end subroutine capnp_set_i32_slow
 
-   recursive function capnp_list_get_i32 (p, i, err) result(v)
+
+
+   function capnp_list_get_i32 (p, i, err) result(v)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: i
+      integer, intent(out) :: err
+      integer(int32) :: v
+      integer(int64) :: span, nlen, el, at
+      integer(int32), pointer :: wv
+      err = CAPNP_OK
+      v = 0_int32
+      if (associated(p%msg)) then
+         if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
+            if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_FOUR) then
+               if (i >= 0_int64 .and. i < p%nelem) then
+                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(4, int64)) then
+                           span = ((p%nelem*int(4, int64) + 7_int64)/8_int64)*8_int64
+                           el = i*int(4, int64)
+                           if (p%seg > 1) then
+                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                                    nlen = p%msg%fix_a(p%seg)%len
+                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                       if (span <= nlen - p%off) then
+                                          if (p%off <= huge(1_int64) - el) then
+                                             at = p%off + el
+                                             if (nlen >= int(4, int64)) then
+                                                if (at <= nlen - int(4, int64)) then
+                                                   if (cp_host_le) then
+                                                      if (iand(at, int(4 - 1, int64)) == 0_int64) then
+                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                                         v = wv
+                                                         return
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                       nlen = p%msg%bump_len
+                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                          if (span <= nlen - p%off) then
+                                             if (p%off <= huge(1_int64) - el) then
+                                                at = p%off + el
+                                                if (nlen >= int(4, int64)) then
+                                                   if (at <= nlen - int(4, int64)) then
+                                                      if (cp_host_le) then
+                                                         if (iand(at, int(4 - 1, int64)) == 0_int64) then
+                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                                            v = wv
+                                                            return
+                                                         end if
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      v = capnp_list_get_i32_slow(p, i, err)
+   end function capnp_list_get_i32
+
+   subroutine capnp_list_set_i32 (p, i, v, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: i
+      integer(int32), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int64) :: span, nlen, el, at
+      integer(int32), pointer :: wv
+      err = CAPNP_OK
+      if (associated(p%msg)) then
+         if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
+            if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_FOUR) then
+               if (i >= 0_int64 .and. i < p%nelem) then
+                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(4, int64)) then
+                           span = ((p%nelem*int(4, int64) + 7_int64)/8_int64)*8_int64
+                           el = i*int(4, int64)
+                           if (p%seg > 1) then
+                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                                    nlen = p%msg%fix_a(p%seg)%len
+                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                       if (span <= nlen - p%off) then
+                                          if (p%off <= huge(1_int64) - el) then
+                                             at = p%off + el
+                                             if (nlen >= int(4, int64)) then
+                                                if (at <= nlen - int(4, int64)) then
+                                                   if (cp_host_le) then
+                                                      if (iand(at, int(4 - 1, int64)) == 0_int64) then
+                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                                         wv = v
+                                                         return
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                       nlen = p%msg%bump_len
+                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                          if (span <= nlen - p%off) then
+                                             if (p%off <= huge(1_int64) - el) then
+                                                at = p%off + el
+                                                if (nlen >= int(4, int64)) then
+                                                   if (at <= nlen - int(4, int64)) then
+                                                      if (cp_host_le) then
+                                                         if (iand(at, int(4 - 1, int64)) == 0_int64) then
+                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                                            wv = v
+                                                            return
+                                                         end if
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      call capnp_list_set_i32_slow(p, i, v, err)
+   end subroutine capnp_list_set_i32
+
+   recursive function capnp_list_get_i32_slow(p, i, err) result(v)
+#if defined(__GNUC__) && (__GNUC__ >= 13)
+      !GCC$ ATTRIBUTES NOINLINE :: capnp_list_get_i32_slow
+#endif
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -4472,7 +5965,7 @@ contains
       integer(int32) :: v
       integer(int64) :: base
       if (p%esize == unread_esize) then
-         v = capnp_list_get_i32 (opened(p), i, err)
+         v = capnp_list_get_i32_slow(opened(p), i, err)
          return
       end if
       err = CAPNP_OK
@@ -4486,9 +5979,12 @@ contains
       else
          call wire_load_i32 (p%msg, p%seg, base, v)
       end if
-   end function capnp_list_get_i32
+   end function capnp_list_get_i32_slow
 
-   recursive subroutine capnp_list_set_i32 (p, i, v, err)
+   recursive subroutine capnp_list_set_i32_slow(p, i, v, err)
+#if defined(__GNUC__) && (__GNUC__ >= 13)
+      !GCC$ ATTRIBUTES NOINLINE :: capnp_list_set_i32_slow
+#endif
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -4502,7 +5998,7 @@ contains
             err = CAPNP_ERR_BOUNDS
             return
          end if
-         call capnp_list_set_i32 (opened(p), i, v, err)
+         call capnp_list_set_i32_slow(opened(p), i, v, err)
          return
       end if
       if (stale_handle(p)) then
@@ -4525,7 +6021,7 @@ contains
       else
          call wire_store_i32 (p%msg, p%seg, base, v, err)
       end if
-   end subroutine capnp_list_set_i32
+   end subroutine capnp_list_set_i32_slow
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
    recursive subroutine capnp_list_get_all_i32 (p, arr, err)
@@ -4661,7 +6157,97 @@ contains
    end subroutine capnp_list_set_all_i32
 
 
-   recursive function capnp_get_i64 (p, off, default) result(v)
+   function capnp_get_i64 (p, off, default) result(v)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: v, d, w
+      integer(int64) :: nb, nlen, at
+      integer(int64), pointer :: wv
+      d = 0_int64
+      if (present(default)) d = default
+      v = d
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         v = capnp_get_i64_slow(p, off, default)
+         return
+      end if
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
+      if (off < 0_int64) return
+      if (p%live_gen /= p%msg%live_gen .or. p%frozen) then
+         v = capnp_get_i64_slow(p, off, default)
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 8_int64*8_int64 .or. &
+             off > (p%dbits - 8_int64*8_int64)/8_int64) return
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 8_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 8_int64*8_int64)/8_int64) &
+            return
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(8, int64)) then
+                                 if (at <= nlen - int(8, int64)) then
+                                    if (iand(at, int(8 - 1, int64)) == 0_int64) then
+                                       call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                       w = wv
+                                       v = ieor(w, d)
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(8, int64)) then
+                                    if (at <= nlen - int(8, int64)) then
+                                       if (iand(at, int(8 - 1, int64)) == 0_int64) then
+                                          call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                          w = wv
+                                          v = ieor(w, d)
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+            if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
+          p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+         w = cp_get_i64 (p%msg%arena_a, p%off + off)
+      else
+         call wire_load_i64 (p%msg, p%seg, p%off + off, w)
+      end if
+      v = ieor(w, d)
+   end function capnp_get_i64
+
+   recursive function capnp_get_i64_slow (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -4669,8 +6255,12 @@ contains
       integer(int64), intent(in) :: off
       integer(int64), intent(in), optional :: default
       integer(int64) :: v, d, capnp__w
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
+      integer(int64), pointer :: capnp__wv
       if (p%esize == unread_esize) then
-         v = capnp_get_i64 (opened(p), off, default)
+         v = capnp_get_i64_slow(opened(p), off, default)
          return
       end if
       d = 0_int64
@@ -4684,6 +6274,65 @@ contains
          if (int(p%dwords, int64)*64_int64 < 8_int64*8_int64 .or. &
              off > (int(p%dwords, int64)*64_int64 - 8_int64*8_int64)/8_int64) return
       end if
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(8 - 1, int64)) == 0_int64) then
+                     if (int(8, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        call c_f_pointer(c_loc(capnp__raw(capnp__at)), capnp__wv)
+                        v = ieor(capnp__wv, d)
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -4692,9 +6341,108 @@ contains
          call wire_load_i64 (p%msg, p%seg, p%off + off, capnp__w)
       end if
       v = ieor(capnp__w, d)
-   end function capnp_get_i64
+   end function capnp_get_i64_slow
 
-   recursive subroutine capnp_set_i64 (p, off, v, err, default)
+   subroutine capnp_set_i64 (p, off, v, err, default)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int64), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: d, w
+      integer(int64) :: nb, nlen, at
+      integer(int64), pointer :: wv
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         call capnp_set_i64_slow(p, off, v, err, default)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      d = 0_int64
+      if (present(default)) d = default
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 8_int64*8_int64 .or. &
+             off > (p%dbits - 8_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 8_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 8_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      w = ieor(v, d)
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(8, int64)) then
+                                 if (at <= nlen - int(8, int64)) then
+                                    if (iand(at, int(8 - 1, int64)) == 0_int64) then
+                                       call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                       wv = w
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(8, int64)) then
+                                    if (at <= nlen - int(8, int64)) then
+                                       if (iand(at, int(8 - 1, int64)) == 0_int64) then
+                                          call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                          wv = w
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      call capnp_set_i64_slow(p, off, v, err, default)
+   end subroutine capnp_set_i64
+
+   recursive subroutine capnp_set_i64_slow (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -4704,12 +6452,16 @@ contains
       integer, intent(out) :: err
       integer(int64), intent(in), optional :: default
       integer(int64) :: d, capnp__w
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
+      integer(int64), pointer :: capnp__wv
       if (p%esize == unread_esize) then
          if (stale_handle(p)) then
             err = CAPNP_ERR_BOUNDS
             return
          end if
-         call capnp_set_i64 (opened(p), off, v, err, default)
+         call capnp_set_i64_slow(opened(p), off, v, err, default)
          return
       end if
       err = CAPNP_OK
@@ -4743,6 +6495,65 @@ contains
          return
       end if
       capnp__w = ieor(v, d)
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(8 - 1, int64)) == 0_int64) then
+                     if (int(8, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        call c_f_pointer(c_loc(capnp__raw(capnp__at)), capnp__wv)
+                        capnp__wv = capnp__w
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
       call store_live(p, err)
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
@@ -4752,9 +6563,171 @@ contains
       else
          call wire_store_i64 (p%msg, p%seg, p%off + off, capnp__w, err)
       end if
-   end subroutine capnp_set_i64
+   end subroutine capnp_set_i64_slow
 
-   recursive function capnp_list_get_i64 (p, i, err) result(v)
+
+
+   function capnp_list_get_i64 (p, i, err) result(v)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: i
+      integer, intent(out) :: err
+      integer(int64) :: v
+      integer(int64) :: span, nlen, el, at
+      integer(int64), pointer :: wv
+      err = CAPNP_OK
+      v = 0_int64
+      if (associated(p%msg)) then
+         if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
+            if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_EIGHT) then
+               if (i >= 0_int64 .and. i < p%nelem) then
+                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(8, int64)) then
+                           span = ((p%nelem*int(8, int64) + 7_int64)/8_int64)*8_int64
+                           el = i*int(8, int64)
+                           if (p%seg > 1) then
+                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                                    nlen = p%msg%fix_a(p%seg)%len
+                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                       if (span <= nlen - p%off) then
+                                          if (p%off <= huge(1_int64) - el) then
+                                             at = p%off + el
+                                             if (nlen >= int(8, int64)) then
+                                                if (at <= nlen - int(8, int64)) then
+                                                   if (cp_host_le) then
+                                                      if (iand(at, int(8 - 1, int64)) == 0_int64) then
+                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                                         v = wv
+                                                         return
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                       nlen = p%msg%bump_len
+                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                          if (span <= nlen - p%off) then
+                                             if (p%off <= huge(1_int64) - el) then
+                                                at = p%off + el
+                                                if (nlen >= int(8, int64)) then
+                                                   if (at <= nlen - int(8, int64)) then
+                                                      if (cp_host_le) then
+                                                         if (iand(at, int(8 - 1, int64)) == 0_int64) then
+                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                                            v = wv
+                                                            return
+                                                         end if
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      v = capnp_list_get_i64_slow(p, i, err)
+   end function capnp_list_get_i64
+
+   subroutine capnp_list_set_i64 (p, i, v, err)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: i
+      integer(int64), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int64) :: span, nlen, el, at
+      integer(int64), pointer :: wv
+      err = CAPNP_OK
+      if (associated(p%msg)) then
+         if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
+            if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_EIGHT) then
+               if (i >= 0_int64 .and. i < p%nelem) then
+                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(8, int64)) then
+                           span = ((p%nelem*int(8, int64) + 7_int64)/8_int64)*8_int64
+                           el = i*int(8, int64)
+                           if (p%seg > 1) then
+                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                                    nlen = p%msg%fix_a(p%seg)%len
+                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                       if (span <= nlen - p%off) then
+                                          if (p%off <= huge(1_int64) - el) then
+                                             at = p%off + el
+                                             if (nlen >= int(8, int64)) then
+                                                if (at <= nlen - int(8, int64)) then
+                                                   if (cp_host_le) then
+                                                      if (iand(at, int(8 - 1, int64)) == 0_int64) then
+                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                                         wv = v
+                                                         return
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                       nlen = p%msg%bump_len
+                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
+                                          if (span <= nlen - p%off) then
+                                             if (p%off <= huge(1_int64) - el) then
+                                                at = p%off + el
+                                                if (nlen >= int(8, int64)) then
+                                                   if (at <= nlen - int(8, int64)) then
+                                                      if (cp_host_le) then
+                                                         if (iand(at, int(8 - 1, int64)) == 0_int64) then
+                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                                            wv = v
+                                                            return
+                                                         end if
+                                                      end if
+                                                   end if
+                                                end if
+                                             end if
+                                          end if
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      call capnp_list_set_i64_slow(p, i, v, err)
+   end subroutine capnp_list_set_i64
+
+   recursive function capnp_list_get_i64_slow(p, i, err) result(v)
+#if defined(__GNUC__) && (__GNUC__ >= 13)
+      !GCC$ ATTRIBUTES NOINLINE :: capnp_list_get_i64_slow
+#endif
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -4764,7 +6737,7 @@ contains
       integer(int64) :: v
       integer(int64) :: base
       if (p%esize == unread_esize) then
-         v = capnp_list_get_i64 (opened(p), i, err)
+         v = capnp_list_get_i64_slow(opened(p), i, err)
          return
       end if
       err = CAPNP_OK
@@ -4778,9 +6751,12 @@ contains
       else
          call wire_load_i64 (p%msg, p%seg, base, v)
       end if
-   end function capnp_list_get_i64
+   end function capnp_list_get_i64_slow
 
-   recursive subroutine capnp_list_set_i64 (p, i, v, err)
+   recursive subroutine capnp_list_set_i64_slow(p, i, v, err)
+#if defined(__GNUC__) && (__GNUC__ >= 13)
+      !GCC$ ATTRIBUTES NOINLINE :: capnp_list_set_i64_slow
+#endif
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -4794,7 +6770,7 @@ contains
             err = CAPNP_ERR_BOUNDS
             return
          end if
-         call capnp_list_set_i64 (opened(p), i, v, err)
+         call capnp_list_set_i64_slow(opened(p), i, v, err)
          return
       end if
       if (stale_handle(p)) then
@@ -4817,7 +6793,7 @@ contains
       else
          call wire_store_i64 (p%msg, p%seg, base, v, err)
       end if
-   end subroutine capnp_list_set_i64
+   end subroutine capnp_list_set_i64_slow
 
    !> Whole-list read (capn_getv parity). arr is allocated to the length.
    recursive subroutine capnp_list_get_all_i64 (p, arr, err)
@@ -4955,7 +6931,95 @@ contains
 
    ! Unsigned views: same wire bytes, widened into the next signed kind so
    ! the full unsigned range is representable.
-   recursive function capnp_get_u8 (p, off, default) result(v)
+   function capnp_get_u8 (p, off, default) result(v)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int16), intent(in), optional :: default
+      integer(int16) :: v, d
+      integer(int8) :: w
+      integer(int64) :: nb, nlen, at
+      d = 0_int16
+      if (present(default)) d = default
+      v = d
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         v = capnp_get_u8_slow(p, off, default)
+         return
+      end if
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
+      if (off < 0_int64) return
+      if (p%live_gen /= p%msg%live_gen .or. p%frozen) then
+         v = capnp_get_u8_slow(p, off, default)
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 1_int64*8_int64 .or. &
+             off > (p%dbits - 1_int64*8_int64)/8_int64) return
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 1_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 1_int64*8_int64)/8_int64) &
+            return
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(1, int64)) then
+                                 if (at <= nlen - int(1, int64)) then
+                                    if (iand(at, int(1 - 1, int64)) == 0_int64) then
+                                       w = p%msg%fix_a(p%seg)%loose(at)
+                                       v = ieor(iand(int(w, int16), 255_int16), d)
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(1, int64)) then
+                                    if (at <= nlen - int(1, int64)) then
+                                       if (iand(at, int(1 - 1, int64)) == 0_int64) then
+                                          w = p%msg%arena_a(at)
+                                          v = ieor(iand(int(w, int16), 255_int16), d)
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+            if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
+          p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+         w = cp_get_i8 (p%msg%arena_a, p%off + off)
+      else
+         call wire_load_i8 (p%msg, p%seg, p%off + off, w)
+      end if
+      v = ieor(iand(int(w, int16), 255_int16), d)
+   end function capnp_get_u8
+
+   recursive function capnp_get_u8_slow (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -4964,8 +7028,11 @@ contains
       integer(int16), intent(in), optional :: default
       integer(int16) :: v, d
       integer(int8) :: capnp__w
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
       if (p%esize == unread_esize) then
-         v = capnp_get_u8 (opened(p), off, default)
+         v = capnp_get_u8_slow(opened(p), off, default)
          return
       end if
       d = 0_int16
@@ -4979,6 +7046,65 @@ contains
          if (int(p%dwords, int64)*64_int64 < 1_int64*8_int64 .or. &
              off > (int(p%dwords, int64)*64_int64 - 1_int64*8_int64)/8_int64) return
       end if
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(1 - 1, int64)) == 0_int64) then
+                     if (int(1, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        capnp__w = capnp__raw(capnp__at)
+                        v = ieor(iand(int(capnp__w, int16), 255_int16), d)
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -4987,9 +7113,110 @@ contains
          call wire_load_i8 (p%msg, p%seg, p%off + off, capnp__w)
       end if
       v = ieor(iand(int(capnp__w, int16), 255_int16), d)
-   end function capnp_get_u8
+   end function capnp_get_u8_slow
 
-   recursive subroutine capnp_set_u8 (p, off, v, err, default)
+   subroutine capnp_set_u8 (p, off, v, err, default)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int16), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int16), intent(in), optional :: default
+      integer(int16) :: d, x
+      integer(int8) :: w
+      integer(int64) :: u
+      integer(int64) :: nb, nlen, at
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         call capnp_set_u8_slow(p, off, v, err, default)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      d = 0_int16
+      if (present(default)) d = default
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 1_int64*8_int64 .or. &
+             off > (p%dbits - 1_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 1_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 1_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      x = iand(ieor(v, d), 255_int16)
+      u = int(x, int64)
+      if (u > 127_int64) u = u - 256_int64
+      w = int(u, int8)
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(1, int64)) then
+                                 if (at <= nlen - int(1, int64)) then
+                                    if (iand(at, int(1 - 1, int64)) == 0_int64) then
+                                       p%msg%fix_a(p%seg)%loose(at) = w
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(1, int64)) then
+                                    if (at <= nlen - int(1, int64)) then
+                                       if (iand(at, int(1 - 1, int64)) == 0_int64) then
+                                          p%msg%arena_a(at) = w
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      call capnp_set_u8_slow(p, off, v, err, default)
+   end subroutine capnp_set_u8
+
+   recursive subroutine capnp_set_u8_slow (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -5001,12 +7228,15 @@ contains
       integer(int16) :: d, x
       integer(int8) :: capnp__w
       integer(int64) :: u
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
       if (p%esize == unread_esize) then
          if (stale_handle(p)) then
             err = CAPNP_ERR_BOUNDS
             return
          end if
-         call capnp_set_u8 (opened(p), off, v, err, default)
+         call capnp_set_u8_slow(opened(p), off, v, err, default)
          return
       end if
       err = CAPNP_OK
@@ -5043,6 +7273,64 @@ contains
       u = int(x, int64)
       if (u > 127_int64) u = u - 256_int64
       capnp__w = int(u, int8)
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(1 - 1, int64)) == 0_int64) then
+                     if (int(1, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        capnp__raw(capnp__at) = capnp__w
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
       call store_live(p, err)
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
@@ -5052,9 +7340,100 @@ contains
       else
          call wire_store_i8 (p%msg, p%seg, p%off + off, capnp__w, err)
       end if
-   end subroutine capnp_set_u8
+   end subroutine capnp_set_u8_slow
 
-   recursive function capnp_get_u16 (p, off, default) result(v)
+   function capnp_get_u16 (p, off, default) result(v)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int32), intent(in), optional :: default
+      integer(int32) :: v, d
+      integer(int16) :: w
+      integer(int64) :: nb, nlen, at
+      integer(int16), pointer :: wv
+      d = 0_int32
+      if (present(default)) d = default
+      v = d
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         v = capnp_get_u16_slow(p, off, default)
+         return
+      end if
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
+      if (off < 0_int64) return
+      if (p%live_gen /= p%msg%live_gen .or. p%frozen) then
+         v = capnp_get_u16_slow(p, off, default)
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 2_int64*8_int64 .or. &
+             off > (p%dbits - 2_int64*8_int64)/8_int64) return
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 2_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 2_int64*8_int64)/8_int64) &
+            return
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(2, int64)) then
+                                 if (at <= nlen - int(2, int64)) then
+                                    if (iand(at, int(2 - 1, int64)) == 0_int64) then
+                                       call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                       w = wv
+                                       v = ieor(iand(int(w, int32), 65535_int32), d)
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(2, int64)) then
+                                    if (at <= nlen - int(2, int64)) then
+                                       if (iand(at, int(2 - 1, int64)) == 0_int64) then
+                                          call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                          w = wv
+                                          v = ieor(iand(int(w, int32), 65535_int32), d)
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+            if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
+          p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+         w = cp_get_i16 (p%msg%arena_a, p%off + off)
+      else
+         call wire_load_i16 (p%msg, p%seg, p%off + off, w)
+      end if
+      v = ieor(iand(int(w, int32), 65535_int32), d)
+   end function capnp_get_u16
+
+   recursive function capnp_get_u16_slow (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -5063,8 +7442,12 @@ contains
       integer(int32), intent(in), optional :: default
       integer(int32) :: v, d
       integer(int16) :: capnp__w
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
+      integer(int16), pointer :: capnp__wv
       if (p%esize == unread_esize) then
-         v = capnp_get_u16 (opened(p), off, default)
+         v = capnp_get_u16_slow(opened(p), off, default)
          return
       end if
       d = 0_int32
@@ -5078,6 +7461,66 @@ contains
          if (int(p%dwords, int64)*64_int64 < 2_int64*8_int64 .or. &
              off > (int(p%dwords, int64)*64_int64 - 2_int64*8_int64)/8_int64) return
       end if
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(2 - 1, int64)) == 0_int64) then
+                     if (int(2, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        call c_f_pointer(c_loc(capnp__raw(capnp__at)), capnp__wv)
+                        capnp__w = capnp__wv
+                        v = ieor(iand(int(capnp__w, int32), 65535_int32), d)
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -5086,9 +7529,113 @@ contains
          call wire_load_i16 (p%msg, p%seg, p%off + off, capnp__w)
       end if
       v = ieor(iand(int(capnp__w, int32), 65535_int32), d)
-   end function capnp_get_u16
+   end function capnp_get_u16_slow
 
-   recursive subroutine capnp_set_u16 (p, off, v, err, default)
+   subroutine capnp_set_u16 (p, off, v, err, default)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int32), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int32), intent(in), optional :: default
+      integer(int32) :: d, x
+      integer(int16) :: w
+      integer(int64) :: u
+      integer(int64) :: nb, nlen, at
+      integer(int16), pointer :: wv
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         call capnp_set_u16_slow(p, off, v, err, default)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      d = 0_int32
+      if (present(default)) d = default
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 2_int64*8_int64 .or. &
+             off > (p%dbits - 2_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 2_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 2_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      x = iand(ieor(v, d), 65535_int32)
+      u = int(x, int64)
+      if (u > 32767_int64) u = u - 65536_int64
+      w = int(u, int16)
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(2, int64)) then
+                                 if (at <= nlen - int(2, int64)) then
+                                    if (iand(at, int(2 - 1, int64)) == 0_int64) then
+                                       call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                       wv = w
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(2, int64)) then
+                                    if (at <= nlen - int(2, int64)) then
+                                       if (iand(at, int(2 - 1, int64)) == 0_int64) then
+                                          call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                          wv = w
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      call capnp_set_u16_slow(p, off, v, err, default)
+   end subroutine capnp_set_u16
+
+   recursive subroutine capnp_set_u16_slow (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -5100,12 +7647,16 @@ contains
       integer(int32) :: d, x
       integer(int16) :: capnp__w
       integer(int64) :: u
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
+      integer(int16), pointer :: capnp__wv
       if (p%esize == unread_esize) then
          if (stale_handle(p)) then
             err = CAPNP_ERR_BOUNDS
             return
          end if
-         call capnp_set_u16 (opened(p), off, v, err, default)
+         call capnp_set_u16_slow(opened(p), off, v, err, default)
          return
       end if
       err = CAPNP_OK
@@ -5142,6 +7693,65 @@ contains
       u = int(x, int64)
       if (u > 32767_int64) u = u - 65536_int64
       capnp__w = int(u, int16)
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(2 - 1, int64)) == 0_int64) then
+                     if (int(2, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        call c_f_pointer(c_loc(capnp__raw(capnp__at)), capnp__wv)
+                        capnp__wv = capnp__w
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
       call store_live(p, err)
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
@@ -5151,9 +7761,100 @@ contains
       else
          call wire_store_i16 (p%msg, p%seg, p%off + off, capnp__w, err)
       end if
-   end subroutine capnp_set_u16
+   end subroutine capnp_set_u16_slow
 
-   recursive function capnp_get_u32 (p, off, default) result(v)
+   function capnp_get_u32 (p, off, default) result(v)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: v, d
+      integer(int32) :: w
+      integer(int64) :: nb, nlen, at
+      integer(int32), pointer :: wv
+      d = 0_int64
+      if (present(default)) d = default
+      v = d
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         v = capnp_get_u32_slow(p, off, default)
+         return
+      end if
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) return
+      if (off < 0_int64) return
+      if (p%live_gen /= p%msg%live_gen .or. p%frozen) then
+         v = capnp_get_u32_slow(p, off, default)
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 4_int64*8_int64 .or. &
+             off > (p%dbits - 4_int64*8_int64)/8_int64) return
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 4_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 4_int64*8_int64)/8_int64) &
+            return
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(4, int64)) then
+                                 if (at <= nlen - int(4, int64)) then
+                                    if (iand(at, int(4 - 1, int64)) == 0_int64) then
+                                       call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                       w = wv
+                                       v = ieor(iand(int(w, int64), 4294967295_int64), d)
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(4, int64)) then
+                                    if (at <= nlen - int(4, int64)) then
+                                       if (iand(at, int(4 - 1, int64)) == 0_int64) then
+                                          call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                          w = wv
+                                          v = ieor(iand(int(w, int64), 4294967295_int64), d)
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+            if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
+          p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
+          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+         w = cp_get_i32 (p%msg%arena_a, p%off + off)
+      else
+         call wire_load_i32 (p%msg, p%seg, p%off + off, w)
+      end if
+      v = ieor(iand(int(w, int64), 4294967295_int64), d)
+   end function capnp_get_u32
+
+   recursive function capnp_get_u32_slow (p, off, default) result(v)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -5162,8 +7863,12 @@ contains
       integer(int64), intent(in), optional :: default
       integer(int64) :: v, d
       integer(int32) :: capnp__w
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
+      integer(int32), pointer :: capnp__wv
       if (p%esize == unread_esize) then
-         v = capnp_get_u32 (opened(p), off, default)
+         v = capnp_get_u32_slow(opened(p), off, default)
          return
       end if
       d = 0_int64
@@ -5177,6 +7882,66 @@ contains
          if (int(p%dwords, int64)*64_int64 < 4_int64*8_int64 .or. &
              off > (int(p%dwords, int64)*64_int64 - 4_int64*8_int64)/8_int64) return
       end if
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(4 - 1, int64)) == 0_int64) then
+                     if (int(4, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        call c_f_pointer(c_loc(capnp__raw(capnp__at)), capnp__wv)
+                        capnp__w = capnp__wv
+                        v = ieor(iand(int(capnp__w, int64), 4294967295_int64), d)
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
           p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
@@ -5185,9 +7950,113 @@ contains
          call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
       end if
       v = ieor(iand(int(capnp__w, int64), 4294967295_int64), d)
-   end function capnp_get_u32
+   end function capnp_get_u32_slow
 
-   recursive subroutine capnp_set_u32 (p, off, v, err, default)
+   subroutine capnp_set_u32 (p, off, v, err, default)
+      type(capnp_ptr_t), intent(in) :: p
+      integer(int64), intent(in) :: off
+      integer(int64), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: d, x
+      integer(int32) :: w
+      integer(int64) :: u
+      integer(int64) :: nb, nlen, at
+      integer(int32), pointer :: wv
+      if (p%esize == unread_esize .or. .not. cp_host_le) then
+         call capnp_set_u32_slow(p, off, v, err, default)
+         return
+      end if
+      err = CAPNP_OK
+      if (p%frozen) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      d = 0_int64
+      if (present(default)) d = default
+      if (p%kind /= CAPNP_PK_STRUCT .or. .not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (off < 0_int64) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%dbits >= 0_int64) then
+         if (p%dbits < 4_int64*8_int64 .or. &
+             off > (p%dbits - 4_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = (p%dbits + 7_int64)/8_int64
+      else
+         if (int(p%dwords, int64)*64_int64 < 4_int64*8_int64 .or. &
+             off > (int(p%dwords, int64)*64_int64 - 4_int64*8_int64)/8_int64) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         nb = int(p%dwords + p%pwords, int64)*8_int64
+      end if
+      x = iand(ieor(v, d), 4294967295_int64)
+      u = int(x, int64)
+      if (u > 2147483647_int64) u = u - 4294967296_int64
+      w = int(u, int32)
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. p%off <= huge(1_int64) - off) then
+               at = p%off + off
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        nlen = p%msg%fix_a(p%seg)%len
+                        if (p%off <= nlen) then
+                           if (nb <= nlen - p%off) then
+                              if (nlen >= int(4, int64)) then
+                                 if (at <= nlen - int(4, int64)) then
+                                    if (iand(at, int(4 - 1, int64)) == 0_int64) then
+                                       call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
+                                       wv = w
+                                       return
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           nlen = p%msg%bump_len
+                           if (p%off <= nlen) then
+                              if (nb <= nlen - p%off) then
+                                 if (nlen >= int(4, int64)) then
+                                    if (at <= nlen - int(4, int64)) then
+                                       if (iand(at, int(4 - 1, int64)) == 0_int64) then
+                                          call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                          wv = w
+                                          return
+                                       end if
+                                    end if
+                                 end if
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      call capnp_set_u32_slow(p, off, v, err, default)
+   end subroutine capnp_set_u32
+
+   recursive subroutine capnp_set_u32_slow (p, off, v, err, default)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       type(capnp_segment_t), pointer :: capnp__sg
       integer(int8), pointer :: capnp__sb1(:)
@@ -5199,12 +8068,16 @@ contains
       integer(int64) :: d, x
       integer(int32) :: capnp__w
       integer(int64) :: u
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
+      integer(int32), pointer :: capnp__wv
       if (p%esize == unread_esize) then
          if (stale_handle(p)) then
             err = CAPNP_ERR_BOUNDS
             return
          end if
-         call capnp_set_u32 (opened(p), off, v, err, default)
+         call capnp_set_u32_slow(opened(p), off, v, err, default)
          return
       end if
       err = CAPNP_OK
@@ -5241,6 +8114,65 @@ contains
       u = int(x, int64)
       if (u > 2147483647_int64) u = u - 4294967296_int64
       capnp__w = int(u, int32)
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(4 - 1, int64)) == 0_int64) then
+                     if (int(4, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        call c_f_pointer(c_loc(capnp__raw(capnp__at)), capnp__wv)
+                        capnp__wv = capnp__w
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
       call store_live(p, err)
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
@@ -5250,7 +8182,7 @@ contains
       else
          call wire_store_i32 (p%msg, p%seg, p%off + off, capnp__w, err)
       end if
-   end subroutine capnp_set_u32
+   end subroutine capnp_set_u32_slow
 
    ! Floats: default XOR applies to the IEEE bit pattern.
    recursive function capnp_get_f32 (p, off, default) result(x)
@@ -5297,6 +8229,10 @@ contains
       integer, intent(out) :: err
       real(real32), intent(in), optional :: default
       integer(int32) :: d, capnp__w
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int32), pointer :: capnp__wv
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
       if (p%esize == unread_esize) then
          if (stale_handle(p)) then
             err = CAPNP_ERR_BOUNDS
@@ -5336,6 +8272,65 @@ contains
          return
       end if
       capnp__w = ieor(cp_f32_bits(x), d)
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(4 - 1, int64)) == 0_int64) then
+                     if (int(4, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        call c_f_pointer(c_loc(capnp__raw(capnp__at)), capnp__wv)
+                        capnp__wv = capnp__w
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
       call store_live(p, err)
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
@@ -5408,6 +8403,10 @@ contains
       integer, intent(out) :: err
       real(real64), intent(in), optional :: default
       integer(int64) :: d, capnp__w
+      integer(int8), pointer :: capnp__raw(:)
+      integer(int64), pointer :: capnp__wv
+      integer(int64) :: capnp__base, capnp__at, capnp__nb
+      logical :: capnp__hit
       if (p%esize == unread_esize) then
          if (stale_handle(p)) then
             err = CAPNP_ERR_BOUNDS
@@ -5447,6 +8446,65 @@ contains
          return
       end if
       capnp__w = ieor(cp_f64_bits(x), d)
+      if (cp_host_le .and. .not. stale_handle(p) .and. .not. p%frozen) then
+         if (p%dbits >= 0_int64) then
+            capnp__nb = (p%dbits + 7_int64) / 8_int64
+         else
+            capnp__nb = int(p%dwords + p%pwords, int64) * 8_int64
+         end if
+               capnp__hit = .false.
+      capnp__raw => null()
+      capnp__base = 0_int64
+      if (p%msg%table_slot == 3 .and. p%seg >= 1) then
+         if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
+            if (p%off >= 0_int64 .and. capnp__nb >= 0_int64) then
+               if (p%seg > 1) then
+                  if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
+                     if (allocated(p%msg%fix_a(p%seg)%loose)) then
+                        if (p%off <= p%msg%fix_a(p%seg)%len) then
+                           if (capnp__nb <= p%msg%fix_a(p%seg)%len - p%off) then
+                              capnp__raw => p%msg%fix_a(p%seg)%loose
+                              capnp__base = p%off
+                              capnp__hit = .true.
+                           end if
+                        end if
+                     end if
+                  end if
+               else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
+                  if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
+                     if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                        if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                           if (p%off <= p%msg%bump_len) then
+                              if (capnp__nb <= p%msg%bump_len - p%off) then
+                                 capnp__raw => p%msg%arena_a
+                                 capnp__base = p%off
+                                 capnp__hit = .true.
+                              end if
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (.not. capnp__hit) call capnp_word_cold(p%msg, p%seg, p%off, capnp__nb, &
+                                               capnp__raw, capnp__base, capnp__hit)
+         if (capnp__hit) then
+            capnp__at = capnp__base + off
+            if (capnp__at >= 0_int64) then
+               if (capnp__at <= size(capnp__raw, kind=int64)) then
+                  if (iand(capnp__at, int(8 - 1, int64)) == 0_int64) then
+                     if (int(8, int64) <= size(capnp__raw, kind=int64) - capnp__at) then
+                        call c_f_pointer(c_loc(capnp__raw(capnp__at)), capnp__wv)
+                        capnp__wv = capnp__w
+                        return
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
       call store_live(p, err)
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
@@ -5861,7 +8919,7 @@ contains
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: i
-      integer(int8), intent(in) :: bytes(:)
+      integer(int8), intent(in), target :: bytes(:)
       integer, intent(out) :: err
       type(capnp_ptr_t) :: q, host
       integer(int64) :: n
@@ -5916,7 +8974,12 @@ contains
       if (n > 0_int64) then
          call capnp_message_table(q%msg, capnp__s1)
          call capnp_seg_view(capnp__s1(q%seg), capnp__sb1, q%msg)
-         capnp__sb1(q%off:q%off + n - 1) = bytes
+         if (is_contiguous(bytes)) then
+            call capnp_memcpy(c_loc(capnp__sb1(q%off)), &
+                              c_loc(bytes(lbound(bytes, 1))), int(n, c_size_t))
+         else
+            capnp__sb1(q%off:q%off + n - 1) = bytes
+         end if
       end if
       call zero_span(q%msg, q%seg, q%off + n, list_alloc_bytes(8, n) - n)
       call capnp_setp(host, i, q, err)
@@ -6258,12 +9321,14 @@ contains
    !> Inquiry getters: the handle's components are conventionally read
    !> directly (generated code does), but these keep user code free of
    !> component access where opacity is preferred.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_ptr_kind(p) result(k)
       type(capnp_ptr_t), intent(in) :: p
       integer :: k
       k = p%kind
    end function capnp_ptr_kind
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_ptr_is_null(p) result(is_null)
       type(capnp_ptr_t), intent(in) :: p
       logical :: is_null
@@ -6278,6 +9343,7 @@ contains
       n = capnp_list_len(p)
    end function capnp_ptr_list_len
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function child_past(p, depth) result(blocked)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: depth
@@ -6290,6 +9356,7 @@ contains
    end function child_past
 
    !> totalSize checks nesting before the kind. walk+1 is not formed at huge(0).
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function descent_blocked(p, walk) result(blocked)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: walk
@@ -7493,6 +10560,7 @@ contains
    end function capnp_copy
 
    !> A scalar list, or a composite list with no pointer words.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function is_plain_list(p) result(yes)
       type(capnp_ptr_t), intent(in) :: p
       logical :: yes
@@ -7547,19 +10615,15 @@ contains
          q = capnp_new_composite_list(msg, src%nelem, src%dwords, src%pwords, err, from_seg)
          if (err /= CAPNP_OK) return
          if (nb <= 0_int64 .or. src%nelem <= 0_int64 .or. .not. associated(src%msg)) return
+         call capnp_message_table(q%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(q%seg), capnp__sb1, q%msg)
+         call capnp_message_table(src%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(src%seg), capnp__sb2, src%msg)
          if (src%pwords == 0 .and. nb == stride) then
-            call capnp_message_table(q%msg, capnp__s1)
-            call capnp_seg_view(capnp__s1(q%seg), capnp__sb1, q%msg)
-            call capnp_message_table(src%msg, capnp__s1)
-            call capnp_seg_view(capnp__s1(src%seg), capnp__sb2, src%msg)
             call capnp_memcpy(c_loc(capnp__sb1(q%off)), &
                c_loc(capnp__sb2(src%off)), int(nb*src%nelem, c_size_t))
          else
             do i = 0_int64, src%nelem - 1_int64
-               call capnp_message_table(q%msg, capnp__s1)
-               call capnp_seg_view(capnp__s1(q%seg), capnp__sb1, q%msg)
-               call capnp_message_table(src%msg, capnp__s1)
-               call capnp_seg_view(capnp__s1(src%seg), capnp__sb2, src%msg)
                call capnp_memcpy(c_loc(capnp__sb1(q%off + i*stride)), &
                   c_loc(capnp__sb2(src%off + i*stride)), int(nb, c_size_t))
             end do
@@ -8570,11 +11634,11 @@ contains
             err = CAPNP_ERR_BOUNDS
             return
          end if
+         call capnp_message_table(dst%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(dst%seg), capnp__sb3, dst%msg)
+         call capnp_message_table(from%msg, capnp__s1)
+         call capnp_seg_view(capnp__s1(from%seg), capnp__sb4, from%msg)
          do i = 0_int64, from%nelem - 1_int64
-            call capnp_message_table(dst%msg, capnp__s1)
-            call capnp_seg_view(capnp__s1(dst%seg), capnp__sb3, dst%msg)
-            call capnp_message_table(from%msg, capnp__s1)
-            call capnp_seg_view(capnp__s1(from%seg), capnp__sb4, from%msg)
             capnp__sb3(dst%off + i*stride:dst%off + i*stride + nbytes - 1) = &
                capnp__sb4(from%off + i*stride:from%off + i*stride + nbytes - 1)
          end do
@@ -8903,6 +11967,7 @@ contains
    end subroutine capnp_upgrade
 
    !> Segment that holds the pointer word being replaced.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function upgrade_seg(host, slot) result(seg)
       type(capnp_ptr_t), intent(in) :: host
       integer, intent(in) :: slot
@@ -9015,6 +12080,7 @@ contains
 
    !> Pointer word at dst_off describing the same object as the word at
    !> src_off. The upper 32 bits are the original sizes.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function upgrade_retarget(w, src_off, dst_off) result(out)
       integer(int64), intent(in) :: w, src_off, dst_off
       integer(int64) :: out, target
@@ -9596,6 +12662,7 @@ contains
    end subroutine capnp_list_set_struct_i32
 
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function list_alloc_bytes(step_bits, count) result(n)
       integer, intent(in) :: step_bits
       integer(int64), intent(in) :: count
@@ -9673,6 +12740,7 @@ contains
    end subroutine copy_words_to_char
 
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function list_ptr_word(off, count) result(w)
       integer(int32), intent(in) :: off
       integer(int64), intent(in) :: count
@@ -9683,6 +12751,7 @@ contains
    end function list_ptr_word
 
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function far_ptr_word(word, seg0) result(w)
       integer(int64), intent(in) :: word, seg0
       integer(int64) :: w
@@ -10182,6 +13251,7 @@ contains
    end subroutine place_dec_bytes
 
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function dec_nd(num, width) result(nd)
       integer(int64), intent(in) :: num
       integer, intent(in) :: width
@@ -10626,6 +13696,7 @@ contains
    end subroutine capnp_list_get_texts
 
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function dec_digits(v) result(nd)
       integer(int64), intent(in) :: v
       integer :: nd

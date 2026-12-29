@@ -156,7 +156,21 @@ the =target= attribute.
 | =capnp_host_count_ok= | =(n, nbytes) result(logical)= | =n= and =nbytes= are non-negative and =n= is at most =nbytes= |
 
 =capnp_message_t= and =capnp_segment_t= are the arena types.
-=capnp_segment_t= holds =bytes= (a 0-based =integer(int8)= pointer), =len=, =owned=, and =far_pad=.
+=capnp_segment_t= holds =raw= (=type(c_ptr)=), =cap= and =len=
+(=integer(int64)=), =owned= and =far_pad= (=logical=), =pool_at=
+(=integer(int64)=), =pool_chunk= (=integer=), =bump_at=
+(=integer(int64)=), =loose= (allocatable =integer(int8)=), and
+=loose_tail= (=integer(c_int64_t)=).
+=cap= is the byte capacity and =len= is the used prefix.
+=far_pad= marks a landing-pad word at word 0.
+=pool_at= is the byte offset of the segment in the message arena, or
+-1 when the bytes are a view or are not pooled.
+=pool_chunk= is 0 when the segment is not an overflow segment.
+=bump_at= is the generation recorded for the arena prefix.
+=loose= holds unpooled owned bytes.
+=loose_tail= is the scalar that follows =loose=.
+=capnp_seg_bytes(seg, msg)= returns the 0-based =integer(int8)= view
+of the segment bytes.
 =capnp_message_free= deallocates a segment only when =owned= is true.
 
 * Objects and pointers (=capnp_message=)
@@ -298,7 +312,10 @@ A pointer list, a bit list, and a pointer-only struct return =CAPNP_ERR_KIND=.
 A frozen handle returns =CAPNP_ERR_ARG=.
 A message that is not a builder returns =CAPNP_ERR_ARG=.
 A missing message returns =CAPNP_ERR_KIND=.
+A stale handle returns =CAPNP_ERR_BOUNDS=.
 A failed check returns before it writes.
+=capnp_list_set_text_dec= and =capnp_list_set_text_decs= write decimal text into a =List(Text)=.
+They are described under Text and Data.
 
 ** Text and Data
 
@@ -337,9 +354,13 @@ A text longer than 256 bytes returns =CAPNP_ERR_ARG=.
 The lead length, the digit count, and the trail length are added as 64-bit integers before that check.
 =capnp_list_set_text_decs= uses 1 lead, 1 width, and 1 trail for every element.
 =size(nums)= equals the list length, and the element at =lbound(nums, 1)= is list element 0.
-A message that is not a builder returns =CAPNP_ERR_ARG=.
-A negative =num=, a =width= outside 1 to 20, and a text longer than 256 bytes return =CAPNP_ERR_ARG=.
-The lead length, the digit count, and the trail length are added as 64-bit integers before the 256 byte check.
+A pointer list and a composite list are accepted.
+Any other element size returns =CAPNP_ERR_KIND=.
+A length other than the list length returns =CAPNP_ERR_ARG=.
+A missing message, a frozen handle, and a reader message return =CAPNP_ERR_ARG=.
+A stale handle returns =CAPNP_ERR_BOUNDS=.
+A negative number, a =width= outside 1 to 20, and a text longer than 256 bytes return =CAPNP_ERR_ARG=.
+A list of length 0 returns =CAPNP_OK= after the kind and width checks.
 =capnp_list_get_texts= copies every element into =texts=.
 =size(texts)= equals the list length, and the element at =lbound(texts, 1)= receives list element 0.
 An element inside the segment that is longer than =len(texts)= returns =CAPNP_ERR_ARG=.

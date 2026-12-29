@@ -1,7 +1,7 @@
 project(
   'capnp-fortran',
   ['fortran', 'c'],
-  version: '0.5.0',
+  version: '0.5.1',
   license: 'MIT',
   default_options: ['warning_level=2', 'c_std=c11'],
 )
@@ -14,7 +14,7 @@ capnp_fsrc = files(
   'src/capnp_endian.F90',
   'src/capnp_pointer.f90',
   'src/capnp_arena.F90',
-  'src/capnp_message.f90',
+  'src/capnp_message.F90',
   'src/capnp_any.f90',
   'src/capnp_packed.f90',
   'src/capnp_union.f90',

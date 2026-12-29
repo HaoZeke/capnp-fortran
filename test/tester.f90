@@ -37,6 +37,7 @@ program tester
    use test_upgrade, only: collect_upgrade
    use test_depth, only: collect_depth
    use test_parity161, only: collect_parity161
+   use test_fastpath, only: collect_fastpath
    use cli_path, only: publish_cli_paths
    implicit none
    integer :: stat, is, stack_rc
@@ -61,7 +62,7 @@ program tester
    stat = 0
    ! Each name is allocated in the element that owns it. A constructor
    ! of new_testsuite() leaks those strings on this compiler.
-   allocate (testsuites(31))
+   allocate (testsuites(32))
    testsuites(1)%name = "wire"
    testsuites(1)%collect => collect_wire
    testsuites(2)%name = "addressbook"
@@ -124,6 +125,8 @@ program tester
    testsuites(30)%collect => collect_depth
    testsuites(31)%name = "parity161"
    testsuites(31)%collect => collect_parity161
+   testsuites(32)%name = "fastpath"
+   testsuites(32)%collect => collect_fastpath
 
    call get_argument(1, suite_name)
    call get_argument(2, test_name)

@@ -14,6 +14,9 @@ then copy.
 | =capnp_list_set_slice_<T>= / =capnp_list_get_slice_<T>= | =count= elements from =offset= |
 | =capnp_list_set_all_<U>= | the whole list, after a length check, through the slice copy |
 | =capnp_list_get_all_<U>= | allocates =arr=, then reads 1 element at a time |
+| =capnp_list_set_struct_i32= | one =int32= field in every struct-list element |
+| =capnp_list_set_text_dec= | one text element from a lead, a decimal, and a trail |
+| =capnp_list_set_text_decs= | that text form for every element |
 
 =<T>= is =i8=, =i16=, =i32=, =i64=, =f32=, =f64=, or =bool=.
 =<U>= is =i8=, =i16=, =i32=, =i64=, or =bool=. =f32= and =f64= use
@@ -44,7 +47,8 @@ On a little-endian host, the slice procedures for =i8=, =i16=, =i32=,
 =i64=, =f32=, and =f64= call =capnp_memcpy=.
 That call runs when the stride equals the kind width and the array is contiguous.
 =capnp_list_get_slice_bool= and =capnp_list_set_slice_bool= walk the bit
-list after that single bounds check. The bulk copy states no timings.
+list after that single bounds check. The bulk copy times are in the
+benchmark tables later on this page.
 
 * Run the 4-element copy
 
@@ -77,53 +81,100 @@ The program prints:
 =capnp_text_encode= and =capnp_json_encode= with ~pretty=.false.~ write
 one line. =capnp_text_decode= and =capnp_json_decode= read that line.
 The record has =id= 42, =score= 1.5, =flag= true, =name= =ada=, and
-=xs= holding 4, 256, or 4096 =int32= values.
+=xs= holding 4, 256, or 4,096 =int32= values.
 
-The times are nanoseconds. Each round reports the median of 31 samples.
-The table is the median of 5 interleaved rounds on one machine.
-The compiler is gfortran 13.3.0 with the release profile,
-=-O3 -march=native=, and the process is pinned to 1 core.
-develop, capnp-fortran, and c-capnproto ran in the same rounds.
-Each round rotated the order of the programs.
-c-capnproto is its CMake Release build with =-march=native=.
-That build uses =-O3 -DNDEBUG=, C99, and position-independent code.
-The c-capnproto bench sets =traversal_used= and =decode_err= to 0
-before each text encode and each JSON encode.
+The times are nanoseconds of thread CPU time (=CLOCK_THREAD_CPUTIME_ID=).
+That clock leaves out time the virtual machine spent waiting for a host core.
+Each round reports the median of 31 samples.
+Two sets of five rounds run interleaved on one pinned core.
+The programs rotate inside each set.
+Each cell is the median of that program's ten round medians.
+The compiler is gfortran 13.3.0 with =-O3 -march=native=, without LTO.
+c-capnproto is its CMake Release build with position-independent code and =-march=native=.
+That build uses =-O3 -DNDEBUG= and =gnu99=.
+The c-capnproto bench sets =traversal_used= and =decode_err= to 0 before each text encode and each JSON encode.
 Every c-capnproto encode wrote the full message.
+C++ is Cap'n Proto 1.4.0, configured with =--disable-shared= and =CXXFLAGS="-O3 -march=native -DNDEBUG"=, without LTO.
 4 text elements occupy 68 bytes.
-1228 bytes hold 256 text elements.
-23525 bytes hold 4096 text elements.
+1,228 bytes hold 256 text elements.
+23,525 bytes hold 4,096 text elements.
 4 JSON elements occupy 63 bytes.
 971 bytes hold 256 JSON elements.
-19428 bytes hold 4096 JSON elements.
+19,428 bytes hold 4,096 JSON elements.
 
-| Row | N | develop | capnp-fortran | c-capnproto |
-|-----+---+---------+---------------+-------------|
-| text decode | 4 | 11764 | 564 | 1634 |
-| text decode | 256 | 129120 | 2014 | 25327 |
-| text decode | 4096 | 2081179 | 25158 | 380159 |
-| JSON decode | 4 | 11386 | 583 | 2296 |
-| JSON decode | 256 | 59307 | 2097 | 31008 |
-| JSON decode | 4096 | 815559 | 26687 | 476166 |
-| text encode | 4 | 8225 | 389 | 818 |
-| text encode | 256 | 39857 | 1948 | 12890 |
-| text encode | 4096 | 509897 | 34410 | 197983 |
-| JSON encode | 4 | 15112 | 543 | 1250 |
-| JSON encode | 256 | 47023 | 1992 | 15585 |
-| JSON encode | 4096 | 582918 | 33823 | 235239 |
+| Row | N | 0.5.0 | capnp-fortran | c-capnproto | C++ |
+|-----+---+-------+---------------+-------------+-----|
+| text decode | 4 | 1,174 | 1,186 | 2,790 | 15,836 |
+| text decode | 256 | 4,336 | 4,386 | 43,480 | 203,510 |
+| text decode | 4,096 | 57,859 | 58,462 | 638,686 | 3,077,448 |
+| JSON decode | 4 | 1,191 | 1,136 | 3,710 | 6,200 |
+| JSON decode | 256 | 4,852 | 4,748 | 55,280 | 86,755 |
+| JSON decode | 4,096 | 66,075 | 64,714 | 831,434 | 1,546,084 |
+| text encode | 4 | 782 | 770 | 1,500 | 3,923 |
+| text encode | 256 | 4,058 | 4,091 | 25,986 | 50,204 |
+| text encode | 4,096 | 61,070 | 60,680 | 404,061 | 743,266 |
+| JSON encode | 4 | 1,068 | 1,016 | 2,214 | 8,038 |
+| JSON encode | 256 | 4,204 | 4,148 | 28,620 | 151,422 |
+| JSON encode | 4,096 | 59,692 | 59,558 | 424,322 | 2,468,600 |
 
-Decode of 4096 text elements takes 25158 ns, which is 0.066 of
-c-capnproto and 0.012 of develop.
-JSON decode at 4096 elements takes 26687 ns, 0.056 of c-capnproto,
-0.033 of develop.
-Encoding 4096 text elements takes 34410 ns, 0.174 of c-capnproto,
-0.067 of develop.
-The 4096 JSON encode takes 33823 ns, 0.144 of c-capnproto, 0.058 of
-develop.
-The 4-element rows are 564 ns, 583 ns, 389 ns, and 543 ns.
-Each is below the c-capnproto time.
+4,096-element text decode takes 58,462 ns, 0.092 of c-capnproto and 0.019 of C++.
+4,096-element JSON decode takes 64,714 ns, 0.078 of c-capnproto and 0.042 of C++.
+4,096-element text encode takes 60,680 ns, 0.150 of c-capnproto and 0.082 of C++.
+4,096-element JSON encode takes 59,558 ns, 0.140 of c-capnproto and 0.024 of C++.
 
-The table includes these 0.5.0 checks.
+The next table uses the same rounds.
+
+| Row | N | 0.5.0 | capnp-fortran | c-capnproto | C++ |
+|-----+---+-------+---------------+-------------+-----|
+| primitive list build | 16 | 674 | 484 | 558 | 192 |
+| primitive list build | 4,096 | 108,088 | 39,140 | 40,452 | 3,674 |
+| primitive list build | 262,144 | 7,373,606 | 2,559,105 | 2,652,885 | 229,414 |
+| primitive list read | 262,144 | 3,916,934 | 2,425,414 | 2,564,008 | 208,656 |
+| primitive list bulk build | 262,144 | 81,538 | 80,311 | 78,759 | 229,414 |
+| primitive list bulk read | 262,144 | 63,100 | 61,587 | 62,475 | 208,656 |
+| struct list build | 4,096 | 215,712 | 128,339 | 104,323 | 19,225 |
+| Data build | 4,096 | 2,012 | 412 | 619 | 233 |
+| Data build | 262,144 | 112,762 | 8,734 | 15,044 | 15,084 |
+| text build | 65,536 | 4,380 | 2,659 | 4,250 | 4,228 |
+| text list build | 512 | 641,766 | 622,221 | 127,628 | 48,820 |
+| frame | 1 | 544 | 130 | 66 | 98 |
+| pack | 1 | 2,025 | 2,018 | 5,974 | 1,724 |
+| unpack | 1 | 2,794 | 1,912 | 2,123 | 1,728 |
+| canonical | 1 | 11,082 | 4,402 | 1,588 | 1,988 |
+
+The two bulk rows run =capnp_list_set_items_i32= and =capnp_list_get_items_i32= in Fortran.
+c-capnproto has a bulk copy, so its bulk cells time =capn_setv32= and =capn_getv32=.
+C++ has no bulk list call.
+Its bulk cells repeat its primitive list build and read rows at 262,144 elements.
+Those C++ rows call =set= and =operator[]= once per element.
+
+A bulk build of 262,144 elements takes 80,311 ns, against 229,414 ns for one C++ =set= per element.
+A bulk read takes 61,587 ns, against 208,656 ns for one C++ =operator[]= per element.
+
+The text list build row writes each element with a Fortran internal =write= in the timing program.
+c-capnproto and C++ format that element with =snprintf=.
+The =write= call takes most of the Fortran time.
+=capnp_list_set_text_dec= and =capnp_list_set_text_decs= build the same text without it, in the next table.
+
+The bulk helpers write one int32 field of a struct list, or decimal text.
+
+| Row | N | 0.5.0 | capnp-fortran | c-capnproto | C++ |
+|-----+---+-------+---------------+-------------+-----|
+| struct list int32 field | 4 | 431 | 406 | 526 | 204 |
+| struct list int32 field | 256 | 794 | 756 | 6,798 | 1,265 |
+| struct list int32 field | 4,096 | 7,003 | 6,828 | 104,323 | 19,225 |
+| decimal text, one element | 4 | 946 | 894 | 1,337 | 574 |
+| decimal text, one element | 64 | 9,708 | 9,166 | 15,497 | 5,817 |
+| decimal text, one element | 512 | 102,423 | 97,976 | 127,628 | 48,820 |
+| decimal text, whole list | 4 | 658 | 644 | 1,337 | 574 |
+| decimal text, whole list | 64 | 3,028 | 2,928 | 15,497 | 5,817 |
+| decimal text, whole list | 512 | 22,778 | 22,886 | 127,628 | 48,820 |
+
+c-capnproto and C++ set one field across a struct list with a per-element call.
+They build decimal text the same way.
+Their cells repeat their struct list build and text list build rows at the same N.
+
+The tables include these 0.5.0 checks.
 =capnp_codec_new_struct= and =capnp_codec_alloc_list= return =CAPNP_ERR_BOUNDS= before they allocate.
 =capnp_list_set_slice= returns that error before it writes.
 Union pointer init does the same before it allocates.

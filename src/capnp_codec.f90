@@ -705,6 +705,7 @@ contains
 
    !> Classify tok by the C-locale strtod grammar. a is the first byte
    !> after leading C whitespace, c the first byte after the sign.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure subroutine scan_c_float(tok, form, neg, a, c)
       character(len=*), intent(in) :: tok
       integer, intent(out) :: form, a, c
@@ -748,6 +749,7 @@ contains
    end subroutine scan_c_float
 
    !> Empty, or "(" n-char-sequence ")" with the sequence in [0-9A-Za-z_].
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function nan_tail_ok(s) result(ok)
       character(len=*), intent(in) :: s
       logical :: ok
@@ -762,6 +764,7 @@ contains
       ok = .true.
    end function nan_tail_ok
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function nchar(ch) result(y)
       character(len=1), intent(in) :: ch
       logical :: y
@@ -771,6 +774,7 @@ contains
 
    !> One or more digits with at most one '.', then an optional exponent
    !> with at least one decimal digit: e for decimal, p for hex.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function digits_ok(s, hex) result(ok)
       character(len=*), intent(in) :: s
       logical, intent(in) :: hex
@@ -816,6 +820,7 @@ contains
       ok = .true.
    end function digits_ok
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function ascii_ieq(s, lower) result(y)
       character(len=*), intent(in) :: s, lower
       logical :: y
@@ -830,6 +835,7 @@ contains
       y = .true.
    end function ascii_ieq
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function inf_bits(f) result(bits)
       type(float_fmt_t), intent(in) :: f
       integer(int64) :: bits
@@ -838,6 +844,7 @@ contains
 
    !> A quiet NaN. glibc puts the number in "nan(n)" into the low mantissa
    !> bits when the whole sequence reads as one strtoull base-0 integer.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function nan_bits(s, f) result(bits)
       character(len=*), intent(in) :: s
       type(float_fmt_t), intent(in) :: f
@@ -881,6 +888,7 @@ contains
    !> Magnitude bits of a hex float "0x..." already checked by digits_ok,
    !> rounded to nearest even. The first 15 significant hex digits are
    !> kept; the rest only decide a tie.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function hex_float_bits(s, f) result(bits)
       character(len=*), intent(in) :: s
       type(float_fmt_t), intent(in) :: f
@@ -1562,6 +1570,7 @@ contains
       end if
    end function capnp_codec_alloc_list
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_codec_elem_esize(tw) result(es)
       integer, intent(in) :: tw
       integer :: es
@@ -1582,6 +1591,7 @@ contains
    !> Composite is the code for a struct list. Matches the reader checks
    !> in layout.c++: a data element may be wider, a pointer list needs a
    !> pointer, and a bit list upgrades to nothing else.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_list_fits(p, expect) result(ok)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(in) :: expect
@@ -1622,6 +1632,7 @@ contains
       ok = eb > 0 .and. wb > 0 .and. eb <= wb
    end function capnp_list_fits
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function fit_bits(esize) result(bits)
       integer, intent(in) :: esize
       integer :: bits
@@ -1939,6 +1950,7 @@ contains
       if (err == CAPNP_OK .and. clamped) err = CAPNP_ERR_ARG
    end subroutine capnp_put_unsigned
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_as_i8(u) result(v)
       integer, intent(in) :: u
       integer(int8) :: v
@@ -1951,6 +1963,7 @@ contains
       end if
    end function capnp_as_i8
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_as_i16(u) result(v)
       integer, intent(in) :: u
       integer(int16) :: v
@@ -1963,6 +1976,7 @@ contains
       end if
    end function capnp_as_i16
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_as_i32u(u) result(v)
       integer(int64), intent(in) :: u
       integer(int32) :: v
@@ -1975,24 +1989,28 @@ contains
       end if
    end function capnp_as_i32u
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_u_of_i8(s) result(u)
       integer(int8), intent(in) :: s
       integer :: u
       u = iand(int(s, int32), 255)
    end function capnp_u_of_i8
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_u_of_i16(s) result(u)
       integer(int16), intent(in) :: s
       integer :: u
       u = iand(int(s, int32), 65535)
    end function capnp_u_of_i16
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_u_of_i32(s) result(u)
       integer(int32), intent(in) :: s
       integer(int64) :: u
       u = iand(int(s, int64), 4294967295_int64)
    end function capnp_u_of_i32
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_u64_to_f64(bits) result(x)
       integer(int64), intent(in) :: bits
       real(real64) :: x
@@ -2473,18 +2491,21 @@ contains
       n = p - 1
    end subroutine fmt_g_buf
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function neg_bit64(x) result(y)
       real(real64), intent(in) :: x
       logical :: y
       y = iand(transfer(x, 0_int64), int(z'8000000000000000', int64)) /= 0_int64
    end function neg_bit64
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function neg_bit32(x) result(y)
       real(real32), intent(in) :: x
       logical :: y
       y = iand(transfer(x, 0_int32), int(z'80000000', int32)) /= 0_int32
    end function neg_bit32
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function f64_same(a, b) result(y)
       real(real64), intent(in) :: a, b
       logical :: y
@@ -2499,6 +2520,7 @@ contains
       end if
    end function f64_same
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function f32_subnormal(x) result(y)
       real(real32), intent(in) :: x
       logical :: y
@@ -2507,6 +2529,7 @@ contains
       y = bits > 0_int32 .and. bits < int(z'00800000', int32)
    end function f32_subnormal
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function f32_same(a, b) result(y)
       real(real32), intent(in) :: a, b
       logical :: y
@@ -2748,6 +2771,7 @@ contains
       end select
    end subroutine escape_byte
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_dec_digit(c) result(d)
       character(len=1), intent(in) :: c
       integer :: d
@@ -2758,6 +2782,7 @@ contains
       end if
    end function capnp_dec_digit
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_oct_digit(c) result(d)
       character(len=1), intent(in) :: c
       integer :: d
@@ -2768,6 +2793,7 @@ contains
       end if
    end function capnp_oct_digit
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_hex_digit(c) result(d)
       character(len=1), intent(in) :: c
       integer :: d

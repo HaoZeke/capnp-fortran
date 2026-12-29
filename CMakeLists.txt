@@ -7,7 +7,7 @@
 #   FetchContent_Declare(
 #     capnp_fortran
 #     GIT_REPOSITORY https://github.com/HaoZeke/capnp-fortran.git
-#     GIT_TAG        v0.5.0
+#     GIT_TAG        v0.5.1
 #   )
 #   FetchContent_MakeAvailable(capnp_fortran)
 #   target_link_libraries(myapp PRIVATE capnp_fortran::capnp_fortran)
@@ -35,7 +35,7 @@ endif()
 
 project(
   capnp_fortran
-  VERSION 0.5.0
+  VERSION 0.5.1
   DESCRIPTION "Native modern-Fortran Cap'n Proto (wire, packed, canonical, RPC, capnpc-fortran)"
   LANGUAGES Fortran C
 )
@@ -67,7 +67,7 @@ set(CAPNP_FORTRAN_SOURCES
   src/capnp_endian.F90
   src/capnp_pointer.f90
   src/capnp_arena.F90
-  src/capnp_message.f90
+  src/capnp_message.F90
   src/capnp_any.f90
   src/capnp_packed.f90
   src/capnp_union.f90

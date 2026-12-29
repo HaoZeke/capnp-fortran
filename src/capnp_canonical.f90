@@ -246,6 +246,7 @@ contains
 
    !> Word index a pointer in word `slot` targets; an offset outside the
    !> segment resolves to its end, as `SegmentReader::checkOffset` does.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function target_word(w, slot, nwords) result(tgt)
       integer(int64), intent(in) :: w, slot, nwords
       integer(int64) :: tgt, off
@@ -545,15 +546,15 @@ contains
          if (tgt /= heads(ih)) return
          pos = tgt*CAPNP_WORD_BYTES + bitsize/8_int64
          sub = int(mod(bitsize, 8_int64))
-         if (sub > 0) then
+         if (sub > 0 .or. pos /= (tgt + end_word)*CAPNP_WORD_BYTES) then
             call capnp_message_table(msg, capnp__s1)
             call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
+         end if
+         if (sub > 0) then
             if (iand(int(capnp__sb1(pos), int32), not(ishft(1_int32, sub) - 1_int32)) /= 0_int32) return
             pos = pos + 1_int64
          end if
          do while (pos /= (tgt + end_word)*CAPNP_WORD_BYTES)
-            call capnp_message_table(msg, capnp__s1)
-            call capnp_seg_view(capnp__s1(1), capnp__sb1, msg)
             if (capnp__sb1(pos) /= 0_int8) return
             pos = pos + 1_int64
          end do
@@ -572,9 +573,10 @@ contains
       integer :: nd
       integer(int64) :: w
       nd = p%dwords
+      if (nd <= 0) return
+      call capnp_message_table(p%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       do while (nd > 0)
-         call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
          w = cp_get_i64(capnp__sb1, p%off + int(nd - 1, int64)*8_int64)
          if (w /= 0_int64) return
          nd = nd - 1
@@ -590,36 +592,133 @@ contains
       integer :: np
       err = CAPNP_OK
       np = p%pwords
+      if (np <= 0) return
+      call capnp_message_table(p%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       do while (np > 0)
-         call capnp_message_table(p%msg, capnp__s1)
-         call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
          if (cp_get_i64(capnp__sb1, p%off + &
                         int(p%dwords + np - 1, int64)*8_int64) /= 0_int64) return
          np = np - 1
       end do
    end function trimmed_pwords
 
+   !> Length getp consults before it decides a pointer word is null.
+   !> The bump prefix uses bump_len. Every other slot uses the segment table.
+   function slot_limit(msg, seg) result(n)
+      type(capnp_message_t), intent(in) :: msg
+      integer, intent(in) :: seg
+      integer(int64) :: n
+      n = -1_int64
+      if (seg < 1 .or. seg > msg%nsegs) return
+      if (seg == 1 .and. msg%table_slot == 3 .and. msg%bump_gen /= 0_int64 .and. &
+          msg%fix_a(1)%bump_at == msg%bump_gen .and. msg%arena_slot == 1 .and. &
+          allocated(msg%arena_a) .and. msg%bump_len >= 0_int64) then
+         n = msg%bump_len
+         return
+      end if
+      if (msg%table_slot == 3) then
+         if (seg > size(msg%fix_a)) return
+         n = msg%fix_a(seg)%len
+         return
+      end if
+      if (msg%table_slot == 1) then
+         if (.not. allocated(msg%slot_a)) return
+         if (seg > size(msg%slot_a)) return
+         n = msg%slot_a(seg)%len
+         return
+      end if
+      if (msg%table_slot == 2) then
+         if (.not. allocated(msg%slot_b)) return
+         if (seg > size(msg%slot_b)) return
+         n = msg%slot_b(seg)%len
+      end if
+   end function slot_limit
+
+   !> True when capnp_getp would return a null pointer and leave the
+   !> traversal budget alone. Any other word, or a slot getp would reject,
+   !> returns false so the caller still calls capnp_getp.
+   logical function null_ptr_slot(msg, seg, byte_off, depth) result(yes)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
+      type(capnp_message_t), pointer, intent(in) :: msg
+      integer, intent(in) :: seg, depth
+      integer(int64), intent(in) :: byte_off
+      integer(int64) :: n
+      yes = .false.
+      if (.not. associated(msg)) return
+      if (depth >= huge(0)) return
+      n = slot_limit(msg, seg)
+      if (n < 8_int64) return
+      if (byte_off < 0_int64 .or. byte_off > n - 8_int64) return
+      if (seg == 1 .and. msg%table_slot == 3 .and. msg%bump_gen /= 0_int64 .and. &
+          msg%fix_a(1)%bump_at == msg%bump_gen .and. msg%arena_slot == 1 .and. &
+          allocated(msg%arena_a)) then
+         if (lbound(msg%arena_a, 1) == 0) then
+            if (byte_off <= size(msg%arena_a, kind=int64) - 8_int64) then
+               yes = cp_get_i64(msg%arena_a, byte_off) == 0_int64
+               return
+            end if
+         end if
+      end if
+      call capnp_message_table(msg, capnp__s1)
+      if (.not. associated(capnp__s1)) return
+      call capnp_seg_view(capnp__s1(seg), capnp__sb1, msg)
+      if (.not. associated(capnp__sb1)) return
+      yes = cp_get_i64(capnp__sb1, byte_off) == 0_int64
+   end function null_ptr_slot
+
    !> Uniform trimmed element sizes for a composite list: the maximum over
    !> all elements (canonical lists share one tag).
    subroutine composite_trim(p, nd, np, err)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(out) :: nd, np
       integer, intent(out) :: err
-      type(capnp_ptr_t) :: el
-      integer(int64) :: i
+      integer(int64) :: i, stride, off
+      integer :: d, t
       err = CAPNP_OK
       nd = 0
       np = 0
       if (p%dwords + p%pwords == 0) then
-         if (p%nelem > 0_int64) el = capnp_list_get_struct(p, 0, err)
+         if (p%nelem > 0_int64) then
+            block
+               type(capnp_ptr_t) :: el
+               el = capnp_list_get_struct(p, 0, err)
+            end block
+         end if
          return
       end if
+      ! An empty list never asks for an element, so the depth test stays off.
+      ! The two comparisons stay separate so depth + 1 cannot overflow.
+      if (p%nelem > 0_int64 .and. .not. p%msg%is_builder) then
+         if (p%depth >= huge(0)) then
+            err = CAPNP_ERR_DEPTH
+            return
+         end if
+         if (p%depth + 1 >= p%msg%depth_limit) then
+            err = CAPNP_ERR_DEPTH
+            return
+         end if
+      end if
+      call capnp_message_table(p%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      stride = int(p%dwords + p%pwords, int64)*8_int64
       do i = 0_int64, p%nelem - 1_int64
-         el = capnp_list_get_struct(p, int(i), err)
-         if (err /= CAPNP_OK) return
-         nd = max(nd, trimmed_dwords(el))
-         np = max(np, trimmed_pwords(el, err))
-         if (err /= CAPNP_OK) return
+         off = p%off + i*stride
+         d = p%dwords
+         do while (d > 0)
+            if (cp_get_i64(capnp__sb1, off + int(d - 1, int64)*8_int64) /= 0_int64) exit
+            d = d - 1
+         end do
+         if (d > nd) nd = d
+         t = p%pwords
+         do while (t > 0)
+            if (cp_get_i64(capnp__sb1, off + int(p%dwords + t - 1, int64)*8_int64) &
+                /= 0_int64) exit
+            t = t - 1
+         end do
+         if (t > np) np = t
       end do
    end subroutine composite_trim
 
@@ -671,6 +770,8 @@ contains
          if (err /= CAPNP_OK) exit meas
          words = int(nd + np, int64)
          do k = 0, np - 1
+            if (null_ptr_slot(p%msg, p%seg, p%off + int(p%dwords + k, int64)*8_int64, &
+                              p%depth)) cycle
             q = capnp_getp(p, k, err)
             if (err /= CAPNP_OK) exit meas
             words = words + measure(wk, q, depth + 1, err)
@@ -687,26 +788,44 @@ contains
             if (err /= CAPNP_OK) exit meas
             words = 1_int64 + p%nelem*int(nd + np, int64) ! tag + elements
             if (np == 0) exit meas
-            do i = 0_int64, p%nelem - 1_int64
-               q = capnp_list_get_struct(p, int(i), err)
-               if (err /= CAPNP_OK) exit meas
-               ! layout.c++ setListPointer(canonical=true) copies element
-               ! pointers using the list's nestingLimit, after getStructElement
-               ! already checked nestingLimit > 0.
-               q%depth = p%depth
-               do k = 0, min(np, q%pwords) - 1
-                  block
-                     type(capnp_ptr_t) :: r
-                     r = capnp_getp(q, k, err)
+            if (p%nelem > 0_int64 .and. .not. p%msg%is_builder) then
+               if (p%depth >= huge(0)) then
+                  err = CAPNP_ERR_DEPTH
+                  exit meas
+               end if
+               if (p%depth + 1 >= p%msg%depth_limit) then
+                  err = CAPNP_ERR_DEPTH
+                  exit meas
+               end if
+            end if
+            block
+               integer(int64) :: stride, eoff
+               stride = int(p%dwords + p%pwords, int64)*8_int64
+               do i = 0_int64, p%nelem - 1_int64
+                  eoff = p%off + i*stride
+                  do k = 0, np - 1
+                     if (null_ptr_slot(p%msg, p%seg, &
+                                       eoff + int(p%dwords + k, int64)*8_int64, &
+                                       p%depth)) cycle
+                     q = capnp_list_get_struct(p, int(i), err)
                      if (err /= CAPNP_OK) exit meas
-                     words = words + measure(wk, r, depth + 1, err)
-                     if (err /= CAPNP_OK) exit meas
-                  end block
+                     ! A null word is a null pointer. Only a set word is followed.
+                     ! layout.c++ copies element pointers at the list's depth.
+                     q%depth = p%depth
+                     block
+                        type(capnp_ptr_t) :: r
+                        r = capnp_getp(q, k, err)
+                        if (err /= CAPNP_OK) exit meas
+                        words = words + measure(wk, r, depth + 1, err)
+                        if (err /= CAPNP_OK) exit meas
+                     end block
+                  end do
                end do
-            end do
+            end block
          case (CAPNP_SZ_PTR)
             words = p%nelem
             do i = 0_int64, p%nelem - 1_int64
+               if (null_ptr_slot(p%msg, p%seg, p%off + i*8_int64, p%depth)) cycle
                q = capnp_getp(p, int(i), err)
                if (err /= CAPNP_OK) exit meas
                words = words + measure(wk, q, depth + 1, err)
@@ -739,7 +858,6 @@ contains
       integer :: nd, np, k
       logical :: tracked
       err = CAPNP_OK
-      q = capnp_ptr_t()
       tracked = .false.
       select case (p%kind)
       case (CAPNP_PK_NULL)
@@ -782,6 +900,8 @@ contains
          if (nb > 0_int64) capnp__sb1(q%off:q%off + nb - 1) = &
             capnp__sb2(p%off:p%off + nb - 1)
          do k = 0, np - 1
+            if (null_ptr_slot(p%msg, p%seg, p%off + int(p%dwords + k, int64)*8_int64, &
+                              p%depth)) cycle
             r = capnp_getp(p, k, err)
             if (err /= CAPNP_OK) exit copyc
             if (r%kind == CAPNP_PK_NULL) cycle
@@ -802,33 +922,57 @@ contains
             q = capnp_new_composite_list(canon, p%nelem, nd, np, err)
             if (err /= CAPNP_OK) exit copyc
             if (nd + np == 0) exit copyc
-            do i = 0_int64, p%nelem - 1_int64
-               sel = capnp_list_get_struct(p, int(i), err)
-               if (err /= CAPNP_OK) exit copyc
-               sel%depth = p%depth
-               del = capnp_list_get_struct(q, int(i), err)
-               if (err /= CAPNP_OK) exit copyc
-               nb = min(int(nd, int64)*8_int64, int(sel%dwords, int64)*8_int64)
-               call capnp_message_table(del%msg, capnp__s1)
-               call capnp_seg_view(capnp__s1(del%seg), capnp__sb3, del%msg)
-               call capnp_message_table(sel%msg, capnp__s1)
-               call capnp_seg_view(capnp__s1(sel%seg), capnp__sb4, sel%msg)
-               if (nb > 0_int64) capnp__sb3(del%off:del%off + nb - 1) = &
-                  capnp__sb4(sel%off:sel%off + nb - 1)
-               do k = 0, min(np, sel%pwords) - 1
-                  r = capnp_getp(sel, k, err)
-                  if (err /= CAPNP_OK) exit copyc
-                  if (r%kind == CAPNP_PK_NULL) cycle
-                  c = canon_copy(wk, canon, r, depth + 1, err)
-                  if (err /= CAPNP_OK) exit copyc
-                  call capnp_setp(del, k, c, err)
-                  if (err /= CAPNP_OK) exit copyc
+            if (p%nelem > 0_int64 .and. .not. p%msg%is_builder) then
+               if (p%depth >= huge(0)) then
+                  err = CAPNP_ERR_DEPTH
+                  exit copyc
+               end if
+               if (p%depth + 1 >= p%msg%depth_limit) then
+                  err = CAPNP_ERR_DEPTH
+                  exit copyc
+               end if
+            end if
+            block
+               integer(int64) :: ssrc, sdst, soff, doff
+               ssrc = int(p%dwords + p%pwords, int64)*8_int64
+               sdst = int(nd + np, int64)*8_int64
+               nb = int(nd, int64)*8_int64
+               ! Source bytes stay put. A child allocate takes a new view.
+               call capnp_message_table(p%msg, capnp__s1)
+               call capnp_seg_view(capnp__s1(p%seg), capnp__sb4, p%msg)
+               call capnp_message_table(q%msg, capnp__s1)
+               call capnp_seg_view(capnp__s1(q%seg), capnp__sb3, q%msg)
+               do i = 0_int64, p%nelem - 1_int64
+                  soff = p%off + i*ssrc
+                  doff = q%off + i*sdst
+                  if (nb > 0_int64) capnp__sb3(doff:doff + nb - 1_int64) = &
+                     capnp__sb4(soff:soff + nb - 1_int64)
+                  do k = 0, np - 1
+                     if (null_ptr_slot(p%msg, p%seg, &
+                                       soff + int(p%dwords + k, int64)*8_int64, &
+                                       p%depth)) cycle
+                     sel = capnp_list_get_struct(p, int(i), err)
+                     if (err /= CAPNP_OK) exit copyc
+                     sel%depth = p%depth
+                     del = capnp_list_get_struct(q, int(i), err)
+                     if (err /= CAPNP_OK) exit copyc
+                     r = capnp_getp(sel, k, err)
+                     if (err /= CAPNP_OK) exit copyc
+                     if (r%kind == CAPNP_PK_NULL) cycle
+                     c = canon_copy(wk, canon, r, depth + 1, err)
+                     if (err /= CAPNP_OK) exit copyc
+                     call capnp_setp(del, k, c, err)
+                     if (err /= CAPNP_OK) exit copyc
+                     call capnp_message_table(q%msg, capnp__s1)
+                     call capnp_seg_view(capnp__s1(q%seg), capnp__sb3, q%msg)
+                  end do
                end do
-            end do
+            end block
          case (CAPNP_SZ_PTR)
             q = capnp_new_list(canon, CAPNP_SZ_PTR, p%nelem, err)
             if (err /= CAPNP_OK) exit copyc
             do i = 0_int64, p%nelem - 1_int64
+               if (null_ptr_slot(p%msg, p%seg, p%off + i*8_int64, p%depth)) cycle
                r = capnp_getp(p, int(i), err)
                if (err /= CAPNP_OK) exit copyc
                if (r%kind == CAPNP_PK_NULL) cycle
@@ -849,8 +993,6 @@ contains
                capnp__sb2(p%off:p%off + nb - 1)
             if (p%esize == CAPNP_SZ_BIT .and. p%nelem > 0_int64 .and. &
                 mod(p%nelem, 8_int64) /= 0_int64) then
-               call capnp_message_table(q%msg, capnp__s1)
-               call capnp_seg_view(capnp__s1(q%seg), capnp__sb1, q%msg)
                capnp__sb1(q%off + nb - 1_int64) = int(iand( &
                   int(capnp__sb1(q%off + nb - 1_int64), int32), &
                   ishft(1_int32, int(mod(p%nelem, 8_int64))) - 1_int32), int8)
@@ -943,6 +1085,7 @@ contains
       if (wk%n > 0) wk%n = wk%n - 1
    end subroutine walk_pop
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function data_bits_of(p) result(b)
       type(capnp_ptr_t), intent(in) :: p
       integer(int64) :: b

@@ -19,6 +19,7 @@ module capnp_pointer
 
 contains
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_kind(w) result(k)
       integer(int64), intent(in) :: w
       integer :: k
@@ -26,6 +27,7 @@ contains
    end function wp_kind
 
    !> Signed 30-bit word offset shared by struct and list pointers.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_offset(w) result(off)
       integer(int64), intent(in) :: w
       integer(int32) :: off
@@ -35,18 +37,21 @@ contains
       off = int(u, int32)
    end function wp_offset
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_struct_dwords(w) result(c)
       integer(int64), intent(in) :: w
       integer(int32) :: c
       c = int(ibits(w, 32, 16), int32)
    end function wp_struct_dwords
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_struct_pwords(w) result(d)
       integer(int64), intent(in) :: w
       integer(int32) :: d
       d = int(ibits(w, 48, 16), int32)
    end function wp_struct_pwords
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_list_esize(w) result(c)
       integer(int64), intent(in) :: w
       integer :: c
@@ -54,12 +59,14 @@ contains
    end function wp_list_esize
 
    !> Element count, or content word count (tag excluded) for composite lists.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_list_count(w) result(n)
       integer(int64), intent(in) :: w
       integer(int64) :: n
       n = ibits(w, 35, 29)
    end function wp_list_count
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_far_two(w) result(two)
       integer(int64), intent(in) :: w
       logical :: two
@@ -67,24 +74,28 @@ contains
    end function wp_far_two
 
    !> Word offset of the landing pad within the target segment (unsigned).
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_far_off(w) result(off)
       integer(int64), intent(in) :: w
       integer(int64) :: off
       off = ibits(w, 3, 29)
    end function wp_far_off
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_far_seg(w) result(seg)
       integer(int64), intent(in) :: w
       integer(int64) :: seg
       seg = ibits(w, 32, 32)
    end function wp_far_seg
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_cap_index(w) result(idx)
       integer(int64), intent(in) :: w
       integer(int64) :: idx
       idx = ibits(w, 32, 32)
    end function wp_cap_index
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_make_struct(off, dwords, pwords) result(w)
       integer(int32), intent(in) :: off, dwords, pwords
       integer(int64) :: w
@@ -93,6 +104,7 @@ contains
       w = ior(w, shiftl(iand(int(pwords, int64), 65535_int64), 48))
    end function wp_make_struct
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_make_list(off, esize, count) result(w)
       integer(int32), intent(in) :: off, esize
       integer(int64), intent(in) :: count
@@ -102,6 +114,7 @@ contains
       w = ior(w, shiftl(iand(count, 536870911_int64), 35))
    end function wp_make_list
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_make_far(two, off, seg) result(w)
       logical, intent(in) :: two
       integer(int64), intent(in) :: off, seg
@@ -112,6 +125,7 @@ contains
       w = ior(w, shiftl(iand(seg, 4294967295_int64), 32))
    end function wp_make_far
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function wp_make_cap(idx) result(w)
       integer(int64), intent(in) :: idx
       integer(int64) :: w
