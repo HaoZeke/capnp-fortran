@@ -477,13 +477,10 @@ contains
          msg%bump_cap = segs(1)%cap
          msg%bump_len = CAPNP_WORD_BYTES
          call note_bump(msg)
-      else if (msg%bump_cap >= CAPNP_WORD_BYTES) then
-         msg%bump_len = CAPNP_WORD_BYTES
-         call note_bump(msg)
       else
-         msg%bump_cap = -1_int64
-         msg%bump_len = -1_int64
-         msg%bump_gen = 0_int64
+         ! Segment 1 is not arena_a. A bump stamp would let a cursor write
+         ! that arena while readers still see this segment.
+         call drop_prefix(msg)
       end if
       call advance_live_gen(msg)
       ok = .true.

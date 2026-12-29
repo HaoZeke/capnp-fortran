@@ -28,7 +28,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(78))
+      allocate (testsuite(79))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -185,6 +185,8 @@ contains
       testsuite(77)%test => test_prefix_foreign_root
       testsuite(78)%name = "prefix-struct-view"
       testsuite(78)%test => test_prefix_struct_view
+      testsuite(79)%name = "prefix-rewind-loose"
+      testsuite(79)%test => test_prefix_rewind_loose
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -5439,6 +5441,64 @@ contains
       call capnp_message_free(amsg)
       call capnp_message_free(bmsg)
    end subroutine test_prefix_struct_view
+
+   !> A cursor bound while segment 1 is the arena must not write that arena
+   !> after the segment moves to loose storage and the builder is rewound.
+   subroutine test_prefix_rewind_loose(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: amsg, bmsg
+      type(prefix_t) :: acur
+      type(capnp_ptr_t) :: aroot, broot
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), pointer :: abytes(:), bbytes(:)
+      integer :: err, ea, eb
+      integer(int64) :: n, cap
+      logical :: same
+      nullify (abytes, bbytes)
+      call capnp_message_init_builder(amsg, err)
+      call capnp_message_init_builder(bmsg, ea)
+      call check(error, err == CAPNP_OK .and. ea == CAPNP_OK, 'loose: open')
+      if (allocated(error)) return
+      call prefix_bind(amsg, acur)
+      call capnp_message_table(amsg, segs)
+      cap = segs(1)%cap
+      call capnp_seg_reserve(segs(1), cap + 64_int64, err)
+      call capnp_message_table(bmsg, segs)
+      call capnp_seg_reserve(segs(1), cap + 64_int64, ea)
+      call check(error, acur%live .and. acur%len == 8_int64 .and. &
+                 err == CAPNP_OK .and. ea == CAPNP_OK, 'loose: detached')
+      if (allocated(error)) then
+         call capnp_message_free(amsg)
+         call capnp_message_free(bmsg)
+         return
+      end if
+      call check(error, capnp_builder_rewind(amsg) .and. capnp_builder_rewind(bmsg), &
+                 'loose: rewind')
+      if (allocated(error)) then
+         call capnp_message_free(amsg)
+         call capnp_message_free(bmsg)
+         return
+      end if
+      call prefix_struct(amsg, acur, aroot, 1, 0, ea)
+      call prefix_i64(amsg, acur, aroot, 0_int64, 77_int64, 0_int64, eb)
+      call capnp_place_struct(broot, bmsg, 1, 0, err)
+      if (err == CAPNP_OK) call capnp_set_i64(broot, 0_int64, 77_int64, err, default=0_int64)
+      call capnp_message_table(amsg, segs)
+      call capnp_seg_view(segs(1), abytes, amsg)
+      call capnp_message_table(bmsg, segs)
+      call capnp_seg_view(segs(1), bbytes, bmsg)
+      same = associated(abytes) .and. associated(bbytes)
+      n = amsg%fix_a(1)%len
+      if (same) same = n == bmsg%fix_a(1)%len .and. n >= 16_int64
+      if (same) same = n <= size(abytes, kind=int64)
+      if (same) same = n <= size(bbytes, kind=int64)
+      if (same) same = all(abytes(0:n - 1) == bbytes(0:n - 1))
+      call check(error, ea == CAPNP_OK .and. eb == CAPNP_OK .and. err == CAPNP_OK .and. &
+                 same .and. capnp_get_i64(aroot, 0_int64) == 77_int64, &
+                 'loose: store is in the segment')
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+   end subroutine test_prefix_rewind_loose
 
    subroutine pair_open(amsg, bmsg, acur, bcur, aroot, broot, dw, pw, err)
       type(capnp_message_t), intent(inout), target :: amsg, bmsg

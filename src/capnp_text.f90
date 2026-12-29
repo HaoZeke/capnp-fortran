@@ -789,9 +789,12 @@ contains
    logical function prefix_synced(msg, cur) result(ok)
       type(capnp_message_t), intent(in) :: msg
       type(prefix_t), intent(in) :: cur
-      ! A view or a moved segment 1 clears bump_at, and arena_a is no longer
-      ! that segment.
+      ! A view, a moved segment, or a rewind of that segment drops the
+      ! prefix. The cursor may write arena_a only while it is segment 1.
       ok = msg%table_slot == 3 .and. msg%nsegs >= 1 .and. &
+           msg%arena_slot == 1 .and. allocated(msg%arena_a) .and. &
+           msg%fix_a(1)%owned .and. msg%fix_a(1)%pool_chunk == 0 .and. &
+           msg%fix_a(1)%pool_at == 0_int64 .and. &
            msg%bump_gen /= 0_int64 .and. msg%fix_a(1)%bump_at == msg%bump_gen .and. &
            msg%bump_cap == cur%cap .and. &
            msg%bump_len == cur%len .and. msg%fix_a(1)%len == cur%len

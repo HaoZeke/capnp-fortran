@@ -225,6 +225,9 @@ Pre-1.0 minor releases may include breaking API changes.
   A public segment view shorter than the field returns `CAPNP_ERR_BOUNDS` before a write.
   `capnp_arena_alloc_in` on segment 1 drops the prefix.
   `capnp_segment_view` on segment 1 does the same.
+  Rewind drops the prefix when segment 1 is not the arena.
+  A cursor from before that rewind uses the ordinary setter.
+  The stored bytes are in that segment.
   The next store uses the ordinary setter.
 - The call returns the default or `CAPNP_ERR_BOUNDS` for a field load or a field store.
   A pointer store or a copy through that handle does the same.
