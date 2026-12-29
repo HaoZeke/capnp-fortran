@@ -1078,6 +1078,7 @@ contains
 
    !> Inquiry getters over connection state, so callers need not touch
    !> components.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function rpc_conn_alive(conn) result(alive)
       type(rpc_conn_t), intent(in) :: conn
       logical :: alive
@@ -1095,6 +1096,7 @@ contains
       end if
    end function rpc_conn_reason
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function rpc_cap_is_settled(cap) result(settled)
       type(rpc_cap_t), intent(in) :: cap
       logical :: settled
@@ -1808,6 +1810,7 @@ contains
    ! Client side
    ! ------------------------------------------------------------------
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure logical function qslot_ok(conn, qid)
       type(rpc_conn_t), intent(in) :: conn
       integer(int64), intent(in) :: qid
@@ -1817,6 +1820,7 @@ contains
    end function qslot_ok
 
    !> The wire id of our question `q`.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure integer(int64) function qwire(conn, q)
       type(rpc_conn_t), intent(in) :: conn
       integer(int64), intent(in) :: q
@@ -1825,6 +1829,7 @@ contains
       if (conn%questions(int(q))%pipeline_only) qwire = ior(q, QID_HIGH_BIT)
    end function qwire
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure logical function eslot_ok(conn, eid)
       type(rpc_conn_t), intent(in) :: conn
       integer(int64), intent(in) :: eid
@@ -1833,6 +1838,7 @@ contains
       eslot_ok = eid >= 0_int64 .and. eid < int(size(conn%exports), int64)
    end function eslot_ok
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure integer function nexports(conn)
       type(rpc_conn_t), intent(in) :: conn
       nexports = 0
@@ -3678,6 +3684,7 @@ contains
       if (node%refs == 0) node%released = .true.
    end subroutine forget_import_ref
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure logical function result_was_released(slot, i)
       type(rpc_question_slot_t), intent(in) :: slot
       integer, intent(in) :: i
@@ -3688,6 +3695,7 @@ contains
    end function result_was_released
 
    !> Import handle bound to result cap `i`, or -1 when none was bound.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function result_handle(slot, i) result(h)
       type(rpc_question_slot_t), intent(in) :: slot
       integer, intent(in) :: i
@@ -5229,6 +5237,7 @@ contains
       end do
    end subroutine write_pipeline_target
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function hi_bucket(qid) result(b)
       integer(int64), intent(in) :: qid
       integer :: b
@@ -5653,6 +5662,7 @@ contains
       end if
    end function message_body_bytes
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function stream_ready(stream) result(yes)
       type(rpc_stream_t), intent(in) :: stream
       logical :: yes
@@ -6363,6 +6373,7 @@ contains
       end do
    end subroutine pump_finish
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function pump_u32(buf, off) result(v)
       integer(int8), intent(in) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -6418,6 +6429,7 @@ contains
       frame = header + total*CAPNP_WORD_BYTES
    end subroutine pump_measure
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function pump_expected(buf, nbytes) result(words)
       integer(int8), intent(in) :: buf(0:)
       integer(int64), intent(in) :: nbytes
@@ -6441,6 +6453,7 @@ contains
       end do
    end function pump_expected
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function pump_header_bytes(buf, nbytes) result(header)
       integer(int8), intent(in) :: buf(0:)
       integer(int64), intent(in) :: nbytes
@@ -10985,6 +10998,7 @@ contains
    !> True when export `i` has no wire refcount and only answer, deferred
    !> call and dispatch pins: C++ has already freed its id and keeps the
    !> server in the pipeline or the running call.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure logical function export_released(conn, i)
       type(rpc_conn_t), intent(in) :: conn
       integer, intent(in) :: i
@@ -11816,6 +11830,7 @@ contains
       end if
    end function format_disembargo
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function u64_dec(v) result(o)
       integer(int64), intent(in) :: v
       character(len=:), allocatable :: o

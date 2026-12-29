@@ -39,6 +39,7 @@ module capnp_endian
 contains
 
    !> Zero-extend a storage byte to 0..255.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    elemental function cp_u8(b) result(u)
       integer(int8), intent(in) :: b
       integer(int32) :: u
@@ -46,6 +47,7 @@ contains
    end function cp_u8
 
    !> Wrap 0..255 into a storage byte without overflow.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    elemental function cp_i8b(u) result(b)
       integer(int32), intent(in) :: u
       integer(int8) :: b
@@ -55,6 +57,7 @@ contains
       b = int(v, int8)
    end function cp_i8b
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_get_i8(buf, off) result(v)
       integer(int8), intent(in) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -62,6 +65,7 @@ contains
       v = buf(off)
    end function cp_get_i8
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure subroutine cp_put_i8(buf, off, v)
       integer(int8), intent(inout) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -69,6 +73,7 @@ contains
       buf(off) = v
    end subroutine cp_put_i8
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_get_i16 (buf, off) result(v)
       integer(int8), intent(in) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -89,6 +94,7 @@ contains
       v = int(u, int16)
    end function cp_get_i16
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure subroutine cp_put_i16 (buf, off, v)
       integer(int8), intent(inout) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -112,6 +118,7 @@ contains
       end do
    end subroutine cp_put_i16
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_get_i32 (buf, off) result(v)
       integer(int8), intent(in) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -132,6 +139,7 @@ contains
       v = int(u, int32)
    end function cp_get_i32
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure subroutine cp_put_i32 (buf, off, v)
       integer(int8), intent(inout) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -155,6 +163,7 @@ contains
       end do
    end subroutine cp_put_i32
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_get_i64 (buf, off) result(v)
       integer(int8), intent(in) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -174,6 +183,7 @@ contains
       v = int(u, int64)
    end function cp_get_i64
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure subroutine cp_put_i64 (buf, off, v)
       integer(int8), intent(inout) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -211,18 +221,21 @@ contains
       end do
    end subroutine cp_put_i64
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_f32_bits(x) result(b)
       real(real32), intent(in) :: x
       integer(int32) :: b
       b = transfer(x, b)
    end function cp_f32_bits
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_bits_f32 (b) result(x)
       integer(int32), intent(in) :: b
       real(real32) :: x
       x = transfer(b, x)
    end function cp_bits_f32
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_get_f32 (buf, off) result(x)
       integer(int8), intent(in) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -230,6 +243,7 @@ contains
       x = cp_bits_f32 (cp_get_i32 (buf, off))
    end function cp_get_f32
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure subroutine cp_put_f32 (buf, off, x)
       integer(int8), intent(inout) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -237,18 +251,21 @@ contains
       call cp_put_i32 (buf, off, cp_f32_bits(x))
    end subroutine cp_put_f32
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_f64_bits(x) result(b)
       real(real64), intent(in) :: x
       integer(int64) :: b
       b = transfer(x, b)
    end function cp_f64_bits
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_bits_f64 (b) result(x)
       integer(int64), intent(in) :: b
       real(real64) :: x
       x = transfer(b, x)
    end function cp_bits_f64
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_get_f64 (buf, off) result(x)
       integer(int8), intent(in) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -274,6 +291,7 @@ contains
 #endif
    end function cp_get_f64
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure subroutine cp_put_f64 (buf, off, x)
       integer(int8), intent(inout) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -311,18 +329,21 @@ contains
    !> Reinterpret eight contiguous little-endian bytes as an int64.
    !> An explicit-shape dummy lets -O1 load the word at once; a copy
    !> into a local array stores single bytes and stalls the wide load.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_oct_i64(b) result(v)
       integer(int8), intent(in) :: b(8)
       integer(int64) :: v
       v = transfer(b, v)
    end function cp_oct_i64
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_oct_i32(b) result(v)
       integer(int8), intent(in) :: b(4)
       integer(int32) :: v
       v = transfer(b, v)
    end function cp_oct_i32
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_oct_i16(b) result(v)
       integer(int8), intent(in) :: b(2)
       integer(int16) :: v

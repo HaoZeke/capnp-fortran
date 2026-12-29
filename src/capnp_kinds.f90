@@ -76,6 +76,7 @@ module capnp_kinds
 contains
 
    !> Stride of one element, in bits, for a non-composite size code.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function capnp_list_step_bits(esize) result(bits)
       integer, intent(in) :: esize
       integer :: bits

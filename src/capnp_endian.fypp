@@ -40,6 +40,7 @@ module capnp_endian
 contains
 
    !> Zero-extend a storage byte to 0..255.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    elemental function cp_u8(b) result(u)
       integer(int8), intent(in) :: b
       integer(int32) :: u
@@ -47,6 +48,7 @@ contains
    end function cp_u8
 
    !> Wrap 0..255 into a storage byte without overflow.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    elemental function cp_i8b(u) result(b)
       integer(int32), intent(in) :: u
       integer(int8) :: b
@@ -56,6 +58,7 @@ contains
       b = int(v, int8)
    end function cp_i8b
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_get_i8(buf, off) result(v)
       integer(int8), intent(in) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -63,6 +66,7 @@ contains
       v = buf(off)
    end function cp_get_i8
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure subroutine cp_put_i8(buf, off, v)
       integer(int8), intent(inout) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -72,6 +76,7 @@ contains
 
 #:for W in WIDTHS
 #:set NB = W // 8
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_get_i${W}$ (buf, off) result(v)
       integer(int8), intent(in) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -110,6 +115,7 @@ contains
       v = int(u, int${W}$)
    end function cp_get_i${W}$
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure subroutine cp_put_i${W}$ (buf, off, v)
       integer(int8), intent(inout) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -166,18 +172,21 @@ contains
 #:endfor
 #:for W, R in [(32, "real32"), (64, "real64")]
 #:set NB = W // 8
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_f${W}$_bits(x) result(b)
       real(${R}$), intent(in) :: x
       integer(int${W}$) :: b
       b = transfer(x, b)
    end function cp_f${W}$_bits
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_bits_f${W}$ (b) result(x)
       integer(int${W}$), intent(in) :: b
       real(${R}$) :: x
       x = transfer(b, x)
    end function cp_bits_f${W}$
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_get_f${W}$ (buf, off) result(x)
       integer(int8), intent(in) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -207,6 +216,7 @@ contains
 #:endif
    end function cp_get_f${W}$
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure subroutine cp_put_f${W}$ (buf, off, x)
       integer(int8), intent(inout) :: buf(0:)
       integer(int64), intent(in) :: off
@@ -249,18 +259,21 @@ contains
    !> Reinterpret eight contiguous little-endian bytes as an int64.
    !> An explicit-shape dummy lets -O1 load the word at once; a copy
    !> into a local array stores single bytes and stalls the wide load.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_oct_i64(b) result(v)
       integer(int8), intent(in) :: b(8)
       integer(int64) :: v
       v = transfer(b, v)
    end function cp_oct_i64
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_oct_i32(b) result(v)
       integer(int8), intent(in) :: b(4)
       integer(int32) :: v
       v = transfer(b, v)
    end function cp_oct_i32
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function cp_oct_i16(b) result(v)
       integer(int8), intent(in) :: b(2)
       integer(int16) :: v

@@ -522,6 +522,7 @@ contains
    end subroutine px_poll_in
 
    !> Port to network byte order in a signed int16 container.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function htons16(port) result(v)
       integer, intent(in) :: port
       integer(c_int16_t) :: v
@@ -533,6 +534,7 @@ contains
       v = int(u, c_int16_t)
    end function htons16
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function ntohs16(v) result(port)
       integer(c_int16_t), intent(in) :: v
       integer :: port, u, hi, lo
@@ -544,6 +546,7 @@ contains
    end function ntohs16
 
    !> 127.0.0.1 in network byte order.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function htonl_loopback() result(v)
       integer(c_int32_t) :: v
       ! Bytes on the wire: 7f 00 00 01; little-endian container holds

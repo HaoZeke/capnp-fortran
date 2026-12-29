@@ -1432,6 +1432,7 @@ contains
       end if
    end subroutine join_shape
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function quote_len(s) result(n)
       character(len=*), intent(in) :: s
       integer :: n
@@ -2969,6 +2970,7 @@ contains
    end function u16_from_f64
 
    !> Encode follows the message limit. JSON decode stays at 64.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function depth_cap(p) result(lim)
       type(capnp_ptr_t), intent(in) :: p
       integer :: lim
@@ -3705,6 +3707,7 @@ contains
       end do
    end subroutine b64_decode
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function b64_value(ch) result(v)
       character(len=1), intent(in) :: ch
       integer :: v
@@ -3987,6 +3990,7 @@ contains
       end do
    end function data_mode
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure logical function exact_eq(a, b) result(y)
       character(len=*), intent(in) :: a, b
       y = .false.

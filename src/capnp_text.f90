@@ -5660,6 +5660,7 @@ contains
       err = CAPNP_ERR_ARG
    end function enum_by_name
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function next_ind(indent) result(n)
       integer, intent(in) :: indent
       integer :: n
@@ -6676,6 +6677,7 @@ contains
 
    !> Encode follows the message limit. A builder has none; a reader keeps
    !> the limit it was opened with. A handle with no message uses 64.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function depth_cap(p) result(lim)
       type(capnp_ptr_t), intent(in) :: p
       integer :: lim
@@ -6684,6 +6686,7 @@ contains
    end function depth_cap
 
    !> Characters that form one operator token when they sit next to `=`.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function is_op_char(ch) result(y)
       character(len=1), intent(in) :: ch
       logical :: y
@@ -11856,6 +11859,7 @@ contains
       y = .true.
    end function neg_magnitude_ok
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function text_int_body(body) result(y)
       character(len=*), intent(in) :: body
       logical :: y
@@ -11886,6 +11890,7 @@ contains
       y = .true.
    end function text_int_body
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function is_lex_ws(c) result(y)
       character(len=1), intent(in) :: c
       logical :: y
@@ -11893,12 +11898,14 @@ contains
           c == achar(12) .or. c == achar(13)
    end function is_lex_ws
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function is_ident_start(c) result(y)
       character(len=1), intent(in) :: c
       logical :: y
       y = (c >= 'A' .and. c <= 'Z') .or. (c >= 'a' .and. c <= 'z') .or. c == '_'
    end function is_ident_start
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function is_ident_cont(c) result(y)
       character(len=1), intent(in) :: c
       logical :: y
@@ -11906,12 +11913,14 @@ contains
    end function is_ident_cont
 
    !> A byte the Cap'n Proto 1.4.0 lexer can put inside a parenthesized token.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function token_byte(c) result(y)
       character(len=1), intent(in) :: c
       logical :: y
       y = is_ident_cont(c) .or. index('!$%&*+-./:<=>?@^|~()[],', c) > 0
    end function token_byte
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function has_alpha_non_hex(tok) result(y)
       character(len=*), intent(in) :: tok
       logical :: y
@@ -11924,6 +11933,7 @@ contains
       if (is_ident_start(tok(k:k))) y = .true.
    end function has_alpha_non_hex
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function float_from_int(tok) result(y)
       character(len=*), intent(in) :: tok
       logical :: y
@@ -11947,6 +11957,7 @@ contains
       y = .true.
    end function float_from_int
 
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function is_num_start(c) result(y)
       character(len=1), intent(in) :: c
       logical :: y
