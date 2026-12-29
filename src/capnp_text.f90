@@ -858,7 +858,7 @@ contains
    end subroutine prefix_struct
 
    subroutine prefix_root(msg, cur, root, err)
-      type(capnp_message_t), intent(inout) :: msg
+      type(capnp_message_t), intent(inout), target :: msg
       type(prefix_t), intent(in) :: cur
       type(capnp_ptr_t), intent(in) :: root
       integer, intent(out) :: err
@@ -895,7 +895,7 @@ contains
    end subroutine prefix_root
 
    subroutine prefix_bool(msg, cur, root, bit_off, v, def, err)
-      type(capnp_message_t), intent(inout) :: msg
+      type(capnp_message_t), intent(inout), target :: msg
       type(prefix_t), intent(in) :: cur
       type(capnp_ptr_t), intent(in) :: root
       integer(int64), intent(in) :: bit_off
@@ -932,7 +932,7 @@ contains
    end subroutine prefix_bool
 
    subroutine prefix_i64(msg, cur, root, off, iv, def, err)
-      type(capnp_message_t), intent(inout) :: msg
+      type(capnp_message_t), intent(inout), target :: msg
       type(prefix_t), intent(in) :: cur
       type(capnp_ptr_t), intent(in) :: root
       integer(int64), intent(in) :: off, iv, def
@@ -958,7 +958,7 @@ contains
    end subroutine prefix_i64
 
    subroutine prefix_f64(msg, cur, root, off, fv, def, err)
-      type(capnp_message_t), intent(inout) :: msg
+      type(capnp_message_t), intent(inout), target :: msg
       type(prefix_t), intent(in) :: cur
       type(capnp_ptr_t), intent(in) :: root
       integer(int64), intent(in) :: off
@@ -987,7 +987,7 @@ contains
    end subroutine prefix_f64
 
    subroutine prefix_f32(msg, cur, root, off, fv, def, err)
-      type(capnp_message_t), intent(inout) :: msg
+      type(capnp_message_t), intent(inout), target :: msg
       type(prefix_t), intent(in) :: cur
       type(capnp_ptr_t), intent(in) :: root
       integer(int64), intent(in) :: off
@@ -1016,7 +1016,7 @@ contains
    end subroutine prefix_f32
 
    subroutine prefix_put_int(msg, cur, root, pf, iv, err)
-      type(capnp_message_t), intent(inout) :: msg
+      type(capnp_message_t), intent(inout), target :: msg
       type(prefix_t), intent(in) :: cur
       type(capnp_ptr_t), intent(in) :: root
       type(capnp_plan_field_t), intent(in) :: pf
@@ -1234,10 +1234,12 @@ contains
             call capnp_place_list(lst, msg, CAPNP_SZ_FOUR, count, err, zero=.false.)
          end if
          if (err /= CAPNP_OK) return
-         call capnp_setp(root, slot, lst, err)
-         if (err /= CAPNP_OK) return
-         if (count > 0_int64) &
+         ! Fill before capnp_setp, which copies a list placed in another message.
+         if (count > 0_int64) then
             call capnp_list_set_slice_i32(lst, 0_int64, count, vals, err)
+            if (err /= CAPNP_OK) return
+         end if
+         call capnp_setp(root, slot, lst, err)
          call prefix_bind(msg, cur)
          return
       end if

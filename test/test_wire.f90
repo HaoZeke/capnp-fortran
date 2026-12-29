@@ -28,7 +28,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(76))
+      allocate (testsuite(77))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -181,6 +181,8 @@ contains
       testsuite(75)%test => test_prefix_field_span
       testsuite(76)%name = "prefix-contract"
       testsuite(76)%test => test_prefix_contract
+      testsuite(77)%name = "prefix-foreign-root"
+      testsuite(77)%test => test_prefix_foreign_root
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -5308,6 +5310,57 @@ contains
       call capnp_message_free(amsg)
       call capnp_message_free(bmsg)
    end subroutine test_prefix_contract
+
+   !> A handle on another message takes the ordinary setter, not the cursor.
+   subroutine test_prefix_foreign_root(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: amsg, bmsg, cmsg, dmsg
+      type(capnp_ptr_t) :: aroot, broot, croot, droot, lst
+      type(prefix_t) :: acur, bcur, ccur, dcur
+      type(capnp_plan_field_t) :: pf
+      integer(int8), allocatable :: snap(:)
+      integer(int32) :: vals(0:1)
+      integer :: err, ea, eb
+      vals = [5_int32, 6_int32]
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 1, err)
+      call pair_open(cmsg, dmsg, ccur, dcur, croot, droot, 1, 1, err)
+      call check(error, err == CAPNP_OK, 'foreign: open')
+      if (allocated(error)) return
+      snap = amsg%arena_a(0:amsg%fix_a(1)%len - 1)
+      call prefix_i64(amsg, acur, broot, 0_int64, 77_int64, 0_int64, ea)
+      call capnp_set_i64(droot, 0_int64, 77_int64, eb, default=0_int64)
+      call prefix_bool(amsg, acur, broot, 64_int64, .true., .false., ea)
+      call capnp_set_bool(droot, 64_int64, .true., eb, default=.false.)
+      pf%tw = TYPE_INT64
+      pf%off = 0_int64
+      call prefix_put_int(amsg, acur, broot, pf, 78_int64, ea)
+      call capnp_set_i64(droot, 0_int64, 78_int64, eb, default=0_int64)
+      call prefix_text(amsg, acur, broot, 0, 'hi', ea)
+      call capnp_set_text(droot, 0, 'hi', eb)
+      call check(error, ea == eb .and. ea == CAPNP_OK, 'foreign: text')
+      if (allocated(error)) return
+      call check(error, size(snap) == 24 .and. amsg%fix_a(1)%len == 24_int64 .and. &
+                 all(amsg%arena_a(0:23) == snap) .and. &
+                 capnp_get_i64(broot, 0_int64) == capnp_get_i64(droot, 0_int64), &
+                 'foreign: stores land in the handle message')
+      if (allocated(error)) return
+      call prefix_i32_list(amsg, acur, broot, 0, 2_int64, vals, ea)
+      lst = capnp_getp(broot, 0, err)
+      call check(error, ea == CAPNP_OK .and. all(amsg%arena_a(0:23) == snap) .and. &
+                 capnp_list_len(lst) == 2_int64 .and. &
+                 capnp_list_get_i32(lst, 0_int64, err) == 5_int32 .and. &
+                 capnp_list_get_i32(lst, 1_int64, err) == 6_int32, 'foreign: list values')
+      if (allocated(error)) return
+      call prefix_root(amsg, acur, broot, ea)
+      call capnp_set_root(cmsg, droot, eb)
+      croot = capnp_root(amsg, err)
+      call check(error, ea == eb .and. ea == CAPNP_OK .and. &
+                 capnp_get_i64(croot, 0_int64) == 78_int64, 'foreign: root copies')
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+      call capnp_message_free(cmsg)
+      call capnp_message_free(dmsg)
+   end subroutine test_prefix_foreign_root
 
    subroutine pair_open(amsg, bmsg, acur, bcur, aroot, broot, dw, pw, err)
       type(capnp_message_t), intent(inout), target :: amsg, bmsg
