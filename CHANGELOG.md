@@ -217,12 +217,14 @@ Pre-1.0 minor releases may include breaking API changes.
   A live struct on segment 1 uses the fast path.
   The bump generation must still name that segment.
   Every other call uses the ordinary setter.
-  `prefix_fit` still reads the bump length on that fast path.
+  The fast path still reads the bump length before each store.
+  A handle on another message uses the ordinary setter.
   A cold `prefix_i32_list` calls `capnp_seg_live` before `capnp_place_list`.
   A composite list host returns `CAPNP_ERR_KIND` before any write.
   A message with 0 segments returns `CAPNP_ERR_BOUNDS` before a prefix store writes.
   A public segment view shorter than the field returns `CAPNP_ERR_BOUNDS` before a write.
   `capnp_arena_alloc_in` on segment 1 drops the prefix.
+  `capnp_segment_view` on segment 1 does the same.
   The next store uses the ordinary setter.
 - The call returns the default or `CAPNP_ERR_BOUNDS` for a field load or a field store.
   A pointer store or a copy through that handle does the same.
