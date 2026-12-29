@@ -97,28 +97,28 @@ Every c-capnproto encode wrote the full message.
 
 | Row | N | develop | capnp-fortran | c-capnproto |
 |-----+---+---------+---------------+-------------|
-| text decode | 4 | 11778 | 559 | 1636 |
-| text decode | 256 | 129278 | 2072 | 25343 |
-| text decode | 4096 | 2077635 | 26783 | 378021 |
-| JSON decode | 4 | 11418 | 574 | 2285 |
-| JSON decode | 256 | 59481 | 2146 | 31202 |
-| JSON decode | 4096 | 819057 | 26843 | 478344 |
-| text encode | 4 | 8184 | 411 | 813 |
-| text encode | 256 | 39939 | 1931 | 13162 |
-| text encode | 4096 | 511238 | 34433 | 199797 |
-| JSON encode | 4 | 15114 | 538 | 1248 |
-| JSON encode | 256 | 46839 | 2016 | 15255 |
-| JSON encode | 4096 | 583850 | 33975 | 233383 |
+| text decode | 4 | 11692 | 570 | 1653 |
+| text decode | 256 | 123588 | 2031 | 24926 |
+| text decode | 4096 | 1993185 | 24940 | 369468 |
+| JSON decode | 4 | 11436 | 583 | 2264 |
+| JSON decode | 256 | 59187 | 2072 | 30954 |
+| JSON decode | 4096 | 824853 | 27349 | 473119 |
+| text encode | 4 | 8348 | 425 | 837 |
+| text encode | 256 | 40656 | 1971 | 15518 |
+| text encode | 4096 | 517455 | 34521 | 241934 |
+| JSON encode | 4 | 15270 | 550 | 1274 |
+| JSON encode | 256 | 48112 | 2035 | 16684 |
+| JSON encode | 4096 | 596286 | 33912 | 252591 |
 
-Decode of 4096 text elements takes 26783 ns, which is 0.071 of
+Decode of 4096 text elements takes 24940 ns, which is 0.068 of
 c-capnproto and 0.013 of develop.
-JSON decode at 4096 elements takes 26843 ns, 0.056 of c-capnproto,
+JSON decode at 4096 elements takes 27349 ns, 0.058 of c-capnproto,
 0.033 of develop.
-Encoding 4096 text elements takes 34433 ns, 0.172 of c-capnproto,
+Encoding 4096 text elements takes 34521 ns, 0.143 of c-capnproto,
 0.067 of develop.
-The 4096 JSON encode takes 33975 ns, 0.146 of c-capnproto, 0.058 of
+The 4096 JSON encode takes 33912 ns, 0.134 of c-capnproto, 0.057 of
 develop.
-The 4-element rows are 559 ns, 574 ns, 411 ns, and 538 ns.
+The 4-element rows are 570 ns, 583 ns, 425 ns, and 550 ns.
 Each is below the c-capnproto time.
 
 The table includes these 0.5.0 checks.
@@ -159,6 +159,9 @@ A message with 0 segments returns =CAPNP_ERR_BOUNDS= before a prefix store write
 A public segment view shorter than the field returns =CAPNP_ERR_BOUNDS= before a write.
 =capnp_arena_alloc_in= on segment 1 drops the prefix.
 =capnp_segment_view= on segment 1 does the same.
+Rewind drops the prefix when segment 1 is not the arena.
+A cursor from before that rewind uses the ordinary setter.
+The stored bytes are in that segment.
 The next store uses the ordinary setter.
 
 #+include: "../../example/bulk_list/bulk_list.f90" src fortran
