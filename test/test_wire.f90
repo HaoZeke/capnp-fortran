@@ -28,7 +28,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(77))
+      allocate (testsuite(78))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -183,6 +183,8 @@ contains
       testsuite(76)%test => test_prefix_contract
       testsuite(77)%name = "prefix-foreign-root"
       testsuite(77)%test => test_prefix_foreign_root
+      testsuite(78)%name = "prefix-struct-view"
+      testsuite(78)%test => test_prefix_struct_view
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -5361,6 +5363,36 @@ contains
       call capnp_message_free(cmsg)
       call capnp_message_free(dmsg)
    end subroutine test_prefix_foreign_root
+
+   !> A cursor kept across a segment view does not place past the view.
+   subroutine test_prefix_struct_view(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: amsg, bmsg
+      type(capnp_ptr_t) :: aroot, broot
+      type(prefix_t) :: acur, bcur
+      type(capnp_segment_t), pointer :: segs(:)
+      integer(int8), target :: abuf(0:15), bbuf(0:15)
+      integer(int8), pointer :: aptr(:), bptr(:)
+      integer :: err, ea, eb
+      call pair_open(amsg, bmsg, acur, bcur, aroot, broot, 1, 0, err)
+      call check(error, err == CAPNP_OK .and. amsg%fix_a(1)%len == 16_int64, 'view: open')
+      if (allocated(error)) return
+      abuf = amsg%arena_a(0:15)
+      bbuf = bmsg%arena_a(0:15)
+      aptr => abuf
+      bptr => bbuf
+      call capnp_message_table(amsg, segs)
+      call capnp_segment_view(segs(1), aptr, 16_int64)
+      call capnp_message_table(bmsg, segs)
+      call capnp_segment_view(segs(1), bptr, 16_int64)
+      call prefix_struct(amsg, acur, aroot, 4, 0, ea)
+      call capnp_place_struct(broot, bmsg, 4, 0, eb)
+      call check(error, ea == eb .and. aroot%seg == broot%seg .and. &
+                 amsg%nsegs == bmsg%nsegs .and. amsg%fix_a(1)%len == 16_int64, &
+                 'view: struct placed like capnp_place_struct')
+      call capnp_message_free(amsg)
+      call capnp_message_free(bmsg)
+   end subroutine test_prefix_struct_view
 
    subroutine pair_open(amsg, bmsg, acur, bcur, aroot, broot, dw, pw, err)
       type(capnp_message_t), intent(inout), target :: amsg, bmsg
