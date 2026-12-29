@@ -316,7 +316,8 @@ contains
             cycle
          end if
          if (c == ')' .or. c == ']') then
-            if (depth == 0 .or. c /= close_stk(depth)) return
+            if (depth == 0) return
+            if (c /= close_stk(depth)) return
             depth = depth - 1
             i = i + 1
             cycle
@@ -556,7 +557,8 @@ contains
             cycle
          end if
          if (c == ')' .or. c == ']') then
-            if (depth == 0 .or. c /= close_stk(depth)) return
+            if (depth == 0) return
+            if (c /= close_stk(depth)) return
             depth = depth - 1
             i = i + 1
             cycle
