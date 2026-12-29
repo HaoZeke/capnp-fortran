@@ -981,7 +981,8 @@ contains
          return
       end if
       call spit(tmp//'/ut.txt', text, err)
-      cpp_ok = sh('capnp convert text:canonical schema/codec.capnp '//tname &
+      cpp_ok = sh('INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
+         //' && capnp convert -I"$INC" text:canonical schema/codec.capnp '//tname &
          //' < '//tmp//'/ut.txt > '//tmp//'/ut.can 2>'//tmp//'/ut.err')
       call capnp_text_decode(schema, idx, text, decoded, err)
       ours_ok = err == CAPNP_OK
@@ -2893,7 +2894,8 @@ contains
             return
          end if
          if (.not. sh(cap_setup() &
-            //' && capnp convert json:json --short schema/codec.capnp Sample' &
+            //' && INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
+            //' && capnp convert -I"$INC" json:json --short schema/codec.capnp Sample' &
             //' < '//tmp//'/js.in > '//tmp//'/js.ref 2>'//tmp//'/js.rerr; echo $? > ' &
             //tmp//'/js.ref.rc' &
             //' && "$CAP" convert json:json --short schema/codec.capnp Sample' &
@@ -2940,7 +2942,8 @@ contains
          if (.not. sh(cap_setup() &
             //' && { "$CAP" convert --quiet text:text schema/codec.capnp Sample' &
             //' < '//tmp//'/tn.in > '//tmp//'/tn.o 2>/dev/null; echo $? >> '//tmp//'/tn.o; }' &
-            //' && { capnp convert --quiet text:text schema/codec.capnp Sample' &
+            //' && INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
+            //' && { capnp convert -I"$INC" --quiet text:text schema/codec.capnp Sample' &
             //' < '//tmp//'/tn.in > '//tmp//'/tn.r 2>/dev/null; echo $? >> '//tmp//'/tn.r; }' &
             //' && cmp -s '//tmp//'/tn.o '//tmp//'/tn.r')) then
             call test_failed(error, 'cli-text-nul: '//label)
@@ -4632,7 +4635,7 @@ contains
          'if once(cap, ["encode", "-I", inc, "--quiet", S, T], b"")[0] != 1: sys.exit(1)'//achar(10)// &
          'z = bytes(8)'//achar(10)// &
          'for spec in ("binary:text", "binary:binary", "binary:flat", "binary:packed"):'//achar(10)// &
-         '    args = ["convert", spec, S, T]'//achar(10)// &
+         '    args = ["convert", "-I", inc, spec, S, T]'//achar(10)// &
          '    if once("capnp", args, z) != once(cap, args, z): sys.exit(1)'//achar(10)// &
          'PY')) then
          call test_failed(error, 'quiet empty stream')
@@ -4686,16 +4689,17 @@ contains
          return
       end if
       if (.not. sh('mkdir -p '//tmp//' && '//cap_setup() &
-         //' && export CAP' &
+         //' && export CAP INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
          //' && python3 - <<''PY'''//achar(10)// &
          'import os, subprocess, sys'//achar(10)// &
          'cap = os.environ["CAP"]'//achar(10)// &
+         'inc = os.environ["INC"]'//achar(10)// &
          'raw = b"(vls = [" + b", ".join([b"void"] * 64) + b"])\n"'//achar(10)// &
          'def run(tool, args, data):'//achar(10)// &
          '    p = subprocess.run([tool, *args], input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)'//achar(10)// &
          '    return p.returncode, p.stdout'//achar(10)// &
          'for extra in ([], ["--short"]):'//achar(10)// &
-         '    args = ["convert", *extra, "text:json", "schema/codec.capnp", "VoidPayload"]'//achar(10)// &
+         '    args = ["convert", "-I", inc, *extra, "text:json", "schema/codec.capnp", "VoidPayload"]'//achar(10)// &
          '    if run("capnp", args, raw) != run(cap, args, raw): sys.exit(1)'//achar(10)// &
          'PY')) then
          call test_failed(error, 'void list json')
