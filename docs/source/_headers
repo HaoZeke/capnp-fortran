@@ -7,7 +7,12 @@
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=3600
 
-/*.json
+/badge-endpoint.json
+  Content-Type: application/json; charset=utf-8
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=3600
+
+/uses-badge-endpoint.json
   Content-Type: application/json; charset=utf-8
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=3600
