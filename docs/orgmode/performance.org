@@ -14,6 +14,7 @@ then copy.
 | =capnp_list_set_slice_<T>= / =capnp_list_get_slice_<T>= | =count= elements from =offset= |
 | =capnp_list_set_all_<U>= | the whole list, after a length check, through the slice copy |
 | =capnp_list_get_all_<U>= | allocates =arr=, then reads 1 element at a time |
+| =capnp_list_view= with =capnp_view_get_<T>= / =capnp_view_set_<T>= | 1 element per call, after the list is checked once |
 | =capnp_list_set_struct_i32= | one =int32= field in every struct-list element |
 | =capnp_list_set_text_dec= | one text element from a lead, a decimal, and a trail |
 | =capnp_list_set_text_decs= | that text form for every element |

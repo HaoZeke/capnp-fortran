@@ -265,6 +265,21 @@ Element reads also work through schema-evolution views.
 A primitive list can be read as a struct.
 A composite list can be read as a primitive via field =@0=.
 
+=capnp_list_view(p, v, err)= opens the list =p= once into a =type(capnp_list_view_t)= value =v=.
+=capnp_view_get_<T>(v, i, err)= and =capnp_view_set_<T>(v, i, x, err)= then index it.
+=<T>= is i8, i16, i32, i64, f32, or f64, and =i= is =integer(int64)=.
+Each call returns the value, the error, and the message bytes that =capnp_list_get_<T>= or =capnp_list_set_<T>= on =p= would at that moment.
+That includes a later allocation, a new segment, =capnp_seg_reserve=, a frozen handle, a freed or reinitialised message, the wrong =<T>=, and an index outside the list.
+The view checks the list kind, the element size, the offset alignment, and the list's end once.
+Each call checks the index, the element size, the message generation, and the segment storage, then reads or writes the element.
+A call that fails one of those checks runs =capnp_list_get_<T>= or =capnp_list_set_<T>= on the stored handle.
+The direct reads cover the default builder's segment 1, a later segment held in its own block, a segment that is a view of caller bytes, and a segment in the message arena.
+The direct writes cover the default builder's segment 1 and a later segment held in its own block.
+=capnp_view_len(v)= is the element count, or -1 for a view that is not open.
+=capnp_list_view= returns =CAPNP_ERR_KIND= when =p= has no message or is not a list, =CAPNP_ERR_ARG= for a handle whose pointer has not been read yet, and =CAPNP_ERR_BOUNDS= when the message was freed or reinitialised after =p= was made.
+A failed open leaves =v= closed, and every call on a closed view returns =CAPNP_ERR_KIND= without reading the message.
+A bit list, a pointer list, a composite list, and a void list open, and their element calls always run the checked procedures.
+
 =capnp_list_get_items_<T>= copies one whole list into =arr=.
 =capnp_list_set_items_<T>= writes one whole list from =arr=.
 =size(arr)= equals the list length for those two calls.
