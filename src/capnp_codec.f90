@@ -2195,22 +2195,27 @@ contains
       integer(int64), intent(in) :: mant
       integer, intent(in) :: k
       integer(int64), intent(out) :: out(SIG_LIMB)
-      integer(int64) :: lo, hi, acc, carry
+      integer(int64) :: lo, hi, acc, carry, pl, ph
       integer :: i
+      ! Products stay below 2^48, so no sum overflows integer(int64).
       lo = iand(mant, SIG_MASK)
       hi = shiftr(mant, 32)
       carry = 0_int64
       do i = 1, SIG_LIMB
-         acc = sig_pow5(i, k)*lo + carry
+         pl = sig_pow5(i, k)*iand(lo, 65535_int64)
+         ph = sig_pow5(i, k)*shiftr(lo, 16)
+         acc = pl + shiftl(iand(ph, 65535_int64), 16) + carry
          out(i) = iand(acc, SIG_MASK)
-         carry = shiftr(acc, 32)
+         carry = shiftr(acc, 32) + shiftr(ph, 16)
       end do
       if (hi == 0_int64) return
       carry = 0_int64
       do i = 1, SIG_LIMB - 1
-         acc = out(i + 1) + sig_pow5(i, k)*hi + carry
+         pl = sig_pow5(i, k)*iand(hi, 65535_int64)
+         ph = sig_pow5(i, k)*shiftr(hi, 16)
+         acc = out(i + 1) + pl + shiftl(iand(ph, 65535_int64), 16) + carry
          out(i + 1) = iand(acc, SIG_MASK)
-         carry = shiftr(acc, 32)
+         carry = shiftr(acc, 32) + shiftr(ph, 16)
       end do
    end subroutine sig_mul_mant
 
