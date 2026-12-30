@@ -3,23 +3,19 @@
     <nav class="manual-services" aria-label="Site services">
       <a href="https://antics.turtletech.us/share/65b26def-c78a-49bd-9003-50da4f121837">
         <img src="{{ pathto('_static/badges/antics-badge.svg', 1) }}" alt="Stats by Antics"
-             width="172" height="36" loading="lazy">
+             width="172" height="36" loading="lazy" referrerpolicy="no-referrer">
       </a>
       <a href="{{ 'https://scimap.rgoswami.me/reports/capnp-fortran#adoption' if pagename == 'stats' else pathto('stats') }}">
         <img src="{{ pathto('_static/badges/meerkat-badge.svg', 1) }}" alt="Tracked with Meerkat"
-             width="188" height="36" loading="lazy">
+             width="188" height="36" loading="lazy" referrerpolicy="no-referrer">
       </a>
       <a href="https://snapper.turtletech.us/community/">
         <img src="{{ pathto('_static/badges/snapper-badge.svg', 1) }}" alt="Read with Snapper"
-             width="176" height="36" loading="lazy">
+             width="176" height="36" loading="lazy" referrerpolicy="no-referrer">
       </a>
       <a href="{{ 'https://scimap.rgoswami.me/reports/capnp-fortran#citation' if pagename == 'citing' else pathto('citing') }}">
         <img src="{{ pathto('_static/badges/ookcite-badge.svg', 1) }}" alt="Cite with OokCite"
-             width="172" height="36" loading="lazy">
-      </a>
-      <a href="https://scimap.rgoswami.me/#repo=capnp-fortran">
-        <img src="{{ pathto('_static/badges/scimap-badge.svg', 1) }}" alt="Mapped on SciMap"
-             width="184" height="36" loading="lazy">
+             width="172" height="36" loading="lazy" referrerpolicy="no-referrer">
       </a>
       <button type="button" class="sembr-toggle" aria-pressed="false">
         One sentence per line <span class="sembr-state">off</span>
