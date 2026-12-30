@@ -3,6 +3,9 @@
   {%- set page_desc = (meta.description|replace('\n', ' ') if (meta and meta.description) else default_desc) -%}
   {%- set og_img = "https://capnp-fortran.rgoswami.me/_static/og-card.png" -%}
   <meta name="description" content="{{ page_desc|e }}"/>
+  <link rel="alternate" type="text/markdown" href="https://capnp-fortran.rgoswami.me/llms.txt" title="Markdown documentation index"/>
+  <link rel="describedby" type="application/ld+json" href="https://capnp-fortran.rgoswami.me/codemeta.json"/>
+  <link rel="describedby" type="text/yaml" href="https://capnp-fortran.rgoswami.me/CITATION.cff"/>
   <meta property="og:type" content="website"/>
   <meta property="og:site_name" content="capnp-fortran"/>
   {%- if pageurl %}
@@ -20,8 +23,11 @@
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
+    "@type": "SoftwareSourceCode",
     "name": "capnp-fortran",
+    "version": "{{ release|e }}",
+    "license": "https://spdx.org/licenses/MIT",
+    "programmingLanguage": "Fortran",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Cross-platform",
     "url": "https://capnp-fortran.rgoswami.me/",
@@ -29,6 +35,7 @@
     "description": "Cap'n Proto schema compiler plugin and zero-copy serialization bindings for modern Fortran.",
     "author": {
       "@type": "Person",
+      "@id": "https://orcid.org/0000-0002-2393-8056",
       "name": "Rohit Goswami",
       "url": "https://rgoswami.me/"
     }

@@ -8,8 +8,11 @@
 
 Docs: https://capnp-fortran.rgoswami.me/
 Full docs: https://capnp-fortran.rgoswami.me/llms-full.txt
+Markdown negotiation: send `Accept: text/markdown` to any manual URL for per-page Markdown mirrors
 Repo: https://github.com/HaoZeke/capnp-fortran
-CITATION.cff: https://github.com/HaoZeke/capnp-fortran/blob/main/CITATION.cff
+CITATION.cff: https://capnp-fortran.rgoswami.me/CITATION.cff
+CodeMeta 3.0: https://capnp-fortran.rgoswami.me/codemeta.json
+Agent Skills discovery: https://capnp-fortran.rgoswami.me/.well-known/agent-skills/index.json
 Context7: /haozeke/capnp-fortran
 SciMap card: https://scimap.rgoswami.me/#repo=capnp-fortran
 SciMap integration guide: https://scimap.rgoswami.me/integrate/capnp-fortran/llms.txt
@@ -68,11 +71,12 @@ per-element loop. The program prints `11`.
 
 ## Badges and backlinks
 
-Use self-hosted SVGs from `capnp-fortran.rgoswami.me` or ecosystem badges from `scimap.rgoswami.me/badges`:
+Use self-hosted SVGs from `capnp-fortran.rgoswami.me` (dark and light variants) or ecosystem badges from `scimap.rgoswami.me/badges`:
 
-- 20px downstream README shield: `https://capnp-fortran.rgoswami.me/uses-capnp-fortran.svg`
-- 20px project README shield: `https://capnp-fortran.rgoswami.me/capnp-fortran-shield.svg`
-- 36px documentation pill: `https://capnp-fortran.rgoswami.me/capnp-fortran-badge.svg`
+- 20px downstream README shield (dark / light): `https://capnp-fortran.rgoswami.me/uses-capnp-fortran.svg` / `https://capnp-fortran.rgoswami.me/uses-capnp-fortran-light.svg`
+- 20px project README shield (dark / light): `https://capnp-fortran.rgoswami.me/capnp-fortran-shield.svg` / `https://capnp-fortran.rgoswami.me/capnp-fortran-shield-light.svg`
+- 36px documentation pill (dark / light): `https://capnp-fortran.rgoswami.me/capnp-fortran-badge.svg` / `https://capnp-fortran.rgoswami.me/capnp-fortran-badge-light.svg`
+- Shields.io JSON endpoints: `https://capnp-fortran.rgoswami.me/badge-endpoint.json` and `https://capnp-fortran.rgoswami.me/uses-badge-endpoint.json`
 - SciMap downstream shield: `https://scimap.rgoswami.me/badges/uses-capnp-fortran.svg`
 - SciMap multi-package badge builder: `https://scimap.rgoswami.me/badges#stack=capnp-fortran`
 
@@ -81,9 +85,14 @@ Markdown (20px README shield):
 [![Uses capnp-fortran](https://capnp-fortran.rgoswami.me/uses-capnp-fortran.svg)](https://capnp-fortran.rgoswami.me/)
 ```
 
-HTML (36px footer pill):
+Markdown (Shields.io endpoint):
+```markdown
+[![Uses capnp-fortran](https://img.shields.io/endpoint?url=https://capnp-fortran.rgoswami.me/uses-badge-endpoint.json)](https://capnp-fortran.rgoswami.me/)
+```
+
+HTML (36px adaptive dark/light footer pill):
 ```html
-<a href="https://capnp-fortran.rgoswami.me/"><img src="https://capnp-fortran.rgoswami.me/capnp-fortran-badge.svg" width="196" height="36" alt="capnp-fortran: native Fortran Cap'n Proto" loading="lazy" referrerpolicy="no-referrer"></a>
+<a href="https://capnp-fortran.rgoswami.me/"><picture><source media="(prefers-color-scheme: light)" srcset="https://capnp-fortran.rgoswami.me/capnp-fortran-badge-light.svg"><img src="https://capnp-fortran.rgoswami.me/capnp-fortran-badge.svg" width="212" height="36" alt="capnp-fortran: native Fortran Cap'n Proto" loading="lazy" referrerpolicy="no-referrer"></picture></a>
 ```
 
 Org-mode:
