@@ -3765,78 +3765,54 @@ contains
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       integer(int${W}$) :: v
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
 #:if W > 8
       integer(int${W}$), pointer :: wv
 #:endif
       err = CAPNP_OK
       v = 0_int${W}$
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == ${ESZ}$) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(${NB}$, int64)) then
-                           span = ((p%nelem*int(${NB}$, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(${NB}$, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(${NB}$, int64)) then
-                                                if (at <= nlen - int(${NB}$, int64)) then
-                                                   if (cp_host_le) then
-#:if W == 8
-                                                      v = p%msg%fix_a(p%seg)%loose(at)
-                                                      return
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+#:if W > 8
+                     if (p%off >= 0_int64 .and. iand(p%off, int(${NB}$ - 1, int64)) == 0_int64) then
 #:else
-                                                      if (iand(at, int(${NB}$ - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         v = wv
-                                                         return
-                                                      end if
+                     if (p%off >= 0_int64) then
 #:endif
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(${NB}$, int64)) then
+                                       at = p%off + i*int(${NB}$, int64)
+#:if W == 8
+                                       v = p%msg%fix_a(2)%loose(at)
+#:else
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       v = wv
+#:endif
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(${NB}$, int64)) then
-                                                   if (at <= nlen - int(${NB}$, int64)) then
-                                                      if (cp_host_le) then
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(${NB}$, int64)) then
+                                       at = p%off + i*int(${NB}$, int64)
 #:if W == 8
-                                                         v = p%msg%arena_a(at)
-                                                         return
+                                       v = p%msg%arena_a(at)
 #:else
-                                                         if (iand(at, int(${NB}$ - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            v = wv
-                                                            return
-                                                         end if
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       v = wv
 #:endif
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                                       return
                                     end if
                                  end if
                               end if
@@ -3856,77 +3832,53 @@ contains
       integer(int64), intent(in) :: i
       integer(int${W}$), intent(in) :: v
       integer, intent(out) :: err
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
 #:if W > 8
       integer(int${W}$), pointer :: wv
 #:endif
       err = CAPNP_OK
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == ${ESZ}$) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(${NB}$, int64)) then
-                           span = ((p%nelem*int(${NB}$, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(${NB}$, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(${NB}$, int64)) then
-                                                if (at <= nlen - int(${NB}$, int64)) then
-                                                   if (cp_host_le) then
-#:if W == 8
-                                                      p%msg%fix_a(p%seg)%loose(at) = v
-                                                      return
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+#:if W > 8
+                     if (p%off >= 0_int64 .and. iand(p%off, int(${NB}$ - 1, int64)) == 0_int64) then
 #:else
-                                                      if (iand(at, int(${NB}$ - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         wv = v
-                                                         return
-                                                      end if
+                     if (p%off >= 0_int64) then
 #:endif
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(${NB}$, int64)) then
+                                       at = p%off + i*int(${NB}$, int64)
+#:if W == 8
+                                       p%msg%fix_a(2)%loose(at) = v
+#:else
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       wv = v
+#:endif
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(${NB}$, int64)) then
-                                                   if (at <= nlen - int(${NB}$, int64)) then
-                                                      if (cp_host_le) then
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(${NB}$, int64)) then
+                                       at = p%off + i*int(${NB}$, int64)
 #:if W == 8
-                                                         p%msg%arena_a(at) = v
-                                                         return
+                                       p%msg%arena_a(at) = v
 #:else
-                                                         if (iand(at, int(${NB}$ - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            wv = v
-                                                            return
-                                                         end if
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       wv = v
 #:endif
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                                       return
                                     end if
                                  end if
                               end if

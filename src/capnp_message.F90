@@ -4242,59 +4242,37 @@ contains
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       integer(int8) :: v
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       err = CAPNP_OK
       v = 0_int8
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_BYTE) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(1, int64)) then
-                           span = ((p%nelem*int(1, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(1, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(1, int64)) then
-                                                if (at <= nlen - int(1, int64)) then
-                                                   if (cp_host_le) then
-                                                      v = p%msg%fix_a(p%seg)%loose(at)
-                                                      return
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(1, int64)) then
+                                       at = p%off + i*int(1, int64)
+                                       v = p%msg%fix_a(2)%loose(at)
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(1, int64)) then
-                                                   if (at <= nlen - int(1, int64)) then
-                                                      if (cp_host_le) then
-                                                         v = p%msg%arena_a(at)
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(1, int64)) then
+                                       at = p%off + i*int(1, int64)
+                                       v = p%msg%arena_a(at)
+                                       return
                                     end if
                                  end if
                               end if
@@ -4314,58 +4292,36 @@ contains
       integer(int64), intent(in) :: i
       integer(int8), intent(in) :: v
       integer, intent(out) :: err
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       err = CAPNP_OK
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_BYTE) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(1, int64)) then
-                           span = ((p%nelem*int(1, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(1, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(1, int64)) then
-                                                if (at <= nlen - int(1, int64)) then
-                                                   if (cp_host_le) then
-                                                      p%msg%fix_a(p%seg)%loose(at) = v
-                                                      return
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(1, int64)) then
+                                       at = p%off + i*int(1, int64)
+                                       p%msg%fix_a(2)%loose(at) = v
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(1, int64)) then
-                                                   if (at <= nlen - int(1, int64)) then
-                                                      if (cp_host_le) then
-                                                         p%msg%arena_a(at) = v
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(1, int64)) then
+                                       at = p%off + i*int(1, int64)
+                                       p%msg%arena_a(at) = v
+                                       return
                                     end if
                                  end if
                               end if
@@ -5018,66 +4974,40 @@ contains
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       integer(int16) :: v
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       integer(int16), pointer :: wv
       err = CAPNP_OK
       v = 0_int16
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_TWO) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(2, int64)) then
-                           span = ((p%nelem*int(2, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(2, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(2, int64)) then
-                                                if (at <= nlen - int(2, int64)) then
-                                                   if (cp_host_le) then
-                                                      if (iand(at, int(2 - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         v = wv
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64 .and. iand(p%off, int(2 - 1, int64)) == 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(2, int64)) then
+                                       at = p%off + i*int(2, int64)
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       v = wv
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(2, int64)) then
-                                                   if (at <= nlen - int(2, int64)) then
-                                                      if (cp_host_le) then
-                                                         if (iand(at, int(2 - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            v = wv
-                                                            return
-                                                         end if
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(2, int64)) then
+                                       at = p%off + i*int(2, int64)
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       v = wv
+                                       return
                                     end if
                                  end if
                               end if
@@ -5097,65 +5027,39 @@ contains
       integer(int64), intent(in) :: i
       integer(int16), intent(in) :: v
       integer, intent(out) :: err
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       integer(int16), pointer :: wv
       err = CAPNP_OK
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_TWO) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(2, int64)) then
-                           span = ((p%nelem*int(2, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(2, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(2, int64)) then
-                                                if (at <= nlen - int(2, int64)) then
-                                                   if (cp_host_le) then
-                                                      if (iand(at, int(2 - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         wv = v
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64 .and. iand(p%off, int(2 - 1, int64)) == 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(2, int64)) then
+                                       at = p%off + i*int(2, int64)
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       wv = v
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(2, int64)) then
-                                                   if (at <= nlen - int(2, int64)) then
-                                                      if (cp_host_le) then
-                                                         if (iand(at, int(2 - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            wv = v
-                                                            return
-                                                         end if
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(2, int64)) then
+                                       at = p%off + i*int(2, int64)
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       wv = v
+                                       return
                                     end if
                                  end if
                               end if
@@ -5800,66 +5704,40 @@ contains
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       integer(int32) :: v
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       integer(int32), pointer :: wv
       err = CAPNP_OK
       v = 0_int32
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_FOUR) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(4, int64)) then
-                           span = ((p%nelem*int(4, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(4, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(4, int64)) then
-                                                if (at <= nlen - int(4, int64)) then
-                                                   if (cp_host_le) then
-                                                      if (iand(at, int(4 - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         v = wv
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64 .and. iand(p%off, int(4 - 1, int64)) == 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(4, int64)) then
+                                       at = p%off + i*int(4, int64)
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       v = wv
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(4, int64)) then
-                                                   if (at <= nlen - int(4, int64)) then
-                                                      if (cp_host_le) then
-                                                         if (iand(at, int(4 - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            v = wv
-                                                            return
-                                                         end if
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(4, int64)) then
+                                       at = p%off + i*int(4, int64)
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       v = wv
+                                       return
                                     end if
                                  end if
                               end if
@@ -5879,65 +5757,39 @@ contains
       integer(int64), intent(in) :: i
       integer(int32), intent(in) :: v
       integer, intent(out) :: err
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       integer(int32), pointer :: wv
       err = CAPNP_OK
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_FOUR) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(4, int64)) then
-                           span = ((p%nelem*int(4, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(4, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(4, int64)) then
-                                                if (at <= nlen - int(4, int64)) then
-                                                   if (cp_host_le) then
-                                                      if (iand(at, int(4 - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         wv = v
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64 .and. iand(p%off, int(4 - 1, int64)) == 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(4, int64)) then
+                                       at = p%off + i*int(4, int64)
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       wv = v
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(4, int64)) then
-                                                   if (at <= nlen - int(4, int64)) then
-                                                      if (cp_host_le) then
-                                                         if (iand(at, int(4 - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            wv = v
-                                                            return
-                                                         end if
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(4, int64)) then
+                                       at = p%off + i*int(4, int64)
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       wv = v
+                                       return
                                     end if
                                  end if
                               end if
@@ -6572,66 +6424,40 @@ contains
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       integer(int64) :: v
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       integer(int64), pointer :: wv
       err = CAPNP_OK
       v = 0_int64
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_EIGHT) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(8, int64)) then
-                           span = ((p%nelem*int(8, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(8, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(8, int64)) then
-                                                if (at <= nlen - int(8, int64)) then
-                                                   if (cp_host_le) then
-                                                      if (iand(at, int(8 - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         v = wv
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64 .and. iand(p%off, int(8 - 1, int64)) == 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(8, int64)) then
+                                       at = p%off + i*int(8, int64)
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       v = wv
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(8, int64)) then
-                                                   if (at <= nlen - int(8, int64)) then
-                                                      if (cp_host_le) then
-                                                         if (iand(at, int(8 - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            v = wv
-                                                            return
-                                                         end if
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(8, int64)) then
+                                       at = p%off + i*int(8, int64)
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       v = wv
+                                       return
                                     end if
                                  end if
                               end if
@@ -6651,65 +6477,39 @@ contains
       integer(int64), intent(in) :: i
       integer(int64), intent(in) :: v
       integer, intent(out) :: err
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       integer(int64), pointer :: wv
       err = CAPNP_OK
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_EIGHT) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(8, int64)) then
-                           span = ((p%nelem*int(8, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(8, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(8, int64)) then
-                                                if (at <= nlen - int(8, int64)) then
-                                                   if (cp_host_le) then
-                                                      if (iand(at, int(8 - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         wv = v
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64 .and. iand(p%off, int(8 - 1, int64)) == 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(8, int64)) then
+                                       at = p%off + i*int(8, int64)
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       wv = v
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(8, int64)) then
-                                                   if (at <= nlen - int(8, int64)) then
-                                                      if (cp_host_le) then
-                                                         if (iand(at, int(8 - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            wv = v
-                                                            return
-                                                         end if
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(8, int64)) then
+                                       at = p%off + i*int(8, int64)
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       wv = v
+                                       return
                                     end if
                                  end if
                               end if
