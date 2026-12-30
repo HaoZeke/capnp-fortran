@@ -10027,7 +10027,7 @@ contains
    end function external_body
 
    !> One parenthesized external constant, with only whitespace after it.
-   function wrapped_external_body(body) result(y)
+   recursive function wrapped_external_body(body) result(y)
       character(len=*), intent(in) :: body
       logical :: y
       integer :: j, n, depth, close_at
