@@ -47,6 +47,8 @@ module capnp_message
    public :: capnp_ptr_kind, capnp_ptr_is_null, capnp_ptr_list_len
    public :: capnp_seg_live
    public :: capnp_list_view_t, capnp_list_view, capnp_view_len
+   public :: capnp_struct_cursor_t, capnp_list_open_cursor, capnp_cursor_len, capnp_cursor_struct
+   public :: capnp_cursor_get_u64, capnp_cursor_set_u64, capnp_cursor_get_bool, capnp_cursor_set_bool
 
    !> esize of a struct handle whose bytes are still the wire pointer.
    !> The next read follows that word. -2 is outside the element-size enum.
@@ -179,10 +181,21 @@ module capnp_message
    public :: capnp_view_get_i64, capnp_view_set_i64
    public :: capnp_view_get_f32, capnp_view_set_f32
    public :: capnp_view_get_f64, capnp_view_set_f64
+   public :: capnp_cursor_get_i8, capnp_cursor_set_i8
+   public :: capnp_cursor_get_i16, capnp_cursor_set_i16
+   public :: capnp_cursor_get_i32, capnp_cursor_set_i32
+   public :: capnp_cursor_get_i64, capnp_cursor_set_i64
+   public :: capnp_cursor_get_u8, capnp_cursor_set_u8
+   public :: capnp_cursor_get_u16, capnp_cursor_set_u16
+   public :: capnp_cursor_get_u32, capnp_cursor_set_u32
+   public :: capnp_cursor_get_f32, capnp_cursor_set_f32
+   public :: capnp_cursor_get_f64, capnp_cursor_set_f64
 
    !> Arms of a list view. view_none always takes the checked call.
    integer, parameter :: view_none = 0, view_bump = 1, view_loose = 2
    integer, parameter :: view_raw = 3, view_pool = 4
+   !> Cursor arm for a field outside the element's data section.
+   integer, parameter :: cursor_field = 5
 
    !> Resolved object handle; value type, cheap to copy. For composite lists
    !> off points past the tag word and dwords/pwords hold the element sizes.
@@ -233,6 +246,23 @@ module capnp_message
       type(c_ptr) :: raw = c_null_ptr
       integer(int8), pointer :: bytes(:) => null()
    end type capnp_list_view_t
+
+   !> Struct list opened once by capnp_list_open_cursor. Each field get and
+   !> set checks the index, the field range, the message generation, and the
+   !> storage it read before; a call that fails a check runs
+   !> capnp_list_get_struct and capnp_get_<T> or capnp_set_<T>.
+   type :: capnp_struct_cursor_t
+      private
+      type(capnp_ptr_t) :: h
+      logical :: open = .false.
+      integer :: arm = 0
+      integer(int64) :: n = -1_int64
+      !> Element stride and data-section size in bytes.
+      integer(int64) :: stride = 0_int64
+      integer(int64) :: dbytes = 0_int64
+      !> Byte offset one past the last element.
+      integer(int64) :: lim = 0_int64
+   end type capnp_struct_cursor_t
 
 #if defined(__flang__)
    !> Copy the handle fields and the message pointer. Intrinsic assignment
@@ -9124,6 +9154,1298 @@ contains
       integer, intent(out) :: err
       call capnp_view_set_i64 (v, i, cp_f64_bits(x), err)
    end subroutine capnp_view_set_f64
+
+   ! ------------------------------------------------------------------
+   ! Struct-list cursors: a composite list checked once, then strided.
+   ! ------------------------------------------------------------------
+
+
+   !> Open the struct list p for repeated field access.
+   !> err is CAPNP_ERR_KIND when p has no message or is not a list,
+   !> CAPNP_ERR_ARG when p is a pointer that has not been read yet, and
+   !> CAPNP_ERR_BOUNDS when the message was freed or reinitialised after p
+   !> was made. A failed open leaves c unopened, and every call on an
+   !> unopened cursor returns CAPNP_ERR_KIND.
+   subroutine capnp_list_open_cursor(p, c, err)
+      type(capnp_ptr_t), intent(in) :: p
+      type(capnp_struct_cursor_t), intent(out) :: c
+      integer, intent(out) :: err
+      integer(int64) :: stride
+      err = CAPNP_OK
+      if (.not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%esize == unread_esize) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%kind /= CAPNP_PK_LIST) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      c%h = p
+      c%open = .true.
+      c%n = p%nelem
+      if (p%esize /= CAPNP_SZ_COMPOSITE .or. p%frozen .or. .not. cp_host_le) return
+      if (p%nelem < 1_int64 .or. p%nelem > int(huge(0), int64)) return
+      if (p%off < 0_int64 .or. iand(p%off, 7_int64) /= 0_int64) return
+      if (p%dwords < 0 .or. p%pwords < 0) return
+      stride = (int(p%dwords, int64) + int(p%pwords, int64))*8_int64
+      if (stride > 0_int64) then
+         if (p%nelem > (huge(1_int64) - p%off)/stride) return
+      end if
+      c%stride = stride
+      c%dbytes = int(p%dwords, int64)*8_int64
+      c%lim = p%off + p%nelem*stride
+      if (p%msg%table_slot == 3 .and. p%seg == 1 .and. p%msg%bump_gen /= 0_int64) then
+         c%arm = view_bump
+      else if (p%msg%table_slot == 3 .and. p%seg == 2 .and. p%seg <= p%msg%nsegs) then
+         if (p%msg%fix_a(2)%pool_at < 0_int64) c%arm = view_loose
+      end if
+   end subroutine capnp_list_open_cursor
+
+   !> Element count of an opened cursor, -1 for an unopened cursor.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
+   pure function capnp_cursor_len(c) result(n)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64) :: n
+      n = -1_int64
+      if (c%open) n = c%n
+   end function capnp_cursor_len
+
+   !> Element i, as capnp_list_get_struct returns it for int(i).
+   !> An i outside the default integer range is CAPNP_ERR_BOUNDS.
+   function capnp_cursor_struct(c, i, err) result(q)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: q
+      if (.not. c%open) then
+         err = CAPNP_ERR_KIND
+      else if (i < -int(huge(0), int64) - 1_int64 .or. i > int(huge(0), int64)) then
+         err = CAPNP_ERR_BOUNDS
+      else
+         q = capnp_list_get_struct(c%h, int(i), err)
+      end if
+   end function capnp_cursor_struct
+
+   !> Field off of element i. Value and err equal capnp_get_i8 on
+   !> capnp_cursor_struct(c, i, err); a failed element gives the default.
+   function capnp_cursor_get_i8 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int8), intent(in), optional :: default
+      integer(int8) :: v, d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 1_int64) then
+               arm = cursor_field
+            else
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int8
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            v = ieor(m%arena_a(at), d)
+         else if (arm == view_loose) then
+            v = ieor(m%fix_a(2)%loose(at), d)
+         else
+            v = d
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_i8 (q, off, default)
+   end function capnp_cursor_get_i8
+
+   !> Store field off of element i. err and bytes equal capnp_set_i8 on
+   !> capnp_cursor_struct(c, i, err); a failed element writes nothing.
+   subroutine capnp_cursor_set_i8 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int8), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int8), intent(in), optional :: default
+      integer(int8) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 1_int64) then
+               arm = cursor_field
+            else
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int8
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            m%arena_a(at) = ieor(v, d)
+         else if (arm == view_loose) then
+            m%fix_a(2)%loose(at) = ieor(v, d)
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_i8 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_i8
+
+   !> Field off of element i. Value and err equal capnp_get_i16 on
+   !> capnp_cursor_struct(c, i, err); a failed element gives the default.
+   function capnp_cursor_get_i16 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int16), intent(in), optional :: default
+      integer(int16) :: v, d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int16), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 2_int64) then
+               arm = cursor_field
+            else if (iand(off, 1_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int16
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            v = ieor(wv, d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            v = ieor(wv, d)
+         else
+            v = d
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_i16 (q, off, default)
+   end function capnp_cursor_get_i16
+
+   !> Store field off of element i. err and bytes equal capnp_set_i16 on
+   !> capnp_cursor_struct(c, i, err); a failed element writes nothing.
+   subroutine capnp_cursor_set_i16 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int16), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int16), intent(in), optional :: default
+      integer(int16) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int16), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 2_int64) then
+               arm = cursor_field
+            else if (iand(off, 1_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int16
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = ieor(v, d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = ieor(v, d)
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_i16 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_i16
+
+   !> Field off of element i. Value and err equal capnp_get_i32 on
+   !> capnp_cursor_struct(c, i, err); a failed element gives the default.
+   function capnp_cursor_get_i32 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int32), intent(in), optional :: default
+      integer(int32) :: v, d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int32), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 4_int64) then
+               arm = cursor_field
+            else if (iand(off, 3_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int32
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            v = ieor(wv, d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            v = ieor(wv, d)
+         else
+            v = d
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_i32 (q, off, default)
+   end function capnp_cursor_get_i32
+
+   !> Store field off of element i. err and bytes equal capnp_set_i32 on
+   !> capnp_cursor_struct(c, i, err); a failed element writes nothing.
+   subroutine capnp_cursor_set_i32 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int32), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int32), intent(in), optional :: default
+      integer(int32) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int32), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 4_int64) then
+               arm = cursor_field
+            else if (iand(off, 3_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int32
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = ieor(v, d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = ieor(v, d)
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_i32 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_i32
+
+   !> Field off of element i. Value and err equal capnp_get_i64 on
+   !> capnp_cursor_struct(c, i, err); a failed element gives the default.
+   function capnp_cursor_get_i64 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: v, d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int64), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 8_int64) then
+               arm = cursor_field
+            else if (iand(off, 7_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int64
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            v = ieor(wv, d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            v = ieor(wv, d)
+         else
+            v = d
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_i64 (q, off, default)
+   end function capnp_cursor_get_i64
+
+   !> Store field off of element i. err and bytes equal capnp_set_i64 on
+   !> capnp_cursor_struct(c, i, err); a failed element writes nothing.
+   subroutine capnp_cursor_set_i64 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int64), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int64), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 8_int64) then
+               arm = cursor_field
+            else if (iand(off, 7_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int64
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = ieor(v, d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = ieor(v, d)
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_i64 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_i64
+
+   !> Field off of element i, as capnp_get_u8 reads it.
+   function capnp_cursor_get_u8 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int16), intent(in), optional :: default
+      integer(int16) :: v, d
+      integer(int8) :: w
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 1_int64) then
+               arm = cursor_field
+            else
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int16
+         if (present(default)) d = default
+         v = d
+         if (arm == view_bump) then
+            w = m%arena_a(at)
+            v = ieor(iand(int(w, int16), 255_int16), d)
+         else if (arm == view_loose) then
+            w = m%fix_a(2)%loose(at)
+            v = ieor(iand(int(w, int16), 255_int16), d)
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_u8 (q, off, default)
+   end function capnp_cursor_get_u8
+
+   !> Store field off of element i, as capnp_set_u8 stores it.
+   subroutine capnp_cursor_set_u8 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int16), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int16), intent(in), optional :: default
+      integer(int16) :: d, x
+      integer(int8) :: w
+      integer(int64) :: u
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 1_int64) then
+               arm = cursor_field
+            else
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int16
+         if (present(default)) d = default
+         x = iand(ieor(v, d), 255_int16)
+         u = int(x, int64)
+         if (u > 127_int64) u = u - 256_int64
+         w = int(u, int8)
+         if (arm == view_bump) then
+            m%arena_a(at) = w
+         else if (arm == view_loose) then
+            m%fix_a(2)%loose(at) = w
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_u8 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_u8
+
+   !> Field off of element i, as capnp_get_u16 reads it.
+   function capnp_cursor_get_u16 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int32), intent(in), optional :: default
+      integer(int32) :: v, d
+      integer(int16) :: w
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int16), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 2_int64) then
+               arm = cursor_field
+            else if (iand(off, 1_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int32
+         if (present(default)) d = default
+         v = d
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            w = wv
+            v = ieor(iand(int(w, int32), 65535_int32), d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            w = wv
+            v = ieor(iand(int(w, int32), 65535_int32), d)
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_u16 (q, off, default)
+   end function capnp_cursor_get_u16
+
+   !> Store field off of element i, as capnp_set_u16 stores it.
+   subroutine capnp_cursor_set_u16 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int32), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int32), intent(in), optional :: default
+      integer(int32) :: d, x
+      integer(int16) :: w
+      integer(int64) :: u
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int16), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 2_int64) then
+               arm = cursor_field
+            else if (iand(off, 1_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int32
+         if (present(default)) d = default
+         x = iand(ieor(v, d), 65535_int32)
+         u = int(x, int64)
+         if (u > 32767_int64) u = u - 65536_int64
+         w = int(u, int16)
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = w
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = w
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_u16 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_u16
+
+   !> Field off of element i, as capnp_get_u32 reads it.
+   function capnp_cursor_get_u32 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: v, d
+      integer(int32) :: w
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int32), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 4_int64) then
+               arm = cursor_field
+            else if (iand(off, 3_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int64
+         if (present(default)) d = default
+         v = d
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            w = wv
+            v = ieor(iand(int(w, int64), 4294967295_int64), d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            w = wv
+            v = ieor(iand(int(w, int64), 4294967295_int64), d)
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_u32 (q, off, default)
+   end function capnp_cursor_get_u32
+
+   !> Store field off of element i, as capnp_set_u32 stores it.
+   subroutine capnp_cursor_set_u32 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int64), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: d, x
+      integer(int32) :: w
+      integer(int64) :: u
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int32), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 4_int64) then
+               arm = cursor_field
+            else if (iand(off, 3_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int64
+         if (present(default)) d = default
+         x = iand(ieor(v, d), 4294967295_int64)
+         u = int(x, int64)
+         if (u > 2147483647_int64) u = u - 4294967296_int64
+         w = int(u, int32)
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = w
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = w
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_u32 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_u32
+
+   !> Field off of element i, as capnp_get_f32 reads it.
+   function capnp_cursor_get_f32 (c, i, off, err, default) result(x)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      real(real32), intent(in), optional :: default
+      real(real32) :: x
+      integer(int32) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int32), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 4_int64) then
+               arm = cursor_field
+            else if (iand(off, 3_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int32
+         if (present(default)) d = cp_f32_bits(default)
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            x = cp_bits_f32 (ieor(wv, d))
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            x = cp_bits_f32 (ieor(wv, d))
+         else
+            x = cp_bits_f32 (d)
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      x = capnp_get_f32 (q, off, default)
+   end function capnp_cursor_get_f32
+
+   !> Store field off of element i, as capnp_set_f32 stores it.
+   subroutine capnp_cursor_set_f32 (c, i, off, x, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      real(real32), intent(in) :: x
+      integer, intent(out) :: err
+      real(real32), intent(in), optional :: default
+      integer(int32) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int32), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 4_int64) then
+               arm = cursor_field
+            else if (iand(off, 3_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int32
+         if (present(default)) d = cp_f32_bits(default)
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = ieor(cp_f32_bits(x), d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = ieor(cp_f32_bits(x), d)
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_f32 (q, off, x, err, default)
+   end subroutine capnp_cursor_set_f32
+
+   !> Field off of element i, as capnp_get_f64 reads it.
+   function capnp_cursor_get_f64 (c, i, off, err, default) result(x)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      real(real64), intent(in), optional :: default
+      real(real64) :: x
+      integer(int64) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int64), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 8_int64) then
+               arm = cursor_field
+            else if (iand(off, 7_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int64
+         if (present(default)) d = cp_f64_bits(default)
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            x = cp_bits_f64 (ieor(wv, d))
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            x = cp_bits_f64 (ieor(wv, d))
+         else
+            x = cp_bits_f64 (d)
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      x = capnp_get_f64 (q, off, default)
+   end function capnp_cursor_get_f64
+
+   !> Store field off of element i, as capnp_set_f64 stores it.
+   subroutine capnp_cursor_set_f64 (c, i, off, x, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      real(real64), intent(in) :: x
+      integer, intent(out) :: err
+      real(real64), intent(in), optional :: default
+      integer(int64) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int64), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 8_int64) then
+               arm = cursor_field
+            else if (iand(off, 7_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int64
+         if (present(default)) d = cp_f64_bits(default)
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = ieor(cp_f64_bits(x), d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = ieor(cp_f64_bits(x), d)
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_f64 (q, off, x, err, default)
+   end subroutine capnp_cursor_set_f64
+
+   !> Field off of element i, as capnp_get_u64 reads it.
+   function capnp_cursor_get_u64(c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: v
+      v = capnp_cursor_get_i64(c, i, off, err, default)
+   end function capnp_cursor_get_u64
+
+   !> Store field off of element i, as capnp_set_u64 stores it.
+   subroutine capnp_cursor_set_u64(c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int64), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      call capnp_cursor_set_i64(c, i, off, v, err, default)
+   end subroutine capnp_cursor_set_u64
+
+   !> Bit bit_off of element i, as capnp_get_bool reads it.
+   function capnp_cursor_get_bool(c, i, bit_off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, bit_off
+      integer, intent(out) :: err
+      logical, intent(in), optional :: default
+      logical :: v
+      type(capnp_ptr_t) :: q
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_bool(q, bit_off, default)
+   end function capnp_cursor_get_bool
+
+   !> Store bit bit_off of element i, as capnp_set_bool stores it.
+   subroutine capnp_cursor_set_bool(c, i, bit_off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, bit_off
+      logical, intent(in) :: v
+      integer, intent(out) :: err
+      logical, intent(in), optional :: default
+      type(capnp_ptr_t) :: q
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_bool(q, bit_off, v, err, default)
+   end subroutine capnp_cursor_set_bool
+
+   !> The checked element for the cursor calls. A failed element leaves q
+   !> a null handle, so a getter returns its default.
+   subroutine cursor_elem(c, i, q, err)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i
+      type(capnp_ptr_t), intent(out) :: q
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      q = capnp_cursor_struct(c, i, err)
+      if (err /= CAPNP_OK) q = r
+   end subroutine cursor_elem
 
    ! ------------------------------------------------------------------
    ! Bools: struct field offsets count in bits; bit lists likewise.

@@ -329,6 +329,20 @@ A message that is not a builder returns =CAPNP_ERR_ARG=.
 A missing message returns =CAPNP_ERR_KIND=.
 A stale handle returns =CAPNP_ERR_BOUNDS=.
 A failed check returns before it writes.
+
+=capnp_list_open_cursor(p, c, err)= opens the struct list =p= once into a =type(capnp_struct_cursor_t)= value =c=.
+=capnp_cursor_get_<N>(c, i, off, err, default)= and =capnp_cursor_set_<N>(c, i, off, v, err, default)= then read and write field =off= of element =i=.
+=<N>= is i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, or bool, =i= is =integer(int64)=, and the other dummies are those of =capnp_get_<N>= and =capnp_set_<N>=.
+Each call acts as =q = capnp_list_get_struct(p, int(i), e)= followed by =capnp_get_<N>(q, off, default)= or =capnp_set_<N>(q, off, v, err, default)= at that moment.
+When that element lookup fails, =err= is its error, a set writes nothing, and a get returns the default.
+An =i= outside the default integer range returns =CAPNP_ERR_BOUNDS=.
+=capnp_cursor_struct(c, i, err)= returns that element handle, and =capnp_cursor_len(c)= is the element count, or -1 for a cursor that is not open.
+The cursor checks the list kind, the element size, the offset alignment, and the list's end once.
+Each field call checks the index, the field's place in the data section, the message generation, and the segment storage, then reads or writes the field.
+A call that fails one of those checks runs =capnp_list_get_struct= and the field procedure.
+The direct calls cover composite lists in the default builder's segment 1 and in a later segment held in its own block.
+Bool fields always run the checked procedures.
+=capnp_list_open_cursor= returns the same errors as =capnp_list_view=, and a failed open leaves =c= closed so that every call returns =CAPNP_ERR_KIND=.
 =capnp_list_set_text_dec= and =capnp_list_set_text_decs= write decimal text into a =List(Text)=.
 They are described under Text and Data.
 
