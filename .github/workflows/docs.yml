@@ -12,6 +12,9 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "functions/**"
+      - "CITATION.cff"
+      - "codemeta.json"
       - "README.md"
       - "CHANGELOG.md"
       - "pixi.toml"
@@ -22,6 +25,9 @@ on:
   pull_request:
     paths:
       - "docs/**"
+      - "functions/**"
+      - "CITATION.cff"
+      - "codemeta.json"
       - "README.md"
       - "CHANGELOG.md"
       - "pixi.toml"

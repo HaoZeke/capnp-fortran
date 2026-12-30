@@ -1,0 +1,33 @@
+{
+  "@context": "https://w3id.org/codemeta/3.0",
+  "@type": "SoftwareSourceCode",
+  "name": "capnp-fortran",
+  "description": "Native modern-Fortran (F2018) implementation of Cap'n Proto serialization: wire-format runtime, packed and canonical codecs, capnpc-fortran schema compiler backend, optional C ABI, and two-party/three-party RPC.",
+  "version": "0.5.1",
+  "license": "https://spdx.org/licenses/MIT",
+  "url": "https://capnp-fortran.rgoswami.me/",
+  "codeRepository": "https://github.com/HaoZeke/capnp-fortran",
+  "issueTracker": "https://github.com/HaoZeke/capnp-fortran/issues",
+  "programmingLanguage": "Fortran",
+  "operatingSystem": ["Linux", "macOS", "Windows"],
+  "applicationCategory": "Serialization and RPC library",
+  "keywords": [
+    "Cap'n Proto",
+    "Fortran",
+    "F2018",
+    "serialization",
+    "RPC",
+    "schema",
+    "zero-copy"
+  ],
+  "author": [
+    {
+      "@type": "Person",
+      "@id": "https://orcid.org/0000-0002-2393-8056",
+      "givenName": "Rohit",
+      "familyName": "Goswami",
+      "email": "rgoswami@ieee.org",
+      "url": "https://rgoswami.me/"
+    }
+  ]
+}
