@@ -49,7 +49,7 @@ html_extra_path = [
     "badge-endpoint.json",
     "uses-badge-endpoint.json",
 ]
-html_css_files = ["custom.css", "services.css"]
+html_css_files = ["custom.css", "services.css", "navigation.css"]
 html_favicon = "_static/favicon.svg"
 html_title = "capnp-fortran documentation"
 html_baseurl = "https://capnp-fortran.rgoswami.me/"
