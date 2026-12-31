@@ -15,11 +15,11 @@ The same connection handles 4 levels:
 - Level 2. =Persistent.save=. The SturdyRef and the owner are values
   your application defines. This runtime does not restore a SturdyRef.
 - Level 3. =Provide=, =Accept=, and =thirdPartyHosted= introductions,
-  using =schema/rpc-threeparty.capnp=. Cap'n Proto C++ 1.4.0 answers
+  using =schema/rpc-threeparty.capnp=. Cap'n Proto C++ 1.6.1 answers
   =Provide= and =Accept= with =Unimplemented=, so a handoff test
   against that release does not complete.
 - Level 4. =rpc_join_send= emits a Join set. A Join you receive is
-  answered with =Unimplemented=, as in Cap'n Proto 1.4.0, and the
+  answered with =Unimplemented=, as in Cap'n Proto 1.6.1, and the
   connection keeps serving.
 
 The vat is 1 thread. =rpc_pump_once= handles 1 incoming message.
@@ -301,7 +301,7 @@ own it. A call that already has a cap table returns =CAPNP_ERR_ARG=.
 Fail a call with =rpc_ctx_fail=. The default exception type is
 failed. =rpc_ctx_unimplemented_method= and
 =rpc_ctx_unimplemented_interface= use type unimplemented and the
-reason text Cap'n Proto C++ 1.4.0 sends. The second typed test checks
+reason text Cap'n Proto C++ 1.6.1 sends. The second typed test checks
 that text for method 99 and for interface id -1.
 
 To answer after =dispatch= returns, call =rpc_ctx_defer= before you
@@ -565,8 +565,8 @@ connection exports no server.
 | =rpc_ctx_export_cap= | =ctx, srv, err [, owned]= | cap-table index; =owned= frees the server at refcount 0 |
 | =rpc_ctx_keep_param_cap= | =conn, ctx, capidx, cap, err= | keep a parameter capability |
 | =rpc_ctx_fail= | =ctx, reason, err [, exc_type]= | exception Return; default type is failed |
-| =rpc_ctx_unimplemented_method= | =ctx, iface_name, iface_id, err= | unimplemented, C++ 1.4.0 reason text |
-| =rpc_ctx_unimplemented_interface= | =ctx, iface_name, err= | unimplemented, C++ 1.4.0 reason text |
+| =rpc_ctx_unimplemented_method= | =ctx, iface_name, iface_id, err= | unimplemented, C++ 1.6.1 reason text |
+| =rpc_ctx_unimplemented_interface= | =ctx, iface_name, err= | unimplemented, C++ 1.6.1 reason text |
 | =rpc_make_cap_ptr= | =m, idx= | capability pointer for content slot =idx= |
 | =rpc_ctx_defer= | =ctx= | answer after =dispatch= returns |
 | =rpc_deferred_ctx= | =conn, qid= | context pointer, or null |

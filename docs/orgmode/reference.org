@@ -101,7 +101,7 @@ later segment; =CAPNP_ALLOC_FIXED_SIZE= repeats the first-segment size
 unless one object is larger). A first segment above the segment word cap
 is rejected, and heuristic growth stops at that cap. Omitting the options
 keeps those defaults. A reader applies the configured =depth_limit=.
-Builder total size and copy walk the whole tree: a 1.4.0 builder has no
+Builder total size and copy walk the whole tree: a 1.6.1 builder has no
 nesting limit, and =capnp_message_init_builder= sets that limit to
 =huge(0)=.
 The =capnp_total_size= walk continues in place for a struct with one nonzero pointer.
@@ -116,13 +116,13 @@ A builder skips the traversal charge.
 A reader of untrusted data should keep the default budget or a finite depth.
 Pointer zeroing stops after 64 levels
 (=CAPNP_DEFAULT_DEPTH_LIMIT=) on both =zeroObject= paths
-(=layout.c++= lines 625 and 669). 1.4.0 =zeroObject= has no nesting
-counter. Cap'n Proto 1.4.0 defaults =ReaderOptions::nestingLimit= to 64
+(=layout.c++= lines 625 and 669). 1.6.1 =zeroObject= has no nesting
+counter. Cap'n Proto 1.6.1 defaults =ReaderOptions::nestingLimit= to 64
 (=message.h=) and puts no hard cap on a reader. 1024 is only the
 suggested first-segment size. A reader limit of =huge(0)= walks a chain
 past 1024 links, which is what the capnp tool does by setting
 =nestingLimit= to =kj::maxValue= (=compiler/capnp.c++=).
-=capnp_root_why= stores the 1.4.0 text of a failed root read.
+=capnp_root_why= stores the 1.6.1 text of a failed root read.
 =capnp_root= returns the error code.
 
 Element-size codes for =capnp_new_list=, all in =capnp_kinds=:
@@ -183,7 +183,7 @@ does.
 | Procedure | Signature | Notes |
 |-----------+-----------+-------|
 | =capnp_root= | =(msg, err) result(p)= | resolve the root pointer |
-| =capnp_root_why= | =(msg, err, why) result(p)= | same resolution; =why= is an allocatable character, intent(inout), and receives the Cap'n Proto 1.4.0 text of a failed check |
+| =capnp_root_why= | =(msg, err, why) result(p)= | same resolution; =why= is an allocatable character, intent(inout), and receives the Cap'n Proto 1.6.1 text of a failed check |
 | =capnp_root_struct_why= | =(msg, err, why) result(p)= | =readStructPointer=: nesting is checked before a far pad is followed |
 | =capnp_root_list_why= | =(msg, expect, err, why) result(p)= | root read the way =readListPointer= does. =expect= below zero is =AnyList= and skips the element-size check |
 | =capnp_set_root= | =(msg, q, err)= | write the root pointer. The value argument is =q= |
@@ -191,7 +191,7 @@ does.
 | =capnp_new_list= | =(msg, esize, count, err [, from_seg, zero]) result(p)= | =count= is =integer(int64)= |
 | =capnp_new_composite_list= | =(msg, count, dwords, pwords, err [, from_seg]) result(p)= | writes the tag word |
 | =capnp_getp= | =(p, i, err) result(q)= | read pointer slot =i=; downgrades composite lists when asked for pointers |
-| =capnp_getp_why= | =(p, i, err, why) result(q)= | =getPointerType=: a far pad is followed before nesting; =why= receives the 1.4.0 text |
+| =capnp_getp_why= | =(p, i, err, why) result(q)= | =getPointerType=: a far pad is followed before nesting; =why= receives the 1.6.1 text |
 | =capnp_getp_struct_why= | =(p, i, err, why) result(q)= | field read the way =readStructPointer= does |
 | =capnp_getp_list_why= | =(p, i, expect, err, why) result(q)= | field read the way =readListPointer= does. =expect= below zero skips the element-size check |
 | =capnp_hasp= | =(p, i) result(logical)= | true when struct pointer slot =i= holds a non-zero word. A non-struct, a missing message, or an index outside =pwords= returns false |
@@ -220,7 +220,7 @@ The landing pad is still zeroed.
 - =caps= (=integer(int64), allocatable, intent(inout)=): each capability pointer copied gets the next index of a new cap table, and =caps= lists the source cap index of each entry in order, as C++ =injectCap= numbers them.
 - =from_seg= (=integer=, 1 by default): segment of the pointer that will hold the copy; objects go there first, else into the latest or a new segment behind a landing-pad word, as =MallocMessageBuilder= places them.
 - =src_ncaps= (=integer(int64)=, optional): length of the source cap table. A capability pointer whose index lies outside that length fails the copy. A passed =caps= argument still renumbers indexes. Omit =src_ncaps= and the range check is skipped.
-- =why= (allocatable character, optional): on failure, the Cap'n Proto 1.4.0 text of the check that failed. Omit it and the error code is the only result. The sentence follows the operation: total size, a struct or list read, and copy each use the wording of that check in layout.c++.
+- =why= (allocatable character, optional): on failure, the Cap'n Proto 1.6.1 text of the check that failed. Omit it and the error code is the only result. The sentence follows the operation: total size, a struct or list read, and copy each use the wording of that check in layout.c++.
 
 =capnp_upgrade= is what a generated builder get calls when the stored
 object is smaller than the schema. It copies the data words into a new
@@ -475,7 +475,7 @@ message. =test/reentrancy.f90= checks this under OpenMP.
 A failed read writes the caller's why.
 The shared message is not freed or reallocated for that sentence.
 Concurrent reads of one message still share the traversal budget,
-and a thread can overwrite another thread's charge, as in Cap'n Proto 1.4.0.
+and a thread can overwrite another thread's charge, as in Cap'n Proto 1.6.1.
 =test/why_threads.f90= checks two readers' sentences under OpenMP.
 
 * Text format (=capnp_text=)
@@ -497,7 +497,7 @@ string.
 | =capnp_text_hard_failed= | =() result(logical)= | =hard_failed= of the last decode on this thread |
 
 =saw_cap= is true when the output contains =<external capability>=.
-=hard_failed= is true when capnp 1.4.0 would throw before printing the
+=hard_failed= is true when capnp 1.6.1 would throw before printing the
 recovered message. The two query functions read a per-thread copy only in
 an OpenMP build; elsewhere pass the optional arguments.
 
@@ -514,14 +514,15 @@ trailing commas, =0x"..."= data, and adjacent string literals are accepted.
 =capnp_text_encode_value= renders a schema =Value= (a const or a field
 default). =capnp_text_span= finds the next top-level value in a stream.
 It tracks quoted strings, so parentheses inside a string do not end a
-message, and =#= inside a string does not start a comment. capnp 1.4.0
+message, and =#= inside a string does not start a comment. capnp 1.6.1
 =readOneText= starts a comment at that =#= and then fails on the next
 message. capnpf keeps the string.
 =capnp_text_span= accepts 64 empty parentheses.
 A 65th open parenthesis or bracket returns =CAPNP_ERR_ARG=.
-capnp 1.4.0 accepts that 65th parenthesis or bracket.
+capnp 1.6.1 =convert text:binary= rejects that input with
+=Failed to read input.=, and capnp 1.4.0 accepted it.
 
-External constants and embedded files are not accepted. capnp 1.4.0
+External constants and embedded files are not accepted. capnp 1.6.1
 rejects them as well (=External constants not allowed.=,
 =External embeds not allowed.=).
 
@@ -538,7 +539,7 @@ rejects them as well (=External constants not allowed.=,
 
 =number_failed= is true when =err= is =CAPNP_ERR_ARG= only because a number
 was stored as zero, truncated, or saturated; the message is complete and
-capnp 1.4.0 still prints it. The query function reads a per-thread copy
+capnp 1.6.1 still prints it. The query function reads a per-thread copy
 only in an OpenMP build; elsewhere pass the optional argument.
 
 =capnp_json_encode= and =capnp_json_decode= follow the
@@ -567,7 +568,7 @@ or a raw text value. A non-string discriminator is rejected. Unknown JSON fields
 are ignored on decode. Every occurrence of a key is decoded. A string
 that is not a number becomes zero, later keys still apply, and the
 decode fails. Raw control bytes inside a string are kept, as in capnp
-1.4.0, and the encoder writes them back escaped (=\b=, =\f=, =\n=, =\r=, =\t=,
+1.6.1, and the encoder writes them back escaped (=\b=, =\f=, =\n=, =\r=, =\t=,
 else =\u00XX=). Float strings
 are read the way C =strtod= reads them in the C locale whatever the process
 locale is, including hex floats, =inf=, =infinity=, and =nan(...)=.
@@ -575,12 +576,12 @@ Pretty output matches =capnp convert binary:json=; pass ~pretty=.false.~ for
 =--short=, and use =capnp_json_span= to step through multi-value JSON streams.
 The span routine tracks quoted strings, so braces and =#= inside a string
 do not split a message, and =//= inside a string does not start a comment.
-capnp 1.4.0 =readOneJson= starts a comment at that =//= and then fails on
+capnp 1.6.1 =readOneJson= starts a comment at that =//= and then fails on
 the next message. capnpf keeps the string. Each JSON =\u= escape is one
 UTF-16 code unit and is stored as WTF-8, including surrogates, matching
-capnp 1.4.0. A high
+capnp 1.6.1. A high
 surrogate followed by a low surrogate stays two units. An unquoted
-integer is rounded through a double, matching capnp 1.4.0.
+integer is rounded through a double, matching capnp 1.6.1.
 =9007199254740993= becomes =9007199254740992=. A rounded value that is not
 an integer, or that does not fit the field, is an error.
 ={"big":9223372036854775807}= is rejected. Its double is 2^63, and the
@@ -589,7 +590,7 @@ recovered value is Int64 min. ={"ubig":18446744073709551615}= and
 18446744073709551615. Both doubles equal 2^64. The quoted form of
 18446744073709551615 stays exact. A double greater than 2^64 in a
 Uint64 field is still stored as 18446744073709551615, and both tools
-then print a recovered message and exit 1. capnp 1.4.0 reports
+then print a recovered message and exit 1. capnp 1.6.1 reports
 =Value out-of-range=. This decoder reports =json decode failed=.
 A field narrower than 64 bits stores the low bits of a quoted
 integer. ={"i8":"128"}= stores -128 and ={"u8":"256"}= stores 0, and
@@ -616,7 +617,7 @@ capnpf eval [-I DIR] [--short] [-b|-p|--flat|-o FORMAT] SCHEMA NAME
 when neither side is =text= or =json=). The traversal limit is the
 maximum integer, matching the capnp tool. The library nesting limit
 stays the reader default of 64, or whatever =depth_limit= was set to;
-there is no library cap at 1024 or 4096. Cap'n Proto 1.4.0 sets the
+there is no library cap at 1024 or 4096. Cap'n Proto 1.6.1 sets the
 tool's =nestingLimit= to =kj::maxValue= (=compiler/capnp.c++=), and
 that recursive copy then faults the stack on a self-pointer. capnpf
 stops at 4096 so a cycle exits 1. =--segment-size= repeats that word
@@ -625,12 +626,12 @@ write every message on the input, one after another. =eval= traverses
 constants, struct field defaults, groups, and arbitrarily deep =.field= and
 =[index]= paths, and emits struct targets in any supported format.
 An empty =convert= or =decode= input exits 1 with =empty input= on
-stderr. =--quiet= skips that read, matching capnp 1.4.0, and the empty
+stderr. =--quiet= skips that read, matching capnp 1.6.1, and the empty
 stream exits 0 with no output. =encode= has no =--quiet= option; the
 flag is an error on both tools. User =-I= directories are searched
 before the standard import path. =convert= compiles the requested type
 and leaves an error in some other declaration uncompiled, matching
-capnp 1.4.0. A partial trailing word of flat input is dropped. A null
+capnp 1.6.1. A partial trailing word of flat input is dropped. A null
 root is written as a zero-size struct pointer. capnpf does not reject
 plausible input based on a command-line format sniff before the
 selected decoder runs.
@@ -754,7 +755,7 @@ defines (=schema/rpc-threeparty.capnp=); it also carries the join keys,
 so a vat speaks it instead of =rpc_twoparty_capnp=, not alongside.
 
 A received level 4 =Join= is answered with =Message.unimplemented=, as in
-Cap'n Proto 1.4.0. The obsolete save and delete messages, and any other
+Cap'n Proto 1.6.1. The obsolete save and delete messages, and any other
 unknown tag, are answered the same way. The reply first walks the message
 the way =totalSize= does. The walk charges the read limit. A walk that
 returns adds that word count back, and words the walk charged beyond
@@ -880,7 +881,7 @@ read or write fields by name.
 The operations cover unions, brands, capability indexes, and annotation reads.
 The module does not call a method by name and does not adopt or disown an orphan.
 =capnp_dyn_load= returns =CAPNP_ERR_ARG= when a node fails a structural
-check from Cap'n Proto C++ 1.4.0 =SchemaLoader= for a kind this library
+check from Cap'n Proto C++ 1.6.1 =SchemaLoader= for a kind this library
 reads.
 Reader pointer lookups store one cached copy of each defaulted field on the schema.
 =capnp_dyn_getp=,
@@ -1038,7 +1039,7 @@ Generated modules import the names they need under private aliases.
 
 * Schema readers (=capnp_schema=)
 
-=use capnp_schema= reads a CodeGeneratorRequest at the Cap'n Proto 1.4.0 offsets.
+=use capnp_schema= reads a CodeGeneratorRequest at the Cap'n Proto 1.6.1 offsets.
 You pass a =capnp_ptr_t=.
 A data-word reader such as =node_id(p)= returns =integer(int64)= and takes no =err=.
 A text reader such as =node_display_name(p, s, err)= and =field_name(p, s, err)= allocates =s=.

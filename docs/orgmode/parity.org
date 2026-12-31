@@ -117,7 +117,7 @@ The public operations are:
 - annotations on a node, a field, an enumerant, and a method
 
 =capnp_dyn_load= returns =CAPNP_ERR_ARG= when a node fails a structural
-check from Cap'n Proto C++ 1.4.0 =SchemaLoader= for a kind this library
+check from Cap'n Proto C++ 1.6.1 =SchemaLoader= for a kind this library
 reads. Reader pointer lookups cache one copy of each defaulted field
 on the schema, so =capnp_dyn_getp=, =capnp_dyn_get_any_struct=, and
 =capnp_dyn_get_any_list= take the schema as =intent(inout)=.
@@ -157,16 +157,16 @@ is the =thirdPartyHosted= CapDescriptor, =rpc_pending_introductions=,
 from =schema/rpc-threeparty.capnp= (=rpc_threeparty_capnp=).
 =test/test_rpc_handoff.f90= runs 3 Fortran vats, and
 =test/fixtures/rpc-{provide,accept,introduce}.bin= are frames the
-=capnp= CLI encoded. Cap'n Proto C++ 1.4.0 =TwoPartyVatNetwork=
+=capnp= CLI encoded. Cap'n Proto C++ 1.6.1 =TwoPartyVatNetwork=
 cannot name a third party. =handleMessage= has no =Provide=,
 =Accept=, or =Join= case, and the default arm answers each with
 =Message.unimplemented=. A level 3 handoff test against that release
-does not complete. This is not a claim of interoperability with C++ 1.4.0
+does not complete. This is not a claim of interoperability with C++ 1.6.1
 three-party routing.
 
 Level 4 is =Join=. =rpc_join_send= emits a Join set. =rpc_join_wait=
 collects the answers a peer sends. A received Join is answered with
-=Message.unimplemented=, as in Cap'n Proto 1.4.0, and the connection
+=Message.unimplemented=, as in Cap'n Proto 1.6.1, and the connection
 keeps serving when the unimplemented reply is built. The same reply
 is used for the obsolete save and delete messages and for any other
 unknown tag.

@@ -5,7 +5,7 @@ This page builds the checks that compare this runtime with another
 Cap'n Proto implementation. They are under =interop/= and use Meson.
 They are not part of =fpm test=. The =interop= pixi environment
 installs Meson, Ninja, cmocka, pkg-config, C and C++ compilers, CMake,
-and Cap'n Proto. The lockfile installs Cap'n Proto 1.4.0.
+and Cap'n Proto. The lockfile installs Cap'n Proto 1.6.1.
 
 #+begin_src console
 $ pixi install -e interop
@@ -103,7 +103,7 @@ slot stays 0 on the wire.
 
 * Cap'n Proto C++ peers
 
-Three Meson tests run this vat against Cap'n Proto C++ 1.4.0. They
+Three Meson tests run this vat against Cap'n Proto C++ 1.6.1. They
 configure when a C++ toolchain, =libcapnp-rpc=, the =capnp= tool, and
 =capnpc-c++= are all found. Otherwise Meson prints:
 
@@ -130,7 +130,7 @@ bootstrap Return settles: =a= is 2 and =b= is 40, so =sum= is 42. The
 second call uses the settled import: 7 + 8 = 15. It then cancels
 =waitForever= with =rpc_request_cancellation= and checks that
 =cancellationCount= is 1. A second connection sends a Bootstrap whose
-segment count is 511, which C++ 1.4.0 accepts. A third connection
+segment count is 511, which C++ 1.6.1 accepts. A third connection
 sends a 1-segment header whose segment is
 =CAPNP_DEFAULT_TRAVERSAL_WORDS + 1= words. The peer answers with
 =Abort= or closes the stream. The client exits nonzero on a mismatch.
@@ -188,13 +188,13 @@ $ pixi run -e interop meson test -C build-interop
 * Differential checker
 
 =interop/rpc-diff/= plays one raw RPC script against a Cap'n Proto
-C++ 1.4.0 =RpcSystem= and against a Fortran peer, then compares the
+C++ 1.6.1 =RpcSystem= and against a Fortran peer, then compares the
 bytes each peer sends back. It is not an =fpm= test and not a Meson
 test. One full run takes more than 1 minute and opens loopback TCP
 ports.
 
 =interop/rpc-diff/build.sh= runs =capnp --version= and exits if the
-version is not 1.4.0. The pixi task =rpc-diff= calls
+version is not 1.6.1. The pixi task =rpc-diff= calls
 =interop/rpc-diff/check.sh=.
 
 #+begin_src console

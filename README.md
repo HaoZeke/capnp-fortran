@@ -280,7 +280,7 @@ end program readme_roundtrip
   pipelined/settled calls are also
   protocol-tested against a running capnp-C++ peer when that interop tier is built.
 - RPC level 4: a received `Join` is answered with `Unimplemented`, as in
-  Cap'n Proto 1.4.0. `rpc_join_send` still emits a Join set.
+  Cap'n Proto 1.6.1. `rpc_join_send` still emits a Join set.
 
 ## Parity
 
@@ -306,7 +306,7 @@ and capnp-C++:
 | RPC level 1 (calls, cap tables, promise pipelining, embargo echo) | no | yes | yes (`capnp_rpc`, two-party) |
 | RPC level 2 (`Persistent.save`) | no | partial | yes (`rpc_persistent_save_begin` / `_wait`, app-defined SturdyRef and Owner) |
 | RPC level 3 (three-party: `Provide`/`Accept`, vines, embargo) | no | no | yes (`rpc-threeparty.capnp`, VatId dialing, a 3-vat TCP handoff) |
-| RPC level 4 (`Join`, reference equality) | no | no | sender emits Join; a received Join is answered with Unimplemented, as in 1.4.0 |
+| RPC level 4 (`Join`, reference equality) | no | no | sender emits Join; a received Join is answered with Unimplemented, as in 1.6.1 |
 | `-> stream` flow control and cancellation | no | yes | yes (`rpc_stream_t`, windowed, Finish cancellation) |
 | Capability membranes | no | yes | partial (call checks, redirect, shared revocation, recursive result caps, unwrap on return) |
 | Typed interface stubs in generated code | no | yes | partial (`*_begin`/`*_wait` client helpers, concrete `*_server_t` with 1 `c_funptr` per method, superclass `*_as_<S>` conversions) |
@@ -405,9 +405,9 @@ The level 3 tests decode frames the reference `capnp` CLI encoded
 layout the vat shares with its own builder but the wire format does not
 would pass every self-built test.
 
-Cap'n Proto C++ 1.4.0 `handleMessage` has no `Provide`, `Accept`, or
+Cap'n Proto C++ 1.6.1 `handleMessage` has no `Provide`, `Accept`, or
 `Join` case. The default arm answers each of those 3 messages with
-`Message.unimplemented`. Cap'n Proto C++ 1.5.0 and 1.6.1 do the same.
+`Message.unimplemented`. Cap'n Proto C++ 1.4.0 and 1.5.0 do the same.
 On 2026-12-26, `refs/heads/master` is
 `a375659ea6f8edb55e077b85b3aa0e94dfa573b8`.
 That `rpc.c++` matches 1.6.1, so Provide, Accept, and Join use the default arm.
@@ -420,13 +420,13 @@ A received Join uses that arm.
 v2 `Accept.embargo` is `Disembargo.ThirdPartyEmbargoId` at `c++/src/capnp/rpc.capnp` line 870.
 This library's `schema/rpc.capnp` keeps `Accept.embargo` as a bool and lifts it with `Disembargo.context.provide`.
 `TwoPartyVatNetwork` uses `rpc-twoparty.capnp`, whose ids cannot name
-a third party, so a level 3 handoff against the 1.4.0 release does not
+a third party, so a level 3 handoff against the 1.6.1 release does not
 complete.
 This project's `rpc-threeparty.capnp` is a separate network
 parameterization.
 
 Level 4 is `Join`: asking whether several capabilities are one object.
-A received Join is answered with Unimplemented, as in Cap'n Proto 1.4.0.
+A received Join is answered with Unimplemented, as in Cap'n Proto 1.6.1.
 The reply walks the message the way `totalSize` does, then copies it with
 an empty cap table, and the connection keeps serving. When either step
 fails, the vat sends Abort with type failed and that step's reason, then
