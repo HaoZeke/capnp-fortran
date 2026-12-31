@@ -8,6 +8,37 @@ Pre-1.0 minor releases may include breaking API changes.
 
 <!-- towncrier release notes start -->
 
+## [0.6.0] - 2026-12-31
+
+### Security
+
+- Handles opened before `capnp_segment_view` points a segment at a shorter buffer no longer read past that buffer. They also stay inside the storage that a later `capnp_seg_reserve` gives the segment. An element there reads as 0, a field reads as its default, and the get slices give `CAPNP_ERR_BOUNDS`. Copying such a handle into another message with `capnp_setp`, `capnp_set_root` or `capnp_copy` gives `CAPNP_ERR_BOUNDS`. An element of a pointer list gets the same check. A `capnp_setp` within the message to such a handle in another segment gives `CAPNP_ERR_BOUNDS` too. A handle kept across `capnp_message_init_builder` or `capnp_deserialize_bytes` on its message no longer reads past the new storage. Inside that storage it reads the bytes that the message now has there. Bytes between the segment length and the buffer size are still read as before.
+- `capnp_segment_view` leaves the segment empty when a buffer of 2 or more elements is not contiguous, and `capnp_deserialize_view` refuses such a buffer with `CAPNP_ERR_ARG`. Both used to read the bytes that follow the first element in memory. For a reversed or strided pointer those bytes lie outside the array or between its elements.
+- `px_send_all`, `px_recv_all` and `px_recv_some` give `CAPNP_ERR_ARG` for a strided or reversed buffer of 2 or more elements and move no byte. They used to send the bytes that follow the first element in memory, or receive into them. For a reversed buffer those bytes lie past the array, and for a strided one between its elements.
+
+### Added
+
+- `capnp_list_open_cursor` opens a struct list once. `capnp_cursor_get_<N>` and `capnp_cursor_set_<N>` then read and write one field of element `i` with the same values, errors and bytes as `capnp_list_get_struct` followed by `capnp_get_<N>` or `capnp_set_<N>`. Writing one field of every element of a 4096-element struct list takes 23963 ns through a cursor, against 92530 ns through `capnp_list_get_struct` and `capnp_set_<N>`.
+- `capnp_list_view` opens a primitive list once, and `capnp_view_get_<T>` and `capnp_view_set_<T>` then read and write its elements with the same values, errors and bytes as `capnp_list_get_<T>` and `capnp_list_set_<T>`. Writing 262144 `Int32` values one at a time through a view takes 699618 ns, against 1038026 ns through `capnp_list_set_i32`. Reading them through a view takes 955684 ns, against 858240 ns through `capnp_list_get_i32`, so `capnp_list_get_i32` stays the faster read. Each call still checks the index, the element size, the message generation and the segment storage.
+
+### Developer
+
+- Export the homepage title in `docs/orgmode/index.org` as the single top-level heading, add explicit social preview image alternative text, and add repository standards files.
+- The manual site serves `CITATION.cff`, `codemeta.json`, a Markdown copy of each page to a client that asks for `text/markdown`, a 404 page, and light and dark badges. Its Shields.io endpoint names the release version. The footer shows 4 service badges, and the navigation fits a tablet screen.
+
+### Changed
+
+- Text encode and JSON encode of a 256-element message take 2036 ns and 2110 ns instead of 1952 ns and 1994 ns. The 4- and 4096-element rows stay within 2 percent. In a portable build, the encoders run the same instructions per call with and without the struct-list cursor procedures. Against 0.5.1, the float printer fix adds 4 instructions per call. Those cursor procedures grow the `capnp_message` object and shift `capnp_append_i32` in the linked binary from a 32-byte boundary to 16 bytes past one.
+- `capnp_list_get_<T>` and `capnp_list_set_<T>` for `i8`, `i16`, `i32`, `i64`, `f32` and `f64` run fewer tests per element on the default builder's storage. Reading 262144 `Int32` values one at a time takes 858240 ns instead of 1041225 ns, and writing them takes 1038026 ns instead of 1160622 ns. Every check and error code is unchanged.
+
+### Fixed
+
+- Compact JSON of a struct field and text that quotes a parenthesized external constant no longer stop a `-fcheck=all` build with a recursive call error. `json_emit` and `wrapped_external_body` are now `recursive`.
+- Compact text no longer stops a `-fcheck=all` build with a recursive call error for 2 kinds of schema. The first is a group that contains a struct, or a list of structs, whose type has a group. The second is a nested struct of a generic with a field whose type is a nested struct of that generic. `enc_group_sink` and `emit_branded_struct` are now `recursive`.
+- Printing a `Float64` or `Float32` value no longer multiplies two 32-bit values in a signed 64-bit integer, which overflowed for values such as 3.14159. The printed text is unchanged.
+- `px_recv_all` and `px_recv_some` take their buffer as `intent(inout)`, so a refused receive leaves the caller's bytes as they were, and so do the bytes past `got` after a short `px_recv_some`. `px_recv_some` returns `got = 0` at once for an empty buffer, as `px_recv_all` and `px_send_all` do, instead of waiting in `recv`.
+
+
 ## [0.5.1] - 2026-12-29
 
 ### Fixed
@@ -1311,6 +1342,7 @@ It has the `capnpc-fortran` schema plugin, an optional C ABI and two-party RPC.
   Both need system Cap'n Proto and C++ tooling.
   The `interop/` notes document that tooling.
 
+[0.6.0]: https://github.com/HaoZeke/capnp-fortran/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/HaoZeke/capnp-fortran/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.5...v0.5.0
 [0.4.5]: https://github.com/HaoZeke/capnp-fortran/compare/v0.4.4...v0.4.5

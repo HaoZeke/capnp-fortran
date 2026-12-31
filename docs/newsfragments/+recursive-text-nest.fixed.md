@@ -1,1 +1,0 @@
-Compact text no longer stops a `-fcheck=all` build with a recursive call error for 2 kinds of schema. The first is a group that contains a struct, or a list of structs, whose type has a group. The second is a nested struct of a generic with a field whose type is a nested struct of that generic. `enc_group_sink` and `emit_branded_struct` are now `recursive`.

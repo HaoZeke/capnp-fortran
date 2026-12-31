@@ -97,7 +97,7 @@ $ sudo apt install gfortran g++ pkg-config python3 capnproto libcapnp-dev
 
 Without the schemas, comparisons that import them are skipped and `fpm test` exits 0.
 
-To depend on this package, name the git source and the tag `v0.5.1` in your `fpm.toml`.
+To depend on this package, name the git source and the tag `v0.6.0` in your `fpm.toml`.
 The package name is `capnp`.
 `fortran-lang/fpm-registry` has merges through 20 December 2026.
 The default branch tip `a7188fe4809167f9db01e8b2e79b7557233d4710` adds dseams releases through 2.19.0.
@@ -105,7 +105,7 @@ The default branch tip `a7188fe4809167f9db01e8b2e79b7557233d4710` adds dseams re
 
 ```toml
 [dependencies]
-capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.5.1" }
+capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.6.0" }
 ```
 
 Then `use capnp`.
@@ -117,7 +117,7 @@ Add `subprojects/capnp-fortran.wrap`:
 ```ini
 [wrap-git]
 url = https://github.com/HaoZeke/capnp-fortran.git
-revision = v0.5.1
+revision = v0.6.0
 ```
 
 ```meson
@@ -144,7 +144,7 @@ include(FetchContent)
 FetchContent_Declare(
   capnp_fortran
   GIT_REPOSITORY https://github.com/HaoZeke/capnp-fortran.git
-  GIT_TAG        v0.5.1
+  GIT_TAG        v0.6.0
 )
 FetchContent_MakeAvailable(capnp_fortran)
 target_link_libraries(myapp PRIVATE capnp_fortran::capnp_fortran)

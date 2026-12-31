@@ -1,1 +1,0 @@
-`px_send_all`, `px_recv_all` and `px_recv_some` give `CAPNP_ERR_ARG` for a strided or reversed buffer of 2 or more elements and move no byte. They used to send the bytes that follow the first element in memory, or receive into them. For a reversed buffer those bytes lie past the array, and for a strided one between its elements.

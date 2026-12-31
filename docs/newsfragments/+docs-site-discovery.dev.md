@@ -1,1 +1,0 @@
-The manual site serves `CITATION.cff`, `codemeta.json`, a Markdown copy of each page to a client that asks for `text/markdown`, a 404 page, and light and dark badges. Its Shields.io endpoint names the release version. The footer shows 4 service badges, and the navigation fits a tablet screen.

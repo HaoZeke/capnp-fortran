@@ -1,1 +1,0 @@
-`capnp_segment_view` leaves the segment empty when a buffer of 2 or more elements is not contiguous, and `capnp_deserialize_view` refuses such a buffer with `CAPNP_ERR_ARG`. Both used to read the bytes that follow the first element in memory. For a reversed or strided pointer those bytes lie outside the array or between its elements.

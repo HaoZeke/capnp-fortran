@@ -1,1 +1,0 @@
-`capnp_list_get_<T>` and `capnp_list_set_<T>` for `i8`, `i16`, `i32`, `i64`, `f32` and `f64` run fewer tests per element on the default builder's storage. Reading 262144 `Int32` values one at a time takes 858240 ns instead of 1041225 ns, and writing them takes 1038026 ns instead of 1160622 ns. Every check and error code is unchanged.
