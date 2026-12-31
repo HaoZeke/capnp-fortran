@@ -24,7 +24,7 @@ contains
 
    subroutine collect_wire_parity(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(4))
+      allocate (testsuite(5))
       testsuite(1)%name = "text-anypointer-161"
       testsuite(1)%test => run_text_anypointer
       testsuite(2)%name = "canon-root-kind-161"
@@ -33,6 +33,8 @@ contains
       testsuite(3)%test => run_is_canonical_segments
       testsuite(4)%name = "root-struct-budget"
       testsuite(4)%test => run_root_struct_budget
+      testsuite(5)%name = "hasp-checked-error"
+      testsuite(5)%test => run_hasp_checked_error
    end subroutine collect_wire_parity
 
    subroutine check_(error, cond, name)
@@ -340,5 +342,42 @@ contains
       call budget_case(error, 'two data words', '00000000030000000000000002000000'// &
                        '01000000000000000200000000000000', 8388604_int64)
    end subroutine run_root_struct_budget
+
+   !> capnp_hasp_checked returns false with the error when the pointer
+   !> word cannot be followed: a far pointer to an unknown segment, a
+   !> double-far pad whose first word is not far, and a capability
+   !> pointer with reserved bits set. A set pointer reads true.
+   subroutine hasp_case(error, label, hex, want, want_err)
+      type(error_type), allocatable, intent(inout) :: error
+      character(len=*), intent(in) :: label, hex
+      logical, intent(in) :: want
+      integer, intent(in) :: want_err
+      type(capnp_message_t), target :: msg
+      type(capnp_ptr_t) :: root
+      logical :: v
+      integer :: err
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(unhex(hex), msg, err)
+      if (err == CAPNP_OK) root = capnp_root(msg, err)
+      call check_(error, err == CAPNP_OK, label//': root')
+      if (.not. allocated(error)) then
+         v = capnp_hasp_checked(root, 0, err)
+         call check_(error, err == want_err .and. (v .eqv. want), label)
+      end if
+      call capnp_message_free(msg)
+   end subroutine hasp_case
+
+   subroutine run_hasp_checked_error(error)
+      type(error_type), allocatable, intent(out) :: error
+      call hasp_case(error, 'set pointer', '00000000030000000000000000000100'// &
+                     '00000000010000000500000000000000', .true., CAPNP_OK)
+      call hasp_case(error, 'far to unknown segment', '00000000020000000000000000000100'// &
+                     '0200000007000000', .false., CAPNP_ERR_SEGMENT)
+      call hasp_case(error, 'double-far pad not far', '01000000020000000200000000000000'// &
+                     '00000000000001000600000001000000'// &
+                     '00000000010000000000000001000000', .false., CAPNP_ERR_KIND)
+      call hasp_case(error, 'capability reserved bits', '00000000020000000000000000000100'// &
+                     '0700000000000000', .false., CAPNP_ERR_KIND)
+   end subroutine run_hasp_checked_error
 
 end module test_wire_parity

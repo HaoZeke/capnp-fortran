@@ -1958,9 +1958,13 @@ contains
       logical :: v
       integer(int64) :: slot, w, w0, tseg64, pad_off, pad_bytes
       integer :: tseg
+      type(capnp_ptr_t) :: q
       err = CAPNP_OK
+      v = .false.
       if (p%esize == unread_esize) then
-         v = capnp_hasp_checked(opened(p), i, err)
+         call open_pending(p, q, err)
+         if (err /= CAPNP_OK) return
+         v = capnp_hasp_checked(q, i, err)
          return
       end if
       v = capnp_hasp(p, i)
@@ -1973,21 +1977,27 @@ contains
          tseg64 = wp_far_seg(w)
          if (tseg64 < 0_int64 .or. tseg64 >= int(p%msg%nsegs, int64)) then
             err = CAPNP_ERR_SEGMENT
+            v = .false.
             return
          end if
          tseg = int(tseg64) + 1
          call capnp_message_table(p%msg, capnp__s1)
          if (capnp__s1(tseg)%len == 0_int64) then
             err = CAPNP_ERR_SEGMENT
+            v = .false.
             return
          end if
          pad_off = wp_far_off(w)*8_int64
          pad_bytes = merge(16_int64, 8_int64, wp_far_two(w))
          if (pad_off < 0_int64 .or. pad_off + pad_bytes > capnp__s1(tseg)%len) then
             err = CAPNP_ERR_BOUNDS
+            v = .false.
             return
          end if
-         if (.not. charge(p%msg, pad_bytes, err)) return
+         if (.not. charge(p%msg, pad_bytes, err)) then
+            v = .false.
+            return
+         end if
          call capnp_seg_view(capnp__s1(tseg), capnp__sb1, p%msg)
          if (wp_far_two(w)) then
             w0 = cp_get_i64(capnp__sb1, pad_off)
@@ -1995,14 +2005,17 @@ contains
             tseg64 = wp_far_seg(w0)
             if (tseg64 < 0_int64 .or. tseg64 >= int(p%msg%nsegs, int64)) then
                err = CAPNP_ERR_SEGMENT
+               v = .false.
                return
             end if
             if (capnp__s1(int(tseg64) + 1)%len == 0_int64) then
                err = CAPNP_ERR_SEGMENT
+               v = .false.
                return
             end if
             if (wp_kind(w0) /= CAPNP_WK_FAR) then
                err = CAPNP_ERR_KIND
+               v = .false.
                return
             end if
          else
@@ -2015,6 +2028,7 @@ contains
       case (CAPNP_WK_CAP)
          if (ibits(w, 2, 30) /= 0_int64) err = CAPNP_ERR_KIND
       end select
+      if (err /= CAPNP_OK) v = .false.
    end function capnp_hasp_checked
 
    recursive function getp_impl(p, i, err, charged, note, budget, &
