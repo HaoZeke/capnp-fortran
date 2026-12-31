@@ -56,7 +56,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(68))
+      allocate (testsuite(69))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -163,7 +163,7 @@ contains
       testsuite(52)%test => t_clamp_pipeline_type
       testsuite(53)%name = "clamp-exception-type-disembargo"
       testsuite(53)%test => t_clamp_disembargo_type
-      call collect_kept_caps(testsuite(54:68))
+      call collect_kept_caps(testsuite(54:69))
    end subroutine collect_rpc_peer
 
    subroutine collect_kept_caps(ts)
@@ -199,6 +199,8 @@ contains
       ts(14)%test => t_kp_mem_redirect
       ts(15)%name = "kept-rh-released-and-forged-refused"
       ts(15)%test => t_kp_rh_released_forged
+      ts(16)%name = "kept-membrane-redirect-same-id"
+      ts(16)%test => t_kp_mem_redirect_same_id
    end subroutine collect_kept_caps
 
    subroutine mix_dispatch(self, ctx, err)
@@ -3376,6 +3378,54 @@ contains
                  'kept rh released/forged: got '//b//' / '//c//' / '//d//' / '//f)
       call kp_close(conn, fd)
    end subroutine t_kp_rh_released_forged
+
+   subroutine kp_redir_same_raw(raw, interface_id, method_id, server, cap)
+      type(c_ptr), intent(in) :: raw
+      integer(int64), intent(in) :: interface_id
+      integer, intent(in) :: method_id
+      type(rpc_held_t), intent(inout) :: server
+      type(rpc_cap_t), intent(inout) :: cap
+      associate (unused_raw => raw, unused_iface => interface_id, unused_method => method_id)
+      end associate
+      call held_clear(server)
+      cap = rpc_membrane_cap(kp_kept(1), kp_rpol)
+   end subroutine kp_redir_same_raw
+
+   !> Redirecting rpc_membrane_cap(kept_A, M) to rpc_membrane_cap(kept_B, M)
+   !> when kept_A and kept_B share the same stale cap%id must follow the
+   !> redirect to kept_B (300) rather than exiting early on kept_A (200).
+   subroutine t_kp_mem_redirect_same_id(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(rpc_cap_t) :: wrapped
+      character(len=:), allocatable :: a, d
+      integer(int64) :: g
+      integer :: fd, e
+      call kp_open(conn, fd)
+      call rpc_policy_bind(kp_rpol, inbound=kp_pol_in_raw, outbound=kp_pol_in_raw, &
+                           in_redir=kp_redir_same_raw, out_redir=kp_redir_same_raw)
+      ! Export kp_child (200) at id 1, keep as kp_kept(0), release id 1.
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      a = a // step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call wfin(fd, 1_int64, .false.)
+      a = a // step(conn, fd, 2)
+      ! Export kp_child2 (300) reusing id 1, keep as kp_kept(1).
+      call kp_call(fd, 4_int64, 0_int64, 4, 300_int64)
+      d = step(conn, fd, 1)
+      call kp_call(fd, 5_int64, 0_int64, 1, 1_int64, 'rh', 1_int64)
+      a = a // step(conn, fd, 1)
+      ! Both kp_kept(0) and kp_kept(1) carry stale cap%id == 1.
+      wrapped = rpc_membrane_cap(kp_kept(0), kp_rpol)
+      g = kp_get(conn, wrapped)
+      call rpc_release_send(conn, kp_kept(0), e)
+      call rpc_release_send(conn, kp_kept(1), e)
+      call check(error, d == 'RET 4 res [sh1]' .and. g == 300_int64, &
+                 'same-id membrane redirect: '//d//' g '//itoa(g))
+      call kp_close(conn, fd)
+   end subroutine t_kp_mem_redirect_same_id
 
    !> Open a connection whose bootstrap is kp_boot (base 100).
    subroutine kp_open(conn, fd)

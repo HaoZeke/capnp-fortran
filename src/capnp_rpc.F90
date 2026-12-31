@@ -1305,8 +1305,8 @@ contains
             exit
          end if
          if (cap_kind == cur_kind) then
-            if (cap_id == cur_id .and. cap_nops == cur_nops .and. &
-                (cap_reverse .eqv. cur_reverse)) then
+            if (cap_id == cur_id .and. cap_kept == cur_kept .and. &
+                cap_nops == cur_nops .and. (cap_reverse .eqv. cur_reverse)) then
                if (associated(cap_mem)) then
                   if (associated(cap_mem, cur_mem)) then
                      if (cap_nops <= 0) exit
