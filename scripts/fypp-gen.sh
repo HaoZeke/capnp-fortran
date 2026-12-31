@@ -23,8 +23,8 @@ if command -v g++ >/dev/null 2>&1 && command -v capnp >/dev/null 2>&1; then
    src=""
    if [[ -n "${CAPNP_SRC:-}" && -f "${CAPNP_SRC}/capnp/compiler/module-loader.c++" ]]; then
       src="${CAPNP_SRC}"
-   elif [[ -f "${prefix}/../src/capnproto-c++-1.4.0/src/capnp/compiler/module-loader.c++" ]]; then
-      src="${prefix}/../src/capnproto-c++-1.4.0/src"
+   elif [[ -f "${prefix}/../src/capnproto-c++-1.6.1/src/capnp/compiler/module-loader.c++" ]]; then
+      src="${prefix}/../src/capnproto-c++-1.6.1/src"
    fi
    if [[ -n "$src" && -f "${prefix}/include/capnp/schema.capnp.h" ]]; then
       mkdir -p build

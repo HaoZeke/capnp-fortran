@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate builder-upgrade goldens with Cap'n Proto C++ 1.4.0.
+# Regenerate builder-upgrade goldens with Cap'n Proto C++ 1.6.1.
 #
 # test/fixtures/upgrade-*.canonical.bin and upgrade-*.framed.bin are what
 # the suite compares a widened builder against. Pass --check to compile
@@ -22,11 +22,8 @@ if ! command -v pkg-config >/dev/null 2>&1; then
   echo "gen-upgrade-canon: no pkg-config on PATH" >&2
   exit 1
 fi
-if ! pkg-config --exists capnp; then
-  if [[ -n "${CONDA_PREFIX:-}" && -f "$CONDA_PREFIX/lib/pkgconfig/capnp.pc" ]]; then
-    export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-  fi
-fi
+# shellcheck source=scripts/conda-pkg-config.sh
+source "$ROOT/scripts/conda-pkg-config.sh"
 if ! pkg-config --exists capnp; then
   echo "gen-upgrade-canon: pkg-config cannot find capnp" >&2
   exit 1
@@ -37,9 +34,9 @@ CHECK=0
 
 ver="$(capnp --version)"
 case "$ver" in
-  *"1.4.0"*) ;;
+  *"1.6.1"*) ;;
   *)
-    echo "gen-upgrade-canon: need Cap'n Proto 1.4.0, have $ver" >&2
+    echo "gen-upgrade-canon: need Cap'n Proto 1.6.1, have $ver" >&2
     exit 1
     ;;
 esac

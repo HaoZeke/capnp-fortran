@@ -1411,7 +1411,7 @@ contains
       end do
    end function wrap_n
 
-   !> Both tools exit 1. This line writes 0 bytes. 1.4.0 writes the default.
+   !> Both tools exit 1 and write 0 bytes, as capnp 1.6.1 does past 64 levels.
    subroutine member_zero(error, payload, label)
       type(error_type), allocatable, intent(inout) :: error
       character(len=*), intent(in) :: payload, label
@@ -1429,11 +1429,11 @@ contains
          //' && "$CAP" convert -I"$INC" text:binary '//tmp//'/all.capnp All < ' &
          //tmp//'/in.txt > '//tmp//'/ours.out 2>/dev/null; echo $? > '//tmp//'/ours.rc' &
          //' && grep -qx 1 '//tmp//'/ref.rc && grep -qx 1 '//tmp//'/ours.rc' &
-         //' && ! test -s '//tmp//'/ours.out && test -s '//tmp//'/ref.out'), &
+         //' && ! test -s '//tmp//'/ours.out && ! test -s '//tmp//'/ref.out'), &
          'edges: '//label)
    end subroutine member_zero
 
-   !> full exits 1. ours matches the bytes of first. 1.4.0 writes more.
+   !> full exits 1. ours and capnp 1.6.1 both match the bytes of first.
    subroutine member_keeps(error, full, first, label)
       type(error_type), allocatable, intent(inout) :: error
       character(len=*), intent(in) :: full, first, label
@@ -1461,7 +1461,7 @@ contains
          //tmp//'/in.txt > '//tmp//'/ours.out 2>/dev/null; echo $? > '//tmp//'/ours.rc' &
          //' && grep -qx 1 '//tmp//'/ref.rc && grep -qx 1 '//tmp//'/ours.rc' &
          //' && cmp -s '//tmp//'/first.out '//tmp//'/ours.out' &
-         //' && test $(wc -c < '//tmp//'/ours.out) -lt $(wc -c < '//tmp//'/ref.out)'), &
+         //' && cmp -s '//tmp//'/ref.out '//tmp//'/ours.out'), &
          'edges: '//label)
    end subroutine member_keeps
 
@@ -1653,8 +1653,8 @@ contains
       call check_(error, sh(cmd), 'edges: json depth '//trim(buf))
    end subroutine json_depth
 
-   !> Depth 63 still matches capnp 1.4.0. A value inside 64 parentheses
-   !> is a parse error, as in the 1.6.1 lexer, including a value at depth 1000.
+   !> Depth 63 matches capnp 1.6.1. A value inside 64 parentheses is a
+   !> parse error for both tools, including a value at depth 1000.
    subroutine run_text_depth(error)
       type(error_type), allocatable, intent(out) :: error
       character(len=*), parameter :: sch = &
@@ -1715,8 +1715,8 @@ contains
             //' && "$CAP" convert text:binary '//tmp//'/node.capnp Node < ' &
             //tmp//'/nest.txt > /dev/null 2>'//tmp//'/td.ours.err; echo $? > ' &
             //tmp//'/td.ours.rc' &
-            //' && grep -qx 0 '//tmp//'/td.ref.rc' &
-            //' && ! grep -qx 0 '//tmp//'/td.ours.rc'), &
+            //' && ! grep -qx 0 '//tmp//'/td.ref.rc' &
+            //' && cmp -s '//tmp//'/td.ref.rc '//tmp//'/td.ours.rc'), &
             'edges: text depth '//trim(dbuf))
       end if
    end subroutine text_depth

@@ -1,0 +1,1 @@
+A `Resolve` whose `receiverAnswer` names an answer this vat returned now reaches the capability that answer returned, as in C++ 1.6.1. If the peer had released that export and a new export took its id, the promise used to resolve to the new export.

@@ -1467,7 +1467,9 @@ contains
       if (err /= CAPNP_OK) return
       tw = type_which(t)
       select case (tw)
-      case (TYPE_TEXT, TYPE_DATA, TYPE_LIST, TYPE_STRUCT, TYPE_INTERFACE, TYPE_ANY_POINTER)
+      case (TYPE_ANY_POINTER)
+         y = capnp_hasp_checked(p, int(field_slot_offset(f)), err)
+      case (TYPE_TEXT, TYPE_DATA, TYPE_LIST, TYPE_STRUCT, TYPE_INTERFACE)
          if (p%kind == CAPNP_PK_NULL) then
             y = .false.
          else

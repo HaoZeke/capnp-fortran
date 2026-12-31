@@ -109,7 +109,7 @@ contains
 
 end module probe_servers
 
-!> Fortran client for the C++ 1.4.0 probe server.
+!> Fortran client for the C++ 1.6.1 probe server.
 !> One scenario name on the command line. A failure prints the values
 !> the peer actually returned and exits non-zero.
 program probe_client

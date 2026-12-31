@@ -74,12 +74,6 @@ contains
       call check(error, cond, name)
    end subroutine check_
 
-   function capnp_bin() result(y)
-      logical :: y
-      y = sh('command -v capnp >/dev/null 2>&1')
-   end function capnp_bin
-
-
    function sh(cmd) result(ok)
       character(len=*), intent(in) :: cmd
       logical :: ok
@@ -100,64 +94,34 @@ contains
       close (u)
    end subroutine write_text
 
-   subroutine load_src(error, schema, src, fname, tname)
+   !> test/fixtures/<fname> is the request capnp compile writes for the
+   !> matching schema in test/fixtures/deep/, with its group chain repeated to
+   !> the depth the test needs, since capnp 1.6.1 stops parsing at 64 levels.
+   !> scripts/gen-deep-schema.sh writes it.
+   subroutine load_fixture(error, schema, fname, tname)
       type(error_type), allocatable, intent(inout) :: error
       type(capnp_dyn_schema_t), intent(out) :: schema
-      character(len=*), intent(in) :: src, fname, tname
+      character(len=*), intent(in) :: fname, tname
       integer(int8), allocatable :: bytes(:)
       integer :: err
       if (allocated(error)) return
-      if (.not. sh('mkdir -p '//tmp)) then
-         call test_failed(error, 'mkdir')
+      call capnp_read_file('test/fixtures/'//fname, bytes, err)
+      if (err /= CAPNP_OK) then
+         call test_failed(error, 'read '//tname)
          return
       end if
-      call write_text(tmp//'/'//fname, src, err)
-      if (err /= 0) then
-         call test_failed(error, 'write '//tname)
-         return
-      end if
-      if (.not. sh('INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
-         //' && capnp compile -I"$INC" -o- '//tmp//'/'//fname &
-         //' > '//tmp//'/'//tname//'.cgr')) then
-         call test_failed(error, 'compile '//tname)
-         return
-      end if
-      call capnp_read_file(tmp//'/'//tname//'.cgr', bytes, err)
       call capnp_dyn_load(schema, bytes, err)
       if (err /= CAPNP_OK) call test_failed(error, 'load '//tname)
-   end subroutine load_src
+   end subroutine load_fixture
 
-   !> A flattened arm deeper than the old fixed audit list still decodes
-   !> the other arm. Cap'n Proto C++ 1.4.0 accepts this schema.
+   !> A flattened arm 135 groups deeper than the old fixed audit list
+   !> still decodes the other arm.
    subroutine run_json_audit_depth(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema
       type(capnp_message_t) :: msg
-      character(len=:), allocatable :: src, num
-      character(len=8) :: buf
-      integer :: err, idx, i, n
-      n = 135
-      if (.not. have_capnp()) then
-         call schema_skip(error)
-         return
-      end if
-      src = '@0xb1a2c3d4e5f60718;'//achar(10)// &
-            'using Json = import "/capnp/compat/json.capnp";'//achar(10)// &
-            'struct DeepAudit {'//achar(10)// &
-            '  union {'//achar(10)// &
-            '    simple @0 :UInt32;'//achar(10)// &
-            '    nest :group $Json.flatten() {'//achar(10)
-      do i = 0, n - 1
-         write (buf, '(i0)') i
-         num = trim(buf)
-         src = src//'      g'//num//' :group $Json.flatten() {'//achar(10)
-      end do
-      src = src//'      v @1 :UInt32;'//achar(10)
-      do i = 1, n + 1
-         src = src//'    }'//achar(10)
-      end do
-      src = src//'  }'//achar(10)//'}'//achar(10)
-      call load_src(error, schema, src, 'audit.capnp', 'audit')
+      integer :: err, idx
+      call load_fixture(error, schema, 'deep-audit.cgr.bin', 'audit')
       if (allocated(error)) return
       idx = capnp_dyn_find(schema, 'DeepAudit', err)
       call check_(error, err == CAPNP_OK .and. idx > 0, 'audit schema')
@@ -171,33 +135,16 @@ contains
       call capnp_dyn_free(schema)
    end subroutine run_json_audit_depth
 
-   !> Inline groups do not consume pointer depth while encoding.
+   !> 70 inline groups do not consume pointer depth while encoding.
    subroutine run_group_encode_depth(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema
       type(capnp_message_t) :: msg
       type(capnp_ptr_t) :: root
-      character(len=:), allocatable :: src, out, num
-      character(len=8) :: buf
+      character(len=:), allocatable :: out
       integer(int8), allocatable :: bytes(:)
-      integer :: err, idx, i, n
-      n = 70
-      if (.not. capnp_bin()) then
-         call schema_skip(error)
-         return
-      end if
-      src = '@0xc1d2e3f405162738;'//achar(10)//'struct DeepG {'//achar(10)
-      do i = 0, n - 1
-         write (buf, '(i0)') i
-         num = trim(buf)
-         src = src//'  g'//num//' :group {'//achar(10)
-      end do
-      src = src//'  v @0 :UInt32;'//achar(10)
-      do i = 1, n
-         src = src//'}'//achar(10)
-      end do
-      src = src//'}'//achar(10)
-      call load_src(error, schema, src, 'deepg.capnp', 'deepg')
+      integer :: err, idx
+      call load_fixture(error, schema, 'deep-deepg.cgr.bin', 'deepg')
       if (allocated(error)) return
       idx = capnp_dyn_find(schema, 'DeepG', err)
       call check_(error, err == CAPNP_OK .and. idx > 0, 'group schema')
@@ -235,34 +182,15 @@ contains
       call capnp_dyn_free(schema)
    end subroutine run_group_encode_depth
 
-   !> Flattened groups do not consume JSON container depth.
+   !> 70 flattened groups do not consume JSON container depth.
    subroutine run_json_flat_depth(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema
       type(capnp_message_t) :: msg
       type(capnp_ptr_t) :: root
-      character(len=:), allocatable :: src, out, num
-      character(len=8) :: buf
-      integer :: err, idx, i, n
-      n = 70
-      if (.not. have_capnp()) then
-         call schema_skip(error)
-         return
-      end if
-      src = '@0x9c8b7a6f5e4d3c2b;'//achar(10)// &
-            'using Json = import "/capnp/compat/json.capnp";'//achar(10)// &
-            'struct DeepFlat {'//achar(10)
-      do i = 0, n - 1
-         write (buf, '(i0)') i
-         num = trim(buf)
-         src = src//'  g'//num//' :group $Json.flatten() {'//achar(10)
-      end do
-      src = src//'  v @0 :UInt32;'//achar(10)
-      do i = 1, n
-         src = src//'}'//achar(10)
-      end do
-      src = src//'}'//achar(10)
-      call load_src(error, schema, src, 'flat.capnp', 'flat')
+      character(len=:), allocatable :: out
+      integer :: err, idx
+      call load_fixture(error, schema, 'deep-flat.cgr.bin', 'flat')
       if (allocated(error)) return
       idx = capnp_dyn_find(schema, 'DeepFlat', err)
       call check_(error, err == CAPNP_OK .and. idx > 0, 'flat schema')
@@ -281,50 +209,53 @@ contains
       call capnp_dyn_free(schema)
    end subroutine run_json_flat_depth
 
-   !> Flattened groups inside a named union do not consume container depth.
+   !> 70 flattened groups inside a named union do not consume container depth.
    subroutine run_json_dfud70(error)
       type(error_type), allocatable, intent(out) :: error
-      call flat_union_case(error, 70, .true., 'DFUD70', '{"kind":"g0","v":7}', 'dfud70')
+      call flat_union_case(error, 'DFUD70', '{"kind":"g0","v":7}', 'dfud70')
    end subroutine run_json_dfud70
 
-   !> Flattened groups inside an anonymous union do not consume container depth.
+   !> 65 flattened groups inside an anonymous union do not consume container depth.
    subroutine run_json_dfu65(error)
       type(error_type), allocatable, intent(out) :: error
-      call flat_union_case(error, 65, .false., 'DFU65', '{"v": 7}', 'dfu65')
+      call flat_union_case(error, 'DFU65', '{"v": 7}', 'dfu65')
    end subroutine run_json_dfu65
 
-   subroutine flat_union_case(error, n, named, typ, payload, tag)
+   !> The JSON payload decodes to the text capnp convert json:text --short
+   !> prints with 1.6.1, kept in test/fixtures/deep-<tag>.txt.
+   subroutine flat_union_case(error, typ, payload, tag)
       type(error_type), allocatable, intent(inout) :: error
-      integer, intent(in) :: n
-      logical, intent(in) :: named
       character(len=*), intent(in) :: typ, payload, tag
-      character(len=:), allocatable :: src, num
-      character(len=8) :: buf
-      integer :: i
+      type(capnp_dyn_schema_t), target :: schema
+      type(capnp_message_t) :: msg
+      type(capnp_ptr_t) :: root
+      character(len=:), allocatable :: out, ref
+      integer(int8), allocatable :: bytes(:)
+      integer :: err, idx, n
       if (allocated(error)) return
-      if (.not. have_capnp()) then
-         call schema_skip(error)
-         return
+      call capnp_read_file('test/fixtures/deep-'//tag//'.txt', bytes, err)
+      call check_(error, err == CAPNP_OK .and. size(bytes) > 1, tag//' reference')
+      if (allocated(error)) return
+      n = size(bytes)
+      if (bytes(ubound(bytes, 1)) == 10_int8) n = n - 1
+      allocate (character(len=n) :: ref)
+      ref = transfer(bytes(lbound(bytes, 1):lbound(bytes, 1) + n - 1), ref)
+      call load_fixture(error, schema, 'deep-'//tag//'.cgr.bin', tag)
+      if (allocated(error)) return
+      idx = capnp_dyn_find(schema, typ, err)
+      call check_(error, err == CAPNP_OK .and. idx > 0, tag//' schema')
+      if (.not. allocated(error)) then
+         call capnp_json_decode(schema, idx, payload, msg, err)
+         call check_(error, err == CAPNP_OK, tag//' json decode')
+         if (.not. allocated(error)) then
+            root = capnp_root(msg, err)
+            call capnp_text_encode(schema, idx, root, out, err, pretty=.false.)
+            call check_(error, err == CAPNP_OK, tag//' text encode')
+            if (.not. allocated(error)) call check_(error, out == ref, tag//' does not match capnp')
+         end if
+         call capnp_message_free(msg)
       end if
-      src = '@0xd1e2f30415263748;'//achar(10)// &
-            'using Json = import "/capnp/compat/json.capnp";'//achar(10)
-      if (named) then
-         src = src//'struct '//typ//' $Json.discriminator(name = "kind") {'//achar(10)
-      else
-         src = src//'struct '//typ//' {'//achar(10)
-      end if
-      src = src//'  union {'//achar(10)//'    none @0 :Void;'//achar(10)
-      do i = 0, n - 1
-         write (buf, '(i0)') i
-         num = trim(buf)
-         src = src//'    g'//num//' :group $Json.flatten() {'//achar(10)
-      end do
-      src = src//'      v @1 :UInt32;'//achar(10)
-      do i = 1, n
-         src = src//'    }'//achar(10)
-      end do
-      src = src//'  }'//achar(10)//'}'//achar(10)
-      call cmp_json(error, src, typ, payload, tag)
+      call capnp_dyn_free(schema)
    end subroutine flat_union_case
 
    !> A chain of flattened struct fields does not consume container depth.
