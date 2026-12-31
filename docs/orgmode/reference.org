@@ -194,6 +194,7 @@ does.
 | =capnp_getp_why= | =(p, i, err, why) result(q)= | =getPointerType=: a far pad is followed before nesting; =why= receives the 1.6.1 text |
 | =capnp_getp_struct_why= | =(p, i, err, why) result(q)= | field read the way =readStructPointer= does |
 | =capnp_getp_list_why= | =(p, i, expect, err, why) result(q)= | field read the way =readListPointer= does. =expect= below zero skips the element-size check |
+| =capnp_getp_cap= | =(p, i, err) result(q)= | field read the way =readCapabilityPointer= does: a null word gives a null pointer, a capability word in slot =i= itself is accepted, and any other word, including a far pointer, is =CAPNP_ERR_KIND= |
 | =capnp_hasp= | =(p, i) result(logical)= | true when struct pointer slot =i= holds a non-zero word. A non-struct, a missing message, or an index outside =pwords= returns false |
 | =capnp_setp= | =(p, i, q, err)= | same-segment relative, cross-segment far, cross-message deep copy |
 | =capnp_list_len= | =(p) result(int64)= | |

@@ -257,6 +257,11 @@ std::vector<KindCase> kindCases() {
   cs.push_back({"cap-has-struct", "svc", {base(4, structPtr(toTail(4), 1, 0), {7})}});
   cs.push_back({"any-has-list", "any", {base(5, listPtr(toTail(5), 2, 3), {hi})}});
   cs.push_back({"any-has-cap", "any", {base(5, capPtr(9), {})}});
+  // Far and double-far pointers to a capability word.
+  cs.push_back({"far-to-cap", "svc", {base(4, farPtr(0, 1, false), {}), {capPtr(0)}}});
+  cs.push_back({"dfar-to-cap", "svc",
+                {base(4, farPtr(0, 1, true), {}), {farPtr(0, 2, false), capPtr(0)}, {0}}});
+  cs.push_back({"any-far-to-cap", "any", {base(5, farPtr(0, 1, false), {}), {capPtr(0)}}});
   return cs;
 }
 

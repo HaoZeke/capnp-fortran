@@ -1435,6 +1435,8 @@ contains
    !> A pointer whose wire kind does not fit the field type is
    !> CAPNP_ERR_KIND, where layout.c++ readStructPointer, readListPointer,
    !> readTextPointer, readDataPointer and readCapabilityPointer throw.
+   !> An interface field takes only a capability word in the slot itself,
+   !> because readCapabilityPointer does not follow a far pointer.
    !> cap_count, when present, is the size of the message's capability
    !> table, and a capability index outside it is CAPNP_ERR_KIND.
    function capnp_dyn_getp(schema, idx, p, fname, err, cap_count) result(q)
@@ -1469,7 +1471,11 @@ contains
       end select
       call dyn_pointer_readable(p, int(field_slot_offset(f)), err)
       if (err /= CAPNP_OK) return
-      q = capnp_getp(p, int(field_slot_offset(f)), err)
+      if (type_which(t) == TYPE_INTERFACE) then
+         q = capnp_getp_cap(p, int(field_slot_offset(f)), err)
+      else
+         q = capnp_getp(p, int(field_slot_offset(f)), err)
+      end if
       if (err /= CAPNP_OK) return
       if (q%kind /= CAPNP_PK_NULL) then
          call dyn_wire_fits(t, q, err, cap_count)
@@ -2711,6 +2717,8 @@ contains
    !> cap_count, when present, is the size of the message's capability
    !> table. An index outside it is CAPNP_ERR_KIND, where layout.c++
    !> readCapabilityPointer throws for an invalid capability pointer.
+   !> The slot must hold the capability word itself, and any other word,
+   !> including a far pointer, is CAPNP_ERR_KIND.
    function capnp_dyn_get_capability(schema, idx, p, fname, err, cap_count) result(capidx)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
@@ -2739,7 +2747,7 @@ contains
       end if
       call dyn_pointer_readable(p, int(field_slot_offset(f)), err)
       if (err /= CAPNP_OK) return
-      value = capnp_getp(p, int(field_slot_offset(f)), err)
+      value = capnp_getp_cap(p, int(field_slot_offset(f)), err)
       if (err /= CAPNP_OK) return
       if (value%kind == CAPNP_PK_NULL) return
       if (value%kind /= CAPNP_PK_CAP) then

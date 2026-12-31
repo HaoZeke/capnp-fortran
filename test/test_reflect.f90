@@ -409,22 +409,24 @@ contains
       integer(int64) :: at, n, capidx
       integer :: err, kidx, c
       logical :: ok
-      integer, parameter :: ncase = 24
+      integer, parameter :: ncase = 27
       character(len=20), parameter :: names(ncase) = [character(len=20) :: &
          'struct-has-list', 'list-has-struct', 'text-has-struct', 'data-has-struct', &
          'data-has-i32-list', 'text-no-nul', 'i32-has-bytes', 'i32-has-ptrs', &
          'i32-has-bits', 'i32-has-composite', 'points-has-i64', 'points-has-bits', &
          'texts-has-dataonly', 'far-to-list', 'far-to-struct', 'dfar-to-list', &
          'struct-has-cap', 'list-has-cap', 'text-has-cap', 'cap-in-range', &
-         'cap-out-of-range', 'cap-has-struct', 'any-has-list', 'any-has-cap']
+         'cap-out-of-range', 'cap-has-struct', 'any-has-list', 'any-has-cap', 'far-to-cap', &
+         'dfar-to-cap', 'any-far-to-cap']
       character(len=6), parameter :: fields(ncase) = [character(len=6) :: &
          'child', 'ints', 'name', 'blob', 'blob', 'name', 'ints', 'ints', 'ints', 'ints', &
          'points', 'points', 'texts', 'child', 'child', 'child', 'child', 'ints', 'name', &
-         'svc', 'svc', 'svc', 'any', 'any']
+         'svc', 'svc', 'svc', 'any', 'any', 'svc', 'svc', 'any']
       logical, parameter :: cpp_ok(ncase) = [ &
          .false., .false., .false., .false., .false., .false., .false., .false., &
          .false., .true., .true., .false., .false., .false., .true., .false., &
-         .false., .false., .false., .true., .false., .false., .true., .true.]
+         .false., .false., .false., .true., .false., .false., .true., .true., &
+         .false., .false., .true.]
 
       call load_cgr(error, CGR, schema, ok)
       if (.not. ok) return

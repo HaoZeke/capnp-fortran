@@ -60,6 +60,9 @@ kind cap-out-of-range svc throw Message contains invalid capability pointer.
 kind cap-has-struct svc throw Schema mismatch: Message contains non-capability pointer where capability pointer was expected.
 kind any-has-list any ok
 kind any-has-cap any ok
+kind far-to-cap svc throw Schema mismatch: Message contains non-capability pointer where capability pointer was expected.
+kind dfar-to-cap svc throw Schema mismatch: Message contains non-capability pointer where capability pointer was expected.
+kind any-far-to-cap any ok
 type outer.pair Struct schema/reflect.capnp:Pair
 type outer.pair.first Text
 type outer.pair.second List of Int32

@@ -26,6 +26,7 @@ module capnp_message
    public :: capnp_set_root, capnp_getp, capnp_getp_why
    public :: capnp_clear_slot, capnp_read_ptr
    public :: capnp_getp_struct_why, capnp_getp_list_why, capnp_hasp, capnp_setp
+   public :: capnp_getp_cap
    public :: capnp_new_struct, capnp_new_list, capnp_new_composite_list
    public :: capnp_place_struct, capnp_place_list
    public :: capnp_list_len, capnp_count_fits, capnp_list_getp, capnp_list_get_struct
@@ -1270,6 +1271,13 @@ contains
       end if
       ! A null pointer returns before the nesting check (layout.c++:2174).
       if (w == 0_int64) return
+      ! readCapabilityPointer (layout.c++:2219) does not follow a far pointer.
+      if (present(want_kind)) then
+         if (want_kind == CAPNP_WK_CAP .and. wp_kind(w) /= CAPNP_WK_CAP) then
+            err = CAPNP_ERR_KIND
+            return
+         end if
+      end if
 
       ! totalSize (layout.c++:786) rejects an exhausted limit before followFars
       ! and before the kind switch. An unknown word and a capability take this
@@ -2017,6 +2025,17 @@ contains
       call apply_expect(q, expect, err, note)
       if (err /= CAPNP_OK) call write_why(err, note, 1, why)
    end function capnp_getp_list_why
+
+   !> Field read the way readCapabilityPointer does (layout.c++:2219).
+   !> Only a capability word in the slot itself is accepted. A far pointer,
+   !> a struct and a list are CAPNP_ERR_KIND. Nesting is not checked.
+   function capnp_getp_cap(p, i, err) result(q)
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(in) :: i
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: q
+      q = getp_impl(p, i, err, charged=.true., want_kind=CAPNP_WK_CAP, blob=.true.)
+   end function capnp_getp_cap
 
    !> True when pointer field i is a non-zero word. The word is not resolved.
    recursive function capnp_hasp(p, i) result(v)
