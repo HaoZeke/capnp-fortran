@@ -608,12 +608,26 @@ connection exports no server.
 | =rpc_policy_redir_raw= | =raw, interface_id, method_id, server, cap= | borrowed =server=; it must outlive the call |
 
 =rpc_ctx_keep_param_cap= gives an =RPC_CAP_IMPORT= for a
-=senderHosted= or =senderPromise= entry. A =receiverHosted= entry, or a
-=receiverAnswer= entry on an answer this vat has returned whose
-pipeline reaches one of its exports, gives =RPC_CAP_LOCAL= with that
-export id, as C++ 1.6.1 resolves it to the local capability. A
-=receiverAnswer= on an answer still running, or one whose pipeline
-reaches an import, returns =CAPNP_ERR_KIND=.
+=senderHosted= or =senderPromise= entry. A =receiverHosted= entry
+naming a live server or membrane export, or a =receiverAnswer= entry
+on an answer this vat has returned whose pipeline reaches one,
+gives =RPC_CAP_LOCAL= with that export id, as C++ 1.6.1 resolves it
+to the local capability. This includes answers to
+=onlyPromisePipeline= and =sendResultsTo.yourself= calls. A
+=receiverAnswer= on an answer still running, one whose pipeline
+reaches an import or a promise, or one with any transform on a
+bootstrap answer, even a noop, returns =CAPNP_ERR_KIND=. C++ 1.6.1
+rejects that transform with =Invalid pipeline transform.= A =receiverHosted=
+entry naming no export or a promise export also returns
+=CAPNP_ERR_KIND=.
+
+A kept local capability pins the export without changing the peer's
+reference count. It stays valid after the peer's Release and Finish
+until =rpc_release_send= releases it or =rpc_conn_close= runs. Each
+kept handle drops only its own pin, and a second release or a release
+after the close does nothing. Once the peer's references are gone, a
+new export can take the id, as C++ 1.6.1 reuses it, and =cap%id= then
+names the new export. =rpc_call_begin= still reaches the kept server.
 
 =rpc_membrane_owned_live= and =rpc_shared_owners_live= return counts
 the membrane tests use. They are not part of the call path.

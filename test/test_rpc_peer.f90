@@ -27,7 +27,26 @@ module test_rpc_peer
       type(rpc_conn_t), pointer :: conn => null()
 end type mix_srv_t
 
+   !> Server for the kept-capability cases, after the C++ 1.6.1 probe
+   !> Probe interface. Params hold n in data word 0 and a capability in
+   !> pointer 0. Method 0 answers n = base, 1 keeps param cap 0 as
+   !> kp_kept(n), 3 releases kp_kept(n), and 4 returns a capability
+   !> chosen by n: 200 kp_child, 300 kp_child2, 400 a new owned server,
+   !> 600 kp_wrap (a membrane around kp_child).
+   type :: kp_srv_t
+      type(rpc_server_t) :: rpc
+      integer(int64) :: base = 100_int64
+      logical :: counted = .false.
+   end type kp_srv_t
+
    type(echo_srv_t), target :: made
+   type(kp_srv_t), target :: kp_boot, kp_child, kp_child2
+   type(rpc_membrane_server_t), target :: kp_wrap
+   type(rpc_membrane_policy_t), target :: kp_pol
+   type(rpc_conn_t), pointer :: kp_conn => null()
+   type(rpc_cap_t) :: kp_kept(0:3)
+   integer :: kp_keep_err = 0, kp_freed = 0, kp_inbound = 0
+   integer :: kp_no_ops(0)
    character(len=2), parameter :: NOCAPS(0) = [character(len=2) ::]
    integer(int64), parameter :: NOIDS(0) = [integer(int64) ::]
 
@@ -36,7 +55,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(53))
+      allocate (testsuite(65))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -143,7 +162,37 @@ contains
       testsuite(52)%test => t_clamp_pipeline_type
       testsuite(53)%name = "clamp-exception-type-disembargo"
       testsuite(53)%test => t_clamp_disembargo_type
+      call collect_kept_caps(testsuite(54:65))
    end subroutine collect_rpc_peer
+
+   subroutine collect_kept_caps(ts)
+      type(unittest_type), intent(inout) :: ts(:)
+      call bind_echo_srv_t(made)
+      ts(1)%name = "kept-ra-bootstrap-after-release"
+      ts(1)%test => t_kp_ra_boot_release
+      ts(2)%name = "kept-ra-bootstrap-release-keeps-wire-ref"
+      ts(2)%test => t_kp_ra_boot_drop
+      ts(3)%name = "kept-ra-noop-transforms"
+      ts(3)%test => t_kp_noop
+      ts(4)%name = "kept-ra-only-promise-pipeline"
+      ts(4)%test => t_kp_opp
+      ts(5)%name = "kept-ra-yourself"
+      ts(5)%test => t_kp_yourself
+      ts(6)%name = "kept-rh-after-release-reuses-id"
+      ts(6)%test => t_kp_rh_release
+      ts(7)%name = "kept-same-export-twice"
+      ts(7)%test => t_kp_twice
+      ts(8)%name = "kept-passed-on-as-result"
+      ts(8)%test => t_kp_give
+      ts(9)%name = "kept-passed-on-as-param"
+      ts(9)%test => t_kp_pass
+      ts(10)%name = "kept-then-conn-close"
+      ts(10)%test => t_kp_close
+      ts(11)%name = "kept-membrane-export"
+      ts(11)%test => t_kp_membrane
+      ts(12)%name = "kept-rh-pipe-proxy-refused"
+      ts(12)%test => t_kp_pipe_proxy
+   end subroutine collect_kept_caps
 
    subroutine mix_dispatch(self, ctx, err)
       type(mix_srv_t), intent(inout) :: self
@@ -175,9 +224,11 @@ contains
             end if
             call held_from_server(h, self%rpc)
             if (kept%kind /= RPC_CAP_LOCAL .or. .not. held_same(h, self%conn%exports(kept%id)%srv)) then
+               call rpc_release_send(self%conn, kept, err)
                call rpc_ctx_fail(ctx, 'kept a different capability', err)
                return
             end if
+            call rpc_release_send(self%conn, kept, err)
             idx = rpc_ctx_export_cap(ctx, self%rpc, err)
             s = capnp_new_struct(ctx%rmsg, 0, 1, err)
             if (err == CAPNP_OK) call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), err)
@@ -2815,6 +2866,613 @@ contains
       write (buf, '(i0)') i
       s = trim(buf)
    end function itoa
+
+   !> Kept-capability cases. Each expectation comes from the C++ 1.6.1
+   !> probe in which the C++ server keeps the parameter capability and
+   !> calls it later; here the test calls the kept cap with kp_get.
+
+   !> receiverAnswer(0, []) on the bootstrap answer. After the peer's
+   !> Finish and Release of export 0 the kept cap still answers, and the
+   !> next new export takes id 0 (C++ 1.6.1: RET 5 res [sh0]).
+   subroutine t_kp_ra_boot_release(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      character(len=:), allocatable :: a, b, c, d
+      integer(int64) :: g1, g2, g3, g4
+      integer :: fd, e, e2
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 1_int64, 1, 0_int64, 'ra', 0_int64, kp_no_ops)
+      b = step(conn, fd, 1)
+      g1 = kp_get(conn, kp_kept(0))
+      call wfin(fd, 0_int64, .false.)
+      call wrel(fd, 0_int64, 1_int64)
+      c = step(conn, fd, 2)
+      g2 = kp_get(conn, kp_kept(0))
+      call kp_call(fd, 5_int64, 1_int64, 4, 300_int64)
+      d = step(conn, fd, 1)
+      g3 = kp_get(conn, kp_kept(0))
+      call rpc_release_send(conn, kp_kept(0), e)
+      call rpc_release_send(conn, kp_kept(0), e2)
+      g4 = kp_get(conn, kp_kept(0))
+      call check(error, a == 'RET 1 res [sh1]' .and. b == 'RET 2 res []' .and. c == '' .and. &
+                 d == 'RET 5 res [sh0]' .and. g1 == 100 .and. g2 == 100 .and. g3 == 100 .and. &
+                 g4 == -1 .and. e == CAPNP_OK .and. e2 == CAPNP_OK .and. &
+                 count(conn%exports%used) == 2 .and. conn%exports(0)%refcount == 1 .and. &
+                 conn%exports(1)%refcount == 1 .and. rpc_conn_alive(conn), &
+                 'kept ra bootstrap: got '//a//' / '//b//' / '//c//' / '//d//' / '// &
+                 itoa(g1)//' '//itoa(g2)//' '//itoa(g3)//' '//itoa(g4))
+      call kp_close(conn, fd)
+   end subroutine t_kp_ra_boot_release
+
+   !> rpc_release_send of a kept cap, twice, leaves the peer's ref on
+   !> export 0: after Finish(0) a call on it still answers (C++ 1.6.1:
+   !> RET 3 res n=100, then RET 4 res [sh1]).
+   subroutine t_kp_ra_boot_drop(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(rpc_cap_t) :: copy
+      character(len=:), allocatable :: a, b, c, d
+      integer :: fd, e, r1, r2
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 1, 0_int64, 'ra', 0_int64, kp_no_ops)
+      a = step(conn, fd, 1)
+      copy = kp_kept(0)
+      call rpc_release_send(conn, kp_kept(0), e)
+      call rpc_release_send(conn, copy, e)
+      r1 = conn%exports(0)%refcount
+      call wfin(fd, 0_int64, .false.)
+      b = step(conn, fd, 1)
+      r2 = conn%exports(0)%refcount
+      call kp_call(fd, 3_int64, 0_int64, 0, 0_int64)
+      c = step(conn, fd, 1)
+      call kp_call(fd, 4_int64, 0_int64, 4, 300_int64)
+      d = step(conn, fd, 1)
+      call check(error, a == 'RET 1 res []' .and. b == '' .and. c == 'RET 3 res []' .and. &
+                 d == 'RET 4 res [sh1]' .and. r1 == 1 .and. r2 == 1 .and. rpc_conn_alive(conn), &
+                 'kept release keeps wire ref: got '//a//' / '//b//' / '//c//' / '//d)
+      call kp_close(conn, fd)
+   end subroutine t_kp_ra_boot_drop
+
+   !> Any transform on the bootstrap answer, a noop too, is refused, as
+   !> C++ 1.6.1 breaks that cap ("Invalid pipeline transform."). On any
+   !> other answer a noop is skipped (C++ 1.6.1: RET 3 res n=200).
+   subroutine t_kp_noop(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      character(len=:), allocatable :: a, b, c
+      integer(int64) :: g
+      integer :: fd, e, kerr
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 1, 0_int64, 'ra', 0_int64, [-1])
+      a = step(conn, fd, 1)
+      kerr = kp_keep_err
+      call kp_call(fd, 2_int64, 0_int64, 4, 200_int64)
+      b = step(conn, fd, 1)
+      call kp_call(fd, 3_int64, 0_int64, 1, 1_int64, 'ra', 2_int64, [-1, 0, -1])
+      c = step(conn, fd, 1)
+      g = kp_get(conn, kp_kept(1))
+      call rpc_release_send(conn, kp_kept(1), e)
+      call check(error, a == 'RET 1 exc' .and. kerr == CAPNP_ERR_KIND .and. &
+                 b == 'RET 2 res [sh1]' .and. c == 'RET 3 res []' .and. g == 200 .and. &
+                 conn%exports(1)%used .and. conn%exports(1)%refcount == 1 .and. &
+                 conn%nkept == 0, 'kept noop: got '//a//' / '//b//' / '//c//' / '//itoa(g))
+      call kp_close(conn, fd)
+   end subroutine t_kp_noop
+
+   !> receiverAnswer on an onlyPromisePipeline answer (C++ 1.6.1:
+   !> RET 3 res n=200, and again after Finish(1)).
+   subroutine t_kp_opp(error)
+      type(error_type), allocatable, intent(out) :: error
+      call kp_local_results(error, 'opp')
+   end subroutine t_kp_opp
+
+   !> receiverAnswer on a sendResultsTo.yourself answer (C++ 1.6.1:
+   !> RET 3 res n=200, and again after Finish(1)).
+   subroutine t_kp_yourself(error)
+      type(error_type), allocatable, intent(out) :: error
+      call kp_local_results(error, 'yourself')
+   end subroutine t_kp_yourself
+
+   subroutine kp_local_results(error, hint)
+      type(error_type), allocatable, intent(out) :: error
+      character(len=*), intent(in) :: hint
+      type(rpc_conn_t), target :: conn
+      character(len=:), allocatable :: b
+      integer(int64) :: g1, g2
+      integer :: fd, e
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64, hint=hint)
+      call rpc_pump_once(conn, e)
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'ra', 1_int64, [0])
+      call rpc_pump_once(conn, e)
+      b = drain(fd)
+      g1 = kp_get(conn, kp_kept(0))
+      call wfin(fd, 1_int64, .true.)
+      call rpc_pump_once(conn, e)
+      g2 = kp_get(conn, kp_kept(0))
+      call rpc_release_send(conn, kp_kept(0), e)
+      call check(error, index(b, 'RET 2 res []') > 0 .and. g1 == 200 .and. g2 == 200 .and. &
+                 count(conn%exports%used) == 1 .and. conn%nkept == 0 .and. rpc_conn_alive(conn), &
+                 'kept '//hint//': got '//b//' / '//itoa(g1)//' '//itoa(g2))
+      call kp_close(conn, fd)
+   end subroutine kp_local_results
+
+   !> receiverHosted export 1, then the peer's Release and Finish. The
+   !> kept cap answers, and the next new export takes id 1 (C++ 1.6.1:
+   !> RET 3 res n=200, RET 4 res [sh1]).
+   subroutine t_kp_rh_release(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      character(len=:), allocatable :: a, b, c, d
+      integer(int64) :: g1, g2
+      integer :: fd, e
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      b = step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call wfin(fd, 1_int64, .false.)
+      c = step(conn, fd, 2)
+      g1 = kp_get(conn, kp_kept(0))
+      call kp_call(fd, 4_int64, 0_int64, 4, 300_int64)
+      d = step(conn, fd, 1)
+      g2 = kp_get(conn, kp_kept(0))
+      call rpc_release_send(conn, kp_kept(0), e)
+      call check(error, a == 'RET 1 res [sh1]' .and. b == 'RET 2 res []' .and. c == '' .and. &
+                 d == 'RET 4 res [sh1]' .and. g1 == 200 .and. g2 == 200 .and. &
+                 count(conn%exports%used) == 2 .and. conn%nkept == 0, &
+                 'kept rh after release: got '//a//' / '//b//' / '//c//' / '//d//' / '// &
+                 itoa(g1)//' '//itoa(g2))
+      call kp_close(conn, fd)
+   end subroutine t_kp_rh_release
+
+   !> The same export kept twice. Each release drops its own pin only, a
+   !> repeated release does nothing, and the peer's ref is untouched
+   !> (C++ 1.6.1: RET 5 res n=200, RET 7 res n=200, RET 8 res [sh1]).
+   subroutine t_kp_twice(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(rpc_cap_t) :: copy
+      character(len=:), allocatable :: a, b, c, d
+      integer(int64) :: g
+      integer :: fd, e, r1, r2
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      call kp_call(fd, 3_int64, 0_int64, 1, 1_int64, 'rh', 1_int64)
+      b = step(conn, fd, 2)
+      copy = kp_kept(0)
+      call rpc_release_send(conn, kp_kept(0), e)
+      g = kp_get(conn, kp_kept(1))
+      call rpc_release_send(conn, kp_kept(1), e)
+      call rpc_release_send(conn, copy, e)
+      r1 = conn%exports(1)%refcount
+      call kp_call(fd, 7_int64, 1_int64, 0, 0_int64)
+      c = step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call rpc_pump_once(conn, e)
+      r2 = conn%exports(1)%refcount
+      call kp_call(fd, 8_int64, 0_int64, 4, 300_int64)
+      d = step(conn, fd, 1)
+      call check(error, a == 'RET 1 res [sh1]' .and. b == 'RET 2 res [] | RET 3 res []' .and. &
+                 g == 200 .and. r1 == 1 .and. c == 'RET 7 res []' .and. r2 == 0 .and. &
+                 d == 'RET 8 res [sh1]' .and. conn%nkept == 0, &
+                 'kept twice: got '//a//' / '//b//' / '//c//' / '//d//' / '//itoa(g))
+      call kp_close(conn, fd)
+   end subroutine t_kp_twice
+
+   !> A kept cap passed on as a result: the live export gains a ref.
+   !> Once the peer releases it, the server is exported again under the
+   !> freed id (C++ 1.6.1: RET 3 res [sh1], RET 4 res [sh1], RET 5 res
+   !> n=200).
+   subroutine t_kp_give(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      character(len=:), allocatable :: a, b, c, d, f
+      integer(int64) :: g
+      integer :: fd, e, r1, r2, r3
+      logical :: used1
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      call kp_call(fd, 3_int64, 0_int64, 4, 200_int64)
+      b = step(conn, fd, 2)
+      r1 = conn%exports(1)%refcount
+      call wrel(fd, 1_int64, 2_int64)
+      call wfin(fd, 1_int64, .false.)
+      call wfin(fd, 3_int64, .false.)
+      c = step(conn, fd, 3)
+      used1 = conn%exports(1)%used
+      r2 = conn%exports(1)%refcount
+      call kp_call(fd, 4_int64, 0_int64, 4, 200_int64)
+      d = step(conn, fd, 1)
+      r3 = conn%exports(1)%refcount
+      call kp_call(fd, 5_int64, 1_int64, 0, 0_int64)
+      f = step(conn, fd, 1)
+      g = kp_get(conn, kp_kept(0))
+      call rpc_release_send(conn, kp_kept(0), e)
+      call check(error, a == 'RET 1 res [sh1]' .and. b == 'RET 2 res [] | RET 3 res [sh1]' .and. &
+                 r1 == 2 .and. c == '' .and. used1 .and. r2 == 0 .and. &
+                 d == 'RET 4 res [sh1]' .and. r3 == 1 .and. f == 'RET 5 res []' .and. g == 200 .and. &
+                 count(conn%exports%used) == 2 .and. conn%nkept == 0, &
+                 'kept as result: got '//a//' / '//b//' / '//c//' / '//d//' / '//f//' / '//itoa(g))
+      call kp_close(conn, fd)
+   end subroutine t_kp_give
+
+   !> A kept cap passed on as a call parameter to the peer: the live
+   !> export gains a ref. After the peer released it the kept cap still
+   !> answers and passing it again exports it under the freed id
+   !> (C++ 1.6.1: CALL 0 I7 m1 [sh1] both times, RET n=200).
+   subroutine t_kp_pass(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(rpc_cap_t) :: peer
+      character(len=:), allocatable :: a, b, c
+      integer(int64) :: g0, g, q1, q2
+      integer :: fd, e, r1, r2, r3, r4
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      a = a // ' | ' // step(conn, fd, 1)
+      call rpc_bootstrap_send(conn, peer, e)
+      b = drain(fd)
+      q1 = kp_pass_child(conn, peer)
+      b = drain(fd)
+      r1 = conn%exports(1)%refcount
+      call wret(fd, q1, .false.)
+      call wrel(fd, 1_int64, 1_int64)
+      call rpc_pump_once(conn, e)
+      call rpc_pump_once(conn, e)
+      r2 = conn%exports(1)%refcount
+      call wrel(fd, 1_int64, 1_int64)
+      call wfin(fd, 1_int64, .false.)
+      c = step(conn, fd, 2)
+      r3 = conn%exports(1)%refcount
+      g0 = kp_get(conn, kp_kept(0))
+      q2 = kp_pass_child(conn, peer)
+      c = drain(fd)
+      r4 = conn%exports(1)%refcount
+      g = kp_get(conn, kp_kept(0))
+      call rpc_release_send(conn, kp_kept(0), e)
+      call check(error, a == 'RET 1 res [sh1] | RET 2 res []' .and. &
+                 index(b, ' P0 c [sh1]') > 0 .and. index(c, ' P0 c [sh1]') > 0 .and. &
+                 r1 == 2 .and. r2 == 1 .and. r3 == 0 .and. r4 == 1 .and. g0 == 200 .and. g == 200 .and. &
+                 conn%nkept == 0 .and. q2 > q1, &
+                 'kept as param: got '//a//' / '//b//' / '//c//' / '//itoa(g0)//' '//itoa(g))
+      call kp_close(conn, fd)
+   end subroutine t_kp_pass
+
+   !> Closing the connection releases kept caps, so an owned server only
+   !> a kept cap holds is freed there, once. Releasing the caps after the
+   !> close does nothing. C++ shows nothing on the wire here.
+   subroutine t_kp_close(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      character(len=:), allocatable :: a, b
+      integer :: fd, e1, e2, freed_before, freed_close, nkept_close
+      kp_freed = 0
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 400_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      call kp_call(fd, 3_int64, 0_int64, 1, 1_int64, 'ra', 0_int64, kp_no_ops)
+      b = step(conn, fd, 2)
+      call wrel(fd, 1_int64, 1_int64)
+      call wfin(fd, 1_int64, .false.)
+      b = b // step(conn, fd, 2)
+      freed_before = kp_freed
+      call rpc_conn_close(conn)
+      freed_close = kp_freed
+      nkept_close = conn%nkept
+      call rpc_release_send(conn, kp_kept(0), e1)
+      call rpc_release_send(conn, kp_kept(1), e2)
+      call check(error, a == 'RET 1 res [sh1]' .and. b == 'RET 2 res [] | RET 3 res []' .and. &
+                 freed_before == 0 .and. freed_close == 1 .and. kp_freed == 1 .and. &
+                 nkept_close == 0 .and. e1 == CAPNP_OK .and. e2 == CAPNP_OK .and. &
+                 count(conn%exports%used) == 0, &
+                 'kept then close: got '//a//' / '//b//' freed '//itoa(int(freed_before, int64))// &
+                 ' '//itoa(int(freed_close, int64)))
+      call px_close(fd)
+      kp_conn => null()
+   end subroutine t_kp_close
+
+   !> A membrane export kept past the peer's Release: calls on the kept
+   !> cap still pass the membrane, and releasing it frees the slot.
+   subroutine t_kp_membrane(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      character(len=:), allocatable :: a, b
+      integer(int64) :: g
+      integer :: fd, e, kind1
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 600_int64)
+      a = step(conn, fd, 1)
+      kind1 = conn%exports(1)%srv%kind
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      b = step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call wfin(fd, 1_int64, .false.)
+      b = b // step(conn, fd, 2)
+      kp_inbound = 0
+      g = kp_get(conn, kp_kept(0))
+      call rpc_release_send(conn, kp_kept(0), e)
+      call check(error, a == 'RET 1 res [sh1]' .and. b == 'RET 2 res []' .and. &
+                 kind1 == RPC_KIND_MEMBRANE .and. g == 200 .and. kp_inbound == 1 .and. &
+                 count(conn%exports%used) == 1 .and. conn%nkept == 0, &
+                 'kept membrane: got '//a//' / '//b//' / '//itoa(g))
+      call kp_close(conn, fd)
+   end subroutine t_kp_membrane
+
+   !> receiverHosted naming the proxy export a forwarded receiverAnswer
+   !> param made (as in fwd-ra-plain-pending) is CAPNP_ERR_KIND: C++
+   !> 1.6.1 keeps that proxy and sends a call on it to the peer, which
+   !> this vat does not do. The proxy's wire ref is untouched.
+   subroutine t_kp_pipe_proxy(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(mix_srv_t), target :: mix
+      type(rpc_server_t), pointer :: srv
+      character(len=:), allocatable :: a, b, c
+      integer(int64) :: k1, k2
+      integer :: fd, e, kind1, r1
+      call bind_echo_srv_t(made)
+      call bind_mix_srv_t(mix)
+      mix%conn => conn
+      srv => mix%rpc
+      call open_peer(conn, fd, srv)
+      call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
+      a = step(conn, fd, 1)
+      call wcall(fd, 3_int64, 2, 1_int64, NOCAPS, NOIDS, yourself=.true.)
+      call rpc_pump_once(conn, e)
+      a = wtext(fd, k1)
+      call wcall(fd, 5_int64, 0, 1_int64, ['ra'], [3_int64])
+      call rpc_pump_once(conn, e)
+      b = wtext(fd, k2)
+      a = drain(fd)
+      kind1 = conn%exports(1)%srv%kind
+      r1 = conn%exports(1)%refcount
+      call kp_call(fd, 7_int64, 0_int64, 6, 0_int64, 'rh', 1_int64)
+      c = step(conn, fd, 1)
+      call check(error, index(b, ' I4 y [sh1]') > 0 .and. kind1 == RPC_KIND_PIPE .and. &
+                 c == 'RET 7 exc' .and. conn%exports(1)%refcount == r1 .and. &
+                 conn%exports(1)%pins == 0 .and. conn%nkept == 0 .and. rpc_conn_alive(conn), &
+                 'kept pipe proxy: got '//b//' / '//c)
+      call close_peer(conn, fd)
+   end subroutine t_kp_pipe_proxy
+
+   !> Open a connection whose bootstrap is kp_boot (base 100).
+   subroutine kp_open(conn, fd)
+      type(rpc_conn_t), intent(inout), target :: conn
+      integer, intent(out) :: fd
+      type(rpc_server_t), pointer :: srv
+      call bind_echo_srv_t(made)
+      call bind_kp_srv_t(kp_boot)
+      call bind_kp_srv_t(kp_child)
+      call bind_kp_srv_t(kp_child2)
+      kp_boot%base = 100_int64
+      kp_child%base = 200_int64
+      kp_child2%base = 300_int64
+      call rpc_policy_bind(kp_pol, inbound=kp_pol_in_raw, outbound=kp_pol_in_raw)
+      srv => kp_child%rpc
+      call rpc_membrane_server_init(kp_wrap, srv, kp_pol)
+      kp_kept = rpc_cap_t()
+      kp_keep_err = 0
+      kp_conn => conn
+      srv => kp_boot%rpc
+      call open_peer(conn, fd, srv)
+   end subroutine kp_open
+
+   subroutine kp_close(conn, fd)
+      type(rpc_conn_t), intent(inout), target :: conn
+      integer, intent(in) :: fd
+      call bind_echo_srv_t(made)
+      call close_peer(conn, fd)
+      kp_conn => null()
+   end subroutine kp_close
+
+   !> Call `method` on import `tgt` with params n and, for `ck` 'rh' or
+   !> 'ra', capability 0 receiverHosted `cid` or receiverAnswer(`cid`,
+   !> `ops`), where a negative op is a noop. `hint` is 'opp' or
+   !> 'yourself'.
+   subroutine kp_call(fd, q, tgt, method, n, ck, cid, ops, hint)
+      integer, intent(in) :: fd, method
+      integer(int64), intent(in) :: q, tgt, n
+      character(len=*), intent(in), optional :: ck, hint
+      integer(int64), intent(in), optional :: cid
+      integer, intent(in), optional :: ops(:)
+      type(capnp_message_t), target :: m
+      type(message_t) :: msg
+      type(call_t) :: c
+      type(message_target_t) :: t
+      type(payload_t) :: params
+      type(promised_answer_t) :: pa
+      type(promised_answer_op_t) :: op
+      type(capnp_ptr_t) :: s, ctab, pops
+      type(cap_descriptor_t) :: cd
+      integer :: i, e
+      call bind_echo_srv_t(made)
+      call capnp_message_init_builder(m, e)
+      msg = message_new_root(m, e)
+      c = message_call_init(msg, e)
+      call call_question_id_set(c, q, e)
+      call call_interface_id_set(c, ECHO_IFACE, e)
+      call call_method_id_set(c, int(method, int32), e)
+      if (present(hint)) then
+         if (hint == 'opp') call call_only_promise_pipeline_set(c, .true., e)
+         if (hint == 'yourself') call call_send_results_to_yourself_set(c, e)
+      end if
+      t = call_target_init(c, e)
+      call message_target_imported_cap_set(t, tgt, e)
+      params = call_params_init(c, e)
+      s = capnp_new_struct(m, 1, 1, e)
+      call capnp_set_i64(s, 0_int64, n, e)
+      if (present(ck)) call capnp_setp(s, 0, rpc_make_cap_ptr(m, 0), e)
+      call payload_content_set(params, s, e)
+      if (present(ck)) then
+         ctab = payload_cap_table_init(params, 1_int64, e)
+         cd%p = capnp_list_get_struct(ctab, 0, e)
+         if (ck == 'rh') call cap_descriptor_receiver_hosted_set(cd, cid, e)
+         if (ck == 'ra') then
+            pa = cap_descriptor_receiver_answer_init(cd, e)
+            call promised_answer_question_id_set(pa, cid, e)
+            pops = promised_answer_transform_init(pa, int(size(ops), int64), e)
+            do i = 1, size(ops)
+               op%p = capnp_list_get_struct(pops, i - 1, e)
+               if (ops(i) < 0) then
+                  call promised_answer_op_noop_set(op, e)
+               else
+                  call promised_answer_op_get_pointer_field_set(op, int(ops(i), int32), e)
+               end if
+            end do
+         end if
+      end if
+      call rpc_send_message(fd, m, e)
+      call capnp_message_free(m)
+   end subroutine kp_call
+
+   !> Method 0 on `cap` as a local call: its n, or a negative step number
+   !> when the call fails.
+   function kp_get(conn, cap) result(n)
+      type(rpc_conn_t), intent(inout), target :: conn
+      type(rpc_cap_t), intent(in) :: cap
+      integer(int64) :: n
+      type(capnp_message_t), target :: m
+      type(payload_t) :: params
+      type(capnp_ptr_t) :: s, content
+      integer(int64) :: qid
+      integer :: e, fe
+      call bind_echo_srv_t(made)
+      n = -1_int64
+      call rpc_call_begin(conn, cap, ECHO_IFACE, 0, m, params, qid, e)
+      if (e /= CAPNP_OK) return
+      s = capnp_new_struct(m, 1, 1, e)
+      if (e == CAPNP_OK) call payload_content_set(params, s, e)
+      n = -2_int64
+      if (e == CAPNP_OK) call rpc_call_send(conn, m, e)
+      if (e /= CAPNP_OK) return
+      n = -3_int64
+      call rpc_result_content(conn, qid, content, e)
+      if (e == CAPNP_OK) n = capnp_get_i64(content, 0_int64)
+      call rpc_finish_send(conn, qid, .true., fe)
+   end function kp_get
+
+   !> Call method 1 on `peer` with kp_child as param capability 0.
+   function kp_pass_child(conn, peer) result(qid)
+      type(rpc_conn_t), intent(inout), target :: conn
+      type(rpc_cap_t), intent(in) :: peer
+      integer(int64) :: qid
+      type(capnp_message_t), target :: m
+      type(payload_t) :: params
+      type(capnp_ptr_t) :: s
+      type(rpc_server_t), pointer :: srv
+      integer :: e
+      call bind_echo_srv_t(made)
+      call rpc_call_begin(conn, peer, ECHO_IFACE, 1, m, params, qid, e)
+      srv => kp_child%rpc
+      if (e == CAPNP_OK) call rpc_call_export_cap(conn, m, srv, e)
+      if (e == CAPNP_OK) s = capnp_new_struct(m, 1, 1, e)
+      if (e == CAPNP_OK) call capnp_setp(s, 0, rpc_make_cap_ptr(m, 0), e)
+      if (e == CAPNP_OK) call payload_content_set(params, s, e)
+      if (e == CAPNP_OK) call rpc_call_send(conn, m, e)
+   end function kp_pass_child
+
+   subroutine kp_dispatch(self, ctx, err)
+      type(kp_srv_t), intent(inout), target :: self
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: s, cp
+      type(kp_srv_t), pointer :: fresh
+      type(rpc_server_t), pointer :: srv
+      integer(int64) :: n
+      integer :: idx
+      call bind_echo_srv_t(made)
+      err = CAPNP_OK
+      n = capnp_get_i64(ctx%params, 0_int64)
+      s = capnp_new_struct(ctx%rmsg, 1, 1, err)
+      if (err /= CAPNP_OK) return
+      select case (ctx%method_id)
+      case (0)
+         call capnp_set_i64(s, 0_int64, self%base, err)
+      case (1)
+         cp = capnp_getp(ctx%params, 0, err)
+         if (err == CAPNP_OK) &
+            call rpc_ctx_keep_param_cap(kp_conn, ctx, cp%capidx, kp_kept(n), err)
+         kp_keep_err = err
+         if (err /= CAPNP_OK) then
+            call rpc_ctx_fail(ctx, 'keep failed', err)
+            return
+         end if
+         call capnp_set_i64(s, 0_int64, n, err)
+      case (3)
+         call rpc_release_send(kp_conn, kp_kept(n), err)
+      case (4)
+         select case (n)
+         case (200)
+            srv => kp_child%rpc
+            idx = rpc_ctx_export_cap(ctx, srv, err)
+         case (300)
+            srv => kp_child2%rpc
+            idx = rpc_ctx_export_cap(ctx, srv, err)
+         case (400)
+            allocate (fresh)
+            call bind_kp_srv_t(fresh)
+            fresh%base = 400_int64
+            fresh%counted = .true.
+            srv => fresh%rpc
+            idx = rpc_ctx_export_cap(ctx, srv, err, owned=.true.)
+         case (600)
+            srv => kp_wrap%rpc_server_t
+            idx = rpc_ctx_export_cap(ctx, srv, err)
+         case default
+            err = CAPNP_ERR_ARG
+         end select
+         if (err == CAPNP_OK) call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), err)
+      case default
+         call rpc_ctx_unimplemented_method(ctx, 'test.capnp:Probe', ECHO_IFACE, err)
+         return
+      end select
+      if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
+   end subroutine kp_dispatch
+
+   subroutine kp_srv_t_dispatch_raw(raw, ctx, err)
+      type(c_ptr), intent(in) :: raw
+      type(rpc_call_ctx_t), intent(inout) :: ctx
+      integer, intent(out) :: err
+      type(kp_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      call kp_dispatch(self, ctx, err)
+   end subroutine kp_srv_t_dispatch_raw
+
+   subroutine kp_srv_t_free_raw(raw)
+      type(c_ptr), intent(in) :: raw
+      type(kp_srv_t), pointer :: self
+      call c_f_pointer(raw, self)
+      if (.not. associated(self)) return
+      if (self%counted) kp_freed = kp_freed + 1
+      deallocate (self)
+   end subroutine kp_srv_t_free_raw
+
+   subroutine bind_kp_srv_t(obj)
+      type(kp_srv_t), intent(inout), target :: obj
+      call rpc_server_bind(obj%rpc, kp_srv_t_dispatch_raw, kp_srv_t_free_raw)
+   end subroutine bind_kp_srv_t
+
+   subroutine kp_pol_in_raw(raw, interface_id, method_id, err)
+      type(c_ptr), intent(in) :: raw
+      integer(int64), intent(in) :: interface_id
+      integer, intent(in) :: method_id
+      integer, intent(out) :: err
+      associate (unused_raw => raw, unused_iface => interface_id, unused_method => method_id)
+      end associate
+      kp_inbound = kp_inbound + 1
+      err = CAPNP_OK
+   end subroutine kp_pol_in_raw
 
 
    subroutine mix_srv_t_dispatch_raw(raw, ctx, err)
