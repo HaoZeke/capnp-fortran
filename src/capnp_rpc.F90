@@ -3358,7 +3358,7 @@ contains
          content = payload_content_get(pl, err)
       case (RETURN_EXCEPTION_TAG)
          ex = return_exception_get(r, err)
-         if (err == CAPNP_OK .and. present(exc_type)) exc_type = exception_type_get(ex)
+         if (err == CAPNP_OK .and. present(exc_type)) exc_type = wire_exception_type(exception_type_get(ex))
          call exception_reason_get(ex, conn%abort_reason, err)
          err = RPC_ERR_EXCEPTION
       case (RETURN_CANCELED_TAG)
@@ -4833,6 +4833,21 @@ contains
       end do
    end subroutine descriptor_pipeline
 
+   !> A wire exception type outside failed, overloaded, disconnected and
+   !> unimplemented reads as failed, as rpc.c++ toException does.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
+   pure function wire_exception_type(v) result(t)
+      integer, intent(in) :: v
+      integer :: t
+      select case (v)
+      case (EXCEPTION_TYPE_FAILED_E, EXCEPTION_TYPE_OVERLOADED_E, &
+            EXCEPTION_TYPE_DISCONNECTED_E, EXCEPTION_TYPE_UNIMPLEMENTED_E)
+         t = v
+      case default
+         t = EXCEPTION_TYPE_FAILED_E
+      end select
+   end function wire_exception_type
+
    !> The reason of an exception Return. A pipelined capability on that
    !> answer breaks with it (rpc.c++ sendErrorReturn keeps the pipeline).
    subroutine return_exception_reason(ret, reason, exc_type)
@@ -4844,7 +4859,7 @@ contains
       integer :: e
       if (present(exc_type)) exc_type = EXCEPTION_TYPE_FAILED_E
       ex = return_exception_get(ret, e)
-      if (e == CAPNP_OK .and. present(exc_type)) exc_type = exception_type_get(ex)
+      if (e == CAPNP_OK .and. present(exc_type)) exc_type = wire_exception_type(exception_type_get(ex))
       if (e == CAPNP_OK) call exception_reason_get(ex, txt, e)
       if (e == CAPNP_OK .and. allocated(txt)) reason = txt
    end subroutine return_exception_reason
@@ -10204,7 +10219,7 @@ contains
             if (.not. allocated(why)) why = ''
             if (index(why, 'remote exception: ') /= 1) why = 'remote exception: ' // why
             if (err == CAPNP_OK) ex = return_exception_init(r, err)
-            if (err == CAPNP_OK) call exception_type_set(ex, exception_type_get(qex), err)
+            if (err == CAPNP_OK) call exception_type_set(ex, wire_exception_type(exception_type_get(qex)), err)
             if (err == CAPNP_OK) call exception_reason_set(ex, why, err)
          else
             call fill_exception(r, 'canceled', err)
@@ -11547,7 +11562,7 @@ contains
             if (err /= CAPNP_OK) return
             call exception_reason_get(aex, areason, err)
             if (err /= CAPNP_OK) return
-            call abort_conn(conn, areason, err, exception_type_get(aex))
+            call abort_conn(conn, areason, err, wire_exception_type(exception_type_get(aex)))
          end block
          return
       end if
@@ -11707,7 +11722,7 @@ contains
       ex = message_abort_get(msg, err)
       if (err == CAPNP_OK) then
          call exception_reason_get(ex, conn%abort_reason, err)
-         etype = exception_type_get(ex)
+         etype = wire_exception_type(exception_type_get(ex))
          if (err == CAPNP_OK .and. associated(conn%transport)) then
             if (len(conn%abort_reason) >= 18) then
                if (conn%abort_reason(1:18) == 'remote exception: ') then

@@ -1270,6 +1270,8 @@ contains
 
    !> On a peer Abort, reply with Abort carrying "remote exception: "
    !> and the peer's exception type, matching C++ disconnect().
+   !> A type outside 0..3 is sent back as failed, as C++ 1.6.1 does for
+   !> 4, 9 and 65535.
    subroutine t_peer_abort_reply(error)
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
@@ -1281,16 +1283,27 @@ contains
       character(len=:), allocatable :: reason
       logical :: ready
       integer :: fd, e, k
-      integer, parameter :: types(2) = [EXCEPTION_TYPE_FAILED_E, EXCEPTION_TYPE_UNIMPLEMENTED_E]
-      character(len=25), parameter :: sent(2) = [character(len=25) :: 'bye', &
-                                                 'remote exception: already']
-      character(len=25), parameter :: want(2) = [character(len=25) :: 'remote exception: bye', &
-                                                 'remote exception: already']
+      integer, parameter :: ncase = 8
+      integer, parameter :: types(ncase) = [EXCEPTION_TYPE_FAILED_E, EXCEPTION_TYPE_UNIMPLEMENTED_E, &
+                                            EXCEPTION_TYPE_OVERLOADED_E, EXCEPTION_TYPE_DISCONNECTED_E, &
+                                            EXCEPTION_TYPE_UNIMPLEMENTED_E, 4, 9, 65535]
+      integer, parameter :: wtypes(ncase) = [EXCEPTION_TYPE_FAILED_E, EXCEPTION_TYPE_UNIMPLEMENTED_E, &
+                                             EXCEPTION_TYPE_OVERLOADED_E, EXCEPTION_TYPE_DISCONNECTED_E, &
+                                             EXCEPTION_TYPE_UNIMPLEMENTED_E, EXCEPTION_TYPE_FAILED_E, &
+                                             EXCEPTION_TYPE_FAILED_E, EXCEPTION_TYPE_FAILED_E]
+      character(len=25), parameter :: sent(ncase) = [character(len=25) :: 'bye', &
+                                                     'remote exception: already', 'probe', 'probe', &
+                                                     'probe', 'probe', 'probe', 'probe']
+      character(len=25), parameter :: want(ncase) = [character(len=25) :: 'remote exception: bye', &
+                                                     'remote exception: already', &
+                                                     'remote exception: probe', 'remote exception: probe', &
+                                                     'remote exception: probe', 'remote exception: probe', &
+                                                     'remote exception: probe', 'remote exception: probe']
       call bind_echo_srv_t(made)
       call bind_mix_srv_t(mix)
       mix%inner => made%rpc
       srv => mix%rpc
-      do k = 1, 2
+      do k = 1, ncase
          call open_peer(conn, fd, srv)
          call capnp_message_init_builder(m, e)
          msg = message_new_root(m, e)
@@ -1313,7 +1326,7 @@ contains
          if (.not. allocated(error)) then
             ex = message_abort_get(msg, e)
             call exception_reason_get(ex, reason, e)
-            call check(error, exception_type_get(ex) == types(k) .and. &
+            call check(error, exception_type_get(ex) == wtypes(k) .and. &
                        reason == trim(want(k)) .and. .not. rpc_conn_alive(conn), &
                        'peer-abort: got '//reason)
          end if

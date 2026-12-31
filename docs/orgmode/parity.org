@@ -144,6 +144,13 @@ pipelining, and embargo echo. =capnp_rpc= and the fpm suite cover it.
 The interop tier also calls a running capnp-C++ =EzRpcServer= when that
 tier is built.
 
+A received =Exception.type= outside =failed=, =overloaded=,
+=disconnected= and =unimplemented= reads as =failed=, as in Cap'n Proto
+1.6.1 =toException=. That covers the Abort sent back to a peer's Abort,
+a forwarded exception Return, a Disembargo on a failed answer, and the
+type a caller gets from an exception Return. Cap'n Proto 1.4.0 sent
+the raw value back.
+
 Level 2 is =Persistent.save=. =rpc_persistent_save_begin= and
 =rpc_persistent_save_wait= send the call and return
 =SaveResults.sturdyRef=. The SturdyRef and the optional
