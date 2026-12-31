@@ -261,8 +261,9 @@ contains
       call check_(error, sh('bash '//tmp//'/pkgcfg.sh'), 'conda-pkg-config: CONDA_PREFIX first')
    end subroutine run_conda_pkg_config
 
-   !> Every pure or elemental procedure under src/ carries the SIMPLE
-   !> comment on the line above its doc comment.
+   !> Every pure or elemental procedure under src/, including the fypp
+   !> templates, carries the SIMPLE comment on the line above its doc
+   !> comment. A templated procedure without the comment is reported.
    subroutine run_simple_comments(error)
       type(error_type), allocatable, intent(out) :: error
       character(len=:), allocatable :: src
@@ -272,15 +273,19 @@ contains
          return
       end if
       src = '/^ *!>/ { next }'//achar(10)// &
-         '/^ *[a-z]/ && /(^|[ )])(pure|elemental) / && /(function|subroutine) +[a-z_0-9]+ *\(/ && !/^ *end / {'//achar(10)// &
+         '/^ *[a-z]/ && /(^|[ )])(pure|elemental) / && /(function|subroutine) +[A-Za-z_0-9${}]+ *\(/ && !/^ *end / {'//achar(10)// &
          '  if (prev !~ /Convert to SIMPLE/) { print FILENAME ": " $0; bad = 1 }'//achar(10)// &
          '}'//achar(10)// &
          '{ prev = $0 }'//achar(10)// &
          'END { exit bad }'//achar(10)
       call spit(tmp//'/simple.awk', src, err)
       call check_(error, err == CAPNP_OK, 'simple-comments: script')
-      call check_(error, sh('cd "${CAPNP_FORTRAN_ROOT:-.}" && awk -f '//tmp//'/simple.awk src/*.f90 src/*.F90'), &
+      call check_(error, sh('cd "${CAPNP_FORTRAN_ROOT:-.}" && awk -f '//tmp//'/simple.awk src/*.f90 src/*.F90 src/*.fypp'), &
                   'simple-comments: pure procedure without the SIMPLE comment')
+      call spit(tmp//'/bare.fypp', '   pure function get_${N}$ (p) result(v)'//achar(10), err)
+      call check_(error, err == CAPNP_OK, 'simple-comments: sample')
+      call check_(error, .not. sh('awk -f '//tmp//'/simple.awk '//tmp//'/bare.fypp > /dev/null'), &
+                  'simple-comments: a templated procedure without the comment was not reported')
    end subroutine run_simple_comments
 
    function sh(cmd) result(ok)
