@@ -28,7 +28,7 @@ contains
 
    subroutine collect_wire(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(79))
+      allocate (testsuite(80))
       testsuite(1)%name = "endian"
       testsuite(1)%test => test_endian
       testsuite(2)%name = "pointer-words"
@@ -187,6 +187,8 @@ contains
       testsuite(78)%test => test_prefix_struct_view
       testsuite(79)%name = "prefix-rewind-loose"
       testsuite(79)%test => test_prefix_rewind_loose
+      testsuite(80)%name = "segment-view-strided"
+      testsuite(80)%test => test_segment_view_strided
    end subroutine collect_wire
 
    subroutine test_endian(error)
@@ -5579,5 +5581,72 @@ contains
       call check(error, err /= CAPNP_OK .and. msg%nsegs == nsegs .and. &
                  msg%bump_len == bump, tag)
    end subroutine hold_store
+
+   !> A segment view of a non-contiguous buffer is empty, so the root read
+   !> touches no byte outside the array, and capnp_deserialize_view refuses
+   !> such a buffer. A strided buffer of 0 or 1 elements is accepted.
+   subroutine test_segment_view_strided(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      integer(int8), allocatable, target :: wire(:), a(:)
+      integer(int8), pointer :: bp(:)
+      type(capnp_segment_t), pointer :: segs(:)
+      type(capnp_ptr_t) :: root, box
+      integer :: err, err0
+      integer(int64) :: x
+      call capnp_message_init_builder(msg, err)
+      box = capnp_new_struct(msg, 2, 0, err)
+      call capnp_set_i64(box, 0_int64, 77_int64, err)
+      call capnp_set_root(msg, box, err)
+      call capnp_serialize_bytes(msg, wire, err)
+      call capnp_message_free(msg)
+      call capnp_deserialize_view(wire, msg, err)
+      call check(error, err == CAPNP_OK, 'strided: reader')
+      if (allocated(error)) return
+      allocate (a(64))
+      a(1:24) = wire(lbound(wire, 1) + 8:lbound(wire, 1) + 31)
+      a(25:64) = 0_int8
+      bp => a(1:47:2)
+      call capnp_message_table(msg, segs)
+      call capnp_segment_view(segs(1), bp, 24_int64)
+      call check(error, segs(1)%len == 0_int64 .and. segs(1)%cap == 0_int64, 'strided: empty segment')
+      if (allocated(error)) return
+      root = capnp_root(msg, err)
+      x = capnp_get_i64(root, 0_int64)
+      call check(error, err /= CAPNP_OK .and. x == 0_int64, 'strided: root')
+      if (allocated(error)) return
+      bp => a(24:1:-1)
+      call capnp_segment_view(segs(1), bp, 24_int64)
+      call check(error, segs(1)%len == 0_int64 .and. segs(1)%cap == 0_int64, 'strided: reversed')
+      if (allocated(error)) return
+      bp => a(1:24)
+      call capnp_segment_view(segs(1), bp, 24_int64)
+      root = capnp_root(msg, err)
+      x = capnp_get_i64(root, 0_int64)
+      call check(error, err == CAPNP_OK .and. x == 77_int64, 'strided: contiguous')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      a(1:63:2) = wire
+      call capnp_deserialize_view(a(1:63:2), msg, err)
+      call check(error, err == CAPNP_ERR_ARG, 'strided: deserialize_view')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      call capnp_deserialize_view(wire, msg, err)
+      call capnp_message_table(msg, segs)
+      bp => a(1:1:2)
+      call capnp_segment_view(segs(1), bp, 1_int64)
+      call check(error, segs(1)%len == 1_int64 .and. segs(1)%cap == 1_int64, 'strided: one element')
+      if (allocated(error)) return
+      bp => a(1:0:2)
+      call capnp_segment_view(segs(1), bp, 0_int64)
+      call check(error, segs(1)%len == 0_int64 .and. segs(1)%cap == 0_int64, 'strided: no element')
+      if (allocated(error)) return
+      call capnp_message_free(msg)
+      call capnp_deserialize_view(a(1:1), msg, err0)
+      call capnp_message_free(msg)
+      call capnp_deserialize_view(a(1:1:2), msg, err)
+      call check(error, err == err0 .and. err /= CAPNP_ERR_ARG, 'strided: deserialize_view of one element')
+      call capnp_message_free(msg)
+   end subroutine test_segment_view_strided
 
 end module test_wire

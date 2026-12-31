@@ -1,0 +1,1 @@
+Compact JSON of a struct field and text that quotes a parenthesized external constant no longer stop a `-fcheck=all` build with a recursive call error. `json_emit` and `wrapped_external_body` are now `recursive`.

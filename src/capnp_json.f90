@@ -5130,7 +5130,7 @@ contains
       y = q%kind /= CAPNP_PK_NULL
    end function json_show
 
-   subroutine json_emit(schema, pf, p, depth, kind_bad, buf, err)
+   recursive subroutine json_emit(schema, pf, p, depth, kind_bad, buf, err)
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_plan_field_t), intent(in) :: pf
       type(capnp_ptr_t), intent(in) :: p

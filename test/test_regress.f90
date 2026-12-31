@@ -76,7 +76,7 @@ contains
       call init_tmp()
       ! One assignment per case. An array constructor of these values
       ! leaves the case-name temporaries allocated on gfortran.
-      allocate (testsuite(69))
+      allocate (testsuite(71))
       testsuite(1) = new_unittest("comment-eof", run_comment_eof)
       testsuite(2) = new_unittest("segment-bomb", run_segment_bomb)
       testsuite(3) = new_unittest("binary-stdout", run_binary_stdout)
@@ -146,6 +146,8 @@ contains
       testsuite(67) = new_unittest("unused-decl", run_unused_decl)
       testsuite(68) = new_unittest("text-active-arm", run_text_active_arm)
       testsuite(69) = new_unittest("brand-text", run_brand_text)
+      testsuite(70) = new_unittest("group-struct-group", run_group_struct_group)
+      testsuite(71) = new_unittest("inherited-brand-nest", run_inherited_brand_nest)
    end subroutine collect_regress
 
    subroutine check_(error, cond, name)
@@ -5331,5 +5333,104 @@ contains
          call test_failed(error, 'brand text')
       end if
    end subroutine run_brand_text
+
+   !> A group that contains a struct, or a list of structs, whose type has
+   !> a group. Compact text enters its group walk again for the inner group.
+   subroutine run_group_struct_group(error)
+      type(error_type), allocatable, intent(out) :: error
+      call codec_round(error, 'group-struct-group', &
+         '@0xd1c2b3a495867701;'//achar(10)// &
+         'struct Outer { g1 :group { inner @0 :Inner; } }'//achar(10)// &
+         'struct Inner { g2 :group { x @0 :Int32; } }'//achar(10), &
+         'Outer', '(g1 = (inner = (g2 = (x = 5))))', &
+         '( g1 = (inner = (g2 = (x = 5))) )', &
+         '{"g1":{"inner":{"g2":{"x":5}}}}')
+      call codec_round(error, 'group-list-group', &
+         '@0xd1c2b3a495867703;'//achar(10)// &
+         'struct Outer { g1 :group { items @0 :List(Inner); } }'//achar(10)// &
+         'struct Inner { g2 :group { x @0 :Int32; } }'//achar(10), &
+         'Outer', '(g1 = (items = [(g2 = (x = 1))]))', &
+         '( g1 = (items = [(g2 = (x = 1))]) )', &
+         '{"g1":{"items":[{"g2":{"x":1}}]}}')
+   end subroutine run_group_struct_group
+
+   !> A nested struct of a generic, printed as the root, with a field whose
+   !> type is a nested struct of the same generic. That field carries only
+   !> the inherited brand scope, so compact text enters its branded struct
+   !> path again at every level.
+   subroutine run_inherited_brand_nest(error)
+      type(error_type), allocatable, intent(out) :: error
+      call codec_round(error, 'inherited-brand-self', &
+         '@0xd1c2b3a495867702;'//achar(10)// &
+         'struct Gen(T) { struct Child { child @0 :Child; val @1 :Int32; } }'//achar(10), &
+         'Gen.Child', '(child = (child = (child = (val = 3), val = 2), val = 0), val = 1)', &
+         '( child = ('//achar(10)// &
+         '    child = (child = (val = 3), val = 2),'//achar(10)// &
+         '    val = 0 ),'//achar(10)// &
+         '  val = 1 )', &
+         '{"child":{"child":{"child":{"val":3},"val":2},"val":0},"val":1}')
+      call codec_round(error, 'inherited-brand-chain', &
+         '@0xd1c2b3a495867704;'//achar(10)// &
+         'struct Gen(T) {'//achar(10)// &
+         '  struct A { b @0 :B; }'//achar(10)// &
+         '  struct B { c @0 :C; }'//achar(10)// &
+         '  struct C { v @0 :Int32; }'//achar(10)// &
+         '}'//achar(10), &
+         'Gen.A', '(b = (c = (v = 1)))', '(b = (c = (v = 1)))', &
+         '{"b":{"c":{"v":1}}}')
+   end subroutine run_inherited_brand_nest
+
+   !> The wanted strings are what capnp 1.4.0 prints for the message.
+   subroutine codec_round(error, sub, src, name, want_text, want_pretty, want_json)
+      type(error_type), allocatable, intent(inout) :: error
+      character(len=*), intent(in) :: sub, src, name, want_text, want_pretty, want_json
+      type(capnp_dyn_schema_t), target :: schema
+      type(capnp_message_t) :: msg, back
+      type(capnp_ptr_t) :: root
+      character(len=:), allocatable :: out, js, dir
+      integer :: err, idx
+      if (allocated(error)) return
+      if (.not. have_capnp()) then
+         call schema_skip(error)
+         return
+      end if
+      dir = tmp//'/'//sub
+      if (.not. sh('mkdir -p '//dir)) then
+         call test_failed(error, sub//': mkdir')
+         return
+      end if
+      call spit(dir//'/s.capnp', src, err)
+      if (.not. sh('capnp compile -o- '//dir//'/s.capnp > '//dir//'/s.cgr')) then
+         call test_failed(error, sub//': compile')
+         return
+      end if
+      call load_cgr(error, schema, dir//'/s.cgr')
+      if (allocated(error)) return
+      idx = capnp_dyn_find(schema, name, err)
+      call check_(error, err == CAPNP_OK .and. idx > 0, sub//': schema')
+      if (.not. allocated(error)) then
+         call capnp_text_decode(schema, idx, want_text, msg, err)
+         call check_(error, err == CAPNP_OK, sub//': text decode')
+      end if
+      if (.not. allocated(error)) then
+         root = capnp_root(msg, err)
+         call capnp_text_encode(schema, idx, root, out, err, pretty=.false.)
+         call check_(error, err == CAPNP_OK .and. out == want_text, sub//': text encode')
+         call capnp_text_encode(schema, idx, root, out, err, pretty=.true.)
+         call check_(error, err == CAPNP_OK .and. out == want_pretty, sub//': pretty text encode')
+         call capnp_json_encode(schema, idx, root, js, err, pretty=.false.)
+         call check_(error, err == CAPNP_OK .and. js == want_json, sub//': json encode')
+      end if
+      if (.not. allocated(error)) then
+         call capnp_json_decode(schema, idx, want_json, back, err)
+         call check_(error, err == CAPNP_OK, sub//': json decode')
+         root = capnp_root(back, err)
+         call capnp_text_encode(schema, idx, root, out, err, pretty=.false.)
+         call check_(error, err == CAPNP_OK .and. out == want_text, sub//': json to text')
+      end if
+      call capnp_message_free(back)
+      call capnp_message_free(msg)
+      call capnp_dyn_free(schema)
+   end subroutine codec_round
 
 end module test_regress

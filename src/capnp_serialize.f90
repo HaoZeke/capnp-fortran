@@ -227,6 +227,7 @@ contains
    !> caller's buffer. The actual argument must be a whole target array
    !> (not an array section) and must outlive the message; a section actual
    !> leaves the segment pointers undefined on return (Fortran 2018 15.5.2.4).
+   !> A non-contiguous actual gives CAPNP_ERR_ARG.
    !> The message is a reader; builders always own their storage.
    subroutine capnp_deserialize_view(bytes, msg, err, traversal_words, depth_limit, options)
       type(capnp_segment_t), pointer :: capnp__s1(:)
@@ -240,6 +241,13 @@ contains
       integer :: i, nsegs, stat
       integer(c_int) :: n_empty
       call capnp_message_free(msg)
+      ! Each segment is an address in bytes plus a length, which holds the
+      ! elements of bytes only when they are contiguous. A buffer of 0 or 1
+      ! elements always is, which some compilers report only for a unit stride.
+      if (size(bytes, kind=int64) > 1_int64 .and. .not. is_contiguous(bytes)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       if (size(bytes, kind=int64) == 0_int64) then
          if (present(options)) then
             msg%traversal_words = options%traversal_words
