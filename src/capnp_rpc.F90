@@ -243,6 +243,9 @@ module capnp_rpc
       integer(int64) :: answer_id = -1_int64
       !> Set by rpc_ctx_defer: the call returns once the server asks.
       logical :: deferred = .false.
+      !> Param holds the call took when it arrived. A receiverHosted
+      !> param names the export its hold pinned then.
+      integer(int64), allocatable :: holds(:)
       !> Exception type and text set by dispatch when returning an error.
       integer :: exc_type = EXCEPTION_TYPE_FAILED_E
       character(len=:), allocatable :: exc_reason
@@ -708,6 +711,10 @@ module capnp_rpc
       !> A forward wrote the promise into a descriptor, which C++ counts
       !> as a call on it (rpc.c++ PromiseClient::writeDescriptor).
       logical :: written = .false.
+      !> A receiverHosted param: the export id the Call named, and the
+      !> slot that export occupies now, pinned until the call is over.
+      integer(int64) :: hosted = -1_int64
+      integer :: eid = -1
    end type rpc_param_hold_t
 
    !> A call whose server answers later, as a C++ server returns a
@@ -1065,6 +1072,7 @@ contains
       ! is freed here. A remaining wire refcount is dropped below.
       call unpin_all_answers(conn)
       call unpin_proxy_loopbacks(conn)
+      call unpin_param_exports(conn)
       ! The peer will not Release what it still imports. Internal pins keep
       ! a dispatch, reflected capability, or provision alive independently
       ! of the wire reference count.
@@ -6035,9 +6043,11 @@ contains
    !> Release and Finish too. Once the peer has released the export, a
    !> new export may take its id, as in C++, and `cap%id` then names that
    !> one; rpc_call_begin follows the kept server. Releasing a copy of
-   !> the cap a second time, or after rpc_conn_close, does nothing. An
-   !> entry that names no live server of this vat, or a proxy for a
-   !> capability on the peer, is CAPNP_ERR_KIND.
+   !> the cap a second time, or after rpc_conn_close, does nothing. A
+   !> receiverHosted entry is the export it named when the Call arrived,
+   !> which the call pins until it is over. An entry that named no live
+   !> server of this vat then, or a proxy for a capability on the peer, is
+   !> CAPNP_ERR_KIND.
    subroutine rpc_ctx_keep_param_cap(conn, ctx, capidx, cap, err)
       type(rpc_conn_t), intent(inout), target :: conn
       type(rpc_call_ctx_t), intent(in) :: ctx
@@ -6079,13 +6089,17 @@ contains
          err = CAPNP_ERR_KIND
       end select
    contains
-      subroutine keep_local(eid, via_answer)
-         integer(int64), intent(in) :: eid
+      subroutine keep_local(wire, via_answer)
+         integer(int64), intent(in) :: wire
          logical, intent(in) :: via_answer
+         integer(int64) :: eid
          err = CAPNP_ERR_KIND
+         eid = wire
+         ! A receiverHosted param is the export it named when the Call
+         ! arrived (rpc.c++ handleCall, receiveCap), which its hold pins.
+         if (.not. via_answer) eid = int(hosted_param_export(conn, ctx, wire), int64)
          if (.not. eslot_ok(conn, eid)) return
          if (.not. conn%exports(int(eid))%used) return
-         if (.not. via_answer .and. conn%exports(int(eid))%refcount <= 0) return
          if (conn%exports(int(eid))%srv%kind /= RPC_KIND_SERVER .and. &
              conn%exports(int(eid))%srv%kind /= RPC_KIND_MEMBRANE) return
          cap%kind = RPC_CAP_LOCAL
@@ -8042,6 +8056,7 @@ contains
       ctx%rmsg => rm
       ctx%results = return_results_init(r, err)
       ctx%answer_id = qid
+      if (allocated(pids)) ctx%holds = pids
       ! The call keeps one reference so Release or close cannot destroy
       ! the server between entering dispatch and leaving it.
       at = eid
@@ -10680,12 +10695,70 @@ contains
             id = cap_descriptor_sender_hosted_get(cd)
          case (CAP_DESCRIPTOR_SENDER_PROMISE_TAG)
             id = cap_descriptor_sender_promise_get(cd)
+         case (CAP_DESCRIPTOR_RECEIVER_HOSTED_TAG)
+            call hold_param_export(conn, cap_descriptor_receiver_hosted_get(cd), ids)
+            cycle
          case default
             cycle
          end select
          call hold_param_wire(conn, id, ids)
       end do
    end subroutine hold_call_params
+
+   !> A receiverHosted param naming export `id`. C++ takes the export's
+   !> server when the Call arrives (rpc.c++ receiveCap), so a live export
+   !> is pinned for the call, and an id the peer no longer holds is not.
+   subroutine hold_param_export(conn, id, ids)
+      type(rpc_conn_t), intent(inout), target :: conn
+      integer(int64), intent(in) :: id
+      integer(int64), allocatable, intent(inout) :: ids(:)
+      type(rpc_param_hold_t), allocatable :: grown(:)
+      integer :: n
+      if (.not. live_export(conn, id)) return
+      if (.not. allocated(conn%param_holds)) allocate (conn%param_holds(0))
+      n = size(conn%param_holds)
+      allocate (grown(n + 1))
+      grown(1:n) = conn%param_holds
+      grown(n + 1)%id = conn%next_hold
+      grown(n + 1)%holders = 1
+      grown(n + 1)%hosted = id
+      grown(n + 1)%eid = int(id)
+      conn%next_hold = conn%next_hold + 1_int64
+      call move_alloc(grown, conn%param_holds)
+      call pin_export(conn, int(id))
+      conn%exports(int(id))%call_pins = conn%exports(int(id))%call_pins + 1
+      ids = [ids, conn%param_holds(n + 1)%id]
+   end subroutine hold_param_export
+
+   !> The export slot the hold of call `ctx` pinned for receiverHosted
+   !> `wire`, or -1 when the Call named no live export there.
+   integer function hosted_param_export(conn, ctx, wire) result(at)
+      type(rpc_conn_t), intent(in) :: conn
+      type(rpc_call_ctx_t), intent(in) :: ctx
+      integer(int64), intent(in) :: wire
+      integer :: i
+      at = -1
+      if (.not. allocated(ctx%holds) .or. .not. allocated(conn%param_holds)) return
+      do i = 1, size(conn%param_holds)
+         if (conn%param_holds(i)%hosted /= wire .or. conn%param_holds(i)%eid < 0) cycle
+         if (any(ctx%holds == conn%param_holds(i)%id)) then
+            at = conn%param_holds(i)%eid
+            return
+         end if
+      end do
+   end function hosted_param_export
+
+   !> Close drops the export pins of param holds still alive.
+   subroutine unpin_param_exports(conn)
+      type(rpc_conn_t), intent(inout), target :: conn
+      integer :: i, eid
+      if (.not. allocated(conn%param_holds)) return
+      do i = 1, size(conn%param_holds)
+         eid = conn%param_holds(i)%eid
+         conn%param_holds(i)%eid = -1
+         if (eid >= 0) call drop_call_pin(conn, eid)
+      end do
+   end subroutine unpin_param_exports
 
    !> Hold the vines of the thirdPartyHosted params this vat refused to
    !> keep, as C++ keeps each one imported until the params go.
@@ -10769,7 +10842,7 @@ contains
       type(rpc_conn_t), intent(inout), target :: conn
       integer(int64), allocatable, intent(inout) :: ids(:)
       integer, intent(inout) :: err
-      integer :: i, k, e
+      integer :: i, k, e, eid
       integer(int64) :: refs, wire, cur, nid
       if (.not. allocated(ids)) return
       do i = 1, size(ids)
@@ -10784,6 +10857,7 @@ contains
             wire = conn%param_holds(k)%wire
             cur = conn%param_holds(k)%into
             nid = conn%param_holds(k)%node
+            eid = conn%param_holds(k)%eid
             ! Section assignment into a sized array, so emptying the table
             ! never reallocates to zero bytes.
             block
@@ -10794,6 +10868,7 @@ contains
                call move_alloc(kept, conn%param_holds)
             end block
             if (nid >= 0_int64) call unhold_import(conn, nid, err)
+            if (eid >= 0) call drop_call_pin(conn, eid)
             ! A hold whose refs all moved to an import the callee kept
             ! (rpc_ctx_keep_param_cap) has nothing left to release.
             if (wire < 0_int64 .or. refs <= 0_int64) cycle
@@ -11365,6 +11440,9 @@ contains
       end if
       if (conn%nkept > 0) then
          where (conn%kept(1:conn%nkept)%eid == i) conn%kept(1:conn%nkept)%eid = j
+      end if
+      if (allocated(conn%param_holds)) then
+         where (conn%param_holds%eid == i) conn%param_holds%eid = j
       end if
       if (allocated(conn%questions)) then
          where (conn%questions%used .and. conn%questions%local_export == i) &

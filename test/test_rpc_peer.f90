@@ -32,7 +32,8 @@ end type mix_srv_t
    !> pointer 0. Method 0 answers n = base, 1 keeps param cap 0 as
    !> kp_kept(n), 3 releases kp_kept(n), and 4 returns a capability
    !> chosen by n: 200 kp_child, 300 kp_child2, 400 a new owned server,
-   !> 600 kp_wrap (a membrane around kp_child).
+   !> 600 kp_wrap (a membrane around kp_child). Method 5 pumps twice, then
+   !> keeps as method 1 does. Method 6 returns kp_boot and defers.
    type :: kp_srv_t
       type(rpc_server_t) :: rpc
       integer(int64) :: base = 100_int64
@@ -56,7 +57,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(75))
+      allocate (testsuite(78))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -163,7 +164,7 @@ contains
       testsuite(52)%test => t_clamp_pipeline_type
       testsuite(53)%name = "clamp-exception-type-disembargo"
       testsuite(53)%test => t_clamp_disembargo_type
-      call collect_kept_caps(testsuite(54:75))
+      call collect_kept_caps(testsuite(54:78))
    end subroutine collect_rpc_peer
 
    subroutine collect_kept_caps(ts)
@@ -213,6 +214,12 @@ contains
       ts(21)%test => t_proxy_rh_released
       ts(22)%name = "kept-disembargo-proxy-released"
       ts(22)%test => t_dis_proxy_released
+      ts(23)%name = "kept-rh-param-released-during-dispatch"
+      ts(23)%test => t_kp_rh_param_pump
+      ts(24)%name = "kept-rh-param-released-while-queued"
+      ts(24)%test => t_kp_rh_param_queued
+      ts(25)%name = "rh-param-pin-dropped-at-return-and-close"
+      ts(25)%test => t_rh_param_pin_lifetime
    end subroutine collect_kept_caps
 
    subroutine mix_dispatch(self, ctx, err)
@@ -3737,6 +3744,136 @@ contains
       call kp_close(conn, fd)
    end subroutine t_kp_ra_resolve_moved
 
+   !> The server pumps before it keeps receiverHosted 1, and meanwhile the
+   !> peer Releases export 1 and kp_child2 takes id 1. C++ took the param
+   !> cap when the Call arrived (rpc.c++ handleCall, receiveCap 1605), so
+   !> the kept cap is kp_child (200).
+   subroutine t_kp_rh_param_pump(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      character(len=:), allocatable :: a, b
+      integer(int64) :: g
+      integer :: fd
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64)
+      a = step(conn, fd, 1)
+      call wfin(fd, 1_int64, .false.)
+      a = a // ' | ' // step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 5, 0_int64, 'rh', 1_int64)
+      call wrel(fd, 1_int64, 1_int64)
+      call kp_call(fd, 3_int64, 0_int64, 4, 300_int64)
+      b = step(conn, fd, 1)
+      g = kp_get(conn, kp_kept(0))
+      call check(error, kp_keep_err == CAPNP_OK .and. g == 200_int64, &
+                 'rh pump: '//a//' / '//b//' keep '//itoa(int(kp_keep_err, int64))//' g '//itoa(g))
+      if (kp_keep_err == CAPNP_OK) call rpc_release_send(conn, kp_kept(0), kp_keep_err)
+      call kp_close(conn, fd)
+   end subroutine t_kp_rh_param_pump
+
+   !> A pipelined call on deferred answer 2 carries receiverHosted 1 and
+   !> queues. The peer then Releases export 1 and kp_child2 takes id 1.
+   !> C++ took the param cap when the Call arrived, so the call keeps
+   !> kp_child (200) once answer 2 returns.
+   subroutine t_kp_rh_param_queued(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      character(len=:), allocatable :: a, b, c, d
+      integer(int64) :: g
+      integer :: fd, e
+      logical :: handled
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64)
+      a = step(conn, fd, 1)
+      call wfin(fd, 1_int64, .false.)
+      a = a // ' | ' // step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 6, 0_int64)
+      b = step(conn, fd, 1)
+      call kp_call_pa(fd, 3_int64, 2_int64, 1, 0_int64, 1_int64)
+      b = b // ' | ' // step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call kp_call(fd, 4_int64, 0_int64, 4, 300_int64)
+      c = step(conn, fd, 2)
+      call rpc_deferred_return(conn, 2_int64, e)
+      call rpc_pump_poll(conn, 0, handled, e)
+      d = drain(fd)
+      g = kp_get(conn, kp_kept(0))
+      call check(error, kp_keep_err == CAPNP_OK .and. g == 200_int64, &
+                 'rh queued: '//a//' / '//b//' / '//c//' / '//d//' keep '// &
+                 itoa(int(kp_keep_err, int64))//' g '//itoa(g))
+      if (kp_keep_err == CAPNP_OK) call rpc_release_send(conn, kp_kept(0), kp_keep_err)
+      call kp_close(conn, fd)
+   end subroutine t_kp_rh_param_queued
+
+   !> A deferred call's receiverHosted param holds an owned server the
+   !> peer then Releases, as C++ params hold the server. The server goes
+   !> when the call context does (Return and Finish), or on close for a
+   !> call that never returns.
+   subroutine t_rh_param_pin_lifetime(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      character(len=:), allocatable :: a
+      integer :: fd, e, f0, f1, f2, f3
+      kp_freed = 0
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 400_int64)
+      a = step(conn, fd, 1)
+      call wfin(fd, 1_int64, .false.)
+      call kp_call(fd, 2_int64, 0_int64, 6, 0_int64, 'rh', 1_int64)
+      call wrel(fd, 1_int64, 1_int64)
+      a = step(conn, fd, 3)
+      f0 = kp_freed
+      call rpc_deferred_return(conn, 2_int64, e)
+      call wfin(fd, 2_int64, .false.)
+      a = step(conn, fd, 1)
+      f1 = kp_freed
+      call kp_call(fd, 3_int64, 0_int64, 4, 400_int64)
+      a = step(conn, fd, 1)
+      call wfin(fd, 3_int64, .false.)
+      call kp_call(fd, 4_int64, 0_int64, 6, 0_int64, 'rh', 1_int64)
+      call wrel(fd, 1_int64, 1_int64)
+      a = step(conn, fd, 3)
+      f2 = kp_freed
+      call kp_close(conn, fd)
+      f3 = kp_freed
+      call check(error, f0 == 0 .and. f1 == 1 .and. f2 == 1 .and. f3 == 2, &
+                 'rh param pin: f='//itoa(int(f0, int64))//itoa(int(f1, int64))// &
+                 itoa(int(f2, int64))//itoa(int(f3, int64)))
+   end subroutine t_rh_param_pin_lifetime
+
+   !> kp_call with target promisedAnswer(aq, [0]) and cap 0 receiverHosted cid.
+   subroutine kp_call_pa(fd, q, aq, method, n, cid)
+      integer, intent(in) :: fd, method
+      integer(int64), intent(in) :: q, aq, n, cid
+      type(capnp_message_t), target :: m
+      type(message_t) :: msg
+      type(call_t) :: c
+      type(message_target_t) :: t
+      type(payload_t) :: params
+      type(promised_answer_t) :: pa
+      type(capnp_ptr_t) :: s, ctab
+      type(cap_descriptor_t) :: cd
+      integer :: e
+      call capnp_message_init_builder(m, e)
+      msg = message_new_root(m, e)
+      c = message_call_init(msg, e)
+      call call_question_id_set(c, q, e)
+      call call_interface_id_set(c, ECHO_IFACE, e)
+      call call_method_id_set(c, int(method, int32), e)
+      t = call_target_init(c, e)
+      pa = message_target_promised_answer_init(t, e)
+      call set_answer(pa, aq)
+      params = call_params_init(c, e)
+      s = capnp_new_struct(m, 1, 1, e)
+      call capnp_set_i64(s, 0_int64, n, e)
+      call capnp_setp(s, 0, rpc_make_cap_ptr(m, 0), e)
+      call payload_content_set(params, s, e)
+      ctab = payload_cap_table_init(params, 1_int64, e)
+      cd%p = capnp_list_get_struct(ctab, 0, e)
+      call cap_descriptor_receiver_hosted_set(cd, cid, e)
+      call rpc_send_message(fd, m, e)
+      call capnp_message_free(m)
+   end subroutine kp_call_pa
+
    !> Open a connection whose bootstrap is kp_boot (base 100).
    subroutine kp_open(conn, fd)
       type(rpc_conn_t), intent(inout), target :: conn
@@ -3873,7 +4010,7 @@ contains
       if (e == CAPNP_OK) call rpc_call_send(conn, m, e)
    end function kp_pass_child
 
-   subroutine kp_dispatch(self, ctx, err)
+   recursive subroutine kp_dispatch(self, ctx, err)
       type(kp_srv_t), intent(inout), target :: self
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
@@ -3900,6 +4037,25 @@ contains
             return
          end if
          call capnp_set_i64(s, 0_int64, n, err)
+      case (5)
+         call rpc_pump_once(kp_conn, err)
+         call rpc_pump_once(kp_conn, err)
+         cp = capnp_getp(ctx%params, 0, err)
+         if (err == CAPNP_OK) &
+            call rpc_ctx_keep_param_cap(kp_conn, ctx, cp%capidx, kp_kept(n), err)
+         kp_keep_err = err
+         if (err /= CAPNP_OK) then
+            call rpc_ctx_fail(ctx, 'keep failed', err)
+            return
+         end if
+         call capnp_set_i64(s, 0_int64, n, err)
+      case (6)
+         srv => kp_boot%rpc
+         idx = rpc_ctx_export_cap(ctx, srv, err)
+         if (err == CAPNP_OK) call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), err)
+         if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
+         call rpc_ctx_defer(ctx)
+         return
       case (3)
          call rpc_release_send(kp_conn, kp_kept(n), err)
       case (4)
@@ -3931,7 +4087,7 @@ contains
       if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
    end subroutine kp_dispatch
 
-   subroutine kp_srv_t_dispatch_raw(raw, ctx, err)
+   recursive subroutine kp_srv_t_dispatch_raw(raw, ctx, err)
       type(c_ptr), intent(in) :: raw
       type(rpc_call_ctx_t), intent(inout) :: ctx
       integer, intent(out) :: err
