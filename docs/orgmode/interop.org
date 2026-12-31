@@ -103,7 +103,7 @@ slot stays 0 on the wire.
 
 * Cap'n Proto C++ peers
 
-Three Meson tests run this vat against Cap'n Proto C++ 1.6.1. They
+Four Meson tests run this vat against Cap'n Proto C++ 1.6.1. They
 configure when a C++ toolchain, =libcapnp-rpc=, the =capnp= tool, and
 =capnpc-c++= are all found. Otherwise Meson prints:
 
@@ -176,6 +176,24 @@ The timeout in =interop/meson.build= is 180 seconds.
 
 #+begin_src console
 $ pixi run -e interop meson test -C build-interop rpc_probe_cpp -v
+#+end_src
+
+** =rpc_persist_cpp=
+
+=interop/persist_peer.c++= serves a =Vault= from =schema/persist.capnp=.
+It exports a =Thing= extending =Persistent(Ref, Text)=, a =Plain=
+capability without =Persistent=, and a =restore= method.
+=interop/run_persist.sh= starts the server over TCP.
+It runs the C++ client mode of =persist_peer= and
+=interop/persist_client.f90= through the same 9 steps.
+The steps cover sealed and unsealed saves, plus restore and save of a
+restored capability.
+They also test restore with a wrong owner and save on =Plain=.
+The script requires both transcripts to be equal.
+The timeout in =interop/meson.build= is 60 seconds.
+
+#+begin_src console
+$ pixi run -e interop meson test -C build-interop rpc_persist_cpp -v
 #+end_src
 
 Run every configured test, including the golden master when its
