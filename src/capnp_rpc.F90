@@ -1064,6 +1064,7 @@ contains
       ! already Released an export leaves only that pin, and the server
       ! is freed here. A remaining wire refcount is dropped below.
       call unpin_all_answers(conn)
+      call unpin_proxy_loopbacks(conn)
       ! The peer will not Release what it still imports. Internal pins keep
       ! a dispatch, reflected capability, or provision alive independently
       ! of the wire reference count.
@@ -8600,7 +8601,8 @@ contains
 
    !> Keep a senderLoopback Disembargo on proxy export `eid` of an answer
    !> still running until that answer returns (rpc.c++ handleDisembargo
-   !> whenResolved).
+   !> whenResolved). The wait pins the proxy, as the C++ task holds its
+   !> target, so a Release from the peer does not free it.
    subroutine wait_proxy_loopback(conn, eid, tgt, err)
       type(rpc_conn_t), intent(inout), target :: conn
       integer, intent(in) :: eid
@@ -8616,8 +8618,21 @@ contains
          deallocate (node)
          return
       end if
+      call pin_export(conn, eid)
       call append_loopback_wait(conn, node)
    end subroutine wait_proxy_loopback
+
+   !> Drop the pins that Disembargo waits hold on proxy exports.
+   subroutine unpin_proxy_loopbacks(conn)
+      type(rpc_conn_t), intent(inout), target :: conn
+      type(rpc_incoming_wait_t), pointer :: node
+      node => conn%loopback_wait
+      do while (associated(node))
+         if (node%proxy_eid >= 0) call drop_export_pin(conn, node%proxy_eid)
+         node%proxy_eid = -1
+         node => node%next
+      end do
+   end subroutine unpin_proxy_loopbacks
 
    !> Proxy export `eid` settled, so the Disembargoes on it can run.
    subroutine ready_proxy_loopbacks(conn, eid)
@@ -8662,9 +8677,11 @@ contains
       type(message_t) :: msg
       type(disembargo_t) :: d
       character(len=:), allocatable :: why
+      integer, allocatable :: unpin(:)
       logical :: readable, found
-      integer :: e, step
+      integer :: e, step, i
       err = CAPNP_OK
+      allocate (unpin(0))
       node => conn%loopback_wait
       do while (associated(node))
          if (node%idle) exit
@@ -8687,6 +8704,7 @@ contains
          else
             conn%loopback_wait => nxt
          end if
+         if (node%proxy_eid >= 0) unpin = [unpin, node%proxy_eid]
          if (.not. conn%dead) then
             why = "'Disembargo' of type 'senderLoopback' sent to an " // &
                   "object that does not point back to the sender."
@@ -8752,6 +8770,9 @@ contains
          call capnp_message_free(node%msg)
          deallocate (node)
          node => nxt
+      end do
+      do i = 1, size(unpin)
+         call drop_export_pin(conn, unpin(i))
       end do
    end subroutine run_idle_loopbacks
 

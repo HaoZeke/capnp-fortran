@@ -56,7 +56,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(74))
+      allocate (testsuite(75))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -163,7 +163,7 @@ contains
       testsuite(52)%test => t_clamp_pipeline_type
       testsuite(53)%name = "clamp-exception-type-disembargo"
       testsuite(53)%test => t_clamp_disembargo_type
-      call collect_kept_caps(testsuite(54:74))
+      call collect_kept_caps(testsuite(54:75))
    end subroutine collect_rpc_peer
 
    subroutine collect_kept_caps(ts)
@@ -211,6 +211,8 @@ contains
       ts(20)%test => t_kp_ra_resolve_moved
       ts(21)%name = "kept-proxy-rh-released-refused"
       ts(21)%test => t_proxy_rh_released
+      ts(22)%name = "kept-disembargo-proxy-released"
+      ts(22)%test => t_dis_proxy_released
    end subroutine collect_kept_caps
 
    subroutine mix_dispatch(self, ctx, err)
@@ -1013,6 +1015,56 @@ contains
                  'proxy rh released: '//a//' / '//b//' / '//c//' / '//d)
       call close_peer(conn, fd)
    end subroutine t_proxy_rh_released
+
+   !> A senderLoopback Disembargo on proxy export 1 waits for plain forward
+   !> k1, and the peer releases the proxy before k1 returns. C++ holds the
+   !> target in the Disembargo task (rpc.c++ 3452-3510), so it still echoes
+   !> receiverLoopback on import 9 once k1 returns.
+   subroutine t_dis_proxy_released(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(mix_srv_t), target :: mix
+      type(rpc_server_t), pointer :: srv
+      type(capnp_message_t), target :: m
+      type(message_t) :: msg
+      type(disembargo_t) :: d
+      type(message_target_t) :: tgt
+      character(len=:), allocatable :: a, b, c, w
+      integer(int64) :: k1, k2
+      integer :: fd, e
+      logical :: handled
+      call bind_echo_srv_t(made)
+      call bind_mix_srv_t(mix)
+      srv => mix%rpc
+      call open_peer(conn, fd, srv)
+      call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
+      a = step(conn, fd, 1)
+      call wcall(fd, 3_int64, 0, 1_int64, NOCAPS, NOIDS, yourself=.true.)
+      call rpc_pump_once(conn, e)
+      b = wtext(fd, k1)
+      call wcall(fd, 5_int64, 0, 1_int64, ['ra'], [3_int64])
+      call rpc_pump_once(conn, e)
+      b = b // ' | ' // wtext(fd, k2)
+      call capnp_message_init_builder(m, e)
+      msg = message_new_root(m, e)
+      d = message_disembargo_init(msg, e)
+      tgt = disembargo_target_init(d, e)
+      call message_target_imported_cap_set(tgt, 1_int64, e)
+      call disembargo_context_sender_loopback_set(d, 556_int64, e)
+      call rpc_send_message(fd, m, e)
+      call capnp_message_free(m)
+      w = step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      w = w // step(conn, fd, 1)
+      call wret(fd, k1, .false., 9_int64)
+      c = step(conn, fd, 1)
+      call rpc_pump_poll(conn, 0, handled, e)
+      c = c // ' | ' // drain(fd)
+      call check(error, index(b, ' I4 y [sh1]') > 0 .and. index(w, 'DIS') == 0 .and. &
+                 index(c, 'DIS I9 rl 556') > 0, &
+                 'disembargo released proxy: got '//b//' / '//w//' / '//c)
+      call close_peer(conn, fd)
+   end subroutine t_dis_proxy_released
 
    !> A Finish on a plain forward whose answer a forwarded receiverAnswer
    !> param still uses. The proxy keeps the question and its result cap.
