@@ -282,10 +282,10 @@ contains
 
    !> Read exactly size(bytes) bytes, looping over short reads. EOF before
    !> the buffer fills is an error. A non-contiguous buffer gives
-   !> CAPNP_ERR_ARG and reads nothing.
+   !> CAPNP_ERR_ARG and leaves bytes as they were.
    subroutine px_recv_all(fd, bytes, err)
       integer, intent(in) :: fd
-      integer(int8), intent(out), target :: bytes(:)
+      integer(int8), intent(inout), target :: bytes(:)
       integer, intent(out) :: err
       integer(int64) :: off, n
       integer(c_long) :: got
@@ -312,12 +312,13 @@ contains
       end do
    end subroutine px_recv_all
 
-   !> One recv: up to size(bytes); got = 0 means EOF. A non-contiguous
-   !> buffer gives CAPNP_ERR_ARG and reads nothing. An empty buffer returns
+   !> One recv: up to size(bytes); got = 0 means EOF, and bytes past got
+   !> keep their values. A non-contiguous buffer gives CAPNP_ERR_ARG and
+   !> leaves bytes as they were. An empty buffer returns
    !> got = 0 at once without a recv, so it says nothing about EOF.
    subroutine px_recv_some(fd, bytes, got, err)
       integer, intent(in) :: fd
-      integer(int8), intent(out), target :: bytes(:)
+      integer(int8), intent(inout), target :: bytes(:)
       integer(int64), intent(out) :: got
       integer, intent(out) :: err
       integer(c_long) :: r
