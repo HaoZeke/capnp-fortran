@@ -1,0 +1,1 @@
+A received RPC `Exception.type` outside 0 to 3 now reads as `failed`, as Cap'n Proto C++ 1.6.1 does. The Abort sent back to a peer's Abort, a forwarded exception Return, the Abort for a Disembargo on a failed answer, and the type `rpc_result_content` and pipelined calls report all carry type 0 for such a value. Types 0 to 3 are unchanged.

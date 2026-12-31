@@ -66,11 +66,14 @@ contains
       type(capnp_ptr_t) :: root, croot
       integer(int64) :: need, n, remaining, after
       integer :: stat
+      character(len=:), allocatable :: why
 
-      root = capnp_root(msg, err)
+      ! AnyStruct::canonicalize reads the root with getRoot<AnyStruct>, so a
+      ! list or capability root is a kind error, as in readStructPointer.
+      root = capnp_root_struct_why(msg, err, why)
       if (err /= CAPNP_OK) return
 
-      ! A null root is still a struct. capnp 1.4.0 canonicalizes it to an
+      ! A null root is still a struct. capnp 1.6.1 canonicalizes it to an
       ! empty struct pointer whose offset is -1, which is distinct from null.
       if (root%kind == CAPNP_PK_NULL) then
          allocate (bytes(0:7), stat=stat)
@@ -145,14 +148,15 @@ contains
    !> answers false, so only the part of the message that was visited is
    !> billed to the traversal budget, and only a malformed or over-limit
    !> prefix is an error. Capabilities and far pointers are not canonical.
+   !> A nonempty second segment answers false before any pointer is read.
    logical function capnp_is_canonical(msg, err) result(is_canonical)
       type(capnp_segment_t), pointer :: capnp__s1(:)
       integer(int8), pointer :: capnp__sb1(:)
       type(capnp_message_t), intent(inout), target :: msg
       integer, intent(out) :: err
       integer(int64) :: heads(1), nwords
-      integer :: i, level
-      logical :: root_ok, has_extra_data
+      integer :: level
+      logical :: root_ok
       is_canonical = .false.
       err = CAPNP_OK
       call capnp_message_table(msg, capnp__s1)
@@ -176,18 +180,11 @@ contains
          err = CAPNP_ERR_BOUNDS
          return
       end if
-      ! Check the root and its landing pads even if other segments contain data.
-      has_extra_data = .false.
+      ! message.c++ answers false for a nonempty segment 1 before it reads
+      ! any pointer, and never looks at segment 2 or later.
       if (msg%nsegs >= 2) then
-         do i = 2, msg%nsegs
-            call capnp_message_table(msg, capnp__s1)
-            if (capnp__s1(i)%len < 0_int64) then
-               err = CAPNP_ERR_BOUNDS
-               return
-            end if
-            call capnp_message_table(msg, capnp__s1)
-            if (capnp__s1(i)%len > 0_int64) has_extra_data = .true.
-         end do
+         call capnp_message_table(msg, capnp__s1)
+         if (capnp__s1(2)%len /= 0_int64) return
       end if
       call capnp_message_table(msg, capnp__s1)
       nwords = capnp__s1(1)%len/CAPNP_WORD_BYTES
@@ -200,7 +197,7 @@ contains
          level = CAPNP_DEFAULT_DEPTH_LIMIT
       root_ok = walk_ptr(msg, nwords, 0_int64, heads, 1, level, err)
       if (err /= CAPNP_OK) return
-      is_canonical = root_ok .and. heads(1) == nwords .and. .not. has_extra_data
+      is_canonical = root_ok .and. heads(1) == nwords
    end function capnp_is_canonical
 
    !> Bill `words` against a reader's traversal budget (builders are exempt).
@@ -604,7 +601,8 @@ contains
 
    !> Length getp consults before it decides a pointer word is null.
    !> The bump prefix uses bump_len. Every other slot uses the segment table.
-   function slot_limit(msg, seg) result(n)
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
+   pure function slot_limit(msg, seg) result(n)
       type(capnp_message_t), intent(in) :: msg
       integer, intent(in) :: seg
       integer(int64) :: n

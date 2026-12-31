@@ -57,13 +57,13 @@ jobs:
       - name: level 3 frames still match the capnp CLI
         run: pixi run -- bash scripts/gen-rpc-frames.sh --check
 
-      - name: builder upgrade goldens still match capnp 1.4.0
+      - name: builder upgrade goldens still match capnp 1.6.1
         run: pixi run -- bash scripts/gen-upgrade-canon.sh --check
 
-      - name: depth goldens still match capnp 1.4.0
+      - name: depth goldens still match capnp 1.6.1
         run: pixi run -- bash scripts/gen-depth-parity.sh --check
 
-      - name: check-text goldens still match capnp 1.4.0
+      - name: check-text goldens still match capnp 1.6.1
         run: pixi run -- bash scripts/gen-check-text.sh --check
       - name: test
         run: pixi run test

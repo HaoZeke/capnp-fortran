@@ -97,6 +97,7 @@ That build uses =-O3 -DNDEBUG= and =gnu99=.
 The c-capnproto bench sets =traversal_used= and =decode_err= to 0 before each text encode and each JSON encode.
 Every c-capnproto encode wrote the full message.
 C++ is Cap'n Proto 1.4.0, configured with =--disable-shared= and =CXXFLAGS="-O3 -march=native -DNDEBUG"=, without LTO.
+Every C++ column on this page was measured against that 1.4.0 build, not against the 1.6.1 reference.
 4 text elements occupy 68 bytes.
 1,228 bytes hold 256 text elements.
 23,525 bytes hold 4,096 text elements.

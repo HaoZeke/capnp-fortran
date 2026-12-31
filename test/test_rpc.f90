@@ -4717,16 +4717,21 @@ contains
       call rpc_conn_close(cconn)
    end subroutine t_call_send_failure_releases
 
-   !> A frame whose root pointer does not resolve is freed and does not
-   !> kill the connection.
+   !> A frame whose root pointer does not resolve is freed, and the
+   !> connection ends with a failed Abort as from C++ 1.6.1, whose
+   !> getAs<rpc::Message>() throws into disconnect().
    subroutine t_malformed_root_is_freed(error)
       type(error_type), allocatable, intent(inout) :: error
       type(rpc_conn_t), target :: cconn, sconn
       type(echo_srv_t), target :: local_echo
       type(rpc_server_t), pointer :: boot
-      type(rpc_cap_t) :: cap
+      type(capnp_message_t), target :: reply
+      type(message_t) :: msg
+      type(exception_t) :: ex
+      character(len=:), allocatable :: reason
+      character(len=*), parameter :: oob = 'expected boundsCheck(segment, ptr, ' // &
+                                           'ref->structRef.wordSize()); Message contained out-of-bounds struct pointer.'
       integer(int8) :: frame(0:15)
-      integer(int64) :: qboot
       integer :: fa, fb, e
       call bind_echo_srv_t(echo)
       call bind_echo_srv_t(local_echo)
@@ -4742,14 +4747,23 @@ contains
       call rpc_conn_init(cconn, fa)
       call px_send_all(fa, frame, e)
       call rpc_pump_once(sconn, e)
-      call check_(error, e /= CAPNP_OK .and. .not. sconn%dead, &
-                  'malformed: bad root is an error and the connection lives')
+      call check_(error, e /= CAPNP_OK .and. sconn%dead .and. &
+                  index(rpc_conn_reason(sconn), oob) == 1, &
+                  'malformed: bad root is an error and the connection aborts')
       if (allocated(error)) return
-      call rpc_bootstrap_send(cconn, cap, e)
-      qboot = cap%id
-      call rpc_pump_once(sconn, e)
-      call rpc_wait(cconn, qboot, e)
-      call check_(error, e == CAPNP_OK, 'malformed: a later bootstrap is answered')
+      call rpc_recv_message(fa, reply, e)
+      if (e == CAPNP_OK) msg = message_read_root(reply, e)
+      call check_(error, e == CAPNP_OK, 'malformed: an Abort frame is sent')
+      if (e == CAPNP_OK) then
+         call check_(error, message_which(msg) == MESSAGE_ABORT_TAG, 'malformed: the frame is an Abort')
+         if (.not. allocated(error)) then
+            ex = message_abort_get(msg, e)
+            call exception_reason_get(ex, reason, e)
+            call check_(error, exception_type_get(ex) == EXCEPTION_TYPE_FAILED_E .and. &
+                        index(reason, oob) == 1, 'malformed: Abort is failed with the reader text')
+         end if
+      end if
+      call capnp_message_free(reply)
       call rpc_conn_close(cconn)
       call rpc_conn_close(sconn)
    end subroutine t_malformed_root_is_freed

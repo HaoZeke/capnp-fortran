@@ -1,0 +1,90 @@
+ann struct count 3
+ann struct id 0xd1b2c3d4e5f60001 text "struct"
+ann struct id 0xd1b2c3d4e5f60002 int32 -7
+ann struct id 0xd1b2c3d4e5f60005 void
+ann field:plain count 3
+ann field:plain id 0xd1b2c3d4e5f60001 text "field"
+ann field:plain id 0xd1b2c3d4e5f60006 struct (x = 3, y = -4)
+ann field:plain id 0xd1b2c3d4e5f60007 list [1, -2, 300000]
+ann field:flag count 4
+ann field:flag id 0xd1b2c3d4e5f60003 uint64 18364758544493064720
+ann field:flag id 0xd1b2c3d4e5f60004 int8 -128
+ann field:flag id 0xd1b2c3d4e5f60009 float64 2.5
+ann field:flag id 0xd1b2c3d4e5f6000a bool true
+ann field:grp count 1
+ann field:grp id 0xd1b2c3d4e5f60001 text "group"
+ann group:inner count 1
+ann group:inner id 0xd1b2c3d4e5f60008 list ["a", "bc", ""]
+ann enum count 2
+ann enum id 0xd1b2c3d4e5f60001 text "enum"
+ann enum id 0xd1b2c3d4e5f60003 uint64 18446744073709551615
+ann enumerant:red count 2
+ann enumerant:red id 0xd1b2c3d4e5f60001 text "red"
+ann enumerant:red id 0xd1b2c3d4e5f60002 int32 1
+ann enumerant:green count 1
+ann enumerant:green id 0xd1b2c3d4e5f60005 void
+ann enumerant:blue count 0
+ann interface count 1
+ann interface id 0xd1b2c3d4e5f60001 text "iface"
+ann method:call count 2
+ann method:call id 0xd1b2c3d4e5f60001 text "method"
+ann method:call id 0xd1b2c3d4e5f60008 list ["m"]
+ann param:call.x count 1
+ann param:call.x id 0xd1b2c3d4e5f60001 text "param x"
+ann param:call.y count 1
+ann param:call.y id 0xd1b2c3d4e5f60005 void
+ann result:call.r count 1
+ann result:call.r id 0xd1b2c3d4e5f60002 int32 42
+ann method:idle count 0
+kind struct-has-list child throw expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+kind list-has-struct ints throw expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+kind text-has-struct name throw expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where text was expected.
+kind data-has-struct blob throw expected ref->kind() == WirePointer::LIST [0 == 1]; Schema mismatch: Message contains non-list pointer where data was expected.
+kind data-has-i32-list blob throw expected ref->listRef.elementSize() == ElementSize::BYTE [(can't stringify) == (can't stringify)]; Schema mismatch: Message contains list pointer of non-bytes where data was expected.
+kind text-no-nul name throw expected cptr[unboundedSize] == '\0' [i == ?]; Message contains text that is not NUL-terminated.
+kind i32-has-bytes ints throw expected expectedDataBitsPerElement <= dataSize [32 <= 8]; Schema mismatch: Message contained list with incompatible element type.
+kind i32-has-ptrs ints throw expected expectedDataBitsPerElement <= dataSize [32 <= 0]; Schema mismatch: Message contained list with incompatible element type.
+kind i32-has-bits ints throw Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
+kind i32-has-composite ints ok
+kind points-has-i64 points ok
+kind points-has-bits points throw Found bit list where struct list was expected; upgrading boolean lists to structs is no longer supported.
+kind texts-has-dataonly texts throw expected tag->structRef.ptrCount.get() > ZERO * POINTERS [0 > 0]; Schema mismatch: Expected a pointer list, but got a list of data-only structs.
+kind far-to-list child throw expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+kind far-to-struct child ok
+kind dfar-to-list child throw expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+kind struct-has-cap child throw expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: Message contains non-struct pointer where struct pointerwas expected.
+kind list-has-cap ints throw expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where list pointer was expected.
+kind text-has-cap name throw expected ref->kind() == WirePointer::LIST [3 == 1]; Schema mismatch: Message contains non-list pointer where text was expected.
+kind cap-in-range svc ok
+kind cap-out-of-range svc throw Message contains invalid capability pointer.
+kind cap-has-struct svc throw Schema mismatch: Message contains non-capability pointer where capability pointer was expected.
+kind any-has-list any ok
+kind any-has-cap any ok
+kind far-to-cap svc throw Schema mismatch: Message contains non-capability pointer where capability pointer was expected.
+kind dfar-to-cap svc throw Schema mismatch: Message contains non-capability pointer where capability pointer was expected.
+kind any-far-to-cap any ok
+type outer.pair Struct schema/reflect.capnp:Pair
+type outer.pair.first Text
+type outer.pair.second List of Int32
+type outer.mixed.first Data
+type outer.mixed.second Text
+type outer.inner.t Data
+type outer.inner.bt.value Data
+type outer.val Data
+type outer.boxed.value Struct schema/reflect.capnp:Box
+type outer.boxed.value.value Text
+type outer.boxT.value Data
+type nested.value Struct schema/reflect.capnp:Box
+type nested.value.value Text
+type Inner.t AnyPointer
+brand scope-tag load ok
+type brand-scope-tag.outer.val AnyPointer
+brand binding-tag load ok
+type brand-binding-tag.outer.val AnyPointer
+brand binding-type-tag load throw Supposedly-unreachable branch executed.
+brand binding-anyptr-tag load throw Supposedly-unreachable branch executed.
+brand binding-list-elem-tag load throw Supposedly-unreachable branch executed.
+brand binding-int32 load throw expected isPointer; generic type parameter must be a pointer type; type = (int32 = void)
+brand scope-inherit load ok
+type brand-scope-inherit.outer.val AnyPointer
+brand field-type-tag load throw Supposedly-unreachable branch executed.
