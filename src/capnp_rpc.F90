@@ -8372,9 +8372,29 @@ contains
       character(len=:), allocatable :: reason
       integer(int64) :: id
       integer :: i, kind, eid, e, exc_type
-      type(rpc_answer_slot_t), pointer :: cslot
-      logical :: cfound
+      type(rpc_answer_slot_t), pointer :: cslot, aslot
+      logical :: cfound, afound
+      integer(int64), allocatable :: res_from(:)
+      integer, allocatable :: res_at(:)
       err = CAPNP_OK
+      ! Each queued call reaches the cap the answer returned, as the C++
+      ! QueuedPipeline holds it. A call that runs first may pump, and a
+      ! Release then lets a new export take a result's id, so the result
+      ! exports are pinned in place until every queued call has run.
+      allocate (res_from(0), res_at(0))
+      call answer_find(conn, aqid, aslot, afound)
+      if (afound) afound = associated(aslot)
+      if (afound) afound = aslot%used .and. allocated(aslot%exports)
+      if (afound) then
+         do i = 0, aslot%nexp - 1
+            eid = pipeline_export(aslot, aslot%exports(i))
+            if (.not. eslot_ok(conn, int(eid, int64))) cycle
+            if (.not. conn%exports(eid)%used) cycle
+            call pin_export(conn, eid)
+            res_from = [res_from, int(aslot%exports(i), int64)]
+            res_at = [res_at, eid]
+         end do
+      end if
       waiting => null()
       tail => null()
       prev => null()
@@ -8438,6 +8458,14 @@ contains
                                  plain=.not. can_forward(c))
             else if (e == CAPNP_OK) then
                eid = -1
+               if (kind == PIPE_EXPORT) then
+                  do i = 1, size(res_from)
+                     if (res_from(i) == id) then
+                        id = int(res_at(i), int64)
+                        exit
+                     end if
+                  end do
+               end if
                if (kind == PIPE_EXPORT .and. eslot_ok(conn, id)) then
                   if (conn%exports(int(id))%used) eid = int(id)
                end if
@@ -8453,6 +8481,9 @@ contains
          call capnp_message_free(node%msg)
          deallocate (node)
          node => nxt
+      end do
+      do i = 1, size(res_at)
+         call drop_export_pin(conn, res_at(i))
       end do
    end subroutine drain_incoming_pipeline
 

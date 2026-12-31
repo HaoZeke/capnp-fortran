@@ -57,7 +57,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(78))
+      allocate (testsuite(79))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -164,7 +164,7 @@ contains
       testsuite(52)%test => t_clamp_pipeline_type
       testsuite(53)%name = "clamp-exception-type-disembargo"
       testsuite(53)%test => t_clamp_disembargo_type
-      call collect_kept_caps(testsuite(54:78))
+      call collect_kept_caps(testsuite(54:79))
    end subroutine collect_rpc_peer
 
    subroutine collect_kept_caps(ts)
@@ -220,6 +220,8 @@ contains
       ts(24)%test => t_kp_rh_param_queued
       ts(25)%name = "rh-param-pin-dropped-at-return-and-close"
       ts(25)%test => t_rh_param_pin_lifetime
+      ts(26)%name = "queued-pipeline-after-result-moved"
+      ts(26)%test => t_queued_pipeline_moved
    end subroutine collect_kept_caps
 
    subroutine mix_dispatch(self, ctx, err)
@@ -3865,14 +3867,77 @@ contains
       params = call_params_init(c, e)
       s = capnp_new_struct(m, 1, 1, e)
       call capnp_set_i64(s, 0_int64, n, e)
-      call capnp_setp(s, 0, rpc_make_cap_ptr(m, 0), e)
+      if (cid >= 0_int64) call capnp_setp(s, 0, rpc_make_cap_ptr(m, 0), e)
       call payload_content_set(params, s, e)
-      ctab = payload_cap_table_init(params, 1_int64, e)
-      cd%p = capnp_list_get_struct(ctab, 0, e)
-      call cap_descriptor_receiver_hosted_set(cd, cid, e)
+      if (cid >= 0_int64) then
+         ctab = payload_cap_table_init(params, 1_int64, e)
+         cd%p = capnp_list_get_struct(ctab, 0, e)
+         call cap_descriptor_receiver_hosted_set(cd, cid, e)
+      end if
       call rpc_send_message(fd, m, e)
       call capnp_message_free(m)
    end subroutine kp_call_pa
+
+   !> 2 calls on the pipeline of deferred answer 2 queue. Answer 2 returns
+   !> kp_child (200) at id 1; the first queued call pumps, which reads the
+   !> peer's Release of id 1 and a call that exports kp_child2, so kp_child
+   !> moves aside and kp_child2 takes id 1. The second queued call still
+   !> reaches kp_child, as the C++ QueuedPipeline holds the answer's cap.
+   subroutine t_queued_pipeline_moved(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      character(len=:), allocatable :: a, b
+      integer(int64) :: n
+      integer :: fd, e
+      call kp_open(conn, fd)
+      call kp_call(fd, 2_int64, 0_int64, 7, 0_int64)
+      a = step(conn, fd, 1)
+      call kp_call_pa(fd, 3_int64, 2_int64, 8, 0_int64, -1_int64)
+      call kp_call_pa(fd, 4_int64, 2_int64, 0, 0_int64, -1_int64)
+      a = a // step(conn, fd, 2)
+      call wrel(fd, 1_int64, 1_int64)
+      call kp_call(fd, 5_int64, 0_int64, 4, 300_int64)
+      call rpc_deferred_return(conn, 2_int64, e)
+      n = kp_ret_n(fd, 4_int64)
+      b = drain(fd)
+      call check(error, n == 200_int64, 'queued pipeline moved: '//a//' / n '//itoa(n)//' / '//b)
+      call kp_close(conn, fd)
+   end subroutine t_queued_pipeline_moved
+
+   !> Read frames until the Return of `q`; its results' data word 0.
+   function kp_ret_n(fd, q) result(n)
+      integer, intent(in) :: fd
+      integer(int64), intent(in) :: q
+      integer(int64) :: n
+      type(capnp_message_t), target :: reply
+      type(message_t) :: msg
+      type(return_t) :: r
+      type(capnp_ptr_t) :: p
+      logical :: ready
+      integer :: i, e
+      n = -1_int64
+      do i = 1, 16
+         call px_poll_in(fd, 200, ready, e)
+         if (e /= CAPNP_OK .or. .not. ready) return
+         call rpc_recv_message(fd, reply, e)
+         if (e /= CAPNP_OK) return
+         msg = message_read_root(reply, e)
+         if (message_which(msg) == MESSAGE_RETURN_TAG) then
+            r = message_return_get(msg, e)
+            if (return_answer_id_get(r) == q) then
+               if (return_which(r) == RETURN_RESULTS_TAG) then
+                  p = payload_content_get(return_results_get(r, e), e)
+                  if (e == CAPNP_OK) n = capnp_get_i64(p, 0_int64)
+               else
+                  n = -2_int64
+               end if
+               call capnp_message_free(reply)
+               return
+            end if
+         end if
+         call capnp_message_free(reply)
+      end do
+   end function kp_ret_n
 
    !> Open a connection whose bootstrap is kp_boot (base 100).
    subroutine kp_open(conn, fd)
@@ -4056,6 +4121,17 @@ contains
          if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
          call rpc_ctx_defer(ctx)
          return
+      case (7)
+         srv => kp_child%rpc
+         idx = rpc_ctx_export_cap(ctx, srv, err)
+         if (err == CAPNP_OK) call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), err)
+         if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
+         call rpc_ctx_defer(ctx)
+         return
+      case (8)
+         call rpc_pump_once(kp_conn, err)
+         call rpc_pump_once(kp_conn, err)
+         call capnp_set_i64(s, 0_int64, self%base, err)
       case (3)
          call rpc_release_send(kp_conn, kp_kept(n), err)
       case (4)
