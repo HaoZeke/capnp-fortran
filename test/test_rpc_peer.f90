@@ -36,7 +36,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(49))
+      allocate (testsuite(53))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -135,6 +135,14 @@ contains
       testsuite(48)%test => t_dup_question_call
       testsuite(49)%name = "keep-param-receiver-answer"
       testsuite(49)%test => t_keep_receiver_answer
+      testsuite(50)%name = "clamp-exception-type-result"
+      testsuite(50)%test => t_clamp_result_type
+      testsuite(51)%name = "clamp-exception-type-forwarded-return"
+      testsuite(51)%test => t_clamp_fwd_return_type
+      testsuite(52)%name = "clamp-exception-type-pipelined-call"
+      testsuite(52)%test => t_clamp_pipeline_type
+      testsuite(53)%name = "clamp-exception-type-disembargo"
+      testsuite(53)%test => t_clamp_disembargo_type
    end subroutine collect_rpc_peer
 
    subroutine mix_dispatch(self, ctx, err)
@@ -2571,6 +2579,221 @@ contains
                  'keep-receiver-answer: got '//got//' (expected RET 1 res [sh0])')
       call close_peer(conn, fd)
    end subroutine t_keep_receiver_answer
+
+   !> Return for question `q` with an exception of wire type `etype`.
+   subroutine wret_exc(fd, q, etype, reason)
+      integer, intent(in) :: fd, etype
+      integer(int64), intent(in) :: q
+      character(len=*), intent(in) :: reason
+      type(capnp_message_t), target :: m
+      type(message_t) :: msg
+      type(return_t) :: r
+      type(exception_t) :: ex
+      integer :: e
+      call bind_echo_srv_t(made)
+      call capnp_message_init_builder(m, e)
+      msg = message_new_root(m, e)
+      r = message_return_init(msg, e)
+      call return_answer_id_set(r, q, e)
+      call return_release_param_caps_set(r, .false., e)
+      ex = return_exception_init(r, e)
+      call exception_type_set(ex, etype, e)
+      call exception_reason_set(ex, reason, e)
+      call rpc_send_message(fd, m, e)
+      call capnp_message_free(m)
+   end subroutine wret_exc
+
+   !> The next frame: "RET <id> exc" or "ABORT" with the exception type
+   !> and reason, or '' and type -1 for anything else.
+   subroutine wexc(fd, txt, etype, reason)
+      integer, intent(in) :: fd
+      character(len=:), allocatable, intent(out) :: txt, reason
+      integer, intent(out) :: etype
+      type(capnp_message_t), target :: reply
+      type(message_t) :: msg
+      type(return_t) :: r
+      type(exception_t) :: ex
+      logical :: ready
+      integer :: e
+      call bind_echo_srv_t(made)
+      txt = ''
+      reason = ''
+      etype = -1
+      call px_poll_in(fd, 200, ready, e)
+      if (e /= CAPNP_OK .or. .not. ready) return
+      call rpc_recv_message(fd, reply, e)
+      if (e /= CAPNP_OK) return
+      msg = message_read_root(reply, e)
+      if (e == CAPNP_OK) then
+         select case (message_which(msg))
+         case (MESSAGE_RETURN_TAG)
+            r = message_return_get(msg, e)
+            if (return_which(r) == RETURN_EXCEPTION_TAG) then
+               txt = 'RET '//itoa(return_answer_id_get(r))//' exc'
+               ex = return_exception_get(r, e)
+            end if
+         case (MESSAGE_ABORT_TAG)
+            txt = 'ABORT'
+            ex = message_abort_get(msg, e)
+         end select
+         if (len(txt) > 0 .and. e == CAPNP_OK) then
+            etype = exception_type_get(ex)
+            call exception_reason_get(ex, reason, e)
+            if (.not. allocated(reason)) reason = ''
+         end if
+      end if
+      call capnp_message_free(reply)
+   end subroutine wexc
+
+   !> An exception Return on a Persistent.save question reports a wire
+   !> type outside 0..3 as failed, through rpc_persistent_save_wait and
+   !> rpc_result_content. A C++ 1.6.1 client reads types 4, 7, 9, 32768
+   !> and 65535 as failed and keeps 0..3.
+   subroutine t_clamp_result_type(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(mix_srv_t), target :: mix
+      type(rpc_server_t), pointer :: srv
+      type(rpc_cap_t) :: boot
+      type(capnp_message_t), target :: m
+      type(capnp_ptr_t) :: ref, content
+      character(len=:), allocatable :: a
+      integer(int64) :: qs, k
+      integer :: fa, fd, e, err, t1, t2, i
+      integer, parameter :: ncase = 9
+      integer, parameter :: raw(ncase) = [0, 1, 2, 3, 4, 7, 9, 32768, 65535]
+      integer, parameter :: want(ncase) = [0, 1, 2, 3, 0, 0, 0, 0, 0]
+      call bind_echo_srv_t(made)
+      call bind_mix_srv_t(mix)
+      srv => mix%rpc
+      do i = 1, ncase
+         call px_socketpair(fa, fd, e)
+         call rpc_conn_init(conn, fa, srv)
+         call rpc_bootstrap_send(conn, boot, e)
+         a = wtext(fd)
+         call rpc_persistent_save_begin(conn, boot, m, qid=qs, err=e)
+         call rpc_call_send(conn, m, e)
+         a = wtext(fd, k)
+         call wret_exc(fd, qs, raw(i), 'boom')
+         call rpc_persistent_save_wait(conn, qs, ref, err, t1)
+         call check(error, err == RPC_ERR_EXCEPTION .and. t1 == want(i) .and. &
+                    conn%abort_reason == 'boom', 'clamp save_wait raw='//itoa(int(raw(i), int64))// &
+                    ': got err='//itoa(int(err, int64))//' type='//itoa(int(t1, int64)))
+         if (.not. allocated(error)) then
+            call rpc_result_content(conn, qs, content, err, t2)
+            call check(error, k == qs .and. err == RPC_ERR_EXCEPTION .and. t2 == want(i), &
+                       'clamp result_content raw='//itoa(int(raw(i), int64))// &
+                       ': got type='//itoa(int(t2, int64)))
+         end if
+         call close_peer(conn, fd)
+         if (allocated(error)) return
+      end do
+   end subroutine t_clamp_result_type
+
+   !> A noPromisePipelining call forwarded to the peer as a plain call
+   !> gets an exception Return of wire type `raw`. C++ 1.6.1 sends Finish,
+   !> then Return(exception) with types 0..3 kept and others as failed.
+   subroutine t_clamp_fwd_return_type(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(mix_srv_t), target :: mix
+      type(rpc_server_t), pointer :: srv
+      character(len=:), allocatable :: a, b, c, why, rest
+      integer(int64) :: k
+      integer :: fd, e, i, t
+      integer, parameter :: ncase = 9
+      integer, parameter :: raw(ncase) = [0, 1, 2, 3, 4, 7, 9, 32768, 65535]
+      integer, parameter :: want(ncase) = [0, 1, 2, 3, 0, 0, 0, 0, 0]
+      call bind_echo_srv_t(made)
+      call bind_mix_srv_t(mix)
+      srv => mix%rpc
+      do i = 1, ncase
+         call open_peer(conn, fd, srv)
+         call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
+         a = step(conn, fd, 1)
+         call wcall(fd, 3_int64, 0, 1_int64, NOCAPS, NOIDS, npp=.true.)
+         call rpc_pump_once(conn, e)
+         a = wtext(fd, k)
+         call wret_exc(fd, k, raw(i), 'boom')
+         call rpc_pump_once(conn, e)
+         b = wtext(fd)
+         call wexc(fd, c, t, why)
+         rest = drain(fd)
+         call check(error, k >= 0_int64 .and. b == 'FIN '//itoa(k)//' F' .and. c == 'RET 3 exc' .and. &
+                    t == want(i) .and. why == 'remote exception: boom' .and. rest == '', &
+                    'clamp fwd raw='//itoa(int(raw(i), int64))//': got '//b//' / '//c// &
+                    ' type='//itoa(int(t, int64))//' '//why//' / '//rest)
+         call close_peer(conn, fd)
+         if (allocated(error)) return
+      end do
+   end subroutine t_clamp_fwd_return_type
+
+   !> A pipelined call on an answer that failed with exception type `raw`
+   !> is answered with that exception, its type outside 0..3 as failed,
+   !> as rpc.c++ toException reads it.
+   subroutine t_clamp_pipeline_type(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(mix_srv_t), target :: mix
+      type(rpc_server_t), pointer :: srv
+      character(len=:), allocatable :: a, c, why
+      integer :: fd, e, i, t
+      integer, parameter :: ncase = 9
+      integer, parameter :: raw(ncase) = [0, 1, 2, 3, 4, 7, 9, 32768, 65535]
+      integer, parameter :: want(ncase) = [0, 1, 2, 3, 0, 0, 0, 0, 0]
+      call bind_echo_srv_t(made)
+      call bind_mix_srv_t(mix)
+      srv => mix%rpc
+      do i = 1, ncase
+         call open_peer(conn, fd, srv)
+         call wcall(fd, 2_int64, 7, -1_int64, NOCAPS, NOIDS)
+         a = step(conn, fd, 1)
+         call rpc_deferred_return(conn, 2_int64, e, failed=.true., reason='boom', exc_type=raw(i))
+         a = drain(fd)
+         call wcall(fd, 5_int64, 0, 2_int64, NOCAPS, NOIDS)
+         call rpc_pump_once(conn, e)
+         call wexc(fd, c, t, why)
+         call check(error, c == 'RET 5 exc' .and. t == want(i) .and. index(why, 'boom') > 0, &
+                    'clamp pipeline raw='//itoa(int(raw(i), int64))//': got '//c// &
+                    ' type='//itoa(int(t, int64))//' '//why)
+         call close_peer(conn, fd)
+         if (allocated(error)) return
+      end do
+   end subroutine t_clamp_pipeline_type
+
+   !> A Disembargo on an answer that failed with exception type `raw`
+   !> aborts with that exception, its type outside 0..3 as failed, as
+   !> C++ 1.6.1 does for 7 and 65535.
+   subroutine t_clamp_disembargo_type(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(mix_srv_t), target :: mix
+      type(rpc_server_t), pointer :: srv
+      character(len=:), allocatable :: a, c, why
+      integer :: fd, e, i, t
+      integer, parameter :: ncase = 9
+      integer, parameter :: raw(ncase) = [0, 1, 2, 3, 4, 7, 9, 32768, 65535]
+      integer, parameter :: want(ncase) = [0, 1, 2, 3, 0, 0, 0, 0, 0]
+      call bind_echo_srv_t(made)
+      call bind_mix_srv_t(mix)
+      srv => mix%rpc
+      do i = 1, ncase
+         call open_peer(conn, fd, srv)
+         call wcall(fd, 2_int64, 7, -1_int64, NOCAPS, NOIDS)
+         a = step(conn, fd, 1)
+         call rpc_deferred_return(conn, 2_int64, e, failed=.true., reason='boom', exc_type=raw(i))
+         a = drain(fd)
+         call wdis(fd, 2_int64, 556_int64)
+         call rpc_pump_once(conn, e)
+         call wexc(fd, c, t, why)
+         call check(error, c == 'ABORT' .and. t == want(i) .and. index(why, 'boom') > 0 .and. &
+                    .not. rpc_conn_alive(conn), &
+                    'clamp disembargo raw='//itoa(int(raw(i), int64))//': got '//c// &
+                    ' type='//itoa(int(t, int64))//' '//why)
+         call close_peer(conn, fd)
+         if (allocated(error)) return
+      end do
+   end subroutine t_clamp_disembargo_type
 
    function hexbytes(hex) result(b)
       character(len=*), intent(in) :: hex
