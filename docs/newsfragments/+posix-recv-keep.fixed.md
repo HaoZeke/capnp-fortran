@@ -1,0 +1,1 @@
+`px_recv_all` and `px_recv_some` take their buffer as `intent(inout)`, so a refused receive leaves the caller's bytes as they were, and so do the bytes past `got` after a short `px_recv_some`. `px_recv_some` returns `got = 0` at once for an empty buffer, as `px_recv_all` and `px_send_all` do, instead of waiting in `recv`.
