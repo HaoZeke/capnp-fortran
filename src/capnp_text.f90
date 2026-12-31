@@ -2679,7 +2679,7 @@ contains
 
    !> Group frames live on the heap. A repeated group returns CAPNP_ERR_DEPTH.
    !> A chain of groups does not add one call frame per group.
-   subroutine enc_group_sink(flags, schema, idx, p, env, depth, gdepth, err)
+   recursive subroutine enc_group_sink(flags, schema, idx, p, env, depth, gdepth, err)
       type(enc_flags_t), intent(inout) :: flags
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx, depth, gdepth
@@ -2977,7 +2977,7 @@ contains
       end select
    end subroutine emit_planned
 
-   subroutine emit_branded_struct(flags, schema, pf, q, env, depth, text, err)
+   recursive subroutine emit_branded_struct(flags, schema, pf, q, env, depth, text, err)
       type(enc_flags_t), intent(inout) :: flags
       type(capnp_dyn_schema_t), intent(in) :: schema
       type(capnp_plan_field_t), intent(in) :: pf
@@ -10027,7 +10027,7 @@ contains
    end function external_body
 
    !> One parenthesized external constant, with only whitespace after it.
-   function wrapped_external_body(body) result(y)
+   recursive function wrapped_external_body(body) result(y)
       character(len=*), intent(in) :: body
       logical :: y
       integer :: j, n, depth, close_at

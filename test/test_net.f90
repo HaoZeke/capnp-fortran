@@ -2,7 +2,7 @@
 !> connect that is still in progress.
 module test_net
    use testdrive, only: unittest_type, error_type, check, skip_test
-   use capnp, only: CAPNP_OK, int8
+   use capnp, only: CAPNP_OK, CAPNP_ERR_ARG, int8, int64
    use capnp_posix
    implicit none
    private
@@ -12,13 +12,15 @@ contains
 
    subroutine collect_net(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(3))
+      allocate (testsuite(4))
       testsuite(1)%name = "connect-completes"
       testsuite(1)%test => run_connect_ok
       testsuite(2)%name = "connect-unreach"
       testsuite(2)%test => run_connect_unreach
       testsuite(3)%name = "send-to-closed-peer"
       testsuite(3)%test => run_send_closed
+      testsuite(4)%name = "strided-buffers"
+      testsuite(4)%test => run_strided
    end subroutine collect_net
 
    subroutine check_(error, cond, name)
@@ -110,6 +112,51 @@ contains
       call check_(error, err /= CAPNP_OK, 'send: a closed peer is an I/O error')
       call px_close(a)
    end subroutine run_send_closed
+
+   !> The send and receive helpers pass the address of the first element
+   !> plus a byte count, so a strided or reversed buffer gives
+   !> CAPNP_ERR_ARG and moves no byte. The gaps of a refused receive keep
+   !> their values, and the peer sees only the contiguous sends.
+   subroutine run_strided(error)
+      type(error_type), allocatable, intent(out) :: error
+      integer :: a, b, err, k
+      integer(int8), target :: src(32), dst(32)
+      integer(int64) :: got
+      call px_socketpair(a, b, err)
+      call check_(error, err == CAPNP_OK, 'strided: socketpair')
+      if (allocated(error)) return
+      src = [(int(k, int8), k = 1, 32)]
+      dst = -1_int8
+      call px_send_all(a, src(1:31:2), err)
+      call check_(error, err == CAPNP_ERR_ARG, 'strided: send of a strided buffer')
+      call px_send_all(a, src(16:1:-1), err)
+      call check_(error, err == CAPNP_ERR_ARG, 'strided: send of a reversed buffer')
+      call px_send_all(a, src(1:0), err)
+      call check_(error, err == CAPNP_OK, 'strided: send of zero elements')
+      call px_recv_all(b, dst(1:0:2), err)
+      call check_(error, err == CAPNP_OK, 'strided: receive all of zero strided elements')
+      call px_recv_some(b, dst(1:0), got, err)
+      call check_(error, err == CAPNP_OK .and. got == 0_int64, 'strided: receive some of zero elements')
+      call px_recv_some(b, dst(1:0:2), got, err)
+      call check_(error, err == CAPNP_OK .and. got == 0_int64, 'strided: receive some of zero strided elements')
+      call px_send_all(a, src(1:16), err)
+      call check_(error, err == CAPNP_OK, 'strided: contiguous send')
+      call px_send_all(a, src(17:17:2), err)
+      call check_(error, err == CAPNP_OK, 'strided: send of one element')
+      call px_shutdown_wr(a)
+      call px_recv_all(b, dst(1:31:2), err)
+      call check_(error, err == CAPNP_ERR_ARG, 'strided: receive into a strided buffer')
+      call px_recv_some(b, dst(16:1:-1), got, err)
+      call check_(error, err == CAPNP_ERR_ARG .and. got == 0_int64, 'strided: receive into a reversed buffer')
+      call check_(error, all(dst == -1_int8), 'strided: a refused receive writes nothing')
+      call px_recv_all(b, dst(1:17), err)
+      call check_(error, err == CAPNP_OK .and. all(dst(1:17) == src(1:17)), 'strided: contiguous receive')
+      call px_recv_some(b, dst(18:32), got, err)
+      call check_(error, err == CAPNP_OK .and. got == 0_int64, 'strided: the refused sends sent nothing')
+      call check_(error, all(dst(18:32) == -1_int8), 'strided: nothing past the sent bytes')
+      call px_close(a)
+      call px_close(b)
+   end subroutine run_strided
 
    function source_has_find() result(found)
       logical :: found

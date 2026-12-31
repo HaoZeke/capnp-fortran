@@ -3,7 +3,7 @@
   "@type": "SoftwareSourceCode",
   "name": "capnp-fortran",
   "description": "Native modern-Fortran (F2018) implementation of Cap'n Proto serialization: wire-format runtime, packed and canonical codecs, capnpc-fortran schema compiler backend, optional C ABI, and two-party/three-party RPC.",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "license": "https://spdx.org/licenses/MIT",
   "url": "https://capnp-fortran.rgoswami.me/",
   "codeRepository": "https://github.com/HaoZeke/capnp-fortran",

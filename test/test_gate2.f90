@@ -146,13 +146,15 @@ contains
       out = ''
       i = 1
       do while (i <= len(s))
-         if (i + n - 1 <= len(s) .and. s(i:i + n - 1) == '/tmp/g2-') then
-            out = out//g2root//'/'
-            i = i + n
-         else
-            out = out//s(i:i)
-            i = i + 1
+         if (i + n - 1 <= len(s)) then
+            if (s(i:i + n - 1) == '/tmp/g2-') then
+               out = out//g2root//'/'
+               i = i + n
+               cycle
+            end if
          end if
+         out = out//s(i:i)
+         i = i + 1
       end do
    end function redirect_g2
 

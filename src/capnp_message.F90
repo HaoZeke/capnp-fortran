@@ -17,7 +17,7 @@ module capnp_message
                           capnp_message_table, capnp_seg_len, bump_fast, &
                           capnp_seg_bytes, capnp_seg_view, MAX_SEGMENT_WORDS
    use, intrinsic :: iso_c_binding, only: c_ptr, c_int, c_size_t, c_loc, c_f_pointer, &
-                                         c_intptr_t
+                                         c_intptr_t, c_null_ptr, c_associated
    implicit none
    private
 
@@ -46,6 +46,9 @@ module capnp_message
    public :: capnp_total_size, capnp_target_size
    public :: capnp_ptr_kind, capnp_ptr_is_null, capnp_ptr_list_len
    public :: capnp_seg_live
+   public :: capnp_list_view_t, capnp_list_view, capnp_view_len
+   public :: capnp_struct_cursor_t, capnp_list_open_cursor, capnp_cursor_len, capnp_cursor_struct
+   public :: capnp_cursor_get_u64, capnp_cursor_set_u64, capnp_cursor_get_bool, capnp_cursor_set_bool
 
    !> esize of a struct handle whose bytes are still the wire pointer.
    !> The next read follows that word. -2 is outside the element-size enum.
@@ -172,6 +175,27 @@ module capnp_message
    public :: capnp_list_get_f64, capnp_list_set_f64
    public :: capnp_list_get_items_f64, capnp_list_set_items_f64
    public :: capnp_list_get_slice_f64, capnp_list_set_slice_f64
+   public :: capnp_view_get_i8, capnp_view_set_i8
+   public :: capnp_view_get_i16, capnp_view_set_i16
+   public :: capnp_view_get_i32, capnp_view_set_i32
+   public :: capnp_view_get_i64, capnp_view_set_i64
+   public :: capnp_view_get_f32, capnp_view_set_f32
+   public :: capnp_view_get_f64, capnp_view_set_f64
+   public :: capnp_cursor_get_i8, capnp_cursor_set_i8
+   public :: capnp_cursor_get_i16, capnp_cursor_set_i16
+   public :: capnp_cursor_get_i32, capnp_cursor_set_i32
+   public :: capnp_cursor_get_i64, capnp_cursor_set_i64
+   public :: capnp_cursor_get_u8, capnp_cursor_set_u8
+   public :: capnp_cursor_get_u16, capnp_cursor_set_u16
+   public :: capnp_cursor_get_u32, capnp_cursor_set_u32
+   public :: capnp_cursor_get_f32, capnp_cursor_set_f32
+   public :: capnp_cursor_get_f64, capnp_cursor_set_f64
+
+   !> Arms of a list view. view_none always takes the checked call.
+   integer, parameter :: view_none = 0, view_bump = 1, view_loose = 2
+   integer, parameter :: view_raw = 3, view_pool = 4
+   !> Cursor arm for a field outside the element's data section.
+   integer, parameter :: cursor_field = 5
 
    !> Resolved object handle; value type, cheap to copy. For composite lists
    !> off points past the tag word and dwords/pwords hold the element sizes.
@@ -203,6 +227,42 @@ module capnp_message
       !> later allocation at the same offset does not revive this handle.
       integer :: live_gen = 0
    end type capnp_ptr_t
+
+   !> Primitive list opened once by capnp_list_view. Each get and set checks
+   !> the index, the element width, the message generation, and the storage
+   !> it read before; a call that fails a check runs capnp_list_get_<T> or
+   !> capnp_list_set_<T> on the stored handle.
+   type :: capnp_list_view_t
+      private
+      type(capnp_ptr_t) :: h
+      logical :: open = .false.
+      !> The list's element size when a direct arm applies, else -1.
+      integer :: esz = -1
+      integer :: arm = 0
+      integer(int64) :: n = -1_int64
+      !> Byte offset one past the list's word-rounded end.
+      integer(int64) :: lim = 0_int64
+      !> Segment bytes of a caller view, as capnp_seg_view gave them.
+      type(c_ptr) :: raw = c_null_ptr
+      integer(int8), pointer :: bytes(:) => null()
+   end type capnp_list_view_t
+
+   !> Struct list opened once by capnp_list_open_cursor. Each field get and
+   !> set checks the index, the field range, the message generation, and the
+   !> storage it read before; a call that fails a check runs
+   !> capnp_list_get_struct and capnp_get_<T> or capnp_set_<T>.
+   type :: capnp_struct_cursor_t
+      private
+      type(capnp_ptr_t) :: h
+      logical :: open = .false.
+      integer :: arm = 0
+      integer(int64) :: n = -1_int64
+      !> Element stride and data-section size in bytes.
+      integer(int64) :: stride = 0_int64
+      integer(int64) :: dbytes = 0_int64
+      !> Byte offset one past the last element.
+      integer(int64) :: lim = 0_int64
+   end type capnp_struct_cursor_t
 
 #if defined(__flang__)
    !> Copy the handle fields and the message pointer. Intrinsic assignment
@@ -2447,6 +2507,13 @@ contains
             err = CAPNP_ERR_BOUNDS
             return
          end if
+         ! Only a pointer to the same segment skips this, since it reads
+         ! nothing at q. Another segment takes a landing pad next to q.
+         if (associated(q%msg) .and. (.not. associated(q%msg, p%msg) &
+             .or. q%seg /= p%seg)) then
+            call store_live(q, err)
+            if (err /= CAPNP_OK) return
+         end if
       end if
       if (p%esize == unread_esize .or. q%esize == unread_esize) then
          call open_pending(p, rp, err)
@@ -2576,7 +2643,8 @@ contains
    end subroutine capnp_seg_live
 
    !> A primitive list element is a one-word view with a shorter dbits
-   !> limit, so the check uses that byte count.
+   !> limit, so the check uses that byte count. A pointer list element
+   !> adds its pointer word.
    subroutine store_live(p, err)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(out) :: err
@@ -2594,7 +2662,7 @@ contains
       call locate_handle(p, oseg, obase, onbytes, ok)
       if (p%kind == CAPNP_PK_STRUCT .and. p%dbits >= 0_int64) then
          obase = p%off
-         onbytes = (p%dbits + 7_int64)/8_int64
+         onbytes = (p%dbits + 7_int64)/8_int64 + int(p%pwords, int64)*8_int64
          ok = .true.
       end if
       if (.not. ok) then
@@ -3001,20 +3069,23 @@ contains
           msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
          if (msg%table_slot == 3) then
             if (msg%fix_a(1)%bump_at == msg%bump_gen) then
-               v = cp_get_i8(msg%arena_a, off)
+               if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 1_int64) &
+                  v = cp_get_i8(msg%arena_a, off)
                return
             end if
          else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
             if (size(msg%slot_a) >= 1) then
                if (msg%slot_a(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i8(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 1_int64) &
+                     v = cp_get_i8(msg%arena_a, off)
                   return
                end if
             end if
          else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
             if (size(msg%slot_b) >= 1) then
                if (msg%slot_b(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i8(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 1_int64) &
+                     v = cp_get_i8(msg%arena_a, off)
                   return
                end if
             end if
@@ -3037,23 +3108,32 @@ contains
       end if
       if (associated(sg)) then
          if (sg%pool_at < 0_int64 .and. allocated(sg%loose)) then
-            v = cp_get_i8(sg%loose, off)
+            if (off >= 0_int64 .and. off <= size(sg%loose, kind=int64) - 1_int64) &
+               v = cp_get_i8(sg%loose, off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
-            v = cp_get_i8(msg%arena_a, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 1_int64) &
+               v = cp_get_i8(msg%arena_a, sg%pool_at + off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
-            v = cp_get_i8(msg%arena_b, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 1_int64) &
+               v = cp_get_i8(msg%arena_b, sg%pool_at + off)
          else
             call capnp_seg_view(sg, bytes, msg)
-            if (associated(bytes)) v = cp_get_i8(bytes, off)
+            if (associated(bytes)) then
+               if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 1_int64) &
+                  v = cp_get_i8(bytes, off)
+            end if
          end if
       else
          call capnp_message_table(msg, segs)
          if (.not. associated(segs)) return
          if (idx < 1 .or. idx > msg%nsegs .or. idx > size(segs)) return
          call capnp_seg_view(segs(idx), bytes, msg)
-         if (associated(bytes)) v = cp_get_i8(bytes, off)
+         if (associated(bytes)) then
+            if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 1_int64) &
+               v = cp_get_i8(bytes, off)
+         end if
       end if
    end subroutine wire_load_i8
 
@@ -3127,20 +3207,23 @@ contains
           msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
          if (msg%table_slot == 3) then
             if (msg%fix_a(1)%bump_at == msg%bump_gen) then
-               v = cp_get_i16(msg%arena_a, off)
+               if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 2_int64) &
+                  v = cp_get_i16(msg%arena_a, off)
                return
             end if
          else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
             if (size(msg%slot_a) >= 1) then
                if (msg%slot_a(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i16(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 2_int64) &
+                     v = cp_get_i16(msg%arena_a, off)
                   return
                end if
             end if
          else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
             if (size(msg%slot_b) >= 1) then
                if (msg%slot_b(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i16(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 2_int64) &
+                     v = cp_get_i16(msg%arena_a, off)
                   return
                end if
             end if
@@ -3163,23 +3246,32 @@ contains
       end if
       if (associated(sg)) then
          if (sg%pool_at < 0_int64 .and. allocated(sg%loose)) then
-            v = cp_get_i16(sg%loose, off)
+            if (off >= 0_int64 .and. off <= size(sg%loose, kind=int64) - 2_int64) &
+               v = cp_get_i16(sg%loose, off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
-            v = cp_get_i16(msg%arena_a, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 2_int64) &
+               v = cp_get_i16(msg%arena_a, sg%pool_at + off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
-            v = cp_get_i16(msg%arena_b, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 2_int64) &
+               v = cp_get_i16(msg%arena_b, sg%pool_at + off)
          else
             call capnp_seg_view(sg, bytes, msg)
-            if (associated(bytes)) v = cp_get_i16(bytes, off)
+            if (associated(bytes)) then
+               if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 2_int64) &
+                  v = cp_get_i16(bytes, off)
+            end if
          end if
       else
          call capnp_message_table(msg, segs)
          if (.not. associated(segs)) return
          if (idx < 1 .or. idx > msg%nsegs .or. idx > size(segs)) return
          call capnp_seg_view(segs(idx), bytes, msg)
-         if (associated(bytes)) v = cp_get_i16(bytes, off)
+         if (associated(bytes)) then
+            if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 2_int64) &
+               v = cp_get_i16(bytes, off)
+         end if
       end if
    end subroutine wire_load_i16
 
@@ -3253,20 +3345,23 @@ contains
           msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
          if (msg%table_slot == 3) then
             if (msg%fix_a(1)%bump_at == msg%bump_gen) then
-               v = cp_get_i32(msg%arena_a, off)
+               if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 4_int64) &
+                  v = cp_get_i32(msg%arena_a, off)
                return
             end if
          else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
             if (size(msg%slot_a) >= 1) then
                if (msg%slot_a(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i32(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 4_int64) &
+                     v = cp_get_i32(msg%arena_a, off)
                   return
                end if
             end if
          else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
             if (size(msg%slot_b) >= 1) then
                if (msg%slot_b(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i32(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 4_int64) &
+                     v = cp_get_i32(msg%arena_a, off)
                   return
                end if
             end if
@@ -3289,23 +3384,32 @@ contains
       end if
       if (associated(sg)) then
          if (sg%pool_at < 0_int64 .and. allocated(sg%loose)) then
-            v = cp_get_i32(sg%loose, off)
+            if (off >= 0_int64 .and. off <= size(sg%loose, kind=int64) - 4_int64) &
+               v = cp_get_i32(sg%loose, off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
-            v = cp_get_i32(msg%arena_a, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 4_int64) &
+               v = cp_get_i32(msg%arena_a, sg%pool_at + off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
-            v = cp_get_i32(msg%arena_b, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 4_int64) &
+               v = cp_get_i32(msg%arena_b, sg%pool_at + off)
          else
             call capnp_seg_view(sg, bytes, msg)
-            if (associated(bytes)) v = cp_get_i32(bytes, off)
+            if (associated(bytes)) then
+               if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 4_int64) &
+                  v = cp_get_i32(bytes, off)
+            end if
          end if
       else
          call capnp_message_table(msg, segs)
          if (.not. associated(segs)) return
          if (idx < 1 .or. idx > msg%nsegs .or. idx > size(segs)) return
          call capnp_seg_view(segs(idx), bytes, msg)
-         if (associated(bytes)) v = cp_get_i32(bytes, off)
+         if (associated(bytes)) then
+            if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 4_int64) &
+               v = cp_get_i32(bytes, off)
+         end if
       end if
    end subroutine wire_load_i32
 
@@ -3379,20 +3483,23 @@ contains
           msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
          if (msg%table_slot == 3) then
             if (msg%fix_a(1)%bump_at == msg%bump_gen) then
-               v = cp_get_i64(msg%arena_a, off)
+               if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 8_int64) &
+                  v = cp_get_i64(msg%arena_a, off)
                return
             end if
          else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
             if (size(msg%slot_a) >= 1) then
                if (msg%slot_a(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i64(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 8_int64) &
+                     v = cp_get_i64(msg%arena_a, off)
                   return
                end if
             end if
          else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
             if (size(msg%slot_b) >= 1) then
                if (msg%slot_b(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i64(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 8_int64) &
+                     v = cp_get_i64(msg%arena_a, off)
                   return
                end if
             end if
@@ -3415,23 +3522,32 @@ contains
       end if
       if (associated(sg)) then
          if (sg%pool_at < 0_int64 .and. allocated(sg%loose)) then
-            v = cp_get_i64(sg%loose, off)
+            if (off >= 0_int64 .and. off <= size(sg%loose, kind=int64) - 8_int64) &
+               v = cp_get_i64(sg%loose, off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
-            v = cp_get_i64(msg%arena_a, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 8_int64) &
+               v = cp_get_i64(msg%arena_a, sg%pool_at + off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
-            v = cp_get_i64(msg%arena_b, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 8_int64) &
+               v = cp_get_i64(msg%arena_b, sg%pool_at + off)
          else
             call capnp_seg_view(sg, bytes, msg)
-            if (associated(bytes)) v = cp_get_i64(bytes, off)
+            if (associated(bytes)) then
+               if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 8_int64) &
+                  v = cp_get_i64(bytes, off)
+            end if
          end if
       else
          call capnp_message_table(msg, segs)
          if (.not. associated(segs)) return
          if (idx < 1 .or. idx > msg%nsegs .or. idx > size(segs)) return
          call capnp_seg_view(segs(idx), bytes, msg)
-         if (associated(bytes)) v = cp_get_i64(bytes, off)
+         if (associated(bytes)) then
+            if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 8_int64) &
+               v = cp_get_i64(bytes, off)
+         end if
       end if
    end subroutine wire_load_i64
 
@@ -3520,8 +3636,14 @@ contains
       if (.not. span_ok(msg, seg, slot, 8_int64)) return
             if (seg == 1 .and. msg%table_slot == 3 .and. &
           msg%bump_gen /= 0_int64 .and. msg%bump_cap >= 0_int64 .and. &
-          msg%fix_a(1)%bump_at == msg%bump_gen) then
-         w = cp_get_i64 (msg%arena_a, slot)
+          msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
+         if (msg%fix_a(1)%bump_at == msg%bump_gen .and. &
+             slot >= 0_int64 .and. &
+             slot <= size(msg%arena_a, kind=int64) - 8_int64) then
+            w = cp_get_i64 (msg%arena_a, slot)
+         else
+            call wire_load_i64 (msg, seg, slot, w)
+         end if
       else
          call wire_load_i64 (msg, seg, slot, w)
       end if
@@ -3916,8 +4038,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i8 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 1_int64) then
+            w = cp_get_i8 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i8 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i8 (p%msg, p%seg, p%off + off, w)
       end if
@@ -4010,8 +4138,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i8 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 1_int64) then
+            capnp__w = cp_get_i8 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i8 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i8 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -4242,59 +4376,37 @@ contains
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       integer(int8) :: v
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       err = CAPNP_OK
       v = 0_int8
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_BYTE) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(1, int64)) then
-                           span = ((p%nelem*int(1, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(1, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(1, int64)) then
-                                                if (at <= nlen - int(1, int64)) then
-                                                   if (cp_host_le) then
-                                                      v = p%msg%fix_a(p%seg)%loose(at)
-                                                      return
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(1, int64)) then
+                                       at = p%off + i*int(1, int64)
+                                       v = p%msg%fix_a(2)%loose(at)
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(1, int64)) then
-                                                   if (at <= nlen - int(1, int64)) then
-                                                      if (cp_host_le) then
-                                                         v = p%msg%arena_a(at)
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(1, int64)) then
+                                       at = p%off + i*int(1, int64)
+                                       v = p%msg%arena_a(at)
+                                       return
                                     end if
                                  end if
                               end if
@@ -4314,58 +4426,36 @@ contains
       integer(int64), intent(in) :: i
       integer(int8), intent(in) :: v
       integer, intent(out) :: err
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       err = CAPNP_OK
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_BYTE) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(1, int64)) then
-                           span = ((p%nelem*int(1, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(1, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(1, int64)) then
-                                                if (at <= nlen - int(1, int64)) then
-                                                   if (cp_host_le) then
-                                                      p%msg%fix_a(p%seg)%loose(at) = v
-                                                      return
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(1, int64)) then
+                                       at = p%off + i*int(1, int64)
+                                       p%msg%fix_a(2)%loose(at) = v
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(1, int64)) then
-                                                   if (at <= nlen - int(1, int64)) then
-                                                      if (cp_host_le) then
-                                                         p%msg%arena_a(at) = v
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(1, int64)) then
+                                       at = p%off + i*int(1, int64)
+                                       p%msg%arena_a(at) = v
+                                       return
                                     end if
                                  end if
                               end if
@@ -4402,8 +4492,14 @@ contains
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         v = cp_get_i8 (p%msg%arena_a, base)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             base >= 0_int64 .and. &
+             base <= size(p%msg%arena_a, kind=int64) - 1_int64) then
+            v = cp_get_i8 (p%msg%arena_a, base)
+         else
+            call wire_load_i8 (p%msg, p%seg, base, v)
+         end if
       else
          call wire_load_i8 (p%msg, p%seg, base, v)
       end if
@@ -4685,8 +4781,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i16 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 2_int64) then
+            w = cp_get_i16 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i16 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i16 (p%msg, p%seg, p%off + off, w)
       end if
@@ -4781,8 +4883,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i16 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 2_int64) then
+            capnp__w = cp_get_i16 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i16 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i16 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -5018,66 +5126,40 @@ contains
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       integer(int16) :: v
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       integer(int16), pointer :: wv
       err = CAPNP_OK
       v = 0_int16
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_TWO) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(2, int64)) then
-                           span = ((p%nelem*int(2, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(2, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(2, int64)) then
-                                                if (at <= nlen - int(2, int64)) then
-                                                   if (cp_host_le) then
-                                                      if (iand(at, int(2 - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         v = wv
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64 .and. iand(p%off, int(2 - 1, int64)) == 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(2, int64)) then
+                                       at = p%off + i*int(2, int64)
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       v = wv
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(2, int64)) then
-                                                   if (at <= nlen - int(2, int64)) then
-                                                      if (cp_host_le) then
-                                                         if (iand(at, int(2 - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            v = wv
-                                                            return
-                                                         end if
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(2, int64)) then
+                                       at = p%off + i*int(2, int64)
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       v = wv
+                                       return
                                     end if
                                  end if
                               end if
@@ -5097,65 +5179,39 @@ contains
       integer(int64), intent(in) :: i
       integer(int16), intent(in) :: v
       integer, intent(out) :: err
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       integer(int16), pointer :: wv
       err = CAPNP_OK
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_TWO) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(2, int64)) then
-                           span = ((p%nelem*int(2, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(2, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(2, int64)) then
-                                                if (at <= nlen - int(2, int64)) then
-                                                   if (cp_host_le) then
-                                                      if (iand(at, int(2 - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         wv = v
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64 .and. iand(p%off, int(2 - 1, int64)) == 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(2, int64)) then
+                                       at = p%off + i*int(2, int64)
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       wv = v
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(2, int64)) then
-                                                   if (at <= nlen - int(2, int64)) then
-                                                      if (cp_host_le) then
-                                                         if (iand(at, int(2 - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            wv = v
-                                                            return
-                                                         end if
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(2, int64)) then
+                                       at = p%off + i*int(2, int64)
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       wv = v
+                                       return
                                     end if
                                  end if
                               end if
@@ -5192,8 +5248,14 @@ contains
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         v = cp_get_i16 (p%msg%arena_a, base)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             base >= 0_int64 .and. &
+             base <= size(p%msg%arena_a, kind=int64) - 2_int64) then
+            v = cp_get_i16 (p%msg%arena_a, base)
+         else
+            call wire_load_i16 (p%msg, p%seg, base, v)
+         end if
       else
          call wire_load_i16 (p%msg, p%seg, base, v)
       end if
@@ -5467,8 +5529,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i32 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 4_int64) then
+            w = cp_get_i32 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i32 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i32 (p%msg, p%seg, p%off + off, w)
       end if
@@ -5563,8 +5631,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 4_int64) then
+            capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -5800,66 +5874,40 @@ contains
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       integer(int32) :: v
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       integer(int32), pointer :: wv
       err = CAPNP_OK
       v = 0_int32
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_FOUR) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(4, int64)) then
-                           span = ((p%nelem*int(4, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(4, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(4, int64)) then
-                                                if (at <= nlen - int(4, int64)) then
-                                                   if (cp_host_le) then
-                                                      if (iand(at, int(4 - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         v = wv
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64 .and. iand(p%off, int(4 - 1, int64)) == 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(4, int64)) then
+                                       at = p%off + i*int(4, int64)
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       v = wv
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(4, int64)) then
-                                                   if (at <= nlen - int(4, int64)) then
-                                                      if (cp_host_le) then
-                                                         if (iand(at, int(4 - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            v = wv
-                                                            return
-                                                         end if
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(4, int64)) then
+                                       at = p%off + i*int(4, int64)
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       v = wv
+                                       return
                                     end if
                                  end if
                               end if
@@ -5879,65 +5927,39 @@ contains
       integer(int64), intent(in) :: i
       integer(int32), intent(in) :: v
       integer, intent(out) :: err
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       integer(int32), pointer :: wv
       err = CAPNP_OK
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_FOUR) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(4, int64)) then
-                           span = ((p%nelem*int(4, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(4, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(4, int64)) then
-                                                if (at <= nlen - int(4, int64)) then
-                                                   if (cp_host_le) then
-                                                      if (iand(at, int(4 - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         wv = v
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64 .and. iand(p%off, int(4 - 1, int64)) == 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(4, int64)) then
+                                       at = p%off + i*int(4, int64)
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       wv = v
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(4, int64)) then
-                                                   if (at <= nlen - int(4, int64)) then
-                                                      if (cp_host_le) then
-                                                         if (iand(at, int(4 - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            wv = v
-                                                            return
-                                                         end if
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(4, int64)) then
+                                       at = p%off + i*int(4, int64)
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       wv = v
+                                       return
                                     end if
                                  end if
                               end if
@@ -5974,8 +5996,14 @@ contains
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         v = cp_get_i32 (p%msg%arena_a, base)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             base >= 0_int64 .and. &
+             base <= size(p%msg%arena_a, kind=int64) - 4_int64) then
+            v = cp_get_i32 (p%msg%arena_a, base)
+         else
+            call wire_load_i32 (p%msg, p%seg, base, v)
+         end if
       else
          call wire_load_i32 (p%msg, p%seg, base, v)
       end if
@@ -6239,8 +6267,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i64 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 8_int64) then
+            w = cp_get_i64 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i64 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i64 (p%msg, p%seg, p%off + off, w)
       end if
@@ -6335,8 +6369,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i64 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 8_int64) then
+            capnp__w = cp_get_i64 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i64 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i64 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -6572,66 +6612,40 @@ contains
       integer(int64), intent(in) :: i
       integer, intent(out) :: err
       integer(int64) :: v
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       integer(int64), pointer :: wv
       err = CAPNP_OK
       v = 0_int64
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_EIGHT) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(8, int64)) then
-                           span = ((p%nelem*int(8, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(8, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(8, int64)) then
-                                                if (at <= nlen - int(8, int64)) then
-                                                   if (cp_host_le) then
-                                                      if (iand(at, int(8 - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         v = wv
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64 .and. iand(p%off, int(8 - 1, int64)) == 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(8, int64)) then
+                                       at = p%off + i*int(8, int64)
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       v = wv
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(8, int64)) then
-                                                   if (at <= nlen - int(8, int64)) then
-                                                      if (cp_host_le) then
-                                                         if (iand(at, int(8 - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            v = wv
-                                                            return
-                                                         end if
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(8, int64)) then
+                                       at = p%off + i*int(8, int64)
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       v = wv
+                                       return
                                     end if
                                  end if
                               end if
@@ -6651,65 +6665,39 @@ contains
       integer(int64), intent(in) :: i
       integer(int64), intent(in) :: v
       integer, intent(out) :: err
-      integer(int64) :: span, nlen, el, at
+      integer(int64) :: nlen, at
       integer(int64), pointer :: wv
       err = CAPNP_OK
-      if (associated(p%msg)) then
+      if (associated(p%msg) .and. cp_host_le) then
          if (p%live_gen == p%msg%live_gen .and. .not. p%frozen) then
             if (p%kind == CAPNP_PK_LIST .and. p%esize == CAPNP_SZ_EIGHT) then
                if (i >= 0_int64 .and. i < p%nelem) then
-                  if (p%msg%table_slot == 3 .and. p%seg >= 1) then
-                     if (p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) then
-                        if (p%nelem <= (huge(1_int64) - 7_int64)/int(8, int64)) then
-                           span = ((p%nelem*int(8, int64) + 7_int64)/8_int64)*8_int64
-                           el = i*int(8, int64)
-                           if (p%seg > 1) then
-                              if (p%msg%fix_a(p%seg)%pool_at < 0_int64) then
-                                 if (allocated(p%msg%fix_a(p%seg)%loose)) then
-                                    nlen = p%msg%fix_a(p%seg)%len
-                                    if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                       if (span <= nlen - p%off) then
-                                          if (p%off <= huge(1_int64) - el) then
-                                             at = p%off + el
-                                             if (nlen >= int(8, int64)) then
-                                                if (at <= nlen - int(8, int64)) then
-                                                   if (cp_host_le) then
-                                                      if (iand(at, int(8 - 1, int64)) == 0_int64) then
-                                                         call c_f_pointer(c_loc(p%msg%fix_a(p%seg)%loose(at)), wv)
-                                                         wv = v
-                                                         return
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                  if (p%msg%table_slot == 3 .and. p%seg <= p%msg%nsegs) then
+                     if (p%off >= 0_int64 .and. iand(p%off, int(8 - 1, int64)) == 0_int64) then
+                        if (p%seg == 2) then
+                           if (p%msg%fix_a(2)%pool_at < 0_int64) then
+                              if (allocated(p%msg%fix_a(2)%loose)) then
+                                 nlen = p%msg%fix_a(2)%len
+                                 if (p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(8, int64)) then
+                                       at = p%off + i*int(8, int64)
+                                       call c_f_pointer(c_loc(p%msg%fix_a(2)%loose(at)), wv)
+                                       wv = v
+                                       return
                                     end if
                                  end if
                               end if
-                           else if (p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 8_int64) then
-                              if (p%msg%bump_len >= 0_int64 .and. p%msg%bump_len <= p%msg%bump_cap) then
-                                 if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-                                    if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
-                                       nlen = p%msg%bump_len
-                                       if (p%off >= 0_int64 .and. p%off <= nlen) then
-                                          if (span <= nlen - p%off) then
-                                             if (p%off <= huge(1_int64) - el) then
-                                                at = p%off + el
-                                                if (nlen >= int(8, int64)) then
-                                                   if (at <= nlen - int(8, int64)) then
-                                                      if (cp_host_le) then
-                                                         if (iand(at, int(8 - 1, int64)) == 0_int64) then
-                                                            call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
-                                                            wv = v
-                                                            return
-                                                         end if
-                                                      end if
-                                                   end if
-                                                end if
-                                             end if
-                                          end if
-                                       end if
+                           end if
+                        else if (p%seg == 1) then
+                           if (p%msg%bump_gen /= 0_int64 .and. p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
+                              if (p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+                                 nlen = p%msg%bump_len
+                                 if (nlen <= p%msg%bump_cap .and. p%off <= nlen) then
+                                    if (p%nelem <= iand(nlen - p%off, -8_int64)/int(8, int64)) then
+                                       at = p%off + i*int(8, int64)
+                                       call c_f_pointer(c_loc(p%msg%arena_a(at)), wv)
+                                       wv = v
+                                       return
                                     end if
                                  end if
                               end if
@@ -6746,8 +6734,14 @@ contains
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         v = cp_get_i64 (p%msg%arena_a, base)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             base >= 0_int64 .and. &
+             base <= size(p%msg%arena_a, kind=int64) - 8_int64) then
+            v = cp_get_i64 (p%msg%arena_a, base)
+         else
+            call wire_load_i64 (p%msg, p%seg, base, v)
+         end if
       else
          call wire_load_i64 (p%msg, p%seg, base, v)
       end if
@@ -7011,8 +7005,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i8 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 1_int64) then
+            w = cp_get_i8 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i8 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i8 (p%msg, p%seg, p%off + off, w)
       end if
@@ -7107,8 +7107,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i8 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 1_int64) then
+            capnp__w = cp_get_i8 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i8 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i8 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -7425,8 +7431,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i16 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 2_int64) then
+            w = cp_get_i16 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i16 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i16 (p%msg, p%seg, p%off + off, w)
       end if
@@ -7523,8 +7535,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i16 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 2_int64) then
+            capnp__w = cp_get_i16 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i16 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i16 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -7846,8 +7864,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i32 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 4_int64) then
+            w = cp_get_i32 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i32 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i32 (p%msg, p%seg, p%off + off, w)
       end if
@@ -7944,8 +7968,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 4_int64) then
+            capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -8211,8 +8241,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 4_int64) then
+            capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -8385,8 +8421,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i64 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 8_int64) then
+            capnp__w = cp_get_i64 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i64 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i64 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -8534,6 +8576,2060 @@ contains
 
 
    ! ------------------------------------------------------------------
+   ! List views: a primitive list checked once, then indexed.
+   ! ------------------------------------------------------------------
+
+
+
+
+   !> Open the primitive list p for repeated element access.
+   !> err is CAPNP_ERR_KIND when p has no message or is not a list,
+   !> CAPNP_ERR_ARG when p is a pointer that has not been read yet, and
+   !> CAPNP_ERR_BOUNDS when the message was freed or reinitialised after p
+   !> was made. A failed open leaves v unopened, and every call on an
+   !> unopened view returns CAPNP_ERR_KIND.
+   subroutine capnp_list_view(p, v, err)
+      type(capnp_ptr_t), intent(in) :: p
+      type(capnp_list_view_t), intent(out) :: v
+      integer, intent(out) :: err
+      type(capnp_segment_t), pointer :: sg
+      integer(int64) :: nb
+      err = CAPNP_OK
+      if (.not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%esize == unread_esize) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%kind /= CAPNP_PK_LIST) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      v%h = p
+      v%open = .true.
+      v%n = p%nelem
+      select case (p%esize)
+      case (CAPNP_SZ_BYTE)
+         nb = 1_int64
+      case (CAPNP_SZ_TWO)
+         nb = 2_int64
+      case (CAPNP_SZ_FOUR)
+         nb = 4_int64
+      case (CAPNP_SZ_EIGHT)
+         nb = 8_int64
+      case default
+         return
+      end select
+      if (p%frozen .or. .not. cp_host_le) return
+      if (p%nelem < 1_int64 .or. p%off < 0_int64) return
+      if (iand(p%off, nb - 1_int64) /= 0_int64) return
+      if (p%nelem > (huge(1_int64) - 7_int64 - p%off)/nb) return
+      v%lim = p%off + ((p%nelem*nb + 7_int64)/8_int64)*8_int64
+            sg => null()
+      if (p%msg%table_slot == 3) then
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%fix_a)) &
+            sg => p%msg%fix_a(p%seg)
+      else if (p%msg%table_slot == 1 .and. allocated(p%msg%slot_a)) then
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%slot_a)) &
+            sg => p%msg%slot_a(p%seg)
+      else if (p%msg%table_slot == 2 .and. allocated(p%msg%slot_b)) then
+         if (p%seg >= 1 .and. p%seg <= p%msg%nsegs .and. p%seg <= size(p%msg%slot_b)) &
+            sg => p%msg%slot_b(p%seg)
+      end if
+      if (.not. associated(sg)) return
+      if (p%msg%table_slot == 3 .and. p%seg == 1 .and. p%msg%bump_gen /= 0_int64) then
+         v%arm = view_bump
+      else if (p%msg%table_slot == 3 .and. p%seg == 2 .and. sg%pool_at < 0_int64) then
+         v%arm = view_loose
+      else if (.not. sg%owned .and. sg%pool_at < 0_int64 .and. .not. allocated(sg%loose)) then
+         call capnp_seg_view(sg, v%bytes, p%msg)
+         if (.not. associated(v%bytes)) return
+         if (size(v%bytes, kind=int64) < v%lim) then
+            v%bytes => null()
+            return
+         end if
+         v%raw = sg%raw
+         v%arm = view_raw
+      else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64) then
+         if (p%seg == 1 .and. sg%pool_at /= 0_int64) return
+         v%arm = view_pool
+      else
+         return
+      end if
+      v%esz = p%esize
+   end subroutine capnp_list_view
+
+   !> Element count of an opened view, -1 for an unopened view.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
+   pure function capnp_view_len(v) result(n)
+      type(capnp_list_view_t), intent(in) :: v
+      integer(int64) :: n
+      n = -1_int64
+      if (v%open) n = v%n
+   end function capnp_view_len
+
+   !> Element i of an opened view. Value and err equal capnp_list_get_i8
+   !> on the handle the view was opened from.
+   function capnp_view_get_i8 (v, i, err) result(x)
+      type(capnp_list_view_t), intent(in) :: v
+      integer(int64), intent(in) :: i
+      integer, intent(out) :: err
+      integer(int8) :: x
+      type(capnp_message_t), pointer :: m
+      type(capnp_segment_t), pointer :: sg
+      integer(int64) :: at
+      logical :: hit
+      err = CAPNP_OK
+      if (v%esz == CAPNP_SZ_BYTE .and. i >= 0_int64 .and. i < v%n) then
+         m => v%h%msg
+         if (v%h%live_gen == m%live_gen) then
+            at = v%h%off + i*int(1, int64)
+            if (v%arm == view_bump) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. v%lim <= m%bump_len
+            end if
+         end if
+      end if
+               if (hit) then
+                  x = m%arena_a(at)
+                  return
+               end if
+            else if (v%arm == view_loose) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = v%lim <= m%fix_a(2)%len
+         end if
+      end if
+               if (hit) then
+                  x = m%fix_a(2)%loose(at)
+                  return
+               end if
+            else if (v%arm == view_raw) then
+                     sg => null()
+      if (m%table_slot == 3) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%fix_a)) &
+            sg => m%fix_a(v%h%seg)
+      else if (m%table_slot == 1 .and. allocated(m%slot_a)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_a)) &
+            sg => m%slot_a(v%h%seg)
+      else if (m%table_slot == 2 .and. allocated(m%slot_b)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_b)) &
+            sg => m%slot_b(v%h%seg)
+      end if
+               if (associated(sg) .and. m%bump_gen == 0_int64) then
+                  if (.not. sg%owned .and. sg%pool_at < 0_int64 .and. .not. allocated(sg%loose)) then
+                     if (c_associated(sg%raw, v%raw) .and. v%lim <= sg%cap) then
+                        x = v%bytes(at)
+                        return
+                     end if
+                  end if
+               end if
+            else if (v%arm == view_pool) then
+                     sg => null()
+      if (m%table_slot == 3) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%fix_a)) &
+            sg => m%fix_a(v%h%seg)
+      else if (m%table_slot == 1 .and. allocated(m%slot_a)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_a)) &
+            sg => m%slot_a(v%h%seg)
+      else if (m%table_slot == 2 .and. allocated(m%slot_b)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_b)) &
+            sg => m%slot_b(v%h%seg)
+      end if
+               if (associated(sg)) then
+                  if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
+                      v%lim <= sg%cap) then
+                     if (v%h%seg > 1 .or. sg%pool_at == 0_int64) then
+                        if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+                           if (sg%pool_at <= size(m%arena_a, kind=int64) - sg%cap) then
+                              x = m%arena_a(sg%pool_at + at)
+                              return
+                           end if
+                        else if (m%arena_slot == 2 .and. allocated(m%arena_b)) then
+                           if (sg%pool_at <= size(m%arena_b, kind=int64) - sg%cap) then
+                              x = m%arena_b(sg%pool_at + at)
+                              return
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (v%open) then
+         x = capnp_list_get_i8 (v%h, i, err)
+      else
+         x = 0_int8
+         err = CAPNP_ERR_KIND
+      end if
+   end function capnp_view_get_i8
+
+   !> Store element i of an opened view. err and the message bytes equal
+   !> capnp_list_set_i8 on the handle the view was opened from.
+   subroutine capnp_view_set_i8 (v, i, x, err)
+      type(capnp_list_view_t), intent(in) :: v
+      integer(int64), intent(in) :: i
+      integer(int8), intent(in) :: x
+      integer, intent(out) :: err
+      type(capnp_message_t), pointer :: m
+      integer(int64) :: at
+      logical :: hit
+      err = CAPNP_OK
+      if (v%esz == CAPNP_SZ_BYTE .and. i >= 0_int64 .and. i < v%n) then
+         m => v%h%msg
+         if (v%h%live_gen == m%live_gen) then
+            at = v%h%off + i*int(1, int64)
+            if (v%arm == view_bump) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. v%lim <= m%bump_len
+            end if
+         end if
+      end if
+               if (hit) then
+                  m%arena_a(at) = x
+                  return
+               end if
+            else if (v%arm == view_loose) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = v%lim <= m%fix_a(2)%len
+         end if
+      end if
+               if (hit) then
+                  m%fix_a(2)%loose(at) = x
+                  return
+               end if
+            end if
+         end if
+      end if
+      if (v%open) then
+         call capnp_list_set_i8 (v%h, i, x, err)
+      else
+         err = CAPNP_ERR_KIND
+      end if
+   end subroutine capnp_view_set_i8
+
+   !> Element i of an opened view. Value and err equal capnp_list_get_i16
+   !> on the handle the view was opened from.
+   function capnp_view_get_i16 (v, i, err) result(x)
+      type(capnp_list_view_t), intent(in) :: v
+      integer(int64), intent(in) :: i
+      integer, intent(out) :: err
+      integer(int16) :: x
+      type(capnp_message_t), pointer :: m
+      type(capnp_segment_t), pointer :: sg
+      integer(int64) :: at
+      logical :: hit
+      integer(int16), pointer :: wv
+      err = CAPNP_OK
+      if (v%esz == CAPNP_SZ_TWO .and. i >= 0_int64 .and. i < v%n) then
+         m => v%h%msg
+         if (v%h%live_gen == m%live_gen) then
+            at = v%h%off + i*int(2, int64)
+            if (v%arm == view_bump) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. v%lim <= m%bump_len
+            end if
+         end if
+      end if
+               if (hit) then
+                  call c_f_pointer(c_loc(m%arena_a(at)), wv)
+                  x = wv
+                  return
+               end if
+            else if (v%arm == view_loose) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = v%lim <= m%fix_a(2)%len
+         end if
+      end if
+               if (hit) then
+                  call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+                  x = wv
+                  return
+               end if
+            else if (v%arm == view_raw) then
+                     sg => null()
+      if (m%table_slot == 3) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%fix_a)) &
+            sg => m%fix_a(v%h%seg)
+      else if (m%table_slot == 1 .and. allocated(m%slot_a)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_a)) &
+            sg => m%slot_a(v%h%seg)
+      else if (m%table_slot == 2 .and. allocated(m%slot_b)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_b)) &
+            sg => m%slot_b(v%h%seg)
+      end if
+               if (associated(sg) .and. m%bump_gen == 0_int64) then
+                  if (.not. sg%owned .and. sg%pool_at < 0_int64 .and. .not. allocated(sg%loose)) then
+                     if (c_associated(sg%raw, v%raw) .and. v%lim <= sg%cap) then
+                        call c_f_pointer(c_loc(v%bytes(at)), wv)
+                        x = wv
+                        return
+                     end if
+                  end if
+               end if
+            else if (v%arm == view_pool) then
+                     sg => null()
+      if (m%table_slot == 3) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%fix_a)) &
+            sg => m%fix_a(v%h%seg)
+      else if (m%table_slot == 1 .and. allocated(m%slot_a)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_a)) &
+            sg => m%slot_a(v%h%seg)
+      else if (m%table_slot == 2 .and. allocated(m%slot_b)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_b)) &
+            sg => m%slot_b(v%h%seg)
+      end if
+               if (associated(sg)) then
+                  if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
+                      v%lim <= sg%cap) then
+                     if (v%h%seg > 1 .or. sg%pool_at == 0_int64) then
+                        if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+                           if (sg%pool_at <= size(m%arena_a, kind=int64) - sg%cap) then
+                              call c_f_pointer(c_loc(m%arena_a(sg%pool_at + at)), wv)
+                              x = wv
+                              return
+                           end if
+                        else if (m%arena_slot == 2 .and. allocated(m%arena_b)) then
+                           if (sg%pool_at <= size(m%arena_b, kind=int64) - sg%cap) then
+                              call c_f_pointer(c_loc(m%arena_b(sg%pool_at + at)), wv)
+                              x = wv
+                              return
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (v%open) then
+         x = capnp_list_get_i16 (v%h, i, err)
+      else
+         x = 0_int16
+         err = CAPNP_ERR_KIND
+      end if
+   end function capnp_view_get_i16
+
+   !> Store element i of an opened view. err and the message bytes equal
+   !> capnp_list_set_i16 on the handle the view was opened from.
+   subroutine capnp_view_set_i16 (v, i, x, err)
+      type(capnp_list_view_t), intent(in) :: v
+      integer(int64), intent(in) :: i
+      integer(int16), intent(in) :: x
+      integer, intent(out) :: err
+      type(capnp_message_t), pointer :: m
+      integer(int64) :: at
+      logical :: hit
+      integer(int16), pointer :: wv
+      err = CAPNP_OK
+      if (v%esz == CAPNP_SZ_TWO .and. i >= 0_int64 .and. i < v%n) then
+         m => v%h%msg
+         if (v%h%live_gen == m%live_gen) then
+            at = v%h%off + i*int(2, int64)
+            if (v%arm == view_bump) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. v%lim <= m%bump_len
+            end if
+         end if
+      end if
+               if (hit) then
+                  call c_f_pointer(c_loc(m%arena_a(at)), wv)
+                  wv = x
+                  return
+               end if
+            else if (v%arm == view_loose) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = v%lim <= m%fix_a(2)%len
+         end if
+      end if
+               if (hit) then
+                  call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+                  wv = x
+                  return
+               end if
+            end if
+         end if
+      end if
+      if (v%open) then
+         call capnp_list_set_i16 (v%h, i, x, err)
+      else
+         err = CAPNP_ERR_KIND
+      end if
+   end subroutine capnp_view_set_i16
+
+   !> Element i of an opened view. Value and err equal capnp_list_get_i32
+   !> on the handle the view was opened from.
+   function capnp_view_get_i32 (v, i, err) result(x)
+      type(capnp_list_view_t), intent(in) :: v
+      integer(int64), intent(in) :: i
+      integer, intent(out) :: err
+      integer(int32) :: x
+      type(capnp_message_t), pointer :: m
+      type(capnp_segment_t), pointer :: sg
+      integer(int64) :: at
+      logical :: hit
+      integer(int32), pointer :: wv
+      err = CAPNP_OK
+      if (v%esz == CAPNP_SZ_FOUR .and. i >= 0_int64 .and. i < v%n) then
+         m => v%h%msg
+         if (v%h%live_gen == m%live_gen) then
+            at = v%h%off + i*int(4, int64)
+            if (v%arm == view_bump) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. v%lim <= m%bump_len
+            end if
+         end if
+      end if
+               if (hit) then
+                  call c_f_pointer(c_loc(m%arena_a(at)), wv)
+                  x = wv
+                  return
+               end if
+            else if (v%arm == view_loose) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = v%lim <= m%fix_a(2)%len
+         end if
+      end if
+               if (hit) then
+                  call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+                  x = wv
+                  return
+               end if
+            else if (v%arm == view_raw) then
+                     sg => null()
+      if (m%table_slot == 3) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%fix_a)) &
+            sg => m%fix_a(v%h%seg)
+      else if (m%table_slot == 1 .and. allocated(m%slot_a)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_a)) &
+            sg => m%slot_a(v%h%seg)
+      else if (m%table_slot == 2 .and. allocated(m%slot_b)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_b)) &
+            sg => m%slot_b(v%h%seg)
+      end if
+               if (associated(sg) .and. m%bump_gen == 0_int64) then
+                  if (.not. sg%owned .and. sg%pool_at < 0_int64 .and. .not. allocated(sg%loose)) then
+                     if (c_associated(sg%raw, v%raw) .and. v%lim <= sg%cap) then
+                        call c_f_pointer(c_loc(v%bytes(at)), wv)
+                        x = wv
+                        return
+                     end if
+                  end if
+               end if
+            else if (v%arm == view_pool) then
+                     sg => null()
+      if (m%table_slot == 3) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%fix_a)) &
+            sg => m%fix_a(v%h%seg)
+      else if (m%table_slot == 1 .and. allocated(m%slot_a)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_a)) &
+            sg => m%slot_a(v%h%seg)
+      else if (m%table_slot == 2 .and. allocated(m%slot_b)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_b)) &
+            sg => m%slot_b(v%h%seg)
+      end if
+               if (associated(sg)) then
+                  if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
+                      v%lim <= sg%cap) then
+                     if (v%h%seg > 1 .or. sg%pool_at == 0_int64) then
+                        if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+                           if (sg%pool_at <= size(m%arena_a, kind=int64) - sg%cap) then
+                              call c_f_pointer(c_loc(m%arena_a(sg%pool_at + at)), wv)
+                              x = wv
+                              return
+                           end if
+                        else if (m%arena_slot == 2 .and. allocated(m%arena_b)) then
+                           if (sg%pool_at <= size(m%arena_b, kind=int64) - sg%cap) then
+                              call c_f_pointer(c_loc(m%arena_b(sg%pool_at + at)), wv)
+                              x = wv
+                              return
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (v%open) then
+         x = capnp_list_get_i32 (v%h, i, err)
+      else
+         x = 0_int32
+         err = CAPNP_ERR_KIND
+      end if
+   end function capnp_view_get_i32
+
+   !> Store element i of an opened view. err and the message bytes equal
+   !> capnp_list_set_i32 on the handle the view was opened from.
+   subroutine capnp_view_set_i32 (v, i, x, err)
+      type(capnp_list_view_t), intent(in) :: v
+      integer(int64), intent(in) :: i
+      integer(int32), intent(in) :: x
+      integer, intent(out) :: err
+      type(capnp_message_t), pointer :: m
+      integer(int64) :: at
+      logical :: hit
+      integer(int32), pointer :: wv
+      err = CAPNP_OK
+      if (v%esz == CAPNP_SZ_FOUR .and. i >= 0_int64 .and. i < v%n) then
+         m => v%h%msg
+         if (v%h%live_gen == m%live_gen) then
+            at = v%h%off + i*int(4, int64)
+            if (v%arm == view_bump) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. v%lim <= m%bump_len
+            end if
+         end if
+      end if
+               if (hit) then
+                  call c_f_pointer(c_loc(m%arena_a(at)), wv)
+                  wv = x
+                  return
+               end if
+            else if (v%arm == view_loose) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = v%lim <= m%fix_a(2)%len
+         end if
+      end if
+               if (hit) then
+                  call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+                  wv = x
+                  return
+               end if
+            end if
+         end if
+      end if
+      if (v%open) then
+         call capnp_list_set_i32 (v%h, i, x, err)
+      else
+         err = CAPNP_ERR_KIND
+      end if
+   end subroutine capnp_view_set_i32
+
+   !> Element i of an opened view. Value and err equal capnp_list_get_i64
+   !> on the handle the view was opened from.
+   function capnp_view_get_i64 (v, i, err) result(x)
+      type(capnp_list_view_t), intent(in) :: v
+      integer(int64), intent(in) :: i
+      integer, intent(out) :: err
+      integer(int64) :: x
+      type(capnp_message_t), pointer :: m
+      type(capnp_segment_t), pointer :: sg
+      integer(int64) :: at
+      logical :: hit
+      integer(int64), pointer :: wv
+      err = CAPNP_OK
+      if (v%esz == CAPNP_SZ_EIGHT .and. i >= 0_int64 .and. i < v%n) then
+         m => v%h%msg
+         if (v%h%live_gen == m%live_gen) then
+            at = v%h%off + i*int(8, int64)
+            if (v%arm == view_bump) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. v%lim <= m%bump_len
+            end if
+         end if
+      end if
+               if (hit) then
+                  call c_f_pointer(c_loc(m%arena_a(at)), wv)
+                  x = wv
+                  return
+               end if
+            else if (v%arm == view_loose) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = v%lim <= m%fix_a(2)%len
+         end if
+      end if
+               if (hit) then
+                  call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+                  x = wv
+                  return
+               end if
+            else if (v%arm == view_raw) then
+                     sg => null()
+      if (m%table_slot == 3) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%fix_a)) &
+            sg => m%fix_a(v%h%seg)
+      else if (m%table_slot == 1 .and. allocated(m%slot_a)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_a)) &
+            sg => m%slot_a(v%h%seg)
+      else if (m%table_slot == 2 .and. allocated(m%slot_b)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_b)) &
+            sg => m%slot_b(v%h%seg)
+      end if
+               if (associated(sg) .and. m%bump_gen == 0_int64) then
+                  if (.not. sg%owned .and. sg%pool_at < 0_int64 .and. .not. allocated(sg%loose)) then
+                     if (c_associated(sg%raw, v%raw) .and. v%lim <= sg%cap) then
+                        call c_f_pointer(c_loc(v%bytes(at)), wv)
+                        x = wv
+                        return
+                     end if
+                  end if
+               end if
+            else if (v%arm == view_pool) then
+                     sg => null()
+      if (m%table_slot == 3) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%fix_a)) &
+            sg => m%fix_a(v%h%seg)
+      else if (m%table_slot == 1 .and. allocated(m%slot_a)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_a)) &
+            sg => m%slot_a(v%h%seg)
+      else if (m%table_slot == 2 .and. allocated(m%slot_b)) then
+         if (v%h%seg >= 1 .and. v%h%seg <= m%nsegs .and. v%h%seg <= size(m%slot_b)) &
+            sg => m%slot_b(v%h%seg)
+      end if
+               if (associated(sg)) then
+                  if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
+                      v%lim <= sg%cap) then
+                     if (v%h%seg > 1 .or. sg%pool_at == 0_int64) then
+                        if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+                           if (sg%pool_at <= size(m%arena_a, kind=int64) - sg%cap) then
+                              call c_f_pointer(c_loc(m%arena_a(sg%pool_at + at)), wv)
+                              x = wv
+                              return
+                           end if
+                        else if (m%arena_slot == 2 .and. allocated(m%arena_b)) then
+                           if (sg%pool_at <= size(m%arena_b, kind=int64) - sg%cap) then
+                              call c_f_pointer(c_loc(m%arena_b(sg%pool_at + at)), wv)
+                              x = wv
+                              return
+                           end if
+                        end if
+                     end if
+                  end if
+               end if
+            end if
+         end if
+      end if
+      if (v%open) then
+         x = capnp_list_get_i64 (v%h, i, err)
+      else
+         x = 0_int64
+         err = CAPNP_ERR_KIND
+      end if
+   end function capnp_view_get_i64
+
+   !> Store element i of an opened view. err and the message bytes equal
+   !> capnp_list_set_i64 on the handle the view was opened from.
+   subroutine capnp_view_set_i64 (v, i, x, err)
+      type(capnp_list_view_t), intent(in) :: v
+      integer(int64), intent(in) :: i
+      integer(int64), intent(in) :: x
+      integer, intent(out) :: err
+      type(capnp_message_t), pointer :: m
+      integer(int64) :: at
+      logical :: hit
+      integer(int64), pointer :: wv
+      err = CAPNP_OK
+      if (v%esz == CAPNP_SZ_EIGHT .and. i >= 0_int64 .and. i < v%n) then
+         m => v%h%msg
+         if (v%h%live_gen == m%live_gen) then
+            at = v%h%off + i*int(8, int64)
+            if (v%arm == view_bump) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. v%lim <= m%bump_len
+            end if
+         end if
+      end if
+               if (hit) then
+                  call c_f_pointer(c_loc(m%arena_a(at)), wv)
+                  wv = x
+                  return
+               end if
+            else if (v%arm == view_loose) then
+                     hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = v%lim <= m%fix_a(2)%len
+         end if
+      end if
+               if (hit) then
+                  call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+                  wv = x
+                  return
+               end if
+            end if
+         end if
+      end if
+      if (v%open) then
+         call capnp_list_set_i64 (v%h, i, x, err)
+      else
+         err = CAPNP_ERR_KIND
+      end if
+   end subroutine capnp_view_set_i64
+
+   !> Element i of an opened view, as capnp_list_get_f32 reads it.
+   function capnp_view_get_f32 (v, i, err) result(x)
+      type(capnp_list_view_t), intent(in) :: v
+      integer(int64), intent(in) :: i
+      integer, intent(out) :: err
+      real(real32) :: x
+      x = cp_bits_f32 (capnp_view_get_i32 (v, i, err))
+   end function capnp_view_get_f32
+
+   !> Store element i of an opened view, as capnp_list_set_f32 stores it.
+   subroutine capnp_view_set_f32 (v, i, x, err)
+      type(capnp_list_view_t), intent(in) :: v
+      integer(int64), intent(in) :: i
+      real(real32), intent(in) :: x
+      integer, intent(out) :: err
+      call capnp_view_set_i32 (v, i, cp_f32_bits(x), err)
+   end subroutine capnp_view_set_f32
+
+   !> Element i of an opened view, as capnp_list_get_f64 reads it.
+   function capnp_view_get_f64 (v, i, err) result(x)
+      type(capnp_list_view_t), intent(in) :: v
+      integer(int64), intent(in) :: i
+      integer, intent(out) :: err
+      real(real64) :: x
+      x = cp_bits_f64 (capnp_view_get_i64 (v, i, err))
+   end function capnp_view_get_f64
+
+   !> Store element i of an opened view, as capnp_list_set_f64 stores it.
+   subroutine capnp_view_set_f64 (v, i, x, err)
+      type(capnp_list_view_t), intent(in) :: v
+      integer(int64), intent(in) :: i
+      real(real64), intent(in) :: x
+      integer, intent(out) :: err
+      call capnp_view_set_i64 (v, i, cp_f64_bits(x), err)
+   end subroutine capnp_view_set_f64
+
+   ! ------------------------------------------------------------------
+   ! Struct-list cursors: a composite list checked once, then strided.
+   ! ------------------------------------------------------------------
+
+
+   !> Open the struct list p for repeated field access.
+   !> err is CAPNP_ERR_KIND when p has no message or is not a list,
+   !> CAPNP_ERR_ARG when p is a pointer that has not been read yet, and
+   !> CAPNP_ERR_BOUNDS when the message was freed or reinitialised after p
+   !> was made. A failed open leaves c unopened, and every call on an
+   !> unopened cursor returns CAPNP_ERR_KIND.
+   subroutine capnp_list_open_cursor(p, c, err)
+      type(capnp_ptr_t), intent(in) :: p
+      type(capnp_struct_cursor_t), intent(out) :: c
+      integer, intent(out) :: err
+      integer(int64) :: stride
+      err = CAPNP_OK
+      if (.not. associated(p%msg)) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      if (p%esize == unread_esize) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (p%live_gen /= p%msg%live_gen) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%kind /= CAPNP_PK_LIST) then
+         err = CAPNP_ERR_KIND
+         return
+      end if
+      c%h = p
+      c%open = .true.
+      c%n = p%nelem
+      if (p%esize /= CAPNP_SZ_COMPOSITE .or. p%frozen .or. .not. cp_host_le) return
+      if (p%nelem < 1_int64 .or. p%nelem > int(huge(0), int64)) return
+      if (p%off < 0_int64 .or. iand(p%off, 7_int64) /= 0_int64) return
+      if (p%dwords < 0 .or. p%pwords < 0) return
+      stride = (int(p%dwords, int64) + int(p%pwords, int64))*8_int64
+      if (stride > 0_int64) then
+         if (p%nelem > (huge(1_int64) - p%off)/stride) return
+      end if
+      c%stride = stride
+      c%dbytes = int(p%dwords, int64)*8_int64
+      c%lim = p%off + p%nelem*stride
+      if (p%msg%table_slot == 3 .and. p%seg == 1 .and. p%msg%bump_gen /= 0_int64) then
+         c%arm = view_bump
+      else if (p%msg%table_slot == 3 .and. p%seg == 2 .and. p%seg <= p%msg%nsegs) then
+         if (p%msg%fix_a(2)%pool_at < 0_int64) c%arm = view_loose
+      end if
+   end subroutine capnp_list_open_cursor
+
+   !> Element count of an opened cursor, -1 for an unopened cursor.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
+   pure function capnp_cursor_len(c) result(n)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64) :: n
+      n = -1_int64
+      if (c%open) n = c%n
+   end function capnp_cursor_len
+
+   !> Element i, as capnp_list_get_struct returns it for int(i).
+   !> An i outside the default integer range is CAPNP_ERR_BOUNDS.
+   function capnp_cursor_struct(c, i, err) result(q)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: q
+      if (.not. c%open) then
+         err = CAPNP_ERR_KIND
+      else if (i < -int(huge(0), int64) - 1_int64 .or. i > int(huge(0), int64)) then
+         err = CAPNP_ERR_BOUNDS
+      else
+         q = capnp_list_get_struct(c%h, int(i), err)
+      end if
+   end function capnp_cursor_struct
+
+   !> Field off of element i. Value and err equal capnp_get_i8 on
+   !> capnp_cursor_struct(c, i, err); a failed element gives the default.
+   function capnp_cursor_get_i8 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int8), intent(in), optional :: default
+      integer(int8) :: v, d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 1_int64) then
+               arm = cursor_field
+            else
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int8
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            v = ieor(m%arena_a(at), d)
+         else if (arm == view_loose) then
+            v = ieor(m%fix_a(2)%loose(at), d)
+         else
+            v = d
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_i8 (q, off, default)
+   end function capnp_cursor_get_i8
+
+   !> Store field off of element i. err and bytes equal capnp_set_i8 on
+   !> capnp_cursor_struct(c, i, err); a failed element writes nothing.
+   subroutine capnp_cursor_set_i8 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int8), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int8), intent(in), optional :: default
+      integer(int8) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 1_int64) then
+               arm = cursor_field
+            else
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int8
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            m%arena_a(at) = ieor(v, d)
+         else if (arm == view_loose) then
+            m%fix_a(2)%loose(at) = ieor(v, d)
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_i8 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_i8
+
+   !> Field off of element i. Value and err equal capnp_get_i16 on
+   !> capnp_cursor_struct(c, i, err); a failed element gives the default.
+   function capnp_cursor_get_i16 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int16), intent(in), optional :: default
+      integer(int16) :: v, d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int16), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 2_int64) then
+               arm = cursor_field
+            else if (iand(off, 1_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int16
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            v = ieor(wv, d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            v = ieor(wv, d)
+         else
+            v = d
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_i16 (q, off, default)
+   end function capnp_cursor_get_i16
+
+   !> Store field off of element i. err and bytes equal capnp_set_i16 on
+   !> capnp_cursor_struct(c, i, err); a failed element writes nothing.
+   subroutine capnp_cursor_set_i16 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int16), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int16), intent(in), optional :: default
+      integer(int16) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int16), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 2_int64) then
+               arm = cursor_field
+            else if (iand(off, 1_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int16
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = ieor(v, d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = ieor(v, d)
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_i16 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_i16
+
+   !> Field off of element i. Value and err equal capnp_get_i32 on
+   !> capnp_cursor_struct(c, i, err); a failed element gives the default.
+   function capnp_cursor_get_i32 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int32), intent(in), optional :: default
+      integer(int32) :: v, d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int32), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 4_int64) then
+               arm = cursor_field
+            else if (iand(off, 3_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int32
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            v = ieor(wv, d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            v = ieor(wv, d)
+         else
+            v = d
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_i32 (q, off, default)
+   end function capnp_cursor_get_i32
+
+   !> Store field off of element i. err and bytes equal capnp_set_i32 on
+   !> capnp_cursor_struct(c, i, err); a failed element writes nothing.
+   subroutine capnp_cursor_set_i32 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int32), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int32), intent(in), optional :: default
+      integer(int32) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int32), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 4_int64) then
+               arm = cursor_field
+            else if (iand(off, 3_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int32
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = ieor(v, d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = ieor(v, d)
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_i32 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_i32
+
+   !> Field off of element i. Value and err equal capnp_get_i64 on
+   !> capnp_cursor_struct(c, i, err); a failed element gives the default.
+   function capnp_cursor_get_i64 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: v, d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int64), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 8_int64) then
+               arm = cursor_field
+            else if (iand(off, 7_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int64
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            v = ieor(wv, d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            v = ieor(wv, d)
+         else
+            v = d
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_i64 (q, off, default)
+   end function capnp_cursor_get_i64
+
+   !> Store field off of element i. err and bytes equal capnp_set_i64 on
+   !> capnp_cursor_struct(c, i, err); a failed element writes nothing.
+   subroutine capnp_cursor_set_i64 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int64), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int64), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 8_int64) then
+               arm = cursor_field
+            else if (iand(off, 7_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int64
+         if (present(default)) d = default
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = ieor(v, d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = ieor(v, d)
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_i64 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_i64
+
+   !> Field off of element i, as capnp_get_u8 reads it.
+   function capnp_cursor_get_u8 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int16), intent(in), optional :: default
+      integer(int16) :: v, d
+      integer(int8) :: w
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 1_int64) then
+               arm = cursor_field
+            else
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int16
+         if (present(default)) d = default
+         v = d
+         if (arm == view_bump) then
+            w = m%arena_a(at)
+            v = ieor(iand(int(w, int16), 255_int16), d)
+         else if (arm == view_loose) then
+            w = m%fix_a(2)%loose(at)
+            v = ieor(iand(int(w, int16), 255_int16), d)
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_u8 (q, off, default)
+   end function capnp_cursor_get_u8
+
+   !> Store field off of element i, as capnp_set_u8 stores it.
+   subroutine capnp_cursor_set_u8 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int16), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int16), intent(in), optional :: default
+      integer(int16) :: d, x
+      integer(int8) :: w
+      integer(int64) :: u
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 1_int64) then
+               arm = cursor_field
+            else
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int16
+         if (present(default)) d = default
+         x = iand(ieor(v, d), 255_int16)
+         u = int(x, int64)
+         if (u > 127_int64) u = u - 256_int64
+         w = int(u, int8)
+         if (arm == view_bump) then
+            m%arena_a(at) = w
+         else if (arm == view_loose) then
+            m%fix_a(2)%loose(at) = w
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_u8 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_u8
+
+   !> Field off of element i, as capnp_get_u16 reads it.
+   function capnp_cursor_get_u16 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int32), intent(in), optional :: default
+      integer(int32) :: v, d
+      integer(int16) :: w
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int16), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 2_int64) then
+               arm = cursor_field
+            else if (iand(off, 1_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int32
+         if (present(default)) d = default
+         v = d
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            w = wv
+            v = ieor(iand(int(w, int32), 65535_int32), d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            w = wv
+            v = ieor(iand(int(w, int32), 65535_int32), d)
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_u16 (q, off, default)
+   end function capnp_cursor_get_u16
+
+   !> Store field off of element i, as capnp_set_u16 stores it.
+   subroutine capnp_cursor_set_u16 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int32), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int32), intent(in), optional :: default
+      integer(int32) :: d, x
+      integer(int16) :: w
+      integer(int64) :: u
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int16), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 2_int64) then
+               arm = cursor_field
+            else if (iand(off, 1_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int32
+         if (present(default)) d = default
+         x = iand(ieor(v, d), 65535_int32)
+         u = int(x, int64)
+         if (u > 32767_int64) u = u - 65536_int64
+         w = int(u, int16)
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = w
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = w
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_u16 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_u16
+
+   !> Field off of element i, as capnp_get_u32 reads it.
+   function capnp_cursor_get_u32 (c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: v, d
+      integer(int32) :: w
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int32), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 4_int64) then
+               arm = cursor_field
+            else if (iand(off, 3_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int64
+         if (present(default)) d = default
+         v = d
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            w = wv
+            v = ieor(iand(int(w, int64), 4294967295_int64), d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            w = wv
+            v = ieor(iand(int(w, int64), 4294967295_int64), d)
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_u32 (q, off, default)
+   end function capnp_cursor_get_u32
+
+   !> Store field off of element i, as capnp_set_u32 stores it.
+   subroutine capnp_cursor_set_u32 (c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int64), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: d, x
+      integer(int32) :: w
+      integer(int64) :: u
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int32), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 4_int64) then
+               arm = cursor_field
+            else if (iand(off, 3_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int64
+         if (present(default)) d = default
+         x = iand(ieor(v, d), 4294967295_int64)
+         u = int(x, int64)
+         if (u > 2147483647_int64) u = u - 4294967296_int64
+         w = int(u, int32)
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = w
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = w
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_u32 (q, off, v, err, default)
+   end subroutine capnp_cursor_set_u32
+
+   !> Field off of element i, as capnp_get_f32 reads it.
+   function capnp_cursor_get_f32 (c, i, off, err, default) result(x)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      real(real32), intent(in), optional :: default
+      real(real32) :: x
+      integer(int32) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int32), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 4_int64) then
+               arm = cursor_field
+            else if (iand(off, 3_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int32
+         if (present(default)) d = cp_f32_bits(default)
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            x = cp_bits_f32 (ieor(wv, d))
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            x = cp_bits_f32 (ieor(wv, d))
+         else
+            x = cp_bits_f32 (d)
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      x = capnp_get_f32 (q, off, default)
+   end function capnp_cursor_get_f32
+
+   !> Store field off of element i, as capnp_set_f32 stores it.
+   subroutine capnp_cursor_set_f32 (c, i, off, x, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      real(real32), intent(in) :: x
+      integer, intent(out) :: err
+      real(real32), intent(in), optional :: default
+      integer(int32) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int32), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 4_int64) then
+               arm = cursor_field
+            else if (iand(off, 3_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int32
+         if (present(default)) d = cp_f32_bits(default)
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = ieor(cp_f32_bits(x), d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = ieor(cp_f32_bits(x), d)
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_f32 (q, off, x, err, default)
+   end subroutine capnp_cursor_set_f32
+
+   !> Field off of element i, as capnp_get_f64 reads it.
+   function capnp_cursor_get_f64 (c, i, off, err, default) result(x)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      real(real64), intent(in), optional :: default
+      real(real64) :: x
+      integer(int64) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int64), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 8_int64) then
+               arm = cursor_field
+            else if (iand(off, 7_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int64
+         if (present(default)) d = cp_f64_bits(default)
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            x = cp_bits_f64 (ieor(wv, d))
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            x = cp_bits_f64 (ieor(wv, d))
+         else
+            x = cp_bits_f64 (d)
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      x = capnp_get_f64 (q, off, default)
+   end function capnp_cursor_get_f64
+
+   !> Store field off of element i, as capnp_set_f64 stores it.
+   subroutine capnp_cursor_set_f64 (c, i, off, x, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      real(real64), intent(in) :: x
+      integer, intent(out) :: err
+      real(real64), intent(in), optional :: default
+      integer(int64) :: d
+      type(capnp_message_t), pointer :: m
+      type(capnp_ptr_t) :: q
+      integer(int64) :: at
+      integer :: arm
+      logical :: hit
+      integer(int64), pointer :: wv
+            arm = view_none
+      if (c%arm /= view_none .and. i >= 0_int64 .and. i < c%n) then
+         m => c%h%msg
+         if (c%h%live_gen == m%live_gen .and. m%is_builder) then
+            if (off < 0_int64 .or. off > c%dbytes - 8_int64) then
+               arm = cursor_field
+            else if (iand(off, 7_int64) == 0_int64) then
+               at = c%h%off + i*c%stride + off
+               if (c%arm == view_bump) then
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 1) then
+         if (m%bump_gen /= 0_int64 .and. m%fix_a(1)%bump_at == m%bump_gen) then
+            if (m%arena_slot == 1 .and. allocated(m%arena_a)) then
+               hit = m%bump_len <= m%bump_cap .and. c%lim <= m%bump_len
+            end if
+         end if
+      end if
+                  if (hit) arm = view_bump
+               else
+                        hit = .false.
+      if (m%table_slot == 3 .and. m%nsegs >= 2) then
+         if (m%fix_a(2)%pool_at < 0_int64 .and. allocated(m%fix_a(2)%loose)) then
+            hit = c%lim <= m%fix_a(2)%len
+         end if
+      end if
+                  if (hit) arm = view_loose
+               end if
+            end if
+         end if
+      end if
+      if (arm /= view_none) then
+         err = CAPNP_OK
+         d = 0_int64
+         if (present(default)) d = cp_f64_bits(default)
+         if (arm == view_bump) then
+            call c_f_pointer(c_loc(m%arena_a(at)), wv)
+            wv = ieor(cp_f64_bits(x), d)
+         else if (arm == view_loose) then
+            call c_f_pointer(c_loc(m%fix_a(2)%loose(at)), wv)
+            wv = ieor(cp_f64_bits(x), d)
+         else
+            err = CAPNP_ERR_BOUNDS
+         end if
+         return
+      end if
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_f64 (q, off, x, err, default)
+   end subroutine capnp_cursor_set_f64
+
+   !> Field off of element i, as capnp_get_u64 reads it.
+   function capnp_cursor_get_u64(c, i, off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      integer(int64) :: v
+      v = capnp_cursor_get_i64(c, i, off, err, default)
+   end function capnp_cursor_get_u64
+
+   !> Store field off of element i, as capnp_set_u64 stores it.
+   subroutine capnp_cursor_set_u64(c, i, off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, off
+      integer(int64), intent(in) :: v
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: default
+      call capnp_cursor_set_i64(c, i, off, v, err, default)
+   end subroutine capnp_cursor_set_u64
+
+   !> Bit bit_off of element i, as capnp_get_bool reads it.
+   function capnp_cursor_get_bool(c, i, bit_off, err, default) result(v)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, bit_off
+      integer, intent(out) :: err
+      logical, intent(in), optional :: default
+      logical :: v
+      type(capnp_ptr_t) :: q
+      call cursor_elem(c, i, q, err)
+      v = capnp_get_bool(q, bit_off, default)
+   end function capnp_cursor_get_bool
+
+   !> Store bit bit_off of element i, as capnp_set_bool stores it.
+   subroutine capnp_cursor_set_bool(c, i, bit_off, v, err, default)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i, bit_off
+      logical, intent(in) :: v
+      integer, intent(out) :: err
+      logical, intent(in), optional :: default
+      type(capnp_ptr_t) :: q
+      call cursor_elem(c, i, q, err)
+      if (err /= CAPNP_OK) return
+      call capnp_set_bool(q, bit_off, v, err, default)
+   end subroutine capnp_cursor_set_bool
+
+   !> The checked element for the cursor calls. A failed element leaves q
+   !> a null handle, so a getter returns its default.
+   subroutine cursor_elem(c, i, q, err)
+      type(capnp_struct_cursor_t), intent(in) :: c
+      integer(int64), intent(in) :: i
+      type(capnp_ptr_t), intent(out) :: q
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: r
+      q = capnp_cursor_struct(c, i, err)
+      if (err /= CAPNP_OK) q = r
+   end subroutine cursor_elem
+
+   ! ------------------------------------------------------------------
    ! Bools: struct field offsets count in bits; bit lists likewise.
    ! ------------------------------------------------------------------
 
@@ -8562,6 +10658,7 @@ contains
       if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. p%seg > size(capnp__s1)) return
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       if (.not. associated(capnp__sb1)) return
+      if (byte < 0_int64 .or. byte >= size(capnp__sb1, kind=int64)) return
       v = btest(capnp__sb1(byte), bit) .neqv. d
    end function capnp_get_bool
 
@@ -8663,6 +10760,7 @@ contains
       if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. p%seg > size(capnp__s1)) return
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       if (.not. associated(capnp__sb1)) return
+      if (byte < 0_int64 .or. byte >= size(capnp__sb1, kind=int64)) return
       v = btest(capnp__sb1(byte), int(mod(i, 8_int64)))
    end function capnp_list_get_bool
 
@@ -10714,6 +12812,8 @@ contains
       end if
       if (cur%kind == CAPNP_PK_STRUCT .or. cur%kind == CAPNP_PK_LIST) then
          if (associated(cur%msg)) then
+            call store_live(cur, err)
+            if (err /= CAPNP_OK) return
             blocked = size_blocked(cur%msg, depth)
          else
             blocked = size_blocked(msg, depth)
@@ -13945,6 +16045,10 @@ contains
          return
       end if
       base = p%off + offset*step
+      if (base < 0_int64 .or. (count - 1_int64)*step > size(bytes, kind=int64) - 1_int64 - base) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       le = host_little()
       if (le .and. step == 1_int64 .and. is_contiguous(arr)) then
          call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
@@ -14191,6 +16295,10 @@ contains
          return
       end if
       base = p%off + offset*step
+      if (base < 0_int64 .or. (count - 1_int64)*step > size(bytes, kind=int64) - 2_int64 - base) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       le = host_little()
       if (le .and. step == 2_int64 .and. is_contiguous(arr)) then
          call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
@@ -14437,6 +16545,10 @@ contains
          return
       end if
       base = p%off + offset*step
+      if (base < 0_int64 .or. (count - 1_int64)*step > size(bytes, kind=int64) - 4_int64 - base) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       le = host_little()
       if (le .and. step == 4_int64 .and. is_contiguous(arr)) then
          call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
@@ -14683,6 +16795,10 @@ contains
          return
       end if
       base = p%off + offset*step
+      if (base < 0_int64 .or. (count - 1_int64)*step > size(bytes, kind=int64) - 8_int64 - base) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       le = host_little()
       if (le .and. step == 8_int64 .and. is_contiguous(arr)) then
          call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
@@ -14929,6 +17045,10 @@ contains
          return
       end if
       base = p%off + offset*step
+      if (base < 0_int64 .or. (count - 1_int64)*step > size(bytes, kind=int64) - 4_int64 - base) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       le = host_little()
       if (le .and. step == 4_int64 .and. is_contiguous(arr)) then
          call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
@@ -15166,6 +17286,10 @@ contains
          return
       end if
       base = p%off + offset*step
+      if (base < 0_int64 .or. (count - 1_int64)*step > size(bytes, kind=int64) - 8_int64 - base) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       le = host_little()
       if (le .and. step == 8_int64 .and. is_contiguous(arr)) then
          call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
@@ -15398,6 +17522,10 @@ contains
       if (count == 0_int64) return
       bytes => slice_bytes(p)
       if (.not. associated(bytes)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%off < 0_int64 .or. p%off + (offset + count - 1_int64)/8_int64 >= size(bytes, kind=int64)) then
          err = CAPNP_ERR_BOUNDS
          return
       end if

@@ -2,8 +2,8 @@
 """Rewrite project version files to one release version.
 
 fpm, capnpf and CMake ``project(VERSION)`` store ``major.minor.patch``. A prerelease
-suffix is kept in Meson, the citation, Sphinx, the BibTeX entry in
-``docs/source/llms.txt``, and the install snippets.
+suffix is kept in Meson, the citation, ``codemeta.json``, Sphinx, the BibTeX
+entry in ``docs/source/llms.txt``, the badge endpoint, and the install snippets.
 A version lower than ``CHANGELOG.md``, or equal to it, is refused.
 ``--annotate-tag`` turns a lightweight ``v<version>`` tag into an annotated tag.
 """
@@ -407,6 +407,21 @@ def main() -> int:
             f"  version = {{{args.version}}}",
         )
         replace_one(
+            ROOT / "codemeta.json",
+            r'^  "version": "[^"]*"',
+            f'  "version": "{args.version}"',
+        )
+        replace_one(
+            ROOT / "docs/source/badge-endpoint.json",
+            r'^  "message": "capnp-fortran v[^"]*"',
+            f'  "message": "capnp-fortran {tag}"',
+        )
+        replace_one(
+            ROOT / "README.md",
+            r"the tag `v[^`]*` in your `fpm\.toml`",
+            f"the tag `{tag}` in your `fpm.toml`",
+        )
+        replace_one(
             ROOT / "README.md",
             r'tag = "v[^"]*"',
             f'tag = "{tag}"',
@@ -418,6 +433,21 @@ def main() -> int:
         )
         replace_one(
             ROOT / "README.md",
+            r"^revision = v\S+",
+            f"revision = {tag}",
+        )
+        replace_one(
+            ROOT / "docs/orgmode/install.org",
+            r"the tag =v[^=]*= in your =fpm\.toml=",
+            f"the tag ={tag}= in your =fpm.toml=",
+        )
+        replace_one(
+            ROOT / "docs/orgmode/install.org",
+            r'tag = "v[^"]*"',
+            f'tag = "{tag}"',
+        )
+        replace_one(
+            ROOT / "docs/orgmode/install.org",
             r"^revision = v\S+",
             f"revision = {tag}",
         )

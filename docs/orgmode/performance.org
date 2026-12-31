@@ -14,6 +14,8 @@ then copy.
 | =capnp_list_set_slice_<T>= / =capnp_list_get_slice_<T>= | =count= elements from =offset= |
 | =capnp_list_set_all_<U>= | the whole list, after a length check, through the slice copy |
 | =capnp_list_get_all_<U>= | allocates =arr=, then reads 1 element at a time |
+| =capnp_list_view= with =capnp_view_get_<T>= / =capnp_view_set_<T>= | 1 element per call, after the list is checked once; no =bool= |
+| =capnp_list_open_cursor= with =capnp_cursor_get_<N>= / =capnp_cursor_set_<N>= | 1 struct-list field per call, after the list is checked once |
 | =capnp_list_set_struct_i32= | one =int32= field in every struct-list element |
 | =capnp_list_set_text_dec= | one text element from a lead, a decimal, and a trail |
 | =capnp_list_set_text_decs= | that text form for every element |
@@ -151,6 +153,9 @@ Those C++ rows call =set= and =operator[]= once per element.
 A bulk build of 262,144 elements takes 80,311 ns, against 229,414 ns for one C++ =set= per element.
 A bulk read takes 61,587 ns, against 208,656 ns for one C++ =operator[]= per element.
 
+The capnp-fortran column was measured before the per-element checks in =capnp_list_get_<T>= and =capnp_list_set_<T>= were shortened.
+The Views and cursors section has per-element times after that change.
+
 The text list build row writes each element with a Fortran internal =write= in the timing program.
 c-capnproto and C++ format that element with =snprintf=.
 The =write= call takes most of the Fortran time.
@@ -216,6 +221,35 @@ Rewind drops the prefix when segment 1 is loose storage.
 A cursor from before that rewind uses the ordinary setter.
 The stored bytes are in that segment.
 The next store uses the ordinary setter.
+
+* Views and cursors
+
+A view from =capnp_list_view= checks a primitive list once.
+A cursor from =capnp_list_open_cursor= does the same for a struct list.
+Each later call still checks the index, the element size or field range, the message generation and the segment storage.
+
+The next table comes from a separate run on another host, so compare its cells only with each other.
+It uses the clock and the 2 sets of 5 interleaved rounds described above, with 10 round medians per cell.
+Fortran is built with =fpm build --profile release= and =-march=native -funroll-loops=.
+The per-element column calls =capnp_list_set_i32= or =capnp_list_get_i32= for primitive lists.
+For struct lists it calls =capnp_list_get_struct= and then =capnp_set_u32=.
+The c-capnproto and C++ cells repeat their per-element rows.
+
+| Row | N | per-element call | view or cursor | c-capnproto | C++ |
+|-----+---+------------------+----------------+-------------+-----|
+| primitive list build | 16 | 228 | 251 | 296 | 106 |
+| primitive list build | 4,096 | 14,677 | 11,525 | 20,836 | 1,829 |
+| primitive list build | 262,144 | 1,038,026 | 699,618 | 1,326,402 | 118,241 |
+| primitive list read | 16 | 67 | 67 | 93 | 8 |
+| primitive list read | 4,096 | 13,292 | 14,426 | 23,585 | 1,670 |
+| primitive list read | 262,144 | 858,240 | 955,684 | 1,508,838 | 106,464 |
+| struct list build | 4 | 253 | 220 | 300 | 110 |
+| struct list build | 256 | 5,502 | 1,728 | 5,020 | 683 |
+| struct list build | 4,096 | 92,530 | 23,963 | 81,398 | 10,820 |
+
+A view writes 262,144 elements in 0.67 of the per-element time.
+A view reads 262,144 elements in 1.11 of the per-element time, so use =capnp_list_get_<T>= or =capnp_list_get_items_<T>= to read.
+A cursor builds a 4,096-element struct list in 0.26 of the per-element time.
 
 #+include: "../../example/bulk_list/bulk_list.f90" src fortran
 

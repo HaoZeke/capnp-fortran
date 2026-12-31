@@ -3,7 +3,7 @@ module scratch_worker_if
    use, intrinsic :: iso_c_binding, only: c_ptr
    implicit none
    interface
-      function scratch_worker(arg) bind(C) result(r)
+      recursive function scratch_worker(arg) bind(C) result(r)
          import :: c_ptr
          type(c_ptr), value :: arg
          type(c_ptr) :: r
@@ -13,7 +13,7 @@ end module scratch_worker_if
 
 !> External worker. Cap'n Proto is used here, not in a module that
 !> another unit reads, so Enc_flags_t is not copied into a new module file.
-function scratch_worker(arg) bind(C) result(r)
+recursive function scratch_worker(arg) bind(C) result(r)
    use, intrinsic :: iso_c_binding, only: c_ptr, c_null_ptr, c_f_pointer
    use capnp
    use capnp_dynamic
@@ -33,7 +33,7 @@ function scratch_worker(arg) bind(C) result(r)
       if (.not. one_encode(which)) nbad(which) = nbad(which) + 1
    end do
 contains
-   function one_encode(which) result(ok)
+   recursive function one_encode(which) result(ok)
       integer, intent(in) :: which
       logical :: ok
       type(capnp_dyn_schema_t), target :: schema

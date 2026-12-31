@@ -214,11 +214,11 @@ Environments:
 
 * Use the library from another fpm project
 
-Name the git source and the tag =v0.5.1= in your =fpm.toml=:
+Name the git source and the tag =v0.6.0= in your =fpm.toml=:
 
 #+begin_src toml
 [dependencies]
-capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.5.1" }
+capnp = { git = "https://github.com/HaoZeke/capnp-fortran", tag = "v0.6.0" }
 #+end_src
 
 Then:
@@ -241,7 +241,7 @@ Add =subprojects/capnp-fortran.wrap= to your Meson project:
 #+begin_src ini
 [wrap-git]
 url = https://github.com/HaoZeke/capnp-fortran.git
-revision = v0.5.1
+revision = v0.6.0
 #+end_src
 
 Request the dependency and link it. Meson uses the Fortran compiler
@@ -292,7 +292,7 @@ include(FetchContent)
 FetchContent_Declare(
   capnp_fortran
   GIT_REPOSITORY https://github.com/HaoZeke/capnp-fortran.git
-  GIT_TAG        v0.5.1
+  GIT_TAG        v0.6.0
 )
 # Optional: set(CAPNP_FORTRAN_BUILD_PLUGIN ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(capnp_fortran)

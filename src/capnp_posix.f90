@@ -8,7 +8,7 @@
 !> values below are the POSIX ones.
 module capnp_posix
    use iso_c_binding
-   use capnp_kinds, only: int8, int64, CAPNP_OK, CAPNP_ERR_IO
+   use capnp_kinds, only: int8, int64, CAPNP_OK, CAPNP_ERR_IO, CAPNP_ERR_ARG
    implicit none
    private
 
@@ -249,7 +249,8 @@ contains
       if (fd >= 0) rc = c_shutdown(int(fd, c_int), SHUT_WR)
    end subroutine px_shutdown_wr
 
-   !> Write the whole buffer, looping over short sends.
+   !> Write the whole buffer, looping over short sends. A non-contiguous
+   !> buffer gives CAPNP_ERR_ARG and sends nothing.
    subroutine px_send_all(fd, bytes, err)
       integer, intent(in) :: fd
       integer(int8), intent(in), target :: bytes(:)
@@ -257,6 +258,10 @@ contains
       integer(int64) :: off, n
       integer(c_long) :: sent
       err = CAPNP_OK
+      if (size(bytes, kind=int64) > 1_int64 .and. .not. is_contiguous(bytes)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       n = size(bytes, kind=int64)
       off = 0_int64
       do while (off < n)
@@ -276,15 +281,20 @@ contains
    end subroutine px_send_all
 
    !> Read exactly size(bytes) bytes, looping over short reads. EOF before
-   !> the buffer fills is an error.
+   !> the buffer fills is an error. A non-contiguous buffer gives
+   !> CAPNP_ERR_ARG and leaves bytes as they were.
    subroutine px_recv_all(fd, bytes, err)
       integer, intent(in) :: fd
-      integer(int8), intent(out), target :: bytes(:)
+      integer(int8), intent(inout), target :: bytes(:)
       integer, intent(out) :: err
       integer(int64) :: off, n
       integer(c_long) :: got
       integer(c_int), pointer :: errno
       err = CAPNP_OK
+      if (size(bytes, kind=int64) > 1_int64 .and. .not. is_contiguous(bytes)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
       n = size(bytes, kind=int64)
       off = 0_int64
       do while (off < n)
@@ -302,15 +312,23 @@ contains
       end do
    end subroutine px_recv_all
 
-   !> One recv: up to size(bytes); got = 0 means EOF.
+   !> One recv: up to size(bytes); got = 0 means EOF, and bytes past got
+   !> keep their values. A non-contiguous buffer gives CAPNP_ERR_ARG and
+   !> leaves bytes as they were. An empty buffer returns
+   !> got = 0 at once without a recv, so it says nothing about EOF.
    subroutine px_recv_some(fd, bytes, got, err)
       integer, intent(in) :: fd
-      integer(int8), intent(out), target :: bytes(:)
+      integer(int8), intent(inout), target :: bytes(:)
       integer(int64), intent(out) :: got
       integer, intent(out) :: err
       integer(c_long) :: r
       err = CAPNP_OK
       got = 0_int64
+      if (size(bytes, kind=int64) > 1_int64 .and. .not. is_contiguous(bytes)) then
+         err = CAPNP_ERR_ARG
+         return
+      end if
+      if (size(bytes, kind=int64) == 0_int64) return
       do
          r = c_recv(int(fd, c_int), c_loc(bytes(lbound(bytes, 1))), &
                     int(size(bytes, kind=int64), c_size_t), 0_c_int)
