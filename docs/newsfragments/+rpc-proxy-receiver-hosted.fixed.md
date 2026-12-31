@@ -1,0 +1,1 @@
+When the `Return` of a forwarded call names a `receiverHosted` export that the peer has released, a call on the pipeline of that answer now fails with "invalid 'receiverHosted' export ID", as in C++ 1.6.1. It used to reach the released export.

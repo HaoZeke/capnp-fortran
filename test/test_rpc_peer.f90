@@ -56,7 +56,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(73))
+      allocate (testsuite(74))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -163,7 +163,7 @@ contains
       testsuite(52)%test => t_clamp_pipeline_type
       testsuite(53)%name = "clamp-exception-type-disembargo"
       testsuite(53)%test => t_clamp_disembargo_type
-      call collect_kept_caps(testsuite(54:73))
+      call collect_kept_caps(testsuite(54:74))
    end subroutine collect_rpc_peer
 
    subroutine collect_kept_caps(ts)
@@ -209,6 +209,8 @@ contains
       ts(19)%test => t_kp_token_cross_conn
       ts(20)%name = "kept-ra-resolve-after-move"
       ts(20)%test => t_kp_ra_resolve_moved
+      ts(21)%name = "kept-proxy-rh-released-refused"
+      ts(21)%test => t_proxy_rh_released
    end subroutine collect_kept_caps
 
    subroutine mix_dispatch(self, ctx, err)
@@ -379,12 +381,12 @@ contains
 
    !> Return for question `q`: results, with cap 0 senderHosted `cap`
    !> (senderPromise when `promise`) when given, or resultsSentElsewhere.
-   subroutine wret(fd, q, elsewhere, cap, promise)
+   subroutine wret(fd, q, elsewhere, cap, promise, hosted)
       integer, intent(in) :: fd
       integer(int64), intent(in) :: q
       logical, intent(in) :: elsewhere
       integer(int64), intent(in), optional :: cap
-      logical, intent(in), optional :: promise
+      logical, intent(in), optional :: promise, hosted
       type(capnp_message_t), target :: m
       type(message_t) :: msg
       type(return_t) :: r
@@ -408,7 +410,9 @@ contains
             call payload_content_set(pl, s, e)
             ctab = payload_cap_table_init(pl, 1_int64, e)
             cd%p = capnp_list_get_struct(ctab, 0, e)
-            if (present(promise)) then
+            if (present(hosted)) then
+               if (hosted) call cap_descriptor_receiver_hosted_set(cd, cap, e)
+            else if (present(promise)) then
                if (promise) then
                   call cap_descriptor_sender_promise_set(cd, cap, e)
                else
@@ -955,6 +959,60 @@ contains
                  f == 'REL 9 1', 'plain pending: got '//b//' / '//c//' / '//d//' / '//f)
       call close_peer(conn, fd)
    end subroutine t_fwd_ra_plain
+
+   !> The Return of a plain forward names receiverHosted 1, an export the
+   !> peer has released. C++ gives the proxy of that question a broken cap
+   !> (rpc.c++ 1605-1614), so a call on the proxy fails.
+   subroutine t_proxy_rh_released(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(mix_srv_t), target :: mix
+      type(rpc_server_t), pointer :: srv
+      type(capnp_message_t), target :: rm
+      type(message_t) :: msg
+      type(return_t) :: ret
+      type(exception_t) :: ex
+      character(len=:), allocatable :: a, b, c, d
+      integer(int64) :: k1, k2
+      integer :: fd, e
+      call bind_echo_srv_t(made)
+      call bind_mix_srv_t(mix)
+      mix%inner => made%rpc
+      srv => mix%rpc
+      call open_peer(conn, fd, srv)
+      call wcall(fd, 1_int64, 5, -1_int64, NOCAPS, NOIDS)
+      a = step(conn, fd, 1)
+      call wcall(fd, 2_int64, 2, -1_int64, NOCAPS, NOIDS)
+      a = a // ' | ' // step(conn, fd, 1)
+      call wcall(fd, 3_int64, 2, 1_int64, NOCAPS, NOIDS, yourself=.true.)
+      call rpc_pump_once(conn, e)
+      b = wtext(fd, k1)
+      call wcall(fd, 5_int64, 0, 1_int64, ['ra'], [3_int64])
+      call rpc_pump_once(conn, e)
+      b = b // ' | ' // wtext(fd, k2)
+      call wrel(fd, 1_int64, 1_int64)
+      call wret(fd, k1, .false., 1_int64, hosted=.true.)
+      c = step(conn, fd, 2)
+      call kp_call(fd, 7_int64, 2_int64, 0, 0_int64)
+      call rpc_pump_once(conn, e)
+      d = 'no Return'
+      call rpc_recv_message(fd, rm, e)
+      if (e == CAPNP_OK) then
+         msg = message_read_root(rm, e)
+         ret = message_return_get(msg, e)
+         d = 'RET '//itoa(return_answer_id_get(ret))//' res'
+         if (return_which(ret) == RETURN_EXCEPTION_TAG) then
+            ex = return_exception_get(ret, e)
+            call exception_reason_get(ex, d, e)
+            d = 'RET '//itoa(return_answer_id_get(ret))//' exc '//d
+         end if
+         call capnp_message_free(rm)
+      end if
+      call check(error, a == 'RET 1 res [rh4] | RET 2 res [sh1]' .and. index(b, ' I4 y [sh2]') > 0 .and. &
+                 index(d, "RET 7 exc invalid 'receiverHosted' export ID") == 1, &
+                 'proxy rh released: '//a//' / '//b//' / '//c//' / '//d)
+      call close_peer(conn, fd)
+   end subroutine t_proxy_rh_released
 
    !> A Finish on a plain forward whose answer a forwarded receiverAnswer
    !> param still uses. The proxy keeps the question and its result cap.

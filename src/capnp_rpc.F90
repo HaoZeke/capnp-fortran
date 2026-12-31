@@ -5701,12 +5701,14 @@ contains
                   px%import = node%id
                end if
             case (PIPE_IMPORT)
-               if (eslot_ok(conn, id)) then
-                  if (conn%exports(int(id))%used) then
-                     call pin_export(conn, int(id))
-                     conn%exports(int(id))%proxy_pins = conn%exports(int(id))%proxy_pins + 1
-                     px%eid = int(id)
-                  end if
+               ! receiverHosted must name an export the peer still holds
+               ! (rpc.c++ receiveCap).
+               if (live_export(conn, id)) then
+                  call pin_export(conn, int(id))
+                  conn%exports(int(id))%proxy_pins = conn%exports(int(id))%proxy_pins + 1
+                  px%eid = int(id)
+               else
+                  px%reason = "invalid 'receiverHosted' export ID"
                end if
             end select
             call ready_proxy_loopbacks(conn, i)
