@@ -25,7 +25,7 @@ module capnp_message
    public :: capnp_root, capnp_root_why, capnp_root_struct_why, capnp_root_list_why
    public :: capnp_set_root, capnp_getp, capnp_getp_why
    public :: capnp_clear_slot, capnp_read_ptr
-   public :: capnp_getp_struct_why, capnp_getp_list_why, capnp_hasp, capnp_setp
+   public :: capnp_getp_struct_why, capnp_getp_list_why, capnp_hasp, capnp_hasp_checked, capnp_setp
    public :: capnp_getp_cap
    public :: capnp_new_struct, capnp_new_list, capnp_new_composite_list
    public :: capnp_place_struct, capnp_place_list
@@ -2061,6 +2061,78 @@ contains
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       v = cp_get_i64(capnp__sb1, slot) /= 0_int64
    end function capnp_hasp
+
+   !> `!PointerReader::isNull()` for pointer field i, as
+   !> `DynamicStruct::Reader::has` asks it. getPointerType (layout.c++:2763)
+   !> follows a far or double-far pad, charging the pad words, and rejects a
+   !> far landing or an unknown kind. The target object is not checked.
+   recursive function capnp_hasp_checked(p, i, err) result(v)
+      type(capnp_segment_t), pointer :: capnp__s1(:)
+      integer(int8), pointer :: capnp__sb1(:)
+      type(capnp_ptr_t), intent(in) :: p
+      integer, intent(in) :: i
+      integer, intent(out) :: err
+      logical :: v
+      integer(int64) :: slot, w, w0, tseg64, pad_off, pad_bytes
+      integer :: tseg
+      err = CAPNP_OK
+      if (p%esize == unread_esize) then
+         v = capnp_hasp_checked(opened(p), i, err)
+         return
+      end if
+      v = capnp_hasp(p, i)
+      if (.not. v) return
+      slot = p%off + int(p%dwords, int64)*8_int64 + int(i, int64)*8_int64
+      call capnp_message_table(p%msg, capnp__s1)
+      call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
+      w = cp_get_i64(capnp__sb1, slot)
+      if (wp_kind(w) == CAPNP_WK_FAR) then
+         tseg64 = wp_far_seg(w)
+         if (tseg64 < 0_int64 .or. tseg64 >= int(p%msg%nsegs, int64)) then
+            err = CAPNP_ERR_SEGMENT
+            return
+         end if
+         tseg = int(tseg64) + 1
+         call capnp_message_table(p%msg, capnp__s1)
+         if (capnp__s1(tseg)%len == 0_int64) then
+            err = CAPNP_ERR_SEGMENT
+            return
+         end if
+         pad_off = wp_far_off(w)*8_int64
+         pad_bytes = merge(16_int64, 8_int64, wp_far_two(w))
+         if (pad_off < 0_int64 .or. pad_off + pad_bytes > capnp__s1(tseg)%len) then
+            err = CAPNP_ERR_BOUNDS
+            return
+         end if
+         if (.not. charge(p%msg, pad_bytes, err)) return
+         call capnp_seg_view(capnp__s1(tseg), capnp__sb1, p%msg)
+         if (wp_far_two(w)) then
+            w0 = cp_get_i64(capnp__sb1, pad_off)
+            w = cp_get_i64(capnp__sb1, pad_off + 8_int64)
+            tseg64 = wp_far_seg(w0)
+            if (tseg64 < 0_int64 .or. tseg64 >= int(p%msg%nsegs, int64)) then
+               err = CAPNP_ERR_SEGMENT
+               return
+            end if
+            if (capnp__s1(int(tseg64) + 1)%len == 0_int64) then
+               err = CAPNP_ERR_SEGMENT
+               return
+            end if
+            if (wp_kind(w0) /= CAPNP_WK_FAR) then
+               err = CAPNP_ERR_KIND
+               return
+            end if
+         else
+            w = cp_get_i64(capnp__sb1, pad_off)
+         end if
+      end if
+      select case (wp_kind(w))
+      case (CAPNP_WK_FAR)
+         err = CAPNP_ERR_KIND
+      case (CAPNP_WK_CAP)
+         if (ibits(w, 2, 30) /= 0_int64) err = CAPNP_ERR_KIND
+      end select
+   end function capnp_hasp_checked
 
    recursive function getp_impl(p, i, err, charged, note, budget, &
                                 far_first, size_text, want_kind, blob) result(q)
