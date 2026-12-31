@@ -121,6 +121,7 @@ TEST_MODULES=(
   test/test_fastpath.f90
   test/test_list_view.f90
   test/test_struct_cursor.f90
+  test/test_reflect.f90
 )
 
 # Standalone test programs, run after the suites.
