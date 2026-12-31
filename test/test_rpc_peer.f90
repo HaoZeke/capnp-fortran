@@ -2368,9 +2368,13 @@ contains
 
    !> A frame whose root is not a readable struct gets a FAILED Abort
    !> with the reader's text before the connection closes. The frames
-   !> and texts are the raw-list-root, raw-oob-root and raw-zero-segment
-   !> sessions of the differential harness (rpc_raw.py), sent to the
+   !> and texts are the raw-list-root, raw-oob-root, raw-zero-segment,
+   !> raw-valid-list-root, raw-cap-root and raw-dfar-list-root sessions
+   !> of the differential harness (rpc_raw.py), sent to the
    !> TwoPartyServer of C++ 1.6.1 and decoded with capnp 1.6.1.
+   !> A null root and an empty struct root read as a Message whose union
+   !> is unimplemented, and C++ answers both with the Abort for an
+   !> unknown message type, adding "; (uint)message.which() = 0".
    subroutine t_bad_root_abort(error)
       type(error_type), allocatable, intent(out) :: error
       type(rpc_conn_t), target :: conn
@@ -2387,7 +2391,7 @@ contains
       call bind_mix_srv_t(mix)
       mix%inner => made%rpc
       srv => mix%rpc
-      do k = 1, 3
+      do k = 1, 8
          select case (k)
          case (1)
             frame = hexbytes('000000000200000001000000170000000000000000000000')
@@ -2401,10 +2405,29 @@ contains
                    'specified (e.g. packed vs. non-packed), or was not a Cap''n Proto ' // &
                    'message to begin with. Note that this error is NOT due to a schema ' // &
                    'mismatch; the input is invalid regardless of schema.'
-         case default
+         case (3)
             frame = hexbytes('0000000000000000')
             want = 'expected segment != nullptr && segment->checkObject(' // &
                    'segment->getStartPtr(), ONE * WORDS); Message did not contain a root pointer.'
+         case (4)
+            frame = hexbytes('0000000002000000010000000c0000000000000000000000')
+            want = 'expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: ' // &
+                   'Message contains non-struct pointer where struct pointerwas expected.'
+         case (5)
+            frame = hexbytes('00000000010000000300000000000000')
+            want = 'expected ref->kind() == WirePointer::STRUCT [3 == 0]; Schema mismatch: ' // &
+                   'Message contains non-struct pointer where struct pointerwas expected.'
+         case (6)
+            frame = hexbytes('010000000100000003000000000000000600000001000000' // &
+                             '120000000100000001000000000000000000000000000000')
+            want = 'expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: ' // &
+                   'Message contains non-struct pointer where struct pointerwas expected.'
+         case (7)
+            frame = hexbytes('00000000010000000000000000000000')
+            want = 'Peer did not implement required RPC message type.'
+         case default
+            frame = hexbytes('0000000001000000fcffffff00000000')
+            want = 'Peer did not implement required RPC message type.'
          end select
          call open_peer(conn, fd, srv)
          call px_send_all(fd, frame, e)

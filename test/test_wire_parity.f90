@@ -24,13 +24,15 @@ contains
 
    subroutine collect_wire_parity(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(3))
+      allocate (testsuite(4))
       testsuite(1)%name = "text-anypointer-161"
       testsuite(1)%test => run_text_anypointer
       testsuite(2)%name = "canon-root-kind-161"
       testsuite(2)%test => run_canon_root_kind
       testsuite(3)%name = "is-canonical-segments-161"
       testsuite(3)%test => run_is_canonical_segments
+      testsuite(4)%name = "root-struct-budget"
+      testsuite(4)%test => run_root_struct_budget
    end subroutine collect_wire_parity
 
    subroutine check_(error, cond, name)
@@ -298,5 +300,45 @@ contains
                          '0100000001000000020000000000000002000000010000000000000001000000'// &
                          '0900000000000000', .false., CAPNP_OK)
    end subroutine run_is_canonical_segments
+
+   !> capnp_root_struct_why, which reads the root of an RPC frame, leaves
+   !> the same traversal budget and pointer kind as capnp_root for a
+   !> struct root, a null root, an empty struct and far and double-far
+   !> roots, so the RPC pump charges a valid frame as it did before.
+   subroutine budget_case(error, label, hex, left)
+      type(error_type), allocatable, intent(inout) :: error
+      character(len=*), intent(in) :: label, hex
+      integer(int64), intent(in) :: left
+      type(capnp_message_t), target :: m1, m2
+      type(capnp_ptr_t) :: p1, p2
+      character(len=:), allocatable :: why
+      integer :: e1, e2
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(unhex(hex), m1, e1)
+      call capnp_deserialize_bytes(unhex(hex), m2, e2)
+      call check_(error, e1 == CAPNP_OK .and. e2 == CAPNP_OK, label//': deserialize')
+      if (.not. allocated(error)) then
+         p1 = capnp_root(m1, e1)
+         p2 = capnp_root_struct_why(m2, e2, why)
+         call check_(error, e1 == CAPNP_OK .and. e2 == CAPNP_OK .and. p1%kind == p2%kind .and. &
+                     m1%traversal_words == left .and. m2%traversal_words == left, label)
+      end if
+      call capnp_message_free(m1)
+      call capnp_message_free(m2)
+   end subroutine budget_case
+
+   subroutine run_root_struct_budget(error)
+      type(error_type), allocatable, intent(out) :: error
+      call budget_case(error, 'null root', '00000000010000000000000000000000', 8388606_int64)
+      call budget_case(error, 'empty struct root', '0000000001000000fcffffff00000000', 8388606_int64)
+      call budget_case(error, 'struct with child', '00000000040000000000000001000100'// &
+                       '070000000000000000000000010000000900000000000000', 8388604_int64)
+      call budget_case(error, 'far root', '010000000100000002000000000000000200000001000000'// &
+                       '00000000010000000500000000000000', 8388604_int64)
+      call budget_case(error, 'double-far root', '010000000100000003000000000000000600000001000000'// &
+                       '120000000100000000000000010000000300000000000000', 8388603_int64)
+      call budget_case(error, 'two data words', '00000000030000000000000002000000'// &
+                       '01000000000000000200000000000000', 8388604_int64)
+   end subroutine run_root_struct_budget
 
 end module test_wire_parity

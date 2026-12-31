@@ -6644,21 +6644,19 @@ contains
          return
       end if
       if (live) call charge_short_lived_root(m)
-      msg = message_read_root(m, err)
-      if (err /= CAPNP_OK) then
-         ! C++ getAs<rpc::Message>() throws, and disconnect() sends that
-         ! exception as a FAILED Abort.
-         block
-            type(capnp_ptr_t) :: rp
-            character(len=:), allocatable :: why
-            integer :: e
-            rp = capnp_root_struct_why(m, e, why)
+      block
+         character(len=:), allocatable :: why
+         integer :: e
+         msg%p = capnp_root_struct_why(m, err, why)
+         if (err /= CAPNP_OK) then
+            ! C++ getAs<rpc::Message>() throws, and disconnect() sends that
+            ! exception as a FAILED Abort.
             if (.not. allocated(why)) why = 'Message did not contain a root pointer.'
             call capnp_message_free(m)
             call abort_conn(conn, why, e)
-         end block
-         return
-      end if
+            return
+         end if
+      end block
       select case (message_which(msg))
       case (MESSAGE_BOOTSTRAP_TAG)
          call handle_bootstrap(conn, msg, err)
