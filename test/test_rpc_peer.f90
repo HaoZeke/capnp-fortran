@@ -20,9 +20,11 @@ module test_rpc_peer
    !> Method 2 returns a new local export, and method 7 answers later.
    !> Any other method returns the caller's export 4 as receiverHosted,
    !> as a reflect call does.
+   !> Method 6 keeps parameter cap 0 and returns it when it is this server.
    type :: mix_srv_t
    type(rpc_server_t) :: rpc
       type(rpc_server_t), pointer :: inner => null()
+      type(rpc_conn_t), pointer :: conn => null()
 end type mix_srv_t
 
    type(echo_srv_t), target :: made
@@ -34,7 +36,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(48))
+      allocate (testsuite(49))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -131,6 +133,8 @@ contains
       testsuite(47)%test => t_bad_root_abort
       testsuite(48)%name = "dup-question-call-return"
       testsuite(48)%test => t_dup_question_call
+      testsuite(49)%name = "keep-param-receiver-answer"
+      testsuite(49)%test => t_keep_receiver_answer
    end subroutine collect_rpc_peer
 
    subroutine mix_dispatch(self, ctx, err)
@@ -148,6 +152,29 @@ contains
       end if
       if (ctx%method_id == 99) then
          call rpc_ctx_unimplemented_method(ctx, 'test.capnp:Mix', ECHO_IFACE, err)
+         return
+      end if
+      if (ctx%method_id == 6 .and. associated(self%conn)) then
+         block
+            type(rpc_cap_t) :: kept
+            type(capnp_ptr_t) :: cp
+            type(rpc_held_t) :: h
+            cp = capnp_getp(ctx%params, 0, err)
+            if (err == CAPNP_OK) call rpc_ctx_keep_param_cap(self%conn, ctx, cp%capidx, kept, err)
+            if (err /= CAPNP_OK) then
+               call rpc_ctx_fail(ctx, 'keep_param_cap failed', err)
+               return
+            end if
+            call held_from_server(h, self%rpc)
+            if (kept%kind /= RPC_CAP_LOCAL .or. .not. held_same(h, self%conn%exports(kept%id)%srv)) then
+               call rpc_ctx_fail(ctx, 'kept a different capability', err)
+               return
+            end if
+            idx = rpc_ctx_export_cap(ctx, self%rpc, err)
+            s = capnp_new_struct(ctx%rmsg, 0, 1, err)
+            if (err == CAPNP_OK) call capnp_setp(s, 0, rpc_make_cap_ptr(ctx%rmsg, idx), err)
+            if (err == CAPNP_OK) call payload_content_set(ctx%results, s, err)
+         end block
          return
       end if
       s = capnp_new_struct(ctx%rmsg, 0, 1, err)
@@ -2466,6 +2493,61 @@ contains
          end select
       end function dup_want
    end subroutine t_dup_question_call
+
+   !> A server keeps a parameter capability that the caller still holds
+   !> as the promise of its bootstrap answer (receiverAnswer(0, [])) and
+   !> returns it. The C++ 1.6.1 cpeer server answers that Call with
+   !> Return(1, capTable [senderHosted 0]), captured by logging the frames
+   !> between the 1.6.1 cpeer client and server for the harness script
+   !> 'echo:0:0 base:0'.
+   subroutine t_keep_receiver_answer(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(mix_srv_t), target :: mix
+      type(rpc_server_t), pointer :: srv
+      type(capnp_message_t), target :: m
+      type(message_t) :: msg
+      type(call_t) :: c
+      type(message_target_t) :: tgt
+      type(promised_answer_t) :: pa
+      type(payload_t) :: params
+      type(capnp_ptr_t) :: s, ctab, ops
+      type(cap_descriptor_t) :: cd
+      character(len=:), allocatable :: got
+      integer :: fd, e
+      call bind_echo_srv_t(made)
+      call bind_mix_srv_t(mix)
+      mix%inner => made%rpc
+      mix%conn => conn
+      srv => mix%rpc
+      call open_peer(conn, fd, srv)
+      call capnp_message_init_builder(m, e)
+      msg = message_new_root(m, e)
+      c = message_call_init(msg, e)
+      call call_question_id_set(c, 1_int64, e)
+      call call_interface_id_set(c, ECHO_IFACE, e)
+      call call_method_id_set(c, 6_int32, e)
+      tgt = call_target_init(c, e)
+      pa = message_target_promised_answer_init(tgt, e)
+      call promised_answer_question_id_set(pa, 0_int64, e)
+      ops = promised_answer_transform_init(pa, 0_int64, e)
+      params = call_params_init(c, e)
+      s = capnp_new_struct(m, 0, 1, e)
+      call capnp_setp(s, 0, rpc_make_cap_ptr(m, 0), e)
+      call payload_content_set(params, s, e)
+      ctab = payload_cap_table_init(params, 1_int64, e)
+      cd%p = capnp_list_get_struct(ctab, 0, e)
+      pa = cap_descriptor_receiver_answer_init(cd, e)
+      call promised_answer_question_id_set(pa, 0_int64, e)
+      ops = promised_answer_transform_init(pa, 0_int64, e)
+      call rpc_send_message(fd, m, e)
+      call capnp_message_free(m)
+      call rpc_pump_once(conn, e)
+      got = drain(fd)
+      call check(error, got == 'RET 1 res [sh0]' .and. rpc_conn_alive(conn), &
+                 'keep-receiver-answer: got '//got//' (expected RET 1 res [sh0])')
+      call close_peer(conn, fd)
+   end subroutine t_keep_receiver_answer
 
    function hexbytes(hex) result(b)
       character(len=*), intent(in) :: hex

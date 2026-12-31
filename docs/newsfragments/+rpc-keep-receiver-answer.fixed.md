@@ -1,0 +1,1 @@
+`rpc_ctx_keep_param_cap` now accepts a `receiverAnswer` parameter capability on an answer this vat has returned and gives the local export its pipeline reaches, so a server can keep a capability that the caller still holds as a promise, as a C++ 1.6.1 server does. It used to return `CAPNP_ERR_KIND` for every `receiverAnswer` entry.

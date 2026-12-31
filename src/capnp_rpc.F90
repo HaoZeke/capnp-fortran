@@ -5929,7 +5929,9 @@ contains
    !> dispatched (`capidx`, the index of its capability pointer): it becomes
    !> an import of `conn` and `cap` a client for it, valid after the
    !> dispatch returns. The callee releases it with rpc_release_send when
-   !> done, as a C++ callee does with a capability it retained.
+   !> done, as a C++ callee does with a capability it retained. A
+   !> receiverHosted or receiverAnswer entry names a capability this vat
+   !> hosts, and `cap` is that local export.
    subroutine rpc_ctx_keep_param_cap(conn, ctx, capidx, cap, err)
       type(rpc_conn_t), intent(inout), target :: conn
       type(rpc_call_ctx_t), intent(in) :: ctx
@@ -5966,10 +5968,63 @@ contains
       case (CAP_DESCRIPTOR_RECEIVER_HOSTED_TAG)
          cap%kind = RPC_CAP_LOCAL
          cap%id = cap_descriptor_receiver_hosted_get(cd)
+      case (CAP_DESCRIPTOR_RECEIVER_ANSWER_TAG)
+         call keep_answer()
       case default
          err = CAPNP_ERR_KIND
       end select
    contains
+      !> A receiverAnswer on an answer this vat has returned names the
+      !> export its pipeline reaches. An answer still running, or one
+      !> whose pipeline reaches an import, is CAPNP_ERR_KIND.
+      subroutine keep_answer()
+         type(promised_answer_t) :: pa
+         type(promised_answer_op_t) :: op
+         type(capnp_ptr_t) :: ops
+         type(rpc_answer_slot_t), pointer :: aslot
+         integer, allocatable :: fields(:)
+         character(len=:), allocatable :: why
+         integer(int64) :: aqid, eid
+         integer :: i, kind
+         logical :: afound
+         pa = cap_descriptor_receiver_answer_get(cd, err)
+         if (err == CAPNP_OK) ops = promised_answer_transform_get(pa, err)
+         if (err /= CAPNP_OK) return
+         aqid = promised_answer_question_id_get(pa)
+         allocate (fields(int(capnp_list_len(ops))))
+         do i = 0, size(fields) - 1
+            op%p = capnp_list_get_struct(ops, i, err)
+            if (err /= CAPNP_OK) return
+            select case (promised_answer_op_which(op))
+            case (PROMISED_ANSWER_OP_NOOP_TAG)
+               fields(i + 1) = -1
+            case (PROMISED_ANSWER_OP_GET_POINTER_FIELD_TAG)
+               fields(i + 1) = int(promised_answer_op_get_pointer_field_get(op))
+            case default
+               err = CAPNP_ERR_KIND
+               return
+            end select
+         end do
+         err = CAPNP_ERR_KIND
+         call answer_find(conn, aqid, aslot, afound)
+         if (afound) afound = associated(aslot)
+         if (afound) afound = aslot%used .and. .not. aslot%finished
+         if (afound) afound = aslot%has_results .and. .not. aslot%local_results .and. &
+                              .not. aslot%no_pipeline
+         if (.not. afound) return
+         if (aslot%bootstrap .and. size(fields) > 0) return
+         call answer_pipeline_cap(conn, aslot%retmsg, fields, kind, eid, why, err, deferred=.true.)
+         if (err /= CAPNP_OK) return
+         err = CAPNP_ERR_KIND
+         if (kind /= PIPE_EXPORT) return
+         eid = int(pipeline_export(aslot, int(eid)), int64)
+         if (.not. eslot_ok(conn, eid)) return
+         if (.not. conn%exports(int(eid))%used) return
+         cap%kind = RPC_CAP_LOCAL
+         cap%id = eid
+         err = CAPNP_OK
+      end subroutine keep_answer
+
       !> The call's hold owns the one ref the sender counted for this
       !> capability while the call runs; kept, that ref moves to the import
       !> and the hold no longer releases it when the call context goes.
