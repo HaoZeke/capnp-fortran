@@ -2644,11 +2644,7 @@ contains
             return
          end if
          y = capnp_hasp_checked(p, int(pf%off), err)
-         if (err /= CAPNP_OK) then
-            y = .false.
-            return
-         end if
-         if (.not. y .and. pf%disc /= NO_DISCRIMINANT .and. pf%disc /= 0) y = .true.
+         if (err /= CAPNP_OK) y = .false.
          return
       end if
       if (prefix_ptr_word(p, int(pf%off), slot)) then
