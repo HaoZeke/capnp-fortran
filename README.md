@@ -276,8 +276,8 @@ end program readme_roundtrip
   and caller-supplied byte streams (`capnp_rpc`, `capnp_posix`,
   `capnp_rpc_transport`), cap tables,
   promise pipelining, embargo echo (same-process fpm suite), and level 2
-  `Persistent<SturdyRef, Owner>.save` calls; bootstrap and
-  pipelined/settled calls are also
+  `Persistent<SturdyRef, Owner>.save` calls; bootstrap,
+  pipelined/settled calls and `Persistent.save` with a restore are also
   protocol-tested against a running capnp-C++ peer when that interop tier is built.
 - RPC level 4: a received `Join` is answered with `Unimplemented`, as in
   Cap'n Proto 1.6.1. `rpc_join_send` still emits a Join set.

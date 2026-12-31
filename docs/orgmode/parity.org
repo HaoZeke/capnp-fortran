@@ -156,6 +156,16 @@ Level 2 is =Persistent.save=. =rpc_persistent_save_begin= and
 =SaveResults.sturdyRef=. The SturdyRef and the optional
 =SaveParams.sealFor= owner are application values. Restoring a
 SturdyRef is your service, in this library and in capnp-C++.
+The interop test =rpc_persist_cpp= runs a C++ vat
+(=interop/persist_peer.c++=, =schema/persist.capnp=) that serves a
+=Thing= extending =Persistent(Ref, Text)=, a =Plain= capability without
+=Persistent=, and a =Vault= that restores a =Ref=. A C++ client and the
+Fortran client (=interop/persist_client.f90=) run the same 9 steps
+against it: sealed and unsealed saves, restore and save of the
+restored capability, restore with the wrong owner, and save on =Plain=.
+=interop/run_persist.sh= requires the 2 transcripts to be equal,
+including the exception types, failed and unimplemented, and their
+reasons. It passes against Cap'n Proto C++ 1.4.0 and 1.6.1.
 
 Level 3 is implemented here. Hosting is =Provide= and =Accept=,
 including an embargoed Accept that waits for =Disembargo=. Receiving
