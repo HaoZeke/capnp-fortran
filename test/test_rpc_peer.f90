@@ -47,6 +47,7 @@ end type mix_srv_t
    type(rpc_cap_t) :: kp_kept(0:3)
    integer :: kp_keep_err = 0, kp_freed = 0, kp_inbound = 0
    integer :: kp_no_ops(0)
+   type(rpc_membrane_policy_t), target :: kp_rpol
    character(len=2), parameter :: NOCAPS(0) = [character(len=2) ::]
    integer(int64), parameter :: NOIDS(0) = [integer(int64) ::]
 
@@ -55,7 +56,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(65))
+      allocate (testsuite(67))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -162,7 +163,7 @@ contains
       testsuite(52)%test => t_clamp_pipeline_type
       testsuite(53)%name = "clamp-exception-type-disembargo"
       testsuite(53)%test => t_clamp_disembargo_type
-      call collect_kept_caps(testsuite(54:65))
+      call collect_kept_caps(testsuite(54:67))
    end subroutine collect_rpc_peer
 
    subroutine collect_kept_caps(ts)
@@ -192,6 +193,10 @@ contains
       ts(11)%test => t_kp_membrane
       ts(12)%name = "kept-rh-pipe-proxy-refused"
       ts(12)%test => t_kp_pipe_proxy
+      ts(13)%name = "kept-local-call-across-move"
+      ts(13)%test => t_kp_local_call_move
+      ts(14)%name = "kept-membrane-redirect-after-move"
+      ts(14)%test => t_kp_mem_redirect
    end subroutine collect_kept_caps
 
    subroutine mix_dispatch(self, ctx, err)
@@ -3245,6 +3250,87 @@ contains
                  'kept pipe proxy: got '//b//' / '//c)
       call close_peer(conn, fd)
    end subroutine t_kp_pipe_proxy
+
+   !> A local call begun on a kept cap whose export the peer released,
+   !> then kp_child2 exported into that call. The export moves the kept
+   !> slot aside and takes its id, and the call still reaches kp_child.
+   subroutine t_kp_local_call_move(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(capnp_message_t), target :: m
+      type(payload_t) :: params
+      type(capnp_ptr_t) :: s, content
+      type(rpc_server_t), pointer :: srv
+      character(len=:), allocatable :: a, b
+      integer(int64) :: qid, n
+      integer :: fd, e, e2, fe
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      b = step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call wfin(fd, 1_int64, .false.)
+      b = b // step(conn, fd, 2)
+      n = -1_int64
+      call rpc_call_begin(conn, kp_kept(0), ECHO_IFACE, 0, m, params, qid, e)
+      srv => kp_child2%rpc
+      if (e == CAPNP_OK) call rpc_call_export_cap(conn, m, srv, e)
+      e2 = e
+      if (e == CAPNP_OK) s = capnp_new_struct(m, 1, 1, e)
+      if (e == CAPNP_OK) call payload_content_set(params, s, e)
+      if (e == CAPNP_OK) call rpc_call_send(conn, m, e)
+      if (e == CAPNP_OK) call rpc_result_content(conn, qid, content, e)
+      if (e == CAPNP_OK) n = capnp_get_i64(content, 0_int64)
+      call rpc_finish_send(conn, qid, .true., fe)
+      call rpc_release_send(conn, kp_kept(0), e)
+      call check(error, e2 == CAPNP_OK .and. n == 200_int64, &
+                 'kept local call across move: n='//itoa(n)//' export err '//itoa(int(e2, int64)))
+      call kp_close(conn, fd)
+   end subroutine t_kp_local_call_move
+
+   subroutine kp_redir_raw(raw, interface_id, method_id, server, cap)
+      type(c_ptr), intent(in) :: raw
+      integer(int64), intent(in) :: interface_id
+      integer, intent(in) :: method_id
+      type(rpc_held_t), intent(inout) :: server
+      type(rpc_cap_t), intent(inout) :: cap
+      associate (unused_raw => raw, unused_iface => interface_id, unused_method => method_id)
+      end associate
+      call held_clear(server)
+      cap = kp_kept(0)
+   end subroutine kp_redir_raw
+
+   !> A membrane redirect to a kept cap whose export moved aside when
+   !> kp_child2 took its id reaches kp_child (200), not kp_child2 (300).
+   subroutine t_kp_mem_redirect(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(rpc_cap_t) :: wrapped
+      character(len=:), allocatable :: a, d
+      integer(int64) :: g
+      integer :: fd, e
+      call kp_open(conn, fd)
+      call rpc_policy_bind(kp_rpol, inbound=kp_pol_in_raw, outbound=kp_pol_in_raw, &
+                           in_redir=kp_redir_raw, out_redir=kp_redir_raw)
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      a = a // step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call wfin(fd, 1_int64, .false.)
+      a = a // step(conn, fd, 2)
+      call kp_call(fd, 4_int64, 0_int64, 4, 300_int64)
+      d = step(conn, fd, 1)
+      wrapped = rpc_membrane_cap(kp_kept(1), kp_rpol)
+      wrapped%kind = RPC_CAP_IMPORT
+      wrapped%id = 0_int64
+      g = kp_get(conn, wrapped)
+      call rpc_release_send(conn, kp_kept(0), e)
+      call check(error, d == 'RET 4 res [sh1]' .and. g == 200_int64, &
+                 'kept membrane redirect: '//d//' g '//itoa(g))
+      call kp_close(conn, fd)
+   end subroutine t_kp_mem_redirect
 
    !> Open a connection whose bootstrap is kp_boot (base 100).
    subroutine kp_open(conn, fd)
