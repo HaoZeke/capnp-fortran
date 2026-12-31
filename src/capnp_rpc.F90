@@ -3067,15 +3067,19 @@ contains
 
    !> Wait for Persistent.save and return SaveResults.sturdyRef. The
    !> pointer remains owned by the question until rpc_finish_send.
-   subroutine rpc_persistent_save_wait(conn, qid, sturdy_ref, err)
+   !> An exception Return gives RPC_ERR_EXCEPTION, the reason in
+   !> conn%abort_reason and the type in `exc_type`.
+   subroutine rpc_persistent_save_wait(conn, qid, sturdy_ref, err, exc_type)
       type(rpc_conn_t), intent(inout), target :: conn
       integer(int64), intent(in) :: qid
       type(capnp_ptr_t), intent(out) :: sturdy_ref
       integer, intent(out) :: err
+      integer, intent(out), optional :: exc_type
       type(capnp_ptr_t) :: results
+      if (present(exc_type)) exc_type = EXCEPTION_TYPE_FAILED_E
       call rpc_wait(conn, qid, err)
       if (err /= CAPNP_OK) return
-      call rpc_result_content(conn, qid, results, err)
+      call rpc_result_content(conn, qid, results, err, exc_type)
       if (err /= CAPNP_OK) return
       sturdy_ref = capnp_getp(results, 0, err)
    end subroutine rpc_persistent_save_wait

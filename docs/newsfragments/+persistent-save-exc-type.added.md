@@ -1,0 +1,1 @@
+`rpc_persistent_save_wait` takes an optional `exc_type` argument that returns the exception type when `Persistent.save` fails. Saving a capability that does not implement `Persistent` gives type unimplemented, as Cap'n Proto C++ 1.6.1 reports it.

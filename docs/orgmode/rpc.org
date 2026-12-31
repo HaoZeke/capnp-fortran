@@ -325,8 +325,14 @@ call rpc_finish_send(conn, qid, .false., err)
 #+end_src
 
 Omit =owner= to request an unsealed reference. =sturdy_ref= stays
-owned by the question until =rpc_finish_send=. =test/test_rpc.f90=
-covers this in =rpc-persistent-save=, which expects the text
+owned by the question until =rpc_finish_send=. When the target does
+not implement =Persistent=, the wait returns =RPC_ERR_EXCEPTION= with
+the reason in =conn%abort_reason=, and the optional =exc_type=
+argument gives the exception type. A Cap'n Proto C++ 1.6.1 server
+sends type unimplemented, and =rpc-typed-persistent-save= in
+=test/test_rpc_typed.f90= checks that a Fortran server sends the
+same type and reason text. =test/test_rpc.f90= covers this in
+=rpc-persistent-save=, which expects the text
 =sturdy:echo-main:alice=. Run that case with:
 
 #+begin_src console
@@ -572,7 +578,7 @@ connection exports no server.
 | =rpc_deferred_ctx= | =conn, qid= | context pointer, or null |
 | =rpc_deferred_return= | =conn, qid, err [, failed] [, reason] [, exc_type]= | send the deferred Return |
 | =rpc_persistent_save_begin= | =conn, target, m [, owner], qid, err= | =Persistent.save=; =owner= is =sealFor= |
-| =rpc_persistent_save_wait= | =conn, qid, sturdy_ref, err= | pointer field 0 of the results |
+| =rpc_persistent_save_wait= | =conn, qid, sturdy_ref, err [, exc_type]= | pointer field 0 of the results |
 | =rpc_provide_send= | =conn, imported_cap, host, port, nonce, qid, err= | =imported_cap= is an integer import id |
 | =rpc_accept_send= | =conn, nonce, embargo, qid, err= | claim a provided capability |
 | =rpc_disembargo_provide_send= | =conn, provide_qid, err= | send Disembargo for an embargoed Accept |
