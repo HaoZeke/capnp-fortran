@@ -25,11 +25,8 @@ for tool in capnp g++ pkg-config; do
     exit 1
   fi
 done
-if ! pkg-config --exists capnpc capnp-rpc; then
-  if [[ -n "${CONDA_PREFIX:-}" && -f "$CONDA_PREFIX/lib/pkgconfig/capnpc.pc" ]]; then
-    export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-  fi
-fi
+# shellcheck source=scripts/conda-pkg-config.sh
+source "$ROOT/scripts/conda-pkg-config.sh"
 if ! pkg-config --exists capnpc capnp-rpc; then
   echo "gen-reflect: pkg-config cannot find capnpc and capnp-rpc" >&2
   exit 1

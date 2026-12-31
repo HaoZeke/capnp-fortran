@@ -23,11 +23,8 @@ for tool in capnp g++ pkg-config; do
     exit 1
   fi
 done
-if ! pkg-config --exists capnp-json; then
-  if [[ -n "${CONDA_PREFIX:-}" && -f "$CONDA_PREFIX/lib/pkgconfig/capnp-json.pc" ]]; then
-    export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-  fi
-fi
+# shellcheck source=scripts/conda-pkg-config.sh
+source "$ROOT/scripts/conda-pkg-config.sh"
 if ! pkg-config --exists capnp-json capnpc; then
   echo "gen-deep-schema: pkg-config cannot find capnp-json and capnpc" >&2
   exit 1

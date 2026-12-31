@@ -76,7 +76,7 @@ contains
       call init_tmp()
       ! One assignment per case. An array constructor of these values
       ! leaves the case-name temporaries allocated on gfortran.
-      allocate (testsuite(71))
+      allocate (testsuite(72))
       testsuite(1) = new_unittest("comment-eof", run_comment_eof)
       testsuite(2) = new_unittest("segment-bomb", run_segment_bomb)
       testsuite(3) = new_unittest("binary-stdout", run_binary_stdout)
@@ -148,6 +148,7 @@ contains
       testsuite(69) = new_unittest("brand-text", run_brand_text)
       testsuite(70) = new_unittest("group-struct-group", run_group_struct_group)
       testsuite(71) = new_unittest("inherited-brand-nest", run_inherited_brand_nest)
+      testsuite(72) = new_unittest("conda-pkg-config", run_conda_pkg_config)
    end subroutine collect_regress
 
    subroutine check_(error, cond, name)
@@ -224,6 +225,40 @@ contains
       call check_(error, capnp_version_at_least('1.0.2', 0, 1), '1.0.2')
       call check_(error, capnp_version_at_least('1.4.0', 0, 1), '1.4.0 vs 1.0.1')
    end subroutine run_version_gate
+
+   !> A capnp.pc already on PKG_CONFIG_PATH does not replace the one in
+   !> CONDA_PREFIX for the scripts that build Cap'n Proto C++ oracles.
+   subroutine run_conda_pkg_config(error)
+      type(error_type), allocatable, intent(out) :: error
+      character(len=:), allocatable :: src
+      integer :: err
+      if (.not. sh('command -v pkg-config > /dev/null')) then
+         call skip_test(error, 'no pkg-config on PATH')
+         return
+      end if
+      if (.not. sh('mkdir -p '//tmp)) then
+         call test_failed(error, 'mkdir')
+         return
+      end if
+      src = 'set -eu'//achar(10)// &
+         'R="${CAPNP_FORTRAN_ROOT:-.}"'//achar(10)// &
+         'd='//tmp//'/pkgcfg'//achar(10)// &
+         'mkdir -p "$d/sys" "$d/conda/lib/pkgconfig"'//achar(10)// &
+         'printf "Name: capnp\nDescription: s\nVersion: 0.0.1\n" > "$d/sys/capnp.pc"'//achar(10)// &
+         'printf "Name: capnp\nDescription: c\nVersion: 1.6.1\n" > "$d/conda/lib/pkgconfig/capnp.pc"'//achar(10)// &
+         'v=$(PKG_CONFIG_PATH="$d/sys" CONDA_PREFIX="$d/conda" bash -c ' // &
+         '''. "$1"; pkg-config --modversion capnp'' _ "$R/scripts/conda-pkg-config.sh")'//achar(10)// &
+         'test "$v" = 1.6.1'//achar(10)// &
+         'v=$(PKG_CONFIG_PATH="$d/sys" bash -c ' // &
+         '''unset CONDA_PREFIX; . "$1"; pkg-config --modversion capnp'' _ "$R/scripts/conda-pkg-config.sh")'//achar(10)// &
+         'test "$v" = 0.0.1'//achar(10)// &
+         'for s in gen-cgr gen-check-text gen-deep-schema gen-depth-parity gen-reflect gen-upgrade-canon; do'//achar(10)// &
+         '  grep -q "^source \"\$ROOT/scripts/conda-pkg-config.sh\"" "$R/scripts/$s.sh"'//achar(10)// &
+         'done'//achar(10)
+      call spit(tmp//'/pkgcfg.sh', src, err)
+      call check_(error, err == CAPNP_OK, 'conda-pkg-config: script')
+      call check_(error, sh('bash '//tmp//'/pkgcfg.sh'), 'conda-pkg-config: CONDA_PREFIX first')
+   end subroutine run_conda_pkg_config
 
    function sh(cmd) result(ok)
       character(len=*), intent(in) :: cmd
