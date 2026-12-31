@@ -56,7 +56,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(72))
+      allocate (testsuite(73))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -163,7 +163,7 @@ contains
       testsuite(52)%test => t_clamp_pipeline_type
       testsuite(53)%name = "clamp-exception-type-disembargo"
       testsuite(53)%test => t_clamp_disembargo_type
-      call collect_kept_caps(testsuite(54:72))
+      call collect_kept_caps(testsuite(54:73))
    end subroutine collect_rpc_peer
 
    subroutine collect_kept_caps(ts)
@@ -207,6 +207,8 @@ contains
       ts(18)%test => t_kp_release_then_abandon
       ts(19)%name = "kept-token-cross-connection"
       ts(19)%test => t_kp_token_cross_conn
+      ts(20)%name = "kept-ra-resolve-after-move"
+      ts(20)%test => t_kp_ra_resolve_moved
    end subroutine collect_kept_caps
 
    subroutine mix_dispatch(self, ctx, err)
@@ -3593,6 +3595,37 @@ contains
                  'same-id membrane redirect: '//d//' g '//itoa(g))
       call kp_close(conn, fd)
    end subroutine t_kp_mem_redirect_same_id
+
+   !> A Resolve to receiverAnswer on our answer 1 reaches the cap that
+   !> answer returned (rpc.c++ 1616-1636), even after the peer released
+   !> that export and its id went to kp_child2 (300).
+   subroutine t_kp_ra_resolve_moved(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(rpc_cap_t) :: cap
+      character(len=:), allocatable :: a, b, c
+      integer(int64) :: k, qb, g
+      integer :: fd, e
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64)
+      a = step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call kp_call(fd, 2_int64, 0_int64, 4, 300_int64)
+      b = step(conn, fd, 2)
+      call rpc_bootstrap_send(conn, cap, e)
+      qb = cap%id
+      c = wtext(fd, k)
+      call wret(fd, qb, .false., 9_int64, promise=.true.)
+      call rpc_pump_once(conn, e)
+      call rpc_result_cap(conn, qb, [0], cap, e)
+      call wres(fd, 9_int64, 'ra', 1_int64)
+      c = step(conn, fd, 1)
+      g = kp_get(conn, cap)
+      call check(error, a == 'RET 1 res [sh1]' .and. b == 'RET 2 res [sh1]' .and. &
+                 c == 'REL 9 1' .and. g == 200_int64, &
+                 'resolve ra after move: '//a//' / '//b//' / '//c//' g '//itoa(g))
+      call kp_close(conn, fd)
+   end subroutine t_kp_ra_resolve_moved
 
    !> Open a connection whose bootstrap is kp_boot (base 100).
    subroutine kp_open(conn, fd)

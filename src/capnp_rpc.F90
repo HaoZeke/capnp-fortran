@@ -4834,13 +4834,15 @@ contains
                   select case (cap_descriptor_which(acd))
                   case (CAP_DESCRIPTOR_SENDER_HOSTED_TAG)
                      call resolve_reflected(conn, node, &
-                                            cap_descriptor_sender_hosted_get(acd), err, &
-                                            pipelined=.true.)
+                                            answer_export(conn, slot, &
+                                                          cap_descriptor_sender_hosted_get(acd)), &
+                                            err, pipelined=.true.)
                      return
                   case (CAP_DESCRIPTOR_SENDER_PROMISE_TAG)
                      call resolve_reflected(conn, node, &
-                                            cap_descriptor_sender_promise_get(acd), err, &
-                                            pipelined=.true.)
+                                            answer_export(conn, slot, &
+                                                          cap_descriptor_sender_promise_get(acd)), &
+                                            err, pipelined=.true.)
                      return
                   case (CAP_DESCRIPTOR_RECEIVER_HOSTED_TAG)
                      call resolve_answer_import(conn, node, &
@@ -10917,6 +10919,7 @@ contains
       call answer_pipeline_cap(conn, slot%retmsg, fields, kind, id, reason, e, deferred=.true.)
       select case (kind)
       case (PIPE_EXPORT)
+         id = answer_export(conn, slot, id)
          if (eslot_ok(conn, id)) local = conn%exports(int(id))%used
       case (PIPE_IMPORT, PIPE_QUESTION)
          local = .true.
@@ -11242,6 +11245,15 @@ contains
       end do
       slot%pinned_at = -1
    end subroutine unpin_answer_exports
+
+   !> pipeline_export for a wire id, which may be out of range.
+   integer(int64) function answer_export(conn, slot, eid) result(at)
+      type(rpc_conn_t), intent(in) :: conn
+      type(rpc_answer_slot_t), intent(in) :: slot
+      integer(int64), intent(in) :: eid
+      at = eid
+      if (eslot_ok(conn, eid)) at = int(pipeline_export(slot, int(eid)), int64)
+   end function answer_export
 
    !> The export a pipelined call on `slot` reaches for result export
    !> `eid`, which may have moved aside since the Return.
