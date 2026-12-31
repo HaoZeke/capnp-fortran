@@ -103,7 +103,7 @@ API below.
 
 =capnp_dynamic= loads a framed CodeGeneratorRequest, the bytes
 =capnp compile -o-= writes, and reads or writes fields by name.
-=test/test_dynamic.f90= has 54 cases.
+=test/test_dynamic.f90= has 55 cases.
 =test/test_reflect.f90= checks annotation reads, pointer field init,
 pointer kind checks and brands against what Cap'n Proto C++ 1.6.1
 reports for the same schema and message (=probe/reflect_oracle.c++=,
