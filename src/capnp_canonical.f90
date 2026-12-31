@@ -66,11 +66,14 @@ contains
       type(capnp_ptr_t) :: root, croot
       integer(int64) :: need, n, remaining, after
       integer :: stat
+      character(len=:), allocatable :: why
 
-      root = capnp_root(msg, err)
+      ! AnyStruct::canonicalize reads the root with getRoot<AnyStruct>, so a
+      ! list or capability root is a kind error, as in readStructPointer.
+      root = capnp_root_struct_why(msg, err, why)
       if (err /= CAPNP_OK) return
 
-      ! A null root is still a struct. capnp 1.4.0 canonicalizes it to an
+      ! A null root is still a struct. capnp 1.6.1 canonicalizes it to an
       ! empty struct pointer whose offset is -1, which is distinct from null.
       if (root%kind == CAPNP_PK_NULL) then
          allocate (bytes(0:7), stat=stat)

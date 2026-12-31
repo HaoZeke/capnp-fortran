@@ -24,9 +24,11 @@ contains
 
    subroutine collect_wire_parity(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(1))
+      allocate (testsuite(2))
       testsuite(1)%name = "text-anypointer-161"
       testsuite(1)%test => run_text_anypointer
+      testsuite(2)%name = "canon-root-kind-161"
+      testsuite(2)%test => run_canon_root_kind
    end subroutine collect_wire_parity
 
    subroutine check_(error, cond, name)
@@ -187,5 +189,57 @@ contains
       end if
       call capnp_dyn_free(schema)
    end subroutine run_text_anypointer
+
+   !> Canonical bytes of one framed message. An empty `want` means 1.6.1
+   !> throws; capnp-fortran then returns `want_err`.
+   subroutine canon_case(error, label, hex, want, want_err)
+      type(error_type), allocatable, intent(inout) :: error
+      character(len=*), intent(in) :: label, hex, want
+      integer, intent(in) :: want_err
+      type(capnp_message_t), target :: msg
+      integer(int8), allocatable :: bytes(:)
+      integer :: err
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(unhex(hex), msg, err)
+      call check_(error, err == CAPNP_OK, label//': frame')
+      if (allocated(error)) return
+      call capnp_canonicalize(msg, bytes, err)
+      if (len(want) == 0) then
+         call check_(error, err == want_err, label//': error code')
+      else
+         call check_(error, err == CAPNP_OK, label//': canonicalize')
+         if (.not. allocated(error)) then
+            call check_(error, size(bytes) == len(want)/2, label//': length')
+         end if
+         if (.not. allocated(error)) then
+            call check_(error, all(bytes == unhex(want)), label//': bytes')
+         end if
+      end if
+      call capnp_message_free(msg)
+   end subroutine canon_case
+
+   !> `AnyStruct::canonicalize` reads the root with readStructPointer, which
+   !> throws "Message contains non-struct pointer where struct pointer was
+   !> expected" for a list or capability root, also behind a far pointer.
+   subroutine run_canon_root_kind(error)
+      type(error_type), allocatable, intent(out) :: error
+      call canon_case(error, 'list of bits', &
+                      '000000000200000001000000290000001f00000000000000', '', CAPNP_ERR_KIND)
+      call canon_case(error, 'list of bytes', &
+                      '0000000003000000010000001400000001000000000000000200000000000000', '', &
+                      CAPNP_ERR_KIND)
+      call canon_case(error, 'double-far list', &
+                      '0200000001000000020000000200000006000000010000000200000002000000'// &
+                      '010000001400000001000000000000000200000000000000', '', CAPNP_ERR_KIND)
+      call canon_case(error, 'out-of-bounds list', '0000000001000000910100002a000000', '', &
+                      CAPNP_ERR_KIND)
+      call canon_case(error, 'capability', '00000000010000000300000000000000', '', CAPNP_ERR_KIND)
+      call canon_case(error, 'struct', '000000000200000000000000010000000900000000000000', &
+                      '00000000010000000900000000000000', CAPNP_OK)
+      call canon_case(error, 'far struct', &
+                      '00000000030000000a0000000000000000000000010000000900000000000000', &
+                      '00000000010000000900000000000000', CAPNP_OK)
+      call canon_case(error, 'null', '00000000010000000000000000000000', 'fcffffff00000000', CAPNP_OK)
+   end subroutine run_canon_root_kind
 
 end module test_wire_parity
