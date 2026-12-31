@@ -24,11 +24,13 @@ contains
 
    subroutine collect_wire_parity(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(2))
+      allocate (testsuite(3))
       testsuite(1)%name = "text-anypointer-161"
       testsuite(1)%test => run_text_anypointer
       testsuite(2)%name = "canon-root-kind-161"
       testsuite(2)%test => run_canon_root_kind
+      testsuite(3)%name = "is-canonical-segments-161"
+      testsuite(3)%test => run_is_canonical_segments
    end subroutine collect_wire_parity
 
    subroutine check_(error, cond, name)
@@ -241,5 +243,60 @@ contains
                       '00000000010000000900000000000000', CAPNP_OK)
       call canon_case(error, 'null', '00000000010000000000000000000000', 'fcffffff00000000', CAPNP_OK)
    end subroutine run_canon_root_kind
+
+   !> `MessageReader::isCanonical` of one framed message. A nonzero
+   !> `want_err` means 1.6.1 throws.
+   subroutine is_canon_case(error, label, hex, want, want_err)
+      type(error_type), allocatable, intent(inout) :: error
+      character(len=*), intent(in) :: label, hex
+      logical, intent(in) :: want
+      integer, intent(in) :: want_err
+      type(capnp_message_t), target :: msg
+      logical :: got
+      integer :: err
+      if (allocated(error)) return
+      call capnp_deserialize_bytes(unhex(hex), msg, err)
+      call check_(error, err == CAPNP_OK, label//': frame')
+      if (allocated(error)) return
+      got = capnp_is_canonical(msg, err)
+      call check_(error, err == want_err, label//': error code')
+      if (want_err == CAPNP_OK) call check_(error, got .eqv. want, label//': verdict')
+      call capnp_message_free(msg)
+   end subroutine is_canon_case
+
+   !> message.c++ returns false when segment 1 is nonempty, before it reads
+   !> the root, so an invalid root there is not an error. An empty segment 1
+   !> counts as absent, and later segments are not consulted.
+   subroutine run_is_canonical_segments(error)
+      type(error_type), allocatable, intent(out) :: error
+      call is_canon_case(error, 'segment sizes short of the data', &
+                         '0100000003000000090000000000000000000000010006000400000000000000'// &
+                         repeat('0', 208), .false., CAPNP_OK)
+      call is_canon_case(error, 'canonical root, second segment', &
+                         '0100000002000000010000000000000000000000010000000900000000000000'// &
+                         '0500000000000000', .false., CAPNP_OK)
+      call is_canon_case(error, 'out-of-bounds root, second segment', &
+                         '0100000001000000010000000000000090010000010000000500000000000000', &
+                         .false., CAPNP_OK)
+      call is_canon_case(error, 'empty second segment, third segment', &
+                         '0200000002000000000000000100000000000000010000000900000000000000'// &
+                         '0500000000000000', .true., CAPNP_OK)
+      call is_canon_case(error, 'out-of-bounds root, empty second segment', &
+                         '0200000001000000000000000100000090010000010000000500000000000000', &
+                         .false., CAPNP_ERR_BOUNDS)
+      call is_canon_case(error, 'out-of-bounds root', '00000000010000009001000001000000', &
+                         .false., CAPNP_ERR_BOUNDS)
+      call is_canon_case(error, 'far root', &
+                         '00000000030000000a0000000000000000000000010000000900000000000000', &
+                         .false., CAPNP_OK)
+      call is_canon_case(error, 'canonical root', '000000000200000000000000010000000900000000000000', &
+                         .true., CAPNP_OK)
+      call is_canon_case(error, 'canonical root, empty second segment', &
+                         '0100000002000000000000000000000000000000010000000900000000000000', &
+                         .true., CAPNP_OK)
+      call is_canon_case(error, 'far root into second segment', &
+                         '0100000001000000020000000000000002000000010000000000000001000000'// &
+                         '0900000000000000', .false., CAPNP_OK)
+   end subroutine run_is_canonical_segments
 
 end module test_wire_parity

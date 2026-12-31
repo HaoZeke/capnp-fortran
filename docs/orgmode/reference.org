@@ -645,8 +645,13 @@ canonical single segment (no segment table): preorder layout, trailing-zero
 truncation of data sections, uniform composite-element trimming.
 Byte-compatible with =capnp convert binary:canonical=. A capability pointer
 is =CAPNP_ERR_KIND= unless ~null_caps=.true.~, which writes it as null and
-sets =saw_cap=. =capnp_is_canonical (msg, err) result(logical)= checks a
-single-segment message without copying it.
+sets =saw_cap=. A root that is a list or a capability is =CAPNP_ERR_KIND=,
+as =getRoot<AnyStruct>= rejects it. =capnp_is_canonical (msg, err)
+result(logical)= checks a single-segment message without copying it. A
+nonempty second segment returns false with =CAPNP_OK= before any pointer
+is read, as in C++ =MessageReader::isCanonical=. An empty second segment
+counts as absent, and later segments are not read. =err= is set only when
+the walk of segment 0 meets a pointer that C++ fails to read.
 
 * Wire-level helpers (=capnp_endian=, =capnp_pointer=)
 
