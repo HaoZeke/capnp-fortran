@@ -647,6 +647,10 @@ contains
       type(capnp_ptr_t) :: root, scores
       integer(int64) :: v
       integer :: err, idx
+      ! `capnp convert json:canonical` of {"ubig":18446744073709551615}
+      ! from an x86-64 release build of capnp 1.6.1: an empty struct.
+      integer(int8), parameter :: two64_canon(8) = [-4_int8, -1_int8, -1_int8, -1_int8, &
+                                                    0_int8, 0_int8, 0_int8, 0_int8]
       if (.not. have_capnp()) then
          call schema_skip(error)
          return
@@ -709,21 +713,25 @@ contains
                       'exact: quoted uint16 low bits')
       call reject_json(error, schema, idx, '{"big":9223372036854775807}', &
                        'exact: reject unquoted int64 max')
-      call read_int(error, schema, idx, '{"ubig":18446744073709551615}', 'ubig', &
-                    -1_int64, 'exact: unquoted uint64 max')
-      call canon_u64_max(error, schema, idx, '{"ubig":18446744073709551615}', &
-                         'exact: unquoted uint64 max bytes')
-      call canon_u64_max(error, schema, idx, '{"ubig":18446744073709551616}', &
-                         'exact: unquoted 2^64 bytes')
+      call read_int(error, schema, idx, '{"ubig":18446744073709550591}', 'ubig', &
+                    -2048_int64, 'exact: unquoted uint64 below 2^64')
+      call reject_json(error, schema, idx, '{"ubig":18446744073709551615}', &
+                       'exact: reject unquoted uint64 max')
+      call soft_u64(error, schema, idx, '{"ubig":18446744073709551615}', 0_int64, &
+                    'exact: unquoted uint64 max', two64_canon)
+      call soft_u64(error, schema, idx, '{"ubig":18446744073709550592}', 0_int64, &
+                    'exact: unquoted 2^64 minus 1024', two64_canon)
+      call soft_u64(error, schema, idx, '{"ubig":18446744073709551616}', 0_int64, &
+                    'exact: unquoted 2^64', two64_canon)
       call reject_json(error, schema, idx, '{"big":9223372036854775808}', &
                        'exact: reject int64 overflow')
       call reject_json(error, schema, idx, '{"big":"-9223372036854775809"}', &
                        'exact: reject int64 min minus one')
       call reject_json(error, schema, idx, '{"ubig":18446744073709555712}', &
                        'exact: reject above 2^64')
-      call soft_u64(error, schema, idx, '{"ubig":18446744073709555712}', &
+      call soft_u64(error, schema, idx, '{"ubig":18446744073709555712}', -1_int64, &
                     'exact: above 2^64')
-      call soft_u64(error, schema, idx, '{"ubig":1e20}', 'exact: 1e20')
+      call soft_u64(error, schema, idx, '{"ubig":1e20}', -1_int64, 'exact: 1e20')
       call reject_json(error, schema, idx, '{"ubig":"-1"}', &
                        'exact: reject uint64 minus one')
       call match_capnp_json(error, schema, idx, '{"big":"9007199254740993"}', &
@@ -1043,44 +1051,19 @@ contains
       call capnp_message_free(decoded)
    end subroutine read_int
 
-   !> Canonical Sample whose Uint64 is 18446744073709551615.
-   !> The image is a struct pointer with 2 data words and 8 bytes of
-   !> 0xff. g++ 13.3 -O3 -march=native -DNDEBUG writes it and exits 0
-   !> for a double equal to 2^64. conda-forge capnp 1.4.0 casts that
-   !> double to 0 and exits 1, so the check does not call capnp.
-   subroutine canon_u64_max(error, schema, idx, js, label)
+   !> A Uint64 double at or above 2^64 stores expect and still fails.
+   !> capnp 1.6.1 keeps 0 for 2^64 and Uint64 max above it.
+   !> With want, the canonical bytes are compared with want instead of
+   !> the capnp on PATH. For a double equal to 2^64, capnp casts it to
+   !> uint64_t, which is undefined. An x86-64 release build gives 0, and
+   !> an aarch64 or s390x build gives Uint64 max and accepts the value.
+   subroutine soft_u64(error, schema, idx, js, expect, label, want)
       type(error_type), allocatable, intent(inout) :: error
       type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       character(len=*), intent(in) :: js, label
-      type(capnp_message_t), target :: decoded
-      integer(int8), allocatable :: ours(:)
-      integer(int8) :: want(24)
-      integer :: err, i
-      if (allocated(error)) return
-      want = 0_int8
-      want(5) = 2_int8
-      do i = 17, 24
-         want(i) = -1_int8
-      end do
-      call capnp_json_decode(schema, idx, js, decoded, err)
-      call check_(error, err == CAPNP_OK, label//': decode')
-      if (allocated(error)) then
-         call capnp_message_free(decoded)
-         return
-      end if
-      call capnp_canonicalize(decoded, ours, err)
-      call check_(error, err == CAPNP_OK .and. allocated(ours), label//': canonical')
-      if (.not. allocated(error)) call check_(error, same_i8(ours, want), label)
-      call capnp_message_free(decoded)
-   end subroutine canon_u64_max
-
-   !> A double above 2^64 saturates to Uint64 max and still fails.
-   subroutine soft_u64(error, schema, idx, js, label)
-      type(error_type), allocatable, intent(inout) :: error
-      type(capnp_dyn_schema_t), intent(inout) :: schema
-      integer, intent(in) :: idx
-      character(len=*), intent(in) :: js, label
+      integer(int64), intent(in) :: expect
+      integer(int8), intent(in), optional :: want(:)
       type(capnp_message_t), target :: decoded
       type(capnp_ptr_t) :: root
       integer(int8), allocatable :: ours(:), ref(:)
@@ -1093,8 +1076,14 @@ contains
       root = capnp_root(decoded, err)
       v = 0_int64
       if (err == CAPNP_OK) v = capnp_dyn_get_int(schema, idx, root, 'ubig', err)
-      call check_(error, err == CAPNP_OK .and. v == -1_int64, label//': saturates')
+      call check_(error, err == CAPNP_OK .and. v == expect, label//': stored value')
       call capnp_canonicalize(decoded, ours, err)
+      if (present(want)) then
+         call check_(error, err == CAPNP_OK .and. allocated(ours), label//': canonical')
+         if (.not. allocated(error)) call check_(error, same_i8(ours, want), label//': canonical')
+         call capnp_message_free(decoded)
+         return
+      end if
       call spit(tmp//'/over.json', js, err)
       if (.not. sh('INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
          //' && capnp convert -I"$INC" json:canonical schema/codec.capnp Sample < ' &
@@ -3685,9 +3674,14 @@ contains
          'cmp_in json:text Num "{\"big\":1e400}"'//achar(10)// &
          'cmp_in json:text Num "{\"ubig\":-1}"'//achar(10)// &
          'cmp_in json:text Num "{\"ubig\":1e20}"'//achar(10)// &
-         ! C++ 1.4.0 casts the rounded 2^64 double to uint64_t. That is
-         ! undefined behaviour, so compiler and target choices disagree.
+         ! C++ casts the rounded 2^64 double to uint64_t. That is undefined
+         ! behaviour; an x86-64 release build gives 0 and fails the round trip.
+         'if [ "$(uname -m)" = x86_64 ]; then'//achar(10)// &
+         'cmp_in json:text Num "{\"ubig\":18446744073709551615}"'//achar(10)// &
+         'cmp_in json:text Num "{\"ubig\":18446744073709550592}"'//achar(10)// &
+         'else'//achar(10)// &
          'echo "skip: json UInt64 2^64 has undefined C++ conversion" >> '//tmp//'/parity.skip'//achar(10)// &
+         'fi'//achar(10)// &
          'cmp_in json:text Num "{\"i8\":128}"'//achar(10)// &
          'cmp_in json:text Num "{\"i8\":9223372036854775808}"'//achar(10)// &
          'cmp_in json:text Num "{\"i8\":\"128\"}"'//achar(10)// &
