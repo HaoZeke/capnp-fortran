@@ -318,7 +318,9 @@ and capnp-C++:
 
 The RPC tier is protocol-tested against a running capnp-C++ (`libcapnp-rpc`)
 peer in the interop suite: the Fortran vat bootstraps an `EzRpcServer`
-over TCP and calls it, pipelined and settled.
+over TCP and calls it, pipelined and settled. It also calls
+`Persistent.save` on a C++ vat, restores the saved reference, and checks
+that each step matches the C++ client.
 
 `rpc_byte_stream_t` is the transport boundary used by RPC connections.
 Applications can implement its exact-read, exact-write, readiness, and
