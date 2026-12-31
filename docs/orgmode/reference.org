@@ -150,7 +150,7 @@ the =target= attribute.
 | =capnp_arena_alloc= | =(msg, nwords, seg_idx, byte_off, err [, from_seg])= | allocate =nwords=. =from_seg= prefers that segment |
 | =capnp_arena_alloc_in= | =(msg, seg_idx, nwords, byte_off, err)= | allocate inside segment =seg_idx= |
 | =capnp_arena_take_pad= | =(msg, seg, word, pad_off) result(logical)= | claim a reserved landing-pad word |
-| =capnp_segment_view= | =(seg, buf, nbytes)= | alias caller bytes. The buffer outlives the message. =owned= stays false |
+| =capnp_segment_view= | =(seg, buf, nbytes)= | alias caller bytes. The buffer outlives the message and is contiguous; any other buffer leaves the segment empty and releases its previous storage. =owned= stays false |
 | =capnp_grown_segment_bytes= | =(prev_bytes, need) result(int64)= | next heuristic segment capacity in bytes |
 | =capnp_message_nbytes= | =(msg) result(int64)= | sum of each segment's =len= |
 | =capnp_host_count_ok= | =(n, nbytes) result(logical)= | =n= and =nbytes= are non-negative and =n= is at most =nbytes= |
@@ -408,7 +408,7 @@ A blob outside the segment returns =CAPNP_ERR_BOUNDS=.
 |-----------+-----------+-------|
 | =capnp_serialize_bytes= | =(msg, bytes, err)= | segment table + segments |
 | =capnp_deserialize_bytes= | =(bytes, msg, err [, traversal_words, depth_limit, options])= | copies segments; frees =msg= first. =options= is =capnp_reader_options_t=; explicit limits override it |
-| =capnp_deserialize_view= | =(bytes, msg, err [, ...])= | zero-copy: segments alias the caller's =target= buffer |
+| =capnp_deserialize_view= | =(bytes, msg, err [, ...])= | zero-copy: segments alias the caller's contiguous =target= buffer; any other buffer gives =CAPNP_ERR_ARG= |
 | =capnp_serialize_packed_bytes= | =(msg, bytes, err)= | packed framing |
 | =capnp_deserialize_packed_bytes= | =(bytes, msg, err [, traversal_words, depth_limit, options])= | packed framing |
 | =capnp_write_file= / =capnp_read_file= | =(path, bytes, err)= | raw byte I/O |

@@ -521,7 +521,7 @@ contains
 
    !> Alias a caller buffer slice as a read-only segment (zero-copy). The
    !> buffer must stay allocated, unmoved, and targeted for the message's
-   !> lifetime.
+   !> lifetime. A non-contiguous buffer leaves the segment empty.
    subroutine capnp_segment_view(seg, buf, nbytes)
       type(capnp_segment_t), intent(inout) :: seg
       integer(int8), intent(in), pointer :: buf(:)
@@ -538,6 +538,13 @@ contains
       seg%raw = c_null_ptr
       seg%cap = 0_int64
       if (.not. associated(buf)) then
+         seg%len = 0_int64
+         return
+      end if
+      ! The segment is raw plus cap bytes, which holds the elements of buf
+      ! only when they are contiguous. A buffer of 0 or 1 elements always
+      ! is, which some compilers report only for a unit stride.
+      if (size(buf, kind=int64) > 1_int64 .and. .not. is_contiguous(buf)) then
          seg%len = 0_int64
          return
       end if

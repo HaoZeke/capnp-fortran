@@ -69,7 +69,11 @@ Readers already use their configured depth limit, whose default is 64.
 =capnp_deserialize_view= and =capnp_segment_view= alias your buffer.
 =owned= stays false, and =capnp_message_free= does not deallocate
 that buffer. The buffer must stay allocated and unmoved until you
-drop every handle into the message. Walking the view still uses the
+drop every handle into the message. The buffer must also be
+contiguous, which a buffer of 0 or 1 elements always is.
+=capnp_deserialize_view= refuses any other buffer with
+=CAPNP_ERR_ARG=, and =capnp_segment_view= leaves the segment empty
+and releases its previous storage. Walking the view still uses the
 reader traversal budget and depth limit.
 
 A second =capnp_segment_view= call can give a segment a shorter
