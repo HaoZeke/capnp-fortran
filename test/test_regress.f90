@@ -2465,45 +2465,20 @@ contains
 
 
    !> A chain of 100 nested groups still clears. Groups add no pointer
-   !> nesting, so the reader limit of 64 does not apply, and capnp 1.4.0
-   !> compiles the same schema.
+   !> nesting, so the reader limit of 64 does not apply. capnp 1.6.1 stops
+   !> parsing that schema at 64 levels, so test/fixtures/deep-group-clear.cgr.bin
+   !> is its request for test/fixtures/deep/group-clear.capnp with the chain
+   !> repeated (scripts/gen-deep-schema.sh).
    subroutine run_group_clear_depth(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
-      character(len=:), allocatable :: src
       integer(int8), allocatable :: bytes(:)
-      integer :: err, idx, i
-      if (.not. capnp_bin()) then
-         call schema_skip(error)
-         return
-      end if
-      if (.not. sh('mkdir -p '//tmp)) then
-         call test_failed(error, 'mkdir')
-         return
-      end if
-      src = '@0x8e9c0b1a2d3f4051;'//achar(10)// &
-            'struct Deep {'//achar(10)// &
-            '  union {'//achar(10)// &
-            '    nest :group {'//achar(10)
-      do i = 1, 100
-         src = src//'      g :group {'//achar(10)
-      end do
-      src = src//'        n @0 :Int32;'//achar(10)
-      do i = 1, 100
-         src = src//'      }'//achar(10)
-      end do
-      src = src//'    }'//achar(10)// &
-            '    other @1 :Void;'//achar(10)// &
-            '  }'//achar(10)// &
-            '}'//achar(10)
-      call spit(tmp//'/deep.capnp', src, err)
-      if (.not. sh('capnp compile -o- '//tmp//'/deep.capnp > '//tmp//'/deep.cgr')) then
-         call test_failed(error, 'group-depth: compile')
-         return
-      end if
-      call capnp_read_file(tmp//'/deep.cgr', bytes, err)
+      integer :: err, idx
+      call capnp_read_file('test/fixtures/deep-group-clear.cgr.bin', bytes, err)
+      call check_(error, err == CAPNP_OK, 'group-depth: read')
+      if (allocated(error)) return
       call capnp_dyn_load(schema, bytes, err)
       idx = capnp_dyn_find(schema, 'Deep', err)
       call check_(error, err == CAPNP_OK .and. idx > 0, 'group-depth: schema')
@@ -4724,7 +4699,7 @@ contains
          //' && test -x ./build/schema-request' &
          //' && INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
          //' && SRC="${CAPNP_SRC:-}"' &
-         //' && if [ -z "$SRC" ]; then SRC=$(cd "$(dirname "$(command -v capnp)")/../../src/capnproto-c++-1.4.0/src" && pwd); fi' &
+         //' && if [ -z "$SRC" ]; then SRC=$(cd "$(dirname "$(command -v capnp)")/../../src/capnproto-c++-1.6.1/src" && pwd); fi' &
          //' && test -f "$SRC/capnp/test.capnp"' &
          //' && printf ''(int32Field = 1)\n'' | capnp convert -I"$SRC" text:binary' &
          //' "$SRC/capnp/test.capnp" TestAllTypes > '//tmp//'/ref.bin' &
@@ -4835,16 +4810,21 @@ contains
       end if
    end subroutine run_json_value_object
 
-   !> Text nested 70 deep is a parse error. binary:json of the value the
-   !> C++ tool built from that text still follows the message depth limit.
+   !> Text nested 70 deep is a parse error for capnpf, as for capnp 1.6.1.
+   !> A capnp older than 1.5.0 has no lexer limit, so its verdict is only
+   !> compared from 1.5.0 on. binary:json of that value,
+   !> test/fixtures/json-value-depth70.bin from scripts/gen-deep-schema.sh,
+   !> still follows the message depth limit.
    subroutine run_json_value_depth(error)
       type(error_type), allocatable, intent(out) :: error
+      character(len=1) :: lexer
       if (.not. have_capnp()) then
          call schema_skip(error)
          return
       end if
-      if (.not. sh('mkdir -p '//tmp//' && '//cap_setup() &
-         //' && export CAP INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
+      lexer = merge('1', '0', capnp_at_least(5, 0))
+      if (.not. sh('mkdir -p '//tmp//' && '//cap_setup()//' && LEXER64='//lexer &
+         //' && export CAP LEXER64 INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
          //' && python3 - <<''PY'''//achar(10)// &
          'import os, subprocess, sys'//achar(10)// &
          'inc = os.environ["INC"]; cap = os.environ["CAP"]'//achar(10)// &
@@ -4857,12 +4837,12 @@ contains
          '    p = subprocess.run([tool, *args], input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)'//achar(10)// &
          '    return p.returncode, p.stdout'//achar(10)// &
          'args = ["convert", "--quiet", "-I", inc, "text:binary", j, "Value"]'//achar(10)// &
-         'ref = run("capnp", args, raw)'//achar(10)// &
-         'if ref[0] != 0: sys.exit(2)'//achar(10)// &
-         'got = run(cap, args, raw)'//achar(10)// &
-         'if got[0] == 0: sys.exit(1)'//achar(10)// &
+         'if run(cap, args, raw)[0] == 0: sys.exit(1)'//achar(10)// &
+         'if os.environ["LEXER64"] == "1" and run("capnp", args, raw)[0] == 0: sys.exit(1)'//achar(10)// &
+         'root = os.environ.get("CAPNP_FORTRAN_ROOT", ".")'//achar(10)// &
+         'with open(root + "/test/fixtures/json-value-depth70.bin", "rb") as f: deep = f.read()'//achar(10)// &
          'args = ["convert", "--quiet", "-I", inc, "binary:json", "--short", j, "Value"]'//achar(10)// &
-         'if run("capnp", args, ref[1]) != run(cap, args, ref[1]): sys.exit(1)'//achar(10)// &
+         'if run("capnp", args, deep) != run(cap, args, deep): sys.exit(1)'//achar(10)// &
          'PY')) then
          call test_failed(error, 'json value depth')
       end if

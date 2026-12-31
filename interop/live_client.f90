@@ -1,4 +1,4 @@
-!> Drop a capability that a C++ 1.4.0 peer resolved a promise to.
+!> Drop a capability that a C++ 1.6.1 peer resolved a promise to.
 !> The peer's live count must fall to zero.
 program live_client
    use capnp

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regression for the schema-compiler gaps. Each case fails on the base
-# emitter and matches Cap'n Proto C++ 1.4.0 after the fix.
+# emitter and matches Cap'n Proto C++ 1.6.1 after the fix.
 set -euo pipefail
 
 START=$PWD
@@ -477,7 +477,7 @@ cmp_out() {
   fi
 }
 
-# The schema is valid for Cap'n Proto C++ 1.4.0: capnp generates the C++ code
+# The schema is valid for Cap'n Proto C++ 1.6.1: capnp generates the C++ code
 # and g++ accepts it. Each case calls this before it checks the Fortran side.
 cxx_ok() {
   local f

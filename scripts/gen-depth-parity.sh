@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate depth goldens with Cap'n Proto C++ 1.4.0.
+# Regenerate depth goldens with Cap'n Proto C++ 1.6.1.
 #
 # test/fixtures/depth-totals.bin is four little-endian word counts for
 # chains of 1024, 1025, 1026, and 5000 structs. depth-copy-1026.bin is
@@ -38,9 +38,9 @@ CHECK=0
 
 ver="$(capnp --version)"
 case "$ver" in
-  *"1.4.0"*) ;;
+  *"1.6.1"*) ;;
   *)
-    echo "gen-depth-parity: need Cap'n Proto 1.4.0, have $ver" >&2
+    echo "gen-depth-parity: need Cap'n Proto 1.6.1, have $ver" >&2
     exit 1
     ;;
 esac

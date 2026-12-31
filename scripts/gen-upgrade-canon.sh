@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate builder-upgrade goldens with Cap'n Proto C++ 1.4.0.
+# Regenerate builder-upgrade goldens with Cap'n Proto C++ 1.6.1.
 #
 # test/fixtures/upgrade-*.canonical.bin and upgrade-*.framed.bin are what
 # the suite compares a widened builder against. Pass --check to compile
@@ -37,9 +37,9 @@ CHECK=0
 
 ver="$(capnp --version)"
 case "$ver" in
-  *"1.4.0"*) ;;
+  *"1.6.1"*) ;;
   *)
-    echo "gen-upgrade-canon: need Cap'n Proto 1.4.0, have $ver" >&2
+    echo "gen-upgrade-canon: need Cap'n Proto 1.6.1, have $ver" >&2
     exit 1
     ;;
 esac

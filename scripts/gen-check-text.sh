@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate the 1.4.0 error-text golden.
+# Regenerate the 1.6.1 error-text golden.
 #
 # test/fixtures/check-text.txt holds one record per (check site, operation).
 # test/fixtures/check-precedence.txt holds every operation, pointer shape,
@@ -8,7 +8,7 @@
 # landing pad is another far pointer, with the layout.c++ line of the
 # check. test/fixtures/check-copy-bytes.txt holds the flat bytes of a
 # successful setRoot. All four are from a source build of Cap'n Proto
-# 1.4.0. Pass --check to compile the generator and fail when a fresh run
+# 1.6.1. Pass --check to compile the generator and fail when a fresh run
 # differs.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -45,9 +45,9 @@ CHECK=0
 
 ver="$(capnp --version)"
 case "$ver" in
-  *"1.4.0"*) ;;
+  *"1.6.1"*) ;;
   *)
-    echo "gen-check-text: need Cap'n Proto 1.4.0, have $ver" >&2
+    echo "gen-check-text: need Cap'n Proto 1.6.1, have $ver" >&2
     exit 1
     ;;
 esac

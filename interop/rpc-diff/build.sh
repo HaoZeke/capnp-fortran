@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the RPC differential checker: the raw driver, the C++ RpcSystem
 # peer and the Fortran peer. Run it inside the interop pixi environment,
-# which pins Cap'n Proto 1.4.0:
+# which pins Cap'n Proto 1.6.1:
 #
 #   pixi run -e interop bash interop/rpc-diff/build.sh [outdir]
 #
@@ -22,8 +22,8 @@ FFLAGS=${FFLAGS:--O1 -g -fno-omit-frame-pointer}
 
 ver=$(capnp --version)
 case "$ver" in
-  *" 1.4.0") ;;
-  *) echo "build.sh: expected Cap'n Proto 1.4.0, found: $ver" >&2; exit 1 ;;
+  *" 1.6.1") ;;
+  *) echo "build.sh: expected Cap'n Proto 1.6.1, found: $ver" >&2; exit 1 ;;
 esac
 
 mkdir -p "$OUT/gen" "$OUT/f"

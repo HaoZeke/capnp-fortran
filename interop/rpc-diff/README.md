@@ -1,7 +1,7 @@
 # RPC differential checker
 
 A developer tool that plays the same raw RPC script against a Cap'n
-Proto C++ 1.4.0 `RpcSystem` peer and against a Fortran peer built on
+Proto C++ 1.6.1 `RpcSystem` peer and against a Fortran peer built on
 `capnp_rpc`, then compares what the two peers send back. It is not
 part of `fpm test` or `meson test`: one run takes a minute or more
 and opens loopback TCP ports.
