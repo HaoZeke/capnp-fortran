@@ -30,9 +30,11 @@ contains
 
    subroutine collect_reflect(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(1))
+      allocate (testsuite(2))
       testsuite(1)%name = "reflect-annotations"
       testsuite(1)%test => run_annotations
+      testsuite(2)%name = "reflect-init-pointers"
+      testsuite(2)%test => run_init_pointers
    end subroutine collect_reflect
 
    subroutine check_(error, cond, name)
@@ -249,5 +251,116 @@ contains
       call check_(error, node_which(schema%nodes(idle_p)) == NODE_STRUCT, 'ann: idle params node')
       call capnp_dyn_free(schema)
    end subroutine run_annotations
+
+   !> Holder built through capnp_dyn_init_struct and capnp_dyn_init_list
+   !> only. Without the AnyPointer field the bytes equal `capnp encode`.
+   !> With it they equal the probe's DynamicStruct init.
+   subroutine run_init_pointers(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_dyn_schema_t), target :: schema
+      integer(int8), allocatable :: want(:), got(:), cw(:), cg(:)
+      type(capnp_message_t), target :: rd
+      integer :: err, any_case
+      logical :: ok
+
+      call load_cgr(error, CGR, schema, ok)
+      if (.not. ok) return
+      do any_case = 0, 1
+         if (any_case == 0) then
+            call capnp_read_file('test/fixtures/reflect-holder.bin', want, err)
+         else
+            call capnp_read_file('test/fixtures/reflect-holder-any.bin', want, err)
+         end if
+         call check_(error, err == CAPNP_OK, 'init: fixture read')
+         call build_holder(error, schema, any_case == 1, got)
+         if (allocated(error)) exit
+         call check_(error, size(got) == size(want), 'init: byte count matches 1.6.1')
+         if (allocated(error)) exit
+         call check_(error, all(got == want), 'init: bytes match 1.6.1')
+         call capnp_deserialize_bytes(want, rd, err)
+         call capnp_canonicalize(rd, cw, err)
+         call capnp_deserialize_bytes(got, rd, err)
+         call capnp_canonicalize(rd, cg, err)
+         call check_(error, err == CAPNP_OK .and. size(cw) == size(cg), 'init: canonical size')
+         if (allocated(error)) exit
+         call check_(error, all(cw == cg), 'init: canonical bytes match 1.6.1')
+      end do
+      call capnp_message_free(rd)
+      call capnp_dyn_free(schema)
+   end subroutine run_init_pointers
+
+   subroutine build_holder(error, schema, with_any, bytes)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_dyn_schema_t), intent(inout), target :: schema
+      logical, intent(in) :: with_any
+      integer(int8), allocatable, intent(out) :: bytes(:)
+      type(capnp_message_t), target :: msg, tmp
+      type(capnp_ptr_t) :: root, q, e
+      integer :: err, h, pt, k
+      character(len=*), parameter :: nm = 'holder'
+      integer(int8), parameter :: blob(5) = [-34_int8, -83_int8, -66_int8, -17_int8, 0_int8]
+
+      h = capnp_dyn_find(schema, 'Holder', err)
+      pt = capnp_dyn_find(schema, 'Point', err)
+      call capnp_message_init_builder(msg, err)
+      root = capnp_dyn_new_root(schema, h, msg, err)
+      call check_(error, err == CAPNP_OK, 'init: root')
+
+      q = capnp_dyn_init_struct(schema, h, root, 'child', err)
+      call check_(error, err == CAPNP_OK .and. q%kind == CAPNP_PK_STRUCT, 'init: struct field')
+      call capnp_dyn_set_int(schema, pt, q, 'x', 5_int64, err)
+      call capnp_dyn_set_int(schema, pt, q, 'y', -6_int64, err)
+
+      q = capnp_dyn_init_list(schema, h, root, 'ints', 3_int64, err)
+      call check_(error, err == CAPNP_OK .and. q%esize == CAPNP_SZ_FOUR, 'init: List(Int32)')
+      call capnp_list_set_i32(q, 0_int64, 1_int32, err)
+      call capnp_list_set_i32(q, 1_int64, -2_int32, err)
+      call capnp_list_set_i32(q, 2_int64, 2147483647_int32, err)
+
+      q = capnp_dyn_init_list(schema, h, root, 'texts', 3_int64, err)
+      call check_(error, err == CAPNP_OK .and. q%esize == CAPNP_SZ_PTR, 'init: List(Text)')
+      call capnp_list_set_text(q, 0, 'one', err)
+      call capnp_list_set_text(q, 1, '', err)
+      call capnp_list_set_text(q, 2, 'three', err)
+
+      q = capnp_dyn_init_list(schema, h, root, 'points', 2_int64, err)
+      call check_(error, err == CAPNP_OK .and. q%esize == CAPNP_SZ_COMPOSITE .and. &
+                  q%dwords == 1 .and. q%pwords == 0, 'init: List(Point) sized from the schema')
+      do k = 0, 1
+         e = capnp_list_get_struct(q, k, err)
+         call capnp_dyn_set_int(schema, pt, e, 'x', int(2*k + 1, int64), err)
+         call capnp_dyn_set_int(schema, pt, e, 'y', int(2*k + 2, int64), err)
+      end do
+
+      q = capnp_dyn_init_list(schema, h, root, 'name', int(len(nm), int64), err)
+      call check_(error, err == CAPNP_OK .and. q%nelem == len(nm) + 1, 'init: Text with its NUL')
+      do k = 1, len(nm)
+         call capnp_list_set_i8(q, int(k - 1, int64), int(iachar(nm(k:k)), int8), err)
+      end do
+
+      q = capnp_dyn_init_list(schema, h, root, 'blob', 5_int64, err)
+      call check_(error, err == CAPNP_OK .and. q%nelem == 5_int64, 'init: Data')
+      do k = 1, 5
+         call capnp_list_set_i8(q, int(k - 1, int64), blob(k), err)
+      end do
+
+      if (with_any) then
+         q = capnp_dyn_init_struct(schema, h, root, 'any', err)
+         call check_(error, err == CAPNP_OK .and. q%kind == CAPNP_PK_NULL, 'init: AnyPointer cleared')
+         call capnp_message_init_builder(tmp, err)
+         e = capnp_new_struct(tmp, node_struct_data_words(schema%nodes(pt)), &
+                              node_struct_pointer_count(schema%nodes(pt)), err)
+         call capnp_dyn_set_int(schema, pt, e, 'x', 7_int64, err)
+         call capnp_dyn_set_int(schema, pt, e, 'y', 8_int64, err)
+         call capnp_dyn_setp(schema, h, root, 'any', e, err)
+         call check_(error, err == CAPNP_OK, 'init: AnyPointer takes a Point')
+         call capnp_message_free(tmp)
+      end if
+
+      call capnp_dyn_set_int(schema, h, root, 'count', 9_int64, err)
+      call check_(error, err == CAPNP_OK, 'init: scalar after pointers')
+      call capnp_serialize_bytes(msg, bytes, err)
+      call capnp_message_free(msg)
+   end subroutine build_holder
 
 end module test_reflect
