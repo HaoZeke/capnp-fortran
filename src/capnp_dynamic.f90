@@ -430,7 +430,8 @@ contains
       integer, intent(out) :: err
       type(capnp_dyn_brand_t), intent(in), optional :: parent
       type(capnp_ptr_t) :: raw, scopes, scope, bindings, binding
-      integer(int64) :: i, j, nsc, nb
+      integer(int64) :: i, j, nsc, nb, ns
+      type(capnp_dyn_brand_scope_t), allocatable :: kept(:)
       integer :: stat, k
       err = CAPNP_OK
       if (allocated(brand%scopes)) deallocate (brand%scopes)
@@ -469,42 +470,43 @@ contains
          err = CAPNP_ERR_ALLOC
          return
       end if
+      ns = 0_int64
       do i = 0_int64, nsc - 1_int64
          scope = capnp_list_get_struct(scopes, int(i), err)
          if (err /= CAPNP_OK) return
-         brand%scopes(i + 1)%id = scope_scope_id(scope)
+         ! SchemaLoader makeBranded skips a scope with an unknown tag.
+         if (scope_which(scope) /= SCOPE_INHERIT .and. scope_which(scope) /= SCOPE_BIND) cycle
+         ns = ns + 1_int64
+         brand%scopes(ns)%id = scope_scope_id(scope)
          select case (scope_which(scope))
          case (SCOPE_INHERIT)
-            brand%scopes(i + 1)%inherited = .true.
+            brand%scopes(ns)%inherited = .true.
             k = 0
-            if (present(parent)) k = dyn_brand_scope(parent, brand%scopes(i + 1)%id)
+            if (present(parent)) k = dyn_brand_scope(parent, brand%scopes(ns)%id)
             if (k > 0) then
-               brand%scopes(i + 1) = parent%scopes(k)
-               if (.not. allocated(brand%scopes(i + 1)%bindings)) then
-                  allocate (brand%scopes(i + 1)%bindings(0), stat=stat)
+               brand%scopes(ns) = parent%scopes(k)
+               if (.not. allocated(brand%scopes(ns)%bindings)) then
+                  allocate (brand%scopes(ns)%bindings(0), stat=stat)
                   if (stat /= 0) then
                      err = CAPNP_ERR_ALLOC
                      return
                   end if
                end if
-               do j = 1_int64, size(brand%scopes(i + 1)%bindings, kind=int64)
-                  associate (b => brand%scopes(i + 1)%bindings(j))
+               do j = 1_int64, size(brand%scopes(ns)%bindings, kind=int64)
+                  associate (b => brand%scopes(ns)%bindings(j))
                      if (.not. b%unbound .and. b%resolved_which /= -1) b%settled = .true.
                   end associate
                end do
                cycle
             end if
-            allocate (brand%scopes(i + 1)%bindings(0), stat=stat)
+            allocate (brand%scopes(ns)%bindings(0), stat=stat)
             if (stat /= 0) then
                err = CAPNP_ERR_ALLOC
                return
             end if
             cycle
-         case (SCOPE_BIND)
-            brand%scopes(i + 1)%inherited = .false.
          case default
-            err = CAPNP_ERR_KIND
-            return
+            brand%scopes(ns)%inherited = .false.
          end select
          bindings = scope_bindings(scope, err)
          if (err /= CAPNP_OK) return
@@ -513,7 +515,7 @@ contains
             err = CAPNP_ERR_ALLOC
             return
          end if
-         allocate (brand%scopes(i + 1)%bindings(nb), stat=stat)
+         allocate (brand%scopes(ns)%bindings(nb), stat=stat)
          if (stat /= 0) then
             err = CAPNP_ERR_ALLOC
             return
@@ -521,27 +523,34 @@ contains
          do j = 0_int64, nb - 1_int64
             binding = capnp_list_get_struct(bindings, int(j), err)
             if (err /= CAPNP_OK) return
+            ! An unknown binding tag reads as AnyPointer, like an unbound one.
             select case (binding_which(binding))
-            case (BINDING_UNBOUND)
-               brand%scopes(i + 1)%bindings(j + 1)%unbound = .true.
             case (BINDING_BOUND_TYPE)
-               brand%scopes(i + 1)%bindings(j + 1)%unbound = .false.
-               brand%scopes(i + 1)%bindings(j + 1)%type = binding_type(binding, err)
+               brand%scopes(ns)%bindings(j + 1)%unbound = .false.
+               brand%scopes(ns)%bindings(j + 1)%type = binding_type(binding, err)
                if (err /= CAPNP_OK) return
                if (present(parent)) then
-                  call dyn_resolve_type(parent, brand%scopes(i + 1)%bindings(j + 1)%type, 0, &
-                                        brand%scopes(i + 1)%bindings(j + 1)%resolved_which, &
-                                        brand%scopes(i + 1)%bindings(j + 1)%resolved_id, err)
+                  call dyn_resolve_type(parent, brand%scopes(ns)%bindings(j + 1)%type, 0, &
+                                        brand%scopes(ns)%bindings(j + 1)%resolved_which, &
+                                        brand%scopes(ns)%bindings(j + 1)%resolved_id, err)
                   if (err /= CAPNP_OK) return
-                  brand%scopes(i + 1)%bindings(j + 1)%settled = &
-                     brand%scopes(i + 1)%bindings(j + 1)%resolved_which /= -1
+                  brand%scopes(ns)%bindings(j + 1)%settled = &
+                     brand%scopes(ns)%bindings(j + 1)%resolved_which /= -1
                end if
             case default
-               err = CAPNP_ERR_KIND
-               return
+               brand%scopes(ns)%bindings(j + 1)%unbound = .true.
             end select
          end do
       end do
+      if (ns < nsc) then
+         allocate (kept(ns), stat=stat)
+         if (stat /= 0) then
+            err = CAPNP_ERR_ALLOC
+            return
+         end if
+         kept = brand%scopes(1:ns)
+         call move_alloc(kept, brand%scopes)
+      end if
       if (.not. present(parent)) call dyn_resolve_brand(brand, err)
    end subroutine capnp_dyn_load_brand
 
@@ -3056,8 +3065,139 @@ contains
             call dyn_check_annotation(chk, schema%nodes(i), err)
          end select
          if (err /= CAPNP_OK) return
+         call dyn_check_deps(schema%nodes(i), err)
+         if (err /= CAPNP_OK) return
       end do
    end subroutine dyn_validate_nodes
+
+   !> SchemaLoader::load builds the default-brand dependencies of each
+   !> node (makeBrandedDependencies): slot types, the constant type, and
+   !> the superclass, parameter and result brands. makeDep reaches
+   !> KJ_UNREACHABLE, and load throws, for a Type or AnyPointer tag it
+   !> does not know on that walk. The validator alone allows those tags.
+   subroutine dyn_check_deps(node, err)
+      type(capnp_ptr_t), intent(in) :: node
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: items, item, typ
+      integer :: n, i
+      err = CAPNP_OK
+      select case (node_which(node))
+      case (NODE_STRUCT)
+         items = node_struct_fields(node, err)
+         if (err /= CAPNP_OK) return
+         call dyn_bounded_list(items, n, err)
+         if (err /= CAPNP_OK) return
+         do i = 0, n - 1
+            item = capnp_list_get_struct(items, i, err)
+            if (err /= CAPNP_OK) return
+            if (field_which(item) /= FIELD_SLOT) cycle
+            typ = field_slot_type(item, err)
+            if (err /= CAPNP_OK) return
+            call dyn_dep_type(typ, 0, err)
+            if (err /= CAPNP_OK) return
+         end do
+      case (NODE_CONST)
+         typ = node_const_type(node, err)
+         if (err /= CAPNP_OK) return
+         call dyn_dep_type(typ, 0, err)
+      case (NODE_INTERFACE)
+         items = node_interface_superclasses(node, err)
+         if (err /= CAPNP_OK) return
+         call dyn_bounded_list(items, n, err)
+         if (err /= CAPNP_OK) return
+         do i = 0, n - 1
+            item = capnp_list_get_struct(items, i, err)
+            if (err /= CAPNP_OK) return
+            typ = capnp_getp(item, 0, err)
+            if (err /= CAPNP_OK) return
+            call dyn_dep_brand(typ, 0, err)
+            if (err /= CAPNP_OK) return
+         end do
+         items = node_interface_methods(node, err)
+         if (err /= CAPNP_OK) return
+         call dyn_bounded_list(items, n, err)
+         if (err /= CAPNP_OK) return
+         do i = 0, n - 1
+            item = capnp_list_get_struct(items, i, err)
+            if (err /= CAPNP_OK) return
+            typ = method_param_brand(item, err)
+            if (err /= CAPNP_OK) return
+            call dyn_dep_brand(typ, 0, err)
+            if (err /= CAPNP_OK) return
+            typ = method_result_brand(item, err)
+            if (err /= CAPNP_OK) return
+            call dyn_dep_brand(typ, 0, err)
+            if (err /= CAPNP_OK) return
+         end do
+      end select
+   end subroutine dyn_check_deps
+
+   !> One makeDep step on a Type. A brand recurses through its bound types.
+   recursive subroutine dyn_dep_type(typ, depth, err)
+      type(capnp_ptr_t), intent(in) :: typ
+      integer, intent(in) :: depth
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: child
+      err = CAPNP_OK
+      if (depth > SCHEMA_WALK_LIMIT) then
+         err = CAPNP_ERR_DEPTH
+         return
+      end if
+      if (typ%kind == CAPNP_PK_NULL) return
+      select case (type_which(typ))
+      case (TYPE_VOID:TYPE_DATA)
+      case (TYPE_STRUCT, TYPE_ENUM, TYPE_INTERFACE)
+         child = type_brand(typ, err)
+         if (err /= CAPNP_OK) return
+         call dyn_dep_brand(child, depth + 1, err)
+      case (TYPE_LIST)
+         child = type_list_element(typ, err)
+         if (err /= CAPNP_OK) return
+         call dyn_dep_type(child, depth + 1, err)
+      case (TYPE_ANY_POINTER)
+         select case (type_anyptr_which(typ))
+         case (ANYPTR_UNCONSTRAINED, ANYPTR_PARAMETER, ANYPTR_IMPLICIT)
+         case default
+            err = CAPNP_ERR_ARG
+         end select
+      case default
+         err = CAPNP_ERR_ARG
+      end select
+   end subroutine dyn_dep_type
+
+   !> makeBranded on a brand: each bound type of a bind scope is a makeDep
+   !> step. Unknown scope and binding tags are skipped.
+   recursive subroutine dyn_dep_brand(brand, depth, err)
+      type(capnp_ptr_t), intent(in) :: brand
+      integer, intent(in) :: depth
+      integer, intent(out) :: err
+      type(capnp_ptr_t) :: scopes, scope, binds, binding, typ
+      integer :: ns, nb, i, j
+      err = CAPNP_OK
+      if (brand%kind /= CAPNP_PK_STRUCT) return
+      scopes = brand_scopes(brand, err)
+      if (err /= CAPNP_OK) return
+      call dyn_bounded_list(scopes, ns, err)
+      if (err /= CAPNP_OK) return
+      do i = 0, ns - 1
+         scope = capnp_list_get_struct(scopes, i, err)
+         if (err /= CAPNP_OK) return
+         if (scope_which(scope) /= SCOPE_BIND) cycle
+         binds = scope_bindings(scope, err)
+         if (err /= CAPNP_OK) return
+         call dyn_bounded_list(binds, nb, err)
+         if (err /= CAPNP_OK) return
+         do j = 0, nb - 1
+            binding = capnp_list_get_struct(binds, j, err)
+            if (err /= CAPNP_OK) return
+            if (binding_which(binding) /= BINDING_BOUND_TYPE) cycle
+            typ = binding_type(binding, err)
+            if (err /= CAPNP_OK) return
+            call dyn_dep_type(typ, depth + 1, err)
+            if (err /= CAPNP_OK) return
+         end do
+      end do
+   end subroutine dyn_dep_brand
 
    subroutine dyn_check_generic(node, err)
       type(capnp_ptr_t), intent(in) :: node

@@ -30,7 +30,7 @@ contains
 
    subroutine collect_reflect(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(4))
+      allocate (testsuite(5))
       testsuite(1)%name = "reflect-annotations"
       testsuite(1)%test => run_annotations
       testsuite(2)%name = "reflect-init-pointers"
@@ -39,6 +39,8 @@ contains
       testsuite(3)%test => run_wire_kind
       testsuite(4)%name = "reflect-generic-scope"
       testsuite(4)%test => run_generic_scope
+      testsuite(5)%name = "reflect-bad-brand"
+      testsuite(5)%test => run_bad_brand
    end subroutine collect_reflect
 
    subroutine check_(error, cond, name)
@@ -558,5 +560,45 @@ contains
                   'gen: Inner.t AnyPointer when the inherited scope has no parent')
       call capnp_dyn_free(schema)
    end subroutine run_generic_scope
+
+   !> Mutated brands on GenUse.outer. 1.6.1 SchemaLoader drops an unknown
+   !> scope tag, reads an unknown binding tag as AnyPointer, and rejects
+   !> an unknown Type or AnyPointer tag inside a binding at load.
+   subroutine run_bad_brand(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_dyn_schema_t), target :: schema
+      type(capnp_dyn_brand_t) :: b
+      integer(int8), allocatable :: bytes(:)
+      integer :: err, c, use_, outer
+      integer, parameter :: ncase = 8
+      character(len=21), parameter :: names(ncase) = [character(len=21) :: &
+         'scope-tag', 'binding-tag', 'binding-type-tag', 'binding-anyptr-tag', &
+         'binding-list-elem-tag', 'binding-int32', 'scope-inherit', 'field-type-tag']
+      logical, parameter :: loads(ncase) = [.true., .true., .false., .false., .false., .false., &
+                                            .true., .false.]
+
+      do c = 1, ncase
+         call capnp_read_file('test/fixtures/reflect-brand-'//trim(names(c))//'.cgr.bin', bytes, err)
+         if (err /= CAPNP_OK) then
+            call skip_test(error, 'fixtures not found (run from project root)')
+            return
+         end if
+         call capnp_dyn_load(schema, bytes, err)
+         call check_(error, (err == CAPNP_OK) .eqv. loads(c), 'brand: load '//trim(names(c)))
+         if (allocated(error)) exit
+         if (.not. loads(c)) then
+            call check_(error, err == CAPNP_ERR_ARG, 'brand: load code '//trim(names(c)))
+            cycle
+         end if
+         use_ = capnp_dyn_find(schema, 'GenUse', err)
+         outer = capnp_dyn_find(schema, 'Outer', err)
+         call capnp_dyn_load_brand(capnp_dyn_field_schema(schema, use_, 'outer', err), b, err)
+         call check_(error, err == CAPNP_OK, 'brand: brand reads '//trim(names(c)))
+         call check_(error, capnp_dyn_field_type(schema, outer, 'val', err, brand=b) == TYPE_ANY_POINTER, &
+                     'brand: outer.val AnyPointer '//trim(names(c)))
+         call capnp_dyn_free(schema)
+      end do
+      call capnp_dyn_free(schema)
+   end subroutine run_bad_brand
 
 end module test_reflect
