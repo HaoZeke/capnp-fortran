@@ -34,3 +34,11 @@ build = { changelog_title = "Build" }
 ci = { changelog_title = "CI" }
 chore = { changelog_title = "Chores" }
 port = { changelog_title = "Portability" }
+
+[changelog]
+path = "CHANGELOG.md"
+template = "remote"
+remote = "github.com"
+repository = "capnp-fortran"
+owner = "HaoZeke"
+authors = [{ signature = "Rohit Goswami", username = "HaoZeke" }]
