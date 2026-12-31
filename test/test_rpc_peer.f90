@@ -34,7 +34,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(47))
+      allocate (testsuite(48))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -129,6 +129,8 @@ contains
       testsuite(46)%test => t_fwd_rh_running_proxy
       testsuite(47)%name = "bad-root-abort"
       testsuite(47)%test => t_bad_root_abort
+      testsuite(48)%name = "dup-question-call-return"
+      testsuite(48)%test => t_dup_question_call
    end subroutine collect_rpc_peer
 
    subroutine mix_dispatch(self, ctx, err)
@@ -2402,6 +2404,68 @@ contains
          if (allocated(error)) return
       end do
    end subroutine t_bad_root_abort
+
+   !> A Call that reuses an answered question id gets the Return the
+   !> discarded call context sends, then the Abort: canceled for a
+   !> caller, resultsSentElsewhere for sendResultsTo.yourself, and none
+   !> for onlyPromisePipeline. Expected frames are from the TwoPartyServer
+   !> of C++ 1.6.1 given bootstrap(0) then Call(0) on promisedAnswer(0),
+   !> sent with the raw-session code of the differential harness.
+   subroutine t_dup_question_call(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(mix_srv_t), target :: mix
+      type(rpc_server_t), pointer :: srv
+      type(capnp_message_t), target :: m
+      type(message_t) :: msg
+      type(call_t) :: c
+      type(message_target_t) :: tgt
+      type(promised_answer_t) :: pa
+      character(len=:), allocatable :: got
+      integer :: fd, e, k
+      call bind_echo_srv_t(made)
+      call bind_mix_srv_t(mix)
+      mix%inner => made%rpc
+      srv => mix%rpc
+      do k = 1, 3
+         call open_peer(conn, fd, srv)
+         call capnp_message_init_builder(m, e)
+         msg = message_new_root(m, e)
+         c = message_call_init(msg, e)
+         call call_question_id_set(c, 0_int64, e)
+         call call_interface_id_set(c, ECHO_IFACE, e)
+         call call_method_id_set(c, 0_int32, e)
+         if (k == 2) call call_send_results_to_yourself_set(c, e)
+         if (k == 3) call call_only_promise_pipeline_set(c, .true., e)
+         tgt = call_target_init(c, e)
+         pa = message_target_promised_answer_init(tgt, e)
+         call promised_answer_question_id_set(pa, 0_int64, e)
+         call payload_content_set(call_params_init(c, e), capnp_new_struct(m, 1, 0, e), e)
+         call rpc_send_message(fd, m, e)
+         call capnp_message_free(m)
+         call rpc_pump_once(conn, e)
+         got = drain(fd)
+         call check(error, got == dup_want(k) .and. .not. rpc_conn_alive(conn), &
+                    'dup-question-call: case '//itoa(int(k, int64))//' got '//got// &
+                    ' (expected '//dup_want(k)//')')
+         call close_peer(conn, fd)
+         if (allocated(error)) return
+      end do
+   contains
+      ! Convert to SIMPLE once gfortran, flang and LFortran support it.
+      function dup_want(i) result(s)
+         integer, intent(in) :: i
+         character(len=:), allocatable :: s
+         select case (i)
+         case (1)
+            s = 'RET 0 can | ABORT'
+         case (2)
+            s = 'RET 0 else | ABORT'
+         case default
+            s = 'ABORT'
+         end select
+      end function dup_want
+   end subroutine t_dup_question_call
 
    function hexbytes(hex) result(b)
       character(len=*), intent(in) :: hex

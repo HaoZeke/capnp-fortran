@@ -388,7 +388,9 @@ returned through the introducer.
 The inbound answer array has 64 slots. A question id of 64 or higher
 is stored in the overflow map and is still answered, and the answer,
 including any capability it published, is kept until Finish. A question id already in use aborts
-the connection rather than replacing the earlier answer. A second
+the connection rather than replacing the earlier answer. A Call with such an id first gets the
+Return C++ 1.6.1 sends for it: `canceled`, `resultsSentElsewhere` for `sendResultsTo` yourself,
+or none with `onlyPromisePipeline`. A second
 Return for a question that already has one aborts with
 `Duplicate Return.`. `sendResultsTo` yourself runs the call, holds the
 results, and returns `resultsSentElsewhere`; a later return that takes

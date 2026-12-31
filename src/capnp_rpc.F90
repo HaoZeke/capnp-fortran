@@ -6890,6 +6890,24 @@ contains
       ! Claim the answer slot after resolving the target, as in rpc.c++
       ! handleCall, so a Call targeting its own promisedAnswer fails as a
       ! closed pipeline rather than waiting on itself.
+      ! On a duplicate id the new RpcCallContext is destroyed before the
+      ! Abort, and its destructor sends the cancellation Return.
+      if (qid >= 0_int64 .and. associated(conn%transport)) then
+         block
+            type(rpc_answer_slot_t), pointer :: dup
+            logical :: have
+            integer :: e
+            call answer_find(conn, qid, dup, have)
+            if (have) have = dup%used
+            if (have) then
+               if (elsewhere) then
+                  call send_results_elsewhere(conn, qid, e)
+               else if (.not. call_only_promise_pipeline_get(c)) then
+                  call send_canceled_return(conn, qid, e)
+               end if
+            end if
+         end block
+      end if
       if (.not. claim_question(conn, qid, err)) return
       ! A call that reaches a server, a queue or the peer with the hint
       ! gets a disabled pipeline. A broken target keeps its own pipeline,

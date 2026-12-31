@@ -535,8 +535,12 @@ the export that would pass it.
 Incoming answers with a question id below 64 are stored in =answers(0:63)=
 until =Finish=. A question id of 64 or higher is stored in an
 overflow map and is still answered. A question id already in use
-aborts the connection. A second Return for a question that already
-has one aborts with =Duplicate Return.=.
+aborts the connection. For a Call, as in C++ 1.6.1, a Return for
+that id goes out first: =canceled=, or =resultsSentElsewhere= when
+the Call asked for =sendResultsTo= yourself, and none when it set
+=onlyPromisePipeline=. A Bootstrap gets only the Abort. A second
+Return for a question that already has one aborts with
+=Duplicate Return.=.
 
 The dispatch diagram is in the architecture page, under "RPC vat:
 message-driven dispatch".
