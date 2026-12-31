@@ -911,7 +911,7 @@ The default =traversal_words= is 1073741824 (2**30).
 | =capnp_dyn_new_root= | =(schema, idx, msg, err) result(capnp_ptr_t)= | |
 | =capnp_dyn_field_schema= | =(schema, idx, fname, err) result(capnp_ptr_t)= | the field's type pointer |
 | =capnp_dyn_field_type= | =(schema, idx, fname, err [, brand, resolved_id]) result(integer)= | a =type_which= value, or -1 |
-| =capnp_dyn_load_brand= | =(t, brand, err)= | =brand= is =capnp_dyn_brand_t= |
+| =capnp_dyn_load_brand= | =(t, brand, err [, parent])= | =brand= is =capnp_dyn_brand_t=. =parent= is the brand of the type that holds =t=. An inherited scope takes the parent's bindings, and a binding that names an enclosing parameter resolves against it |
 | =capnp_dyn_get_int= | =(schema, idx, p, fname, err) result(int64)= | |
 | =capnp_dyn_get_f64= | =(schema, idx, p, fname, err) result(real64)= | |
 | =capnp_dyn_get_bool= | =(schema, idx, p, fname, err) result(logical)= | |
@@ -941,7 +941,8 @@ The default =traversal_words= is 1073741824 (2**30).
 =CAPNP_HAS_NON_NULL= is 0. =CAPNP_HAS_NON_DEFAULT= is 1.
 =capnp_dyn_annotation_t= holds =id=, =value=, and =brand=. =value= and =brand= stay valid until =capnp_dyn_free=.
 =capnp_dyn_brand_t= holds =scopes(:)= of =capnp_dyn_brand_scope_t= (=id=, =inherited=, =bindings(:)=).
-Each =capnp_dyn_brand_binding_t= holds =unbound=, =type=, =resolved_which=, and =resolved_id=.
+Each =capnp_dyn_brand_binding_t= holds =unbound=, =type=, =resolved_which=, =resolved_id=, and =settled=.
+=settled= is true when =resolved_which= and =resolved_id= were found against =parent=, and =capnp_dyn_field_type= then uses them as they are.
 
 * Code generator (=capnpc-fortran=)
 

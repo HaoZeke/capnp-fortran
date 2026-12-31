@@ -30,13 +30,15 @@ contains
 
    subroutine collect_reflect(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(3))
+      allocate (testsuite(4))
       testsuite(1)%name = "reflect-annotations"
       testsuite(1)%test => run_annotations
       testsuite(2)%name = "reflect-init-pointers"
       testsuite(2)%test => run_init_pointers
       testsuite(3)%name = "reflect-wire-kind"
       testsuite(3)%test => run_wire_kind
+      testsuite(4)%name = "reflect-generic-scope"
+      testsuite(4)%test => run_generic_scope
    end subroutine collect_reflect
 
    subroutine check_(error, cond, name)
@@ -460,5 +462,101 @@ contains
       call capnp_message_free(rd)
       call capnp_dyn_free(schema)
    end subroutine run_wire_kind
+
+   !> StructSchema of GenUse.outer = Outer(Data), walked field by field.
+   subroutine run_generic_scope(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_dyn_schema_t), target :: schema
+      type(capnp_dyn_brand_t) :: b_outer, b_pair, b_mixed, b_inner, b_bt, b_boxed, &
+                                 b_boxed2, b_boxt, b_nested, b_nested2, b_bare
+      type(capnp_ptr_t) :: t
+      integer(int64) :: rid
+      integer :: err, use_, outer, pair, box, inner, tw, k
+      logical :: ok
+
+      call load_cgr(error, CGR, schema, ok)
+      if (.not. ok) return
+      use_ = capnp_dyn_find(schema, 'GenUse', err)
+      outer = capnp_dyn_find(schema, 'Outer', err)
+      pair = capnp_dyn_find(schema, 'Pair', err)
+      box = capnp_dyn_find(schema, 'Box', err)
+      inner = capnp_dyn_find(schema, 'Outer.Inner', err)
+      call check_(error, min(use_, outer, pair, box, inner) > 0, 'gen: nodes found')
+      if (allocated(error)) return
+
+      call capnp_dyn_load_brand(capnp_dyn_field_schema(schema, use_, 'outer', err), b_outer, err)
+      call check_(error, err == CAPNP_OK, 'gen: Outer(Data) brand')
+
+      ! type outer.pair Struct Pair; first Text; second List of Int32
+      tw = capnp_dyn_field_type(schema, outer, 'pair', err, brand=b_outer, resolved_id=rid)
+      call check_(error, tw == TYPE_STRUCT .and. rid == node_id(schema%nodes(pair)), 'gen: outer.pair')
+      call capnp_dyn_load_brand(capnp_dyn_field_schema(schema, outer, 'pair', err), b_pair, err, &
+                                parent=b_outer)
+      call check_(error, err == CAPNP_OK, 'gen: pair brand')
+      call check_(error, capnp_dyn_field_type(schema, pair, 'first', err, brand=b_pair) == TYPE_TEXT, &
+                  'gen: outer.pair.first Text')
+      call check_(error, capnp_dyn_field_type(schema, pair, 'second', err, brand=b_pair) == TYPE_LIST, &
+                  'gen: outer.pair.second List')
+      do k = 1, size(b_pair%scopes)
+         if (b_pair%scopes(k)%id /= node_id(schema%nodes(pair))) cycle
+         t = type_list_element(b_pair%scopes(k)%bindings(2)%type, err)
+         call check_(error, err == CAPNP_OK .and. type_which(t) == TYPE_INT32, &
+                     'gen: outer.pair.second of Int32')
+      end do
+
+      ! type outer.mixed.first Data; outer.mixed.second Text
+      call capnp_dyn_load_brand(capnp_dyn_field_schema(schema, outer, 'mixed', err), b_mixed, err, &
+                                parent=b_outer)
+      call check_(error, capnp_dyn_field_type(schema, pair, 'first', err, brand=b_mixed) == TYPE_DATA, &
+                  'gen: outer.mixed.first Data from the enclosing scope')
+      call check_(error, capnp_dyn_field_type(schema, pair, 'second', err, brand=b_mixed) == TYPE_TEXT, &
+                  'gen: outer.mixed.second Text')
+
+      ! type outer.inner.t Data; outer.inner.bt.value Data
+      call capnp_dyn_load_brand(capnp_dyn_field_schema(schema, outer, 'inner', err), b_inner, err, &
+                                parent=b_outer)
+      call check_(error, err == CAPNP_OK, 'gen: inner brand')
+      call check_(error, capnp_dyn_field_type(schema, inner, 't', err, brand=b_inner) == TYPE_DATA, &
+                  'gen: outer.inner.t Data through an inherited scope')
+      call capnp_dyn_load_brand(capnp_dyn_field_schema(schema, inner, 'bt', err), b_bt, err, &
+                                parent=b_inner)
+      call check_(error, capnp_dyn_field_type(schema, box, 'value', err, brand=b_bt) == TYPE_DATA, &
+                  'gen: outer.inner.bt.value Data')
+
+      ! type outer.val Data
+      call check_(error, capnp_dyn_field_type(schema, outer, 'val', err, brand=b_outer) == TYPE_DATA, &
+                  'gen: outer.val Data')
+
+      ! type outer.boxed.value Struct Box; outer.boxed.value.value Text
+      call capnp_dyn_load_brand(capnp_dyn_field_schema(schema, outer, 'boxed', err), b_boxed, err, &
+                                parent=b_outer)
+      tw = capnp_dyn_field_type(schema, box, 'value', err, brand=b_boxed, resolved_id=rid)
+      call check_(error, tw == TYPE_STRUCT .and. rid == node_id(schema%nodes(box)), 'gen: outer.boxed.value Box')
+      call capnp_dyn_load_brand(b_boxed%scopes(1)%bindings(1)%type, b_boxed2, err, parent=b_boxed)
+      call check_(error, capnp_dyn_field_type(schema, box, 'value', err, brand=b_boxed2) == TYPE_TEXT, &
+                  'gen: outer.boxed.value.value Text')
+
+      ! type outer.boxT.value Data
+      call capnp_dyn_load_brand(capnp_dyn_field_schema(schema, outer, 'boxT', err), b_boxt, err, &
+                                parent=b_outer)
+      call check_(error, capnp_dyn_field_type(schema, box, 'value', err, brand=b_boxt) == TYPE_DATA, &
+                  'gen: outer.boxT.value Data')
+
+      ! type nested.value Struct Box; nested.value.value Text
+      call capnp_dyn_load_brand(capnp_dyn_field_schema(schema, use_, 'nested', err), b_nested, err)
+      tw = capnp_dyn_field_type(schema, box, 'value', err, brand=b_nested, resolved_id=rid)
+      call check_(error, tw == TYPE_STRUCT .and. rid == node_id(schema%nodes(box)), 'gen: nested.value Box')
+      call capnp_dyn_load_brand(b_nested%scopes(1)%bindings(1)%type, b_nested2, err)
+      call check_(error, capnp_dyn_field_type(schema, box, 'value', err, brand=b_nested2) == TYPE_TEXT, &
+                  'gen: nested.value.value Text')
+
+      ! type Inner.t AnyPointer: no brand, and an inherited scope with no parent.
+      call check_(error, capnp_dyn_field_type(schema, inner, 't', err) == TYPE_ANY_POINTER, &
+                  'gen: Inner.t AnyPointer without a brand')
+      call capnp_dyn_load_brand(capnp_dyn_field_schema(schema, outer, 'inner', err), b_bare, err)
+      call check_(error, capnp_dyn_field_type(schema, inner, 't', err, brand=b_bare) == TYPE_ANY_POINTER, &
+                  'gen: Inner.t AnyPointer when the inherited scope has no parent')
+      call capnp_dyn_free(schema)
+   end subroutine run_generic_scope
 
 end module test_reflect

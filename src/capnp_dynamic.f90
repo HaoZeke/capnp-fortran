@@ -156,6 +156,10 @@ module capnp_dynamic
       !> Struct, enum, or interface id when the resolved type has one,
       !> or the element id of a list of those. 0 otherwise.
       integer(int64) :: resolved_id = 0_int64
+      !> resolved_which and resolved_id were found against a client brand,
+      !> the parent argument of capnp_dyn_load_brand, and field types use
+      !> them as they are. Otherwise field types follow the raw type.
+      logical :: settled = .false.
    end type capnp_dyn_brand_binding_t
 
    type :: capnp_dyn_brand_scope_t
@@ -415,13 +419,19 @@ contains
       t = field_slot_type(f, err)
    end function capnp_dyn_field_schema
 
-   subroutine capnp_dyn_load_brand(t, brand, err)
+   !> parent is the brand of the type that holds t, as the client brand of
+   !> SchemaLoader makeBranded. A scope that t inherits takes the parent's
+   !> scope of that id, and a binding that names a parameter of an
+   !> enclosing scope resolves against the parent. Without parent an
+   !> inherited scope has no bindings, so its parameters are AnyPointer.
+   subroutine capnp_dyn_load_brand(t, brand, err, parent)
       type(capnp_ptr_t), intent(in) :: t
       type(capnp_dyn_brand_t), intent(out) :: brand
       integer, intent(out) :: err
+      type(capnp_dyn_brand_t), intent(in), optional :: parent
       type(capnp_ptr_t) :: raw, scopes, scope, bindings, binding
       integer(int64) :: i, j, nsc, nb
-      integer :: stat
+      integer :: stat, k
       err = CAPNP_OK
       if (allocated(brand%scopes)) deallocate (brand%scopes)
       if (t%kind /= CAPNP_PK_STRUCT) then
@@ -466,6 +476,24 @@ contains
          select case (scope_which(scope))
          case (SCOPE_INHERIT)
             brand%scopes(i + 1)%inherited = .true.
+            k = 0
+            if (present(parent)) k = dyn_brand_scope(parent, brand%scopes(i + 1)%id)
+            if (k > 0) then
+               brand%scopes(i + 1) = parent%scopes(k)
+               if (.not. allocated(brand%scopes(i + 1)%bindings)) then
+                  allocate (brand%scopes(i + 1)%bindings(0), stat=stat)
+                  if (stat /= 0) then
+                     err = CAPNP_ERR_ALLOC
+                     return
+                  end if
+               end if
+               do j = 1_int64, size(brand%scopes(i + 1)%bindings, kind=int64)
+                  associate (b => brand%scopes(i + 1)%bindings(j))
+                     if (.not. b%unbound .and. b%resolved_which /= -1) b%settled = .true.
+                  end associate
+               end do
+               cycle
+            end if
             allocate (brand%scopes(i + 1)%bindings(0), stat=stat)
             if (stat /= 0) then
                err = CAPNP_ERR_ALLOC
@@ -500,14 +528,38 @@ contains
                brand%scopes(i + 1)%bindings(j + 1)%unbound = .false.
                brand%scopes(i + 1)%bindings(j + 1)%type = binding_type(binding, err)
                if (err /= CAPNP_OK) return
+               if (present(parent)) then
+                  call dyn_resolve_type(parent, brand%scopes(i + 1)%bindings(j + 1)%type, 0, &
+                                        brand%scopes(i + 1)%bindings(j + 1)%resolved_which, &
+                                        brand%scopes(i + 1)%bindings(j + 1)%resolved_id, err)
+                  if (err /= CAPNP_OK) return
+                  brand%scopes(i + 1)%bindings(j + 1)%settled = &
+                     brand%scopes(i + 1)%bindings(j + 1)%resolved_which /= -1
+               end if
             case default
                err = CAPNP_ERR_KIND
                return
             end select
          end do
       end do
-      call dyn_resolve_brand(brand, err)
+      if (.not. present(parent)) call dyn_resolve_brand(brand, err)
    end subroutine capnp_dyn_load_brand
+
+   !> Index of the scope with this id in brand, or 0.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
+   pure function dyn_brand_scope(brand, id) result(k)
+      type(capnp_dyn_brand_t), intent(in) :: brand
+      integer(int64), intent(in) :: id
+      integer :: k, i
+      k = 0
+      if (.not. allocated(brand%scopes)) return
+      do i = 1, size(brand%scopes)
+         if (brand%scopes(i)%id == id) then
+            k = i
+            return
+         end if
+      end do
+   end function dyn_brand_scope
 
    !> Fill resolved_which and resolved_id from each raw binding.
    subroutine dyn_resolve_brand(brand, err)
@@ -616,6 +668,11 @@ contains
             if (brand%scopes(i)%bindings(idx)%unbound) then
                which = TYPE_ANY_POINTER
                id = 0_int64
+               return
+            end if
+            if (brand%scopes(i)%bindings(idx)%settled) then
+               which = brand%scopes(i)%bindings(idx)%resolved_which
+               id = brand%scopes(i)%bindings(idx)%resolved_id
                return
             end if
             call dyn_resolve_type(brand, brand%scopes(i)%bindings(idx)%type, &
