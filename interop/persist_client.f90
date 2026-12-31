@@ -20,7 +20,6 @@ program persist_client
    type(payload_t) :: params
    type(capnp_ptr_t) :: s, holder, alice, bob, ref
    character(len=16) :: arg
-   character(len=:), allocatable :: name
    integer(int64) :: qboot, qthing, qsealed, qopen, qrest, qagain, qwrong, qopened, qplain, qpsave
    integer :: port, fd, err, i, nfail, etype
 
@@ -194,6 +193,7 @@ contains
       character(len=*), intent(in) :: step
       integer(int64) :: q
       type(capnp_ptr_t) :: content
+      character(len=:), allocatable :: name
       integer :: e
       call call0(target, iface, 0, q)
       call settle(q, step)
