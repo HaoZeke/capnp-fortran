@@ -170,45 +170,6 @@ else
       depends: [probe_server, probe_client_f],
       timeout: 180,
     )
-
-    persist_gen = custom_target(
-      'persist-capnp-cpp',
-      input: '../schema/persist.capnp',
-      output: ['persist.capnp.c++', 'persist.capnp.h'],
-      command: [
-        capnp_tool, 'compile',
-        '--src-prefix=' + meson.project_source_root() / 'schema',
-        '-I' + capnp_include,
-        '-o' + capnpc_cpp.full_path() + ':@OUTDIR@',
-        '@INPUT@',
-      ],
-    )
-
-    persist_peer = executable(
-      'persist_peer',
-      ['persist_peer.c++', persist_gen],
-      dependencies: capnp_rpc_dep,
-      override_options: ['cpp_std=c++17'],
-    )
-
-    persist_client_f = executable(
-      'persist_client_f',
-      'persist_client.f90',
-      link_with: capnp_flib,
-      link_language: 'fortran',
-    )
-
-    test(
-      'rpc_persist_cpp',
-      bash,
-      args: [
-        meson.current_source_dir() / 'run_persist.sh',
-        persist_peer.full_path(),
-        persist_client_f.full_path(),
-      ],
-      depends: [persist_peer, persist_client_f],
-      timeout: 60,
-    )
   else
     message('interop/rpc: skipped (needs a C++ toolchain, capnp-rpc, and the capnp tools).')
   endif

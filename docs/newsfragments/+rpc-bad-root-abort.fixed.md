@@ -1,1 +1,0 @@
-An RPC frame whose root is not a readable struct now gets a `failed` Abort with the reader's error text before the connection closes, as C++ 1.6.1 sends. This covers a list or capability root, including one behind a far or double-far pointer. The connection used to close without an Abort, and `rpc_conn_reason` now returns that text.

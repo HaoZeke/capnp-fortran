@@ -1,5 +1,5 @@
 @0xb10c0a9900ee0001;
-# Calls a Fortran vat makes against a Cap'n Proto 1.6.1 peer.
+# Calls a Fortran vat makes against a Cap'n Proto 1.4.0 peer.
 # The peer hosts Box. The Fortran vat hosts Echo and Worker.
 
 struct EchoResult {

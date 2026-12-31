@@ -1,1 +1,0 @@
-The scripts that rebuild the Cap'n Proto C++ goldens put `$CONDA_PREFIX/lib/pkgconfig` first in `PKG_CONFIG_PATH`, so a system `capnp.pc` no longer replaces the pinned capnp 1.6.1 on hosts that have both.

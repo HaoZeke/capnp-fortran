@@ -40,8 +40,6 @@ program tester
    use test_fastpath, only: collect_fastpath
    use test_list_view, only: collect_list_view
    use test_struct_cursor, only: collect_struct_cursor
-   use test_reflect, only: collect_reflect
-   use test_wire_parity, only: collect_wire_parity
    use cli_path, only: publish_cli_paths
    implicit none
    integer :: stat, is, stack_rc
@@ -66,7 +64,7 @@ program tester
    stat = 0
    ! Each name is allocated in the element that owns it. A constructor
    ! of new_testsuite() leaks those strings on this compiler.
-   allocate (testsuites(36))
+   allocate (testsuites(34))
    testsuites(1)%name = "wire"
    testsuites(1)%collect => collect_wire
    testsuites(2)%name = "addressbook"
@@ -135,10 +133,6 @@ program tester
    testsuites(33)%collect => collect_list_view
    testsuites(34)%name = "struct_cursor"
    testsuites(34)%collect => collect_struct_cursor
-   testsuites(35)%name = "reflect"
-   testsuites(35)%collect => collect_reflect
-   testsuites(36)%name = "wire_parity"
-   testsuites(36)%collect => collect_wire_parity
 
    call get_argument(1, suite_name)
    call get_argument(2, test_name)

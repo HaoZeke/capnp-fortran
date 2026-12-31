@@ -14,8 +14,6 @@ if ! command -v capnp >/dev/null 2>&1; then
   echo "gen-cgr: no capnp CLI on PATH" >&2
   exit 1
 fi
-# shellcheck source=scripts/conda-pkg-config.sh
-source "$ROOT/scripts/conda-pkg-config.sh"
 if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists capnp; then
   echo "gen-cgr: pkg-config cannot find capnp" >&2
   exit 1

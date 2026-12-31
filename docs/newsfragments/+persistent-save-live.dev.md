@@ -1,1 +1,0 @@
-The interop tier runs `Persistent.save` against a Cap'n Proto C++ vat over TCP. The Fortran client saves sealed and unsealed references, restores them through the C++ vat and calls the restored capability, and prints the same transcript as a C++ client of the same vat, including the exception type for a save on a capability that does not implement `Persistent`.

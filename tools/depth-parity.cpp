@@ -1,4 +1,4 @@
-// Depth goldens for Cap'n Proto C++ 1.6.1. Writes depth-totals.bin (word
+// Depth goldens for Cap'n Proto C++ 1.4.0. Writes depth-totals.bin (word
 // counts of chains 1024, 1025, 1026 and 5000), depth-copy-1026.bin, and
 // depth-blob.txt (getAs<Text> and getAs<Data> at nesting limits 1 and 2).
 // A chain of n structs is one data word and one pointer each. The root

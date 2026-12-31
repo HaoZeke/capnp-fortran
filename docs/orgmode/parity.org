@@ -103,11 +103,7 @@ API below.
 
 =capnp_dynamic= loads a framed CodeGeneratorRequest, the bytes
 =capnp compile -o-= writes, and reads or writes fields by name.
-=test/test_dynamic.f90= has 55 cases.
-=test/test_reflect.f90= checks annotation reads, pointer field init,
-pointer kind checks and brands against what Cap'n Proto C++ 1.6.1
-reports for the same schema and message (=probe/reflect_oracle.c++=,
-=scripts/gen-reflect.sh=).
+=test/test_dynamic.f90= has 54 cases.
 
 The public operations are:
 
@@ -121,7 +117,7 @@ The public operations are:
 - annotations on a node, a field, an enumerant, and a method
 
 =capnp_dyn_load= returns =CAPNP_ERR_ARG= when a node fails a structural
-check from Cap'n Proto C++ 1.6.1 =SchemaLoader= for a kind this library
+check from Cap'n Proto C++ 1.4.0 =SchemaLoader= for a kind this library
 reads. Reader pointer lookups cache one copy of each defaulted field
 on the schema, so =capnp_dyn_getp=, =capnp_dyn_get_any_struct=, and
 =capnp_dyn_get_any_list= take the schema as =intent(inout)=.
@@ -148,28 +144,11 @@ pipelining, and embargo echo. =capnp_rpc= and the fpm suite cover it.
 The interop tier also calls a running capnp-C++ =EzRpcServer= when that
 tier is built.
 
-A received =Exception.type= outside =failed=, =overloaded=,
-=disconnected= and =unimplemented= reads as =failed=, as in Cap'n Proto
-1.6.1 =toException=. That covers the Abort sent back to a peer's Abort,
-a forwarded exception Return, a Disembargo on a failed answer, and the
-type a caller gets from an exception Return. Cap'n Proto 1.4.0 sent
-the raw value back.
-
 Level 2 is =Persistent.save=. =rpc_persistent_save_begin= and
 =rpc_persistent_save_wait= send the call and return
 =SaveResults.sturdyRef=. The SturdyRef and the optional
 =SaveParams.sealFor= owner are application values. Restoring a
 SturdyRef is your service, in this library and in capnp-C++.
-The interop test =rpc_persist_cpp= runs a C++ vat
-(=interop/persist_peer.c++=, =schema/persist.capnp=) that serves a
-=Thing= extending =Persistent(Ref, Text)=, a =Plain= capability without
-=Persistent=, and a =Vault= that restores a =Ref=. A C++ client and the
-Fortran client (=interop/persist_client.f90=) run the same 9 steps
-against it: sealed and unsealed saves, restore and save of the
-restored capability, restore with the wrong owner, and save on =Plain=.
-=interop/run_persist.sh= requires the 2 transcripts to be equal,
-including the exception types, failed and unimplemented, and their
-reasons. It passes against Cap'n Proto C++ 1.4.0 and 1.6.1.
 
 Level 3 is implemented here. Hosting is =Provide= and =Accept=,
 including an embargoed Accept that waits for =Disembargo=. Receiving
@@ -178,16 +157,16 @@ is the =thirdPartyHosted= CapDescriptor, =rpc_pending_introductions=,
 from =schema/rpc-threeparty.capnp= (=rpc_threeparty_capnp=).
 =test/test_rpc_handoff.f90= runs 3 Fortran vats, and
 =test/fixtures/rpc-{provide,accept,introduce}.bin= are frames the
-=capnp= CLI encoded. Cap'n Proto C++ 1.6.1 =TwoPartyVatNetwork=
+=capnp= CLI encoded. Cap'n Proto C++ 1.4.0 =TwoPartyVatNetwork=
 cannot name a third party. =handleMessage= has no =Provide=,
 =Accept=, or =Join= case, and the default arm answers each with
 =Message.unimplemented=. A level 3 handoff test against that release
-does not complete. This is not a claim of interoperability with C++ 1.6.1
+does not complete. This is not a claim of interoperability with C++ 1.4.0
 three-party routing.
 
 Level 4 is =Join=. =rpc_join_send= emits a Join set. =rpc_join_wait=
 collects the answers a peer sends. A received Join is answered with
-=Message.unimplemented=, as in Cap'n Proto 1.6.1, and the connection
+=Message.unimplemented=, as in Cap'n Proto 1.4.0, and the connection
 keeps serving when the unimplemented reply is built. The same reply
 is used for the obsolete save and delete messages and for any other
 unknown tag.

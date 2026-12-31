@@ -1,4 +1,4 @@
-// Cap'n Proto 1.6.1 peer for the promise-release check.
+// Cap'n Proto 1.4.0 peer for the promise-release check.
 // getPromise returns a promise that is still unresolved. resolveNow
 // fulfills it with a Live server. live() reports how many of those
 // servers still exist.

@@ -368,7 +368,7 @@ static void test_canonical_form(void **state)
  * still satisfy a reader (the spec allows the upgrade) while diverging from
  * the reference C++ encoder byte for byte. Upstream `capnp encode` emits
  * COMPOSITE here, so both encoders must too. The expected bytes below are
- * the ones capnp 1.6.1 produces for
+ * the ones capnp 1.4.0 produces for
  *
  *   struct Pt { n @0 :UInt32; }
  *   struct Holder { items @0 :List(Pt); }

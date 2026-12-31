@@ -1,4 +1,4 @@
-// Golden text for the 1.6.1 checks totalSize, readStructPointer,
+// Golden text for the 1.4.0 checks totalSize, readStructPointer,
 // readListPointer (including getAs<AnyList>), copyPointer, and the root
 // read can hit. Each record is one (row, operation) pair. The layout.c++
 // line for every row is in src/capnp_message.fypp, function check_row.
@@ -319,7 +319,7 @@ static bool write_prec(const char* path) {
 
 // Hostile *_why inputs, including a far pointer whose pad is another far
 // pointer. The line is the layout.c++ (or message.c++ / arena.c++) source
-// line of the check. The text is whatever 1.6.1 throws for that call.
+// line of the check. The text is whatever 1.4.0 threw for that call.
 struct WhyRow {
   int line;
   const char* op;

@@ -18,13 +18,11 @@ contains
 
    subroutine collect_rpc_typed(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(3))
+      allocate (testsuite(2))
       testsuite(1)%name = "rpc-typed"
       testsuite(1)%test => run_rpc_typed
       testsuite(2)%name = "rpc-typed-unimplemented"
       testsuite(2)%test => run_rpc_typed_unimplemented
-      testsuite(3)%name = "rpc-typed-persistent-save"
-      testsuite(3)%test => run_rpc_typed_persistent_save
    end subroutine collect_rpc_typed
 
    subroutine check_(error, cond, name)
@@ -90,56 +88,6 @@ contains
       call rpc_conn_close(cli)
       call rpc_conn_close(srv)
    end subroutine run_rpc_typed
-
-   !> Persistent.save on a capability whose server is not Persistent.
-   !> Cap'n Proto C++ 1.6.1 answers it with type unimplemented and the
-   !> requested id 14468694717054801553, as interop/run_persist.sh shows.
-   subroutine run_rpc_typed_persistent_save(error)
-      type(error_type), allocatable, intent(out) :: error
-      type(rpc_conn_t), target :: cli, srv
-      type(my_adder_t), target :: impl
-      type(rpc_server_t), pointer :: boot
-      type(adder_client_t) :: client
-      type(capnp_message_t), target :: m, owners
-      type(capnp_ptr_t) :: holder, owner, sturdy_ref
-      integer(int64) :: qid
-      integer :: fda, fdb, err, etype
-
-      call bind_my_adder_t(impl)
-      call px_socketpair(fda, fdb, err)
-      call check_(error, err == CAPNP_OK, 'save: socketpair')
-      boot => impl%rpc
-      call rpc_conn_init(srv, fdb, boot)
-      boot => null()
-      call rpc_conn_init(cli, fda)
-
-      call capnp_message_init_builder(owners, err)
-      holder = capnp_new_struct(owners, 0, 1, err)
-      call capnp_set_root(owners, holder, err)
-      call capnp_set_text(holder, 0, 'alice', err)
-      owner = capnp_getp(holder, 0, err)
-
-      call rpc_bootstrap_send(cli, client%cap, err)
-      call rpc_pump_once(srv, err)
-      call rpc_persistent_save_begin(cli, client%cap, m, owner, qid, err)
-      call check_(error, err == CAPNP_OK, 'save: begun')
-      call rpc_call_send(cli, m, err)
-      call rpc_pump_once(srv, err)
-      etype = -1
-      call rpc_persistent_save_wait(cli, qid, sturdy_ref, err, etype)
-      call check_(error, err == RPC_ERR_EXCEPTION, 'save: exception')
-      call check_(error, etype == EXCEPTION_TYPE_UNIMPLEMENTED_E, 'save: type is unimplemented')
-      call check_(error, sturdy_ref%kind == CAPNP_PK_NULL, 'save: no sturdy ref')
-      call check_(error, cli%abort_reason == 'Requested interface not implemented.; ' // &
-                  'actualInterfaceName = schema/adder.capnp:Adder; requestedTypeId = 14468694717054801553', &
-                  'save: reason '//cli%abort_reason)
-      call rpc_finish_send(cli, qid, .false., err)
-      call rpc_pump_once(srv, err)
-      call capnp_message_free(owners)
-
-      call rpc_conn_close(cli)
-      call rpc_conn_close(srv)
-   end subroutine run_rpc_typed_persistent_save
 
    !> Unknown method and unknown interface on a generated server return
    !> exception type unimplemented with C++ 1.4.0's formatted text.

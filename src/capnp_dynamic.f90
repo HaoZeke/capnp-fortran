@@ -156,10 +156,6 @@ module capnp_dynamic
       !> Struct, enum, or interface id when the resolved type has one,
       !> or the element id of a list of those. 0 otherwise.
       integer(int64) :: resolved_id = 0_int64
-      !> resolved_which and resolved_id were found against a client brand,
-      !> the parent argument of capnp_dyn_load_brand, and field types use
-      !> them as they are. Otherwise field types follow the raw type.
-      logical :: settled = .false.
    end type capnp_dyn_brand_binding_t
 
    type :: capnp_dyn_brand_scope_t
@@ -419,20 +415,13 @@ contains
       t = field_slot_type(f, err)
    end function capnp_dyn_field_schema
 
-   !> parent is the brand of the type that holds t, as the client brand of
-   !> SchemaLoader makeBranded. A scope that t inherits takes the parent's
-   !> scope of that id, and a binding that names a parameter of an
-   !> enclosing scope resolves against the parent. Without parent an
-   !> inherited scope has no bindings, so its parameters are AnyPointer.
-   subroutine capnp_dyn_load_brand(t, brand, err, parent)
+   subroutine capnp_dyn_load_brand(t, brand, err)
       type(capnp_ptr_t), intent(in) :: t
       type(capnp_dyn_brand_t), intent(out) :: brand
       integer, intent(out) :: err
-      type(capnp_dyn_brand_t), intent(in), optional :: parent
       type(capnp_ptr_t) :: raw, scopes, scope, bindings, binding
-      integer(int64) :: i, j, nsc, nb, ns
-      type(capnp_dyn_brand_scope_t), allocatable :: kept(:)
-      integer :: stat, k
+      integer(int64) :: i, j, nsc, nb
+      integer :: stat
       err = CAPNP_OK
       if (allocated(brand%scopes)) deallocate (brand%scopes)
       if (t%kind /= CAPNP_PK_STRUCT) then
@@ -470,43 +459,24 @@ contains
          err = CAPNP_ERR_ALLOC
          return
       end if
-      ns = 0_int64
       do i = 0_int64, nsc - 1_int64
          scope = capnp_list_get_struct(scopes, int(i), err)
          if (err /= CAPNP_OK) return
-         ! SchemaLoader makeBranded skips a scope with an unknown tag.
-         if (scope_which(scope) /= SCOPE_INHERIT .and. scope_which(scope) /= SCOPE_BIND) cycle
-         ns = ns + 1_int64
-         brand%scopes(ns)%id = scope_scope_id(scope)
+         brand%scopes(i + 1)%id = scope_scope_id(scope)
          select case (scope_which(scope))
          case (SCOPE_INHERIT)
-            brand%scopes(ns)%inherited = .true.
-            k = 0
-            if (present(parent)) k = dyn_brand_scope(parent, brand%scopes(ns)%id)
-            if (k > 0) then
-               brand%scopes(ns) = parent%scopes(k)
-               if (.not. allocated(brand%scopes(ns)%bindings)) then
-                  allocate (brand%scopes(ns)%bindings(0), stat=stat)
-                  if (stat /= 0) then
-                     err = CAPNP_ERR_ALLOC
-                     return
-                  end if
-               end if
-               do j = 1_int64, size(brand%scopes(ns)%bindings, kind=int64)
-                  associate (b => brand%scopes(ns)%bindings(j))
-                     if (.not. b%unbound .and. b%resolved_which /= -1) b%settled = .true.
-                  end associate
-               end do
-               cycle
-            end if
-            allocate (brand%scopes(ns)%bindings(0), stat=stat)
+            brand%scopes(i + 1)%inherited = .true.
+            allocate (brand%scopes(i + 1)%bindings(0), stat=stat)
             if (stat /= 0) then
                err = CAPNP_ERR_ALLOC
                return
             end if
             cycle
+         case (SCOPE_BIND)
+            brand%scopes(i + 1)%inherited = .false.
          case default
-            brand%scopes(ns)%inherited = .false.
+            err = CAPNP_ERR_KIND
+            return
          end select
          bindings = scope_bindings(scope, err)
          if (err /= CAPNP_OK) return
@@ -515,7 +485,7 @@ contains
             err = CAPNP_ERR_ALLOC
             return
          end if
-         allocate (brand%scopes(ns)%bindings(nb), stat=stat)
+         allocate (brand%scopes(i + 1)%bindings(nb), stat=stat)
          if (stat /= 0) then
             err = CAPNP_ERR_ALLOC
             return
@@ -523,52 +493,21 @@ contains
          do j = 0_int64, nb - 1_int64
             binding = capnp_list_get_struct(bindings, int(j), err)
             if (err /= CAPNP_OK) return
-            ! An unknown binding tag reads as AnyPointer, like an unbound one.
             select case (binding_which(binding))
+            case (BINDING_UNBOUND)
+               brand%scopes(i + 1)%bindings(j + 1)%unbound = .true.
             case (BINDING_BOUND_TYPE)
-               brand%scopes(ns)%bindings(j + 1)%unbound = .false.
-               brand%scopes(ns)%bindings(j + 1)%type = binding_type(binding, err)
+               brand%scopes(i + 1)%bindings(j + 1)%unbound = .false.
+               brand%scopes(i + 1)%bindings(j + 1)%type = binding_type(binding, err)
                if (err /= CAPNP_OK) return
-               if (present(parent)) then
-                  call dyn_resolve_type(parent, brand%scopes(ns)%bindings(j + 1)%type, 0, &
-                                        brand%scopes(ns)%bindings(j + 1)%resolved_which, &
-                                        brand%scopes(ns)%bindings(j + 1)%resolved_id, err)
-                  if (err /= CAPNP_OK) return
-                  brand%scopes(ns)%bindings(j + 1)%settled = &
-                     brand%scopes(ns)%bindings(j + 1)%resolved_which /= -1
-               end if
             case default
-               brand%scopes(ns)%bindings(j + 1)%unbound = .true.
+               err = CAPNP_ERR_KIND
+               return
             end select
          end do
       end do
-      if (ns < nsc) then
-         allocate (kept(ns), stat=stat)
-         if (stat /= 0) then
-            err = CAPNP_ERR_ALLOC
-            return
-         end if
-         kept = brand%scopes(1:ns)
-         call move_alloc(kept, brand%scopes)
-      end if
-      if (.not. present(parent)) call dyn_resolve_brand(brand, err)
+      call dyn_resolve_brand(brand, err)
    end subroutine capnp_dyn_load_brand
-
-   !> Index of the scope with this id in brand, or 0.
-   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
-   pure function dyn_brand_scope(brand, id) result(k)
-      type(capnp_dyn_brand_t), intent(in) :: brand
-      integer(int64), intent(in) :: id
-      integer :: k, i
-      k = 0
-      if (.not. allocated(brand%scopes)) return
-      do i = 1, size(brand%scopes)
-         if (brand%scopes(i)%id == id) then
-            k = i
-            return
-         end if
-      end do
-   end function dyn_brand_scope
 
    !> Fill resolved_which and resolved_id from each raw binding.
    subroutine dyn_resolve_brand(brand, err)
@@ -677,11 +616,6 @@ contains
             if (brand%scopes(i)%bindings(idx)%unbound) then
                which = TYPE_ANY_POINTER
                id = 0_int64
-               return
-            end if
-            if (brand%scopes(i)%bindings(idx)%settled) then
-               which = brand%scopes(i)%bindings(idx)%resolved_which
-               id = brand%scopes(i)%bindings(idx)%resolved_id
                return
             end if
             call dyn_resolve_type(brand, brand%scopes(i)%bindings(idx)%type, &
@@ -1431,21 +1365,12 @@ contains
    !> schema is therefore intent(inout). A routine that only holds the
    !> schema as intent(in) cannot call this, nor capnp_dyn_get_any_struct
    !> or capnp_dyn_get_any_list, which share the same cache.
-   !>
-   !> A pointer whose wire kind does not fit the field type is
-   !> CAPNP_ERR_KIND, where layout.c++ readStructPointer, readListPointer,
-   !> readTextPointer, readDataPointer and readCapabilityPointer throw.
-   !> An interface field takes only a capability word in the slot itself,
-   !> because readCapabilityPointer does not follow a far pointer.
-   !> cap_count, when present, is the size of the message's capability
-   !> table, and a capability index outside it is CAPNP_ERR_KIND.
-   function capnp_dyn_getp(schema, idx, p, fname, err, cap_count) result(q)
+   function capnp_dyn_getp(schema, idx, p, fname, err) result(q)
       type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p
       character(len=*), intent(in) :: fname
       integer, intent(out) :: err
-      integer(int64), intent(in), optional :: cap_count
       type(capnp_ptr_t) :: q
       type(capnp_ptr_t) :: f, t, dv
       q = capnp_ptr_t()
@@ -1471,18 +1396,9 @@ contains
       end select
       call dyn_pointer_readable(p, int(field_slot_offset(f)), err)
       if (err /= CAPNP_OK) return
-      if (type_which(t) == TYPE_INTERFACE) then
-         q = capnp_getp_cap(p, int(field_slot_offset(f)), err)
-      else
-         q = capnp_getp(p, int(field_slot_offset(f)), err)
-      end if
+      q = capnp_getp(p, int(field_slot_offset(f)), err)
       if (err /= CAPNP_OK) return
       if (q%kind /= CAPNP_PK_NULL) then
-         call dyn_wire_fits(t, q, err, cap_count)
-         if (err /= CAPNP_OK) then
-            q = capnp_ptr_t()
-            return
-         end if
          call dyn_tag_value(t, q)
          return
       end if
@@ -1533,95 +1449,6 @@ contains
          if (type_which(elem) == TYPE_STRUCT) q%schema_id = type_type_id(elem)
       end select
    end subroutine dyn_tag_value
-
-   !> CAPNP_ERR_KIND when the non-null pointer q cannot be read as field
-   !> type t. An AnyPointer field takes any pointer.
-   subroutine dyn_wire_fits(t, q, err, cap_count)
-      type(capnp_ptr_t), intent(in) :: t, q
-      integer, intent(out) :: err
-      integer(int64), intent(in), optional :: cap_count
-      type(capnp_ptr_t) :: elem
-      integer :: ew, expect
-      logical :: ok
-      err = CAPNP_OK
-      ok = .true.
-      select case (type_which(t))
-      case (TYPE_STRUCT)
-         ok = q%kind == CAPNP_PK_STRUCT
-      case (TYPE_DATA)
-         ok = q%kind == CAPNP_PK_LIST .and. q%esize == CAPNP_SZ_BYTE
-      case (TYPE_TEXT)
-         ok = q%kind == CAPNP_PK_LIST .and. q%esize == CAPNP_SZ_BYTE
-         if (ok) ok = q%nelem >= 1_int64
-         if (ok) then
-            ok = capnp_list_get_i8(q, q%nelem - 1_int64, err) == 0_int8
-            if (err /= CAPNP_OK) return
-         end if
-      case (TYPE_LIST)
-         elem = type_list_element(t, err)
-         if (err /= CAPNP_OK) return
-         ew = type_which(elem)
-         expect = dyn_list_esize(ew)
-         if (ew == TYPE_STRUCT) expect = CAPNP_SZ_COMPOSITE
-         ok = dyn_list_fits(q, expect)
-      case (TYPE_INTERFACE)
-         ok = q%kind == CAPNP_PK_CAP
-         if (ok) call dyn_cap_in_table(q, err, cap_count)
-      end select
-      if (.not. ok) err = CAPNP_ERR_KIND
-   end subroutine dyn_wire_fits
-
-   !> CAPNP_ERR_KIND for a capability index outside a table of cap_count
-   !> entries, as CapTableReader::extractCap finds no entry there.
-   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
-   pure subroutine dyn_cap_in_table(q, err, cap_count)
-      type(capnp_ptr_t), intent(in) :: q
-      integer, intent(out) :: err
-      integer(int64), intent(in), optional :: cap_count
-      err = CAPNP_OK
-      if (.not. present(cap_count)) return
-      if (q%capidx < 0_int64 .or. q%capidx >= cap_count) err = CAPNP_ERR_KIND
-   end subroutine dyn_cap_in_table
-
-   !> True when list q can be read with element size expect, as the
-   !> checkElementSize branch of layout.c++ readListPointer decides.
-   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
-   pure function dyn_list_fits(q, expect) result(ok)
-      type(capnp_ptr_t), intent(in) :: q
-      integer, intent(in) :: expect
-      logical :: ok
-      ok = .false.
-      if (q%kind /= CAPNP_PK_LIST) return
-      if (q%esize == CAPNP_SZ_COMPOSITE) then
-         select case (expect)
-         case (CAPNP_SZ_VOID, CAPNP_SZ_COMPOSITE)
-            ok = .true.
-         case (CAPNP_SZ_BYTE, CAPNP_SZ_TWO, CAPNP_SZ_FOUR, CAPNP_SZ_EIGHT)
-            ok = q%dwords > 0
-         case (CAPNP_SZ_PTR)
-            ok = q%pwords > 0
-         end select
-         return
-      end if
-      if (q%esize == CAPNP_SZ_BIT .and. expect /= CAPNP_SZ_BIT) return
-      ok = dyn_esize_bits(expect) <= dyn_esize_bits(q%esize)
-      if (expect == CAPNP_SZ_PTR) ok = ok .and. q%esize == CAPNP_SZ_PTR
-   end function dyn_list_fits
-
-   !> Data bits per element of a non-composite list element size.
-   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
-   pure function dyn_esize_bits(es) result(bits)
-      integer, intent(in) :: es
-      integer :: bits
-      select case (es)
-      case (CAPNP_SZ_BIT); bits = 1
-      case (CAPNP_SZ_BYTE); bits = 8
-      case (CAPNP_SZ_TWO); bits = 16
-      case (CAPNP_SZ_FOUR); bits = 32
-      case (CAPNP_SZ_EIGHT); bits = 64
-      case default; bits = 0
-      end select
-   end function dyn_esize_bits
 
    !> Copy a schema default into a reader-owned arena once per field and
    !> freeze the handle. Later reads of the same field reuse that copy.
@@ -2714,18 +2541,12 @@ contains
       end select
    end subroutine dyn_copy_member
 
-   !> cap_count, when present, is the size of the message's capability
-   !> table. An index outside it is CAPNP_ERR_KIND, where layout.c++
-   !> readCapabilityPointer throws for an invalid capability pointer.
-   !> The slot must hold the capability word itself, and any other word,
-   !> including a far pointer, is CAPNP_ERR_KIND.
-   function capnp_dyn_get_capability(schema, idx, p, fname, err, cap_count) result(capidx)
+   function capnp_dyn_get_capability(schema, idx, p, fname, err) result(capidx)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p
       character(len=*), intent(in) :: fname
       integer, intent(out) :: err
-      integer(int64), intent(in), optional :: cap_count
       integer(int64) :: capidx
       type(capnp_ptr_t) :: value, f, t
       capidx = 0_int64
@@ -2747,15 +2568,14 @@ contains
       end if
       call dyn_pointer_readable(p, int(field_slot_offset(f)), err)
       if (err /= CAPNP_OK) return
-      value = capnp_getp_cap(p, int(field_slot_offset(f)), err)
+      value = capnp_getp(p, int(field_slot_offset(f)), err)
       if (err /= CAPNP_OK) return
       if (value%kind == CAPNP_PK_NULL) return
       if (value%kind /= CAPNP_PK_CAP) then
          err = CAPNP_ERR_KIND
          return
       end if
-      call dyn_cap_in_table(value, err, cap_count)
-      if (err == CAPNP_OK) capidx = value%capidx
+      capidx = value%capidx
    end function capnp_dyn_get_capability
 
    !> interface_id, when present and non-zero, is the capability interface.
@@ -3073,139 +2893,8 @@ contains
             call dyn_check_annotation(chk, schema%nodes(i), err)
          end select
          if (err /= CAPNP_OK) return
-         call dyn_check_deps(schema%nodes(i), err)
-         if (err /= CAPNP_OK) return
       end do
    end subroutine dyn_validate_nodes
-
-   !> SchemaLoader::load builds the default-brand dependencies of each
-   !> node (makeBrandedDependencies): slot types, the constant type, and
-   !> the superclass, parameter and result brands. makeDep reaches
-   !> KJ_UNREACHABLE, and load throws, for a Type or AnyPointer tag it
-   !> does not know on that walk. The validator alone allows those tags.
-   subroutine dyn_check_deps(node, err)
-      type(capnp_ptr_t), intent(in) :: node
-      integer, intent(out) :: err
-      type(capnp_ptr_t) :: items, item, typ
-      integer :: n, i
-      err = CAPNP_OK
-      select case (node_which(node))
-      case (NODE_STRUCT)
-         items = node_struct_fields(node, err)
-         if (err /= CAPNP_OK) return
-         call dyn_bounded_list(items, n, err)
-         if (err /= CAPNP_OK) return
-         do i = 0, n - 1
-            item = capnp_list_get_struct(items, i, err)
-            if (err /= CAPNP_OK) return
-            if (field_which(item) /= FIELD_SLOT) cycle
-            typ = field_slot_type(item, err)
-            if (err /= CAPNP_OK) return
-            call dyn_dep_type(typ, 0, err)
-            if (err /= CAPNP_OK) return
-         end do
-      case (NODE_CONST)
-         typ = node_const_type(node, err)
-         if (err /= CAPNP_OK) return
-         call dyn_dep_type(typ, 0, err)
-      case (NODE_INTERFACE)
-         items = node_interface_superclasses(node, err)
-         if (err /= CAPNP_OK) return
-         call dyn_bounded_list(items, n, err)
-         if (err /= CAPNP_OK) return
-         do i = 0, n - 1
-            item = capnp_list_get_struct(items, i, err)
-            if (err /= CAPNP_OK) return
-            typ = capnp_getp(item, 0, err)
-            if (err /= CAPNP_OK) return
-            call dyn_dep_brand(typ, 0, err)
-            if (err /= CAPNP_OK) return
-         end do
-         items = node_interface_methods(node, err)
-         if (err /= CAPNP_OK) return
-         call dyn_bounded_list(items, n, err)
-         if (err /= CAPNP_OK) return
-         do i = 0, n - 1
-            item = capnp_list_get_struct(items, i, err)
-            if (err /= CAPNP_OK) return
-            typ = method_param_brand(item, err)
-            if (err /= CAPNP_OK) return
-            call dyn_dep_brand(typ, 0, err)
-            if (err /= CAPNP_OK) return
-            typ = method_result_brand(item, err)
-            if (err /= CAPNP_OK) return
-            call dyn_dep_brand(typ, 0, err)
-            if (err /= CAPNP_OK) return
-         end do
-      end select
-   end subroutine dyn_check_deps
-
-   !> One makeDep step on a Type. A brand recurses through its bound types.
-   recursive subroutine dyn_dep_type(typ, depth, err)
-      type(capnp_ptr_t), intent(in) :: typ
-      integer, intent(in) :: depth
-      integer, intent(out) :: err
-      type(capnp_ptr_t) :: child
-      err = CAPNP_OK
-      if (depth > SCHEMA_WALK_LIMIT) then
-         err = CAPNP_ERR_DEPTH
-         return
-      end if
-      if (typ%kind == CAPNP_PK_NULL) return
-      select case (type_which(typ))
-      case (TYPE_VOID:TYPE_DATA)
-      case (TYPE_STRUCT, TYPE_ENUM, TYPE_INTERFACE)
-         child = type_brand(typ, err)
-         if (err /= CAPNP_OK) return
-         call dyn_dep_brand(child, depth + 1, err)
-      case (TYPE_LIST)
-         child = type_list_element(typ, err)
-         if (err /= CAPNP_OK) return
-         call dyn_dep_type(child, depth + 1, err)
-      case (TYPE_ANY_POINTER)
-         select case (type_anyptr_which(typ))
-         case (ANYPTR_UNCONSTRAINED, ANYPTR_PARAMETER, ANYPTR_IMPLICIT)
-         case default
-            err = CAPNP_ERR_ARG
-         end select
-      case default
-         err = CAPNP_ERR_ARG
-      end select
-   end subroutine dyn_dep_type
-
-   !> makeBranded on a brand: each bound type of a bind scope is a makeDep
-   !> step. Unknown scope and binding tags are skipped.
-   recursive subroutine dyn_dep_brand(brand, depth, err)
-      type(capnp_ptr_t), intent(in) :: brand
-      integer, intent(in) :: depth
-      integer, intent(out) :: err
-      type(capnp_ptr_t) :: scopes, scope, binds, binding, typ
-      integer :: ns, nb, i, j
-      err = CAPNP_OK
-      if (brand%kind /= CAPNP_PK_STRUCT) return
-      scopes = brand_scopes(brand, err)
-      if (err /= CAPNP_OK) return
-      call dyn_bounded_list(scopes, ns, err)
-      if (err /= CAPNP_OK) return
-      do i = 0, ns - 1
-         scope = capnp_list_get_struct(scopes, i, err)
-         if (err /= CAPNP_OK) return
-         if (scope_which(scope) /= SCOPE_BIND) cycle
-         binds = scope_bindings(scope, err)
-         if (err /= CAPNP_OK) return
-         call dyn_bounded_list(binds, nb, err)
-         if (err /= CAPNP_OK) return
-         do j = 0, nb - 1
-            binding = capnp_list_get_struct(binds, j, err)
-            if (err /= CAPNP_OK) return
-            if (binding_which(binding) /= BINDING_BOUND_TYPE) cycle
-            typ = binding_type(binding, err)
-            if (err /= CAPNP_OK) return
-            call dyn_dep_type(typ, depth + 1, err)
-            if (err /= CAPNP_OK) return
-         end do
-      end do
-   end subroutine dyn_dep_brand
 
    subroutine dyn_check_generic(node, err)
       type(capnp_ptr_t), intent(in) :: node
