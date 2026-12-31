@@ -2970,6 +2970,7 @@ contains
    !> A NaN, or a magnitude that does not fit in that integer, becomes
    !> zero. That is the conversion g++ applies for capnp 1.4.0's
    !> static_cast of an enum number.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function u16_from_f64(x) result(ord)
       real(real64), intent(in) :: x
       integer :: ord

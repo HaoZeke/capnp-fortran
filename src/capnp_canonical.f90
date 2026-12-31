@@ -601,7 +601,8 @@ contains
 
    !> Length getp consults before it decides a pointer word is null.
    !> The bump prefix uses bump_len. Every other slot uses the segment table.
-   function slot_limit(msg, seg) result(n)
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
+   pure function slot_limit(msg, seg) result(n)
       type(capnp_message_t), intent(in) :: msg
       integer, intent(in) :: seg
       integer(int64) :: n

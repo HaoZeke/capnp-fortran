@@ -76,7 +76,7 @@ contains
       call init_tmp()
       ! One assignment per case. An array constructor of these values
       ! leaves the case-name temporaries allocated on gfortran.
-      allocate (testsuite(72))
+      allocate (testsuite(73))
       testsuite(1) = new_unittest("comment-eof", run_comment_eof)
       testsuite(2) = new_unittest("segment-bomb", run_segment_bomb)
       testsuite(3) = new_unittest("binary-stdout", run_binary_stdout)
@@ -149,6 +149,7 @@ contains
       testsuite(70) = new_unittest("group-struct-group", run_group_struct_group)
       testsuite(71) = new_unittest("inherited-brand-nest", run_inherited_brand_nest)
       testsuite(72) = new_unittest("conda-pkg-config", run_conda_pkg_config)
+      testsuite(73) = new_unittest("simple-comments", run_simple_comments)
    end subroutine collect_regress
 
    subroutine check_(error, cond, name)
@@ -259,6 +260,28 @@ contains
       call check_(error, err == CAPNP_OK, 'conda-pkg-config: script')
       call check_(error, sh('bash '//tmp//'/pkgcfg.sh'), 'conda-pkg-config: CONDA_PREFIX first')
    end subroutine run_conda_pkg_config
+
+   !> Every pure or elemental procedure under src/ carries the SIMPLE
+   !> comment on the line above its doc comment.
+   subroutine run_simple_comments(error)
+      type(error_type), allocatable, intent(out) :: error
+      character(len=:), allocatable :: src
+      integer :: err
+      if (.not. sh('mkdir -p '//tmp)) then
+         call test_failed(error, 'mkdir')
+         return
+      end if
+      src = '/^ *!>/ { next }'//achar(10)// &
+         '/^ *[a-z]/ && /(^|[ )])(pure|elemental) / && /(function|subroutine) +[a-z_0-9]+ *\(/ && !/^ *end / {'//achar(10)// &
+         '  if (prev !~ /Convert to SIMPLE/) { print FILENAME ": " $0; bad = 1 }'//achar(10)// &
+         '}'//achar(10)// &
+         '{ prev = $0 }'//achar(10)// &
+         'END { exit bad }'//achar(10)
+      call spit(tmp//'/simple.awk', src, err)
+      call check_(error, err == CAPNP_OK, 'simple-comments: script')
+      call check_(error, sh('cd "${CAPNP_FORTRAN_ROOT:-.}" && awk -f '//tmp//'/simple.awk src/*.f90 src/*.F90'), &
+                  'simple-comments: pure procedure without the SIMPLE comment')
+   end subroutine run_simple_comments
 
    function sh(cmd) result(ok)
       character(len=*), intent(in) :: cmd
