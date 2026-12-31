@@ -56,7 +56,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(67))
+      allocate (testsuite(68))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -163,7 +163,7 @@ contains
       testsuite(52)%test => t_clamp_pipeline_type
       testsuite(53)%name = "clamp-exception-type-disembargo"
       testsuite(53)%test => t_clamp_disembargo_type
-      call collect_kept_caps(testsuite(54:67))
+      call collect_kept_caps(testsuite(54:68))
    end subroutine collect_rpc_peer
 
    subroutine collect_kept_caps(ts)
@@ -197,6 +197,8 @@ contains
       ts(13)%test => t_kp_local_call_move
       ts(14)%name = "kept-membrane-redirect-after-move"
       ts(14)%test => t_kp_mem_redirect
+      ts(15)%name = "kept-rh-released-and-forged-refused"
+      ts(15)%test => t_kp_rh_released_forged
    end subroutine collect_kept_caps
 
    subroutine mix_dispatch(self, ctx, err)
@@ -3331,6 +3333,49 @@ contains
                  'kept membrane redirect: '//d//' g '//itoa(g))
       call kp_close(conn, fd)
    end subroutine t_kp_mem_redirect
+
+   !> A receiverHosted entry naming an export whose wire refcount already
+   !> dropped to 0 (pinned only by a kept cap or an unfinished answer, or
+   !> moved aside to an internal slot) is CAPNP_ERR_KIND, as C++ 1.6.1
+   !> rejects it with "invalid 'receiverHosted' export ID".
+   subroutine t_kp_rh_released_forged(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      character(len=:), allocatable :: a, b, c, d, f
+      integer :: fd, e, e_rel, e_moved, e_ans, moved_id
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      a = a // ' | ' // step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call wfin(fd, 1_int64, .false.)
+      b = step(conn, fd, 2)
+      ! Before any move, slot 1 has refcount=0, kept_pins=1.
+      call kp_call(fd, 3_int64, 0_int64, 1, 1_int64, 'rh', 1_int64)
+      b = step(conn, fd, 1)
+      e_rel = kp_keep_err
+      ! Reusing id 1 moves kp_child aside to the highest free slot.
+      call kp_call(fd, 4_int64, 0_int64, 4, 300_int64)
+      c = step(conn, fd, 1)
+      moved_id = size(conn%exports) - 1
+      call kp_call(fd, 5_int64, 0_int64, 1, 2_int64, 'rh', int(moved_id, int64))
+      d = step(conn, fd, 1)
+      e_moved = kp_keep_err
+      ! Answer 4 still pins id 1; Release(1, 1) leaves refcount=0, answer_pins=1.
+      call wrel(fd, 1_int64, 1_int64)
+      call rpc_pump_once(conn, e)
+      call kp_call(fd, 6_int64, 0_int64, 1, 3_int64, 'rh', 1_int64)
+      f = step(conn, fd, 1)
+      e_ans = kp_keep_err
+      call rpc_release_send(conn, kp_kept(0), e)
+      call check(error, b == 'RET 3 exc' .and. e_rel == CAPNP_ERR_KIND .and. &
+                 c == 'RET 4 res [sh1]' .and. d == 'RET 5 exc' .and. &
+                 e_moved == CAPNP_ERR_KIND .and. f == 'RET 6 exc' .and. &
+                 e_ans == CAPNP_ERR_KIND .and. conn%nkept == 0, &
+                 'kept rh released/forged: got '//b//' / '//c//' / '//d//' / '//f)
+      call kp_close(conn, fd)
+   end subroutine t_kp_rh_released_forged
 
    !> Open a connection whose bootstrap is kp_boot (base 100).
    subroutine kp_open(conn, fd)

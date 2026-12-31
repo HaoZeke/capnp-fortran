@@ -6024,18 +6024,20 @@ contains
       case (CAP_DESCRIPTOR_SENDER_PROMISE_TAG)
          call keep_held(cap_descriptor_sender_promise_get(cd), .true.)
       case (CAP_DESCRIPTOR_RECEIVER_HOSTED_TAG)
-         call keep_local(cap_descriptor_receiver_hosted_get(cd))
+         call keep_local(cap_descriptor_receiver_hosted_get(cd), .false.)
       case (CAP_DESCRIPTOR_RECEIVER_ANSWER_TAG)
          call keep_answer()
       case default
          err = CAPNP_ERR_KIND
       end select
    contains
-      subroutine keep_local(eid)
+      subroutine keep_local(eid, via_answer)
          integer(int64), intent(in) :: eid
+         logical, intent(in) :: via_answer
          err = CAPNP_ERR_KIND
          if (.not. eslot_ok(conn, eid)) return
          if (.not. conn%exports(int(eid))%used) return
+         if (.not. via_answer .and. conn%exports(int(eid))%refcount <= 0) return
          if (conn%exports(int(eid))%srv%kind /= RPC_KIND_SERVER .and. &
              conn%exports(int(eid))%srv%kind /= RPC_KIND_MEMBRANE) return
          cap%kind = RPC_CAP_LOCAL
@@ -6089,7 +6091,7 @@ contains
          if (err /= CAPNP_OK) return
          err = CAPNP_ERR_KIND
          if (kind /= PIPE_EXPORT) return
-         call keep_local(int(pipeline_export(aslot, int(eid)), int64))
+         call keep_local(int(pipeline_export(aslot, int(eid)), int64), .true.)
       end subroutine keep_answer
 
       !> The call's hold owns the one ref the sender counted for this
