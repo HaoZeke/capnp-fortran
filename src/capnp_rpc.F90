@@ -792,11 +792,10 @@ module capnp_rpc
       !> them runs, and the dispatch reads its slot back from here.
       integer, allocatable :: dispatch_at(:)
       integer :: ndispatch = 0
-      !> Kept parameter capabilities not yet released. Tokens are never
-      !> reused on this connection, not even after rpc_conn_close.
+      !> Kept parameter capabilities not yet released. Tokens come from
+      !> 1 counter for the whole process, so no 2 connections share one.
       type(rpc_kept_t), allocatable :: kept(:)
       integer :: nkept = 0
-      integer(int64) :: kept_seq = 0_int64
    end type rpc_conn_t
 
 contains
@@ -11158,6 +11157,12 @@ contains
       integer, intent(in) :: eid
       integer(int64) :: token
       type(rpc_kept_t), allocatable :: grown(:)
+      interface
+         function next_kept_token() bind(c, name='capnp_rpc_next_kept_token') result(v)
+            use, intrinsic :: iso_c_binding, only: c_int64_t
+            integer(c_int64_t) :: v
+         end function next_kept_token
+      end interface
       if (.not. allocated(conn%kept)) allocate (conn%kept(8))
       if (conn%nkept == size(conn%kept)) then
          allocate (grown(2 * conn%nkept))
@@ -11166,8 +11171,7 @@ contains
       end if
       call pin_export(conn, eid)
       conn%exports(eid)%kept_pins = conn%exports(eid)%kept_pins + 1
-      conn%kept_seq = conn%kept_seq + 1_int64
-      token = conn%kept_seq
+      token = int(next_kept_token(), int64)
       conn%nkept = conn%nkept + 1
       conn%kept(conn%nkept) = rpc_kept_t(token, eid)
    end function add_kept

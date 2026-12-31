@@ -56,7 +56,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(71))
+      allocate (testsuite(72))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -163,7 +163,7 @@ contains
       testsuite(52)%test => t_clamp_pipeline_type
       testsuite(53)%name = "clamp-exception-type-disembargo"
       testsuite(53)%test => t_clamp_disembargo_type
-      call collect_kept_caps(testsuite(54:71))
+      call collect_kept_caps(testsuite(54:72))
    end subroutine collect_rpc_peer
 
    subroutine collect_kept_caps(ts)
@@ -205,6 +205,8 @@ contains
       ts(17)%test => t_kp_release_before_send
       ts(18)%name = "kept-release-then-abandon"
       ts(18)%test => t_kp_release_then_abandon
+      ts(19)%name = "kept-token-cross-connection"
+      ts(19)%test => t_kp_token_cross_conn
    end subroutine collect_kept_caps
 
    subroutine mix_dispatch(self, ctx, err)
@@ -3424,6 +3426,39 @@ contains
                  'release then abandon: f='//itoa(int(f0, int64))//itoa(int(f1, int64))// &
                  itoa(int(f2, int64))//itoa(int(f3, int64))//itoa(int(f4, int64)))
    end subroutine t_kp_release_then_abandon
+
+   !> A kept capability from connection A, released on connection B,
+   !> leaves B's kept capability alone: tokens are unique across
+   !> connections.
+   subroutine t_kp_token_cross_conn(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: ca, cb
+      type(rpc_cap_t) :: capa
+      character(len=:), allocatable :: a
+      integer(int64) :: gb
+      integer :: fa, fb, e, nkb
+      call kp_open(ca, fa)
+      call kp_call(fa, 1_int64, 0_int64, 4, 200_int64)
+      a = step(ca, fa, 1)
+      call kp_call(fa, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      a = step(ca, fa, 1)
+      capa = kp_kept(0)
+      call kp_open(cb, fb)
+      call kp_call(fb, 1_int64, 0_int64, 4, 300_int64)
+      a = step(cb, fb, 1)
+      call kp_call(fb, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      a = step(cb, fb, 1)
+      call rpc_release_send(cb, capa, e)
+      nkb = cb%nkept
+      gb = kp_get(cb, kp_kept(0))
+      call check(error, nkb == 1 .and. gb == 300_int64, &
+                 'cross conn: B nkept '//itoa(int(nkb, int64))//' B get '//itoa(gb))
+      call rpc_release_send(cb, kp_kept(0), e)
+      call rpc_release_send(ca, capa, e)
+      call kp_close(cb, fb)
+      kp_conn => ca
+      call kp_close(ca, fa)
+   end subroutine t_kp_token_cross_conn
 
    subroutine kp_redir_raw(raw, interface_id, method_id, server, cap)
       type(c_ptr), intent(in) :: raw
