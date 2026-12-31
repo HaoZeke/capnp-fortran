@@ -96,6 +96,12 @@ the connection has no abort reason. Any other failure leaves the
 reason text in =rpc_conn_reason=. =rpc_conn_alive= is false after
 =rpc_conn_close= or after an abort.
 
+A frame whose root is not a readable struct (a list or other
+non-struct root, an out-of-bounds root, an empty first segment)
+gets a =failed= Abort carrying the reader's error text before the
+connection closes, as C++ 1.6.1 does. =rpc_conn_reason= returns the
+same text.
+
 In 1 process you pump the server yourself, because =rpc_wait= reads
 only the connection you pass it. =rpc_pump_poll= handles at most 1
 message when the stream is readable within =timeout_ms= milliseconds.

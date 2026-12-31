@@ -34,7 +34,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(46))
+      allocate (testsuite(47))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -127,6 +127,8 @@ contains
       testsuite(45)%test => t_proxy_pin_frees_id
       testsuite(46)%name = "fwd-rh-running-proxy"
       testsuite(46)%test => t_fwd_rh_running_proxy
+      testsuite(47)%name = "bad-root-abort"
+      testsuite(47)%test => t_bad_root_abort
    end subroutine collect_rpc_peer
 
    subroutine mix_dispatch(self, ctx, err)
@@ -2334,6 +2336,84 @@ contains
                  'fwd-rh-running-proxy: expected [sp'//itoa(px)//'], got '//c)
       call close_peer(conn, fd)
    end subroutine t_fwd_rh_running_proxy
+
+   !> A frame whose root is not a readable struct gets a FAILED Abort
+   !> with the reader's text before the connection closes. The frames
+   !> and texts are the raw-list-root, raw-oob-root and raw-zero-segment
+   !> sessions of the differential harness (rpc_raw.py), sent to the
+   !> TwoPartyServer of C++ 1.6.1 and decoded with capnp 1.6.1.
+   subroutine t_bad_root_abort(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(mix_srv_t), target :: mix
+      type(rpc_server_t), pointer :: srv
+      type(capnp_message_t), target :: reply
+      type(message_t) :: msg
+      type(exception_t) :: ex
+      character(len=:), allocatable :: reason, want
+      integer(int8), allocatable :: frame(:)
+      logical :: ready
+      integer :: fd, e, k
+      call bind_echo_srv_t(made)
+      call bind_mix_srv_t(mix)
+      mix%inner => made%rpc
+      srv => mix%rpc
+      do k = 1, 3
+         select case (k)
+         case (1)
+            frame = hexbytes('000000000200000001000000170000000000000000000000')
+            want = 'expected ref->kind() == WirePointer::STRUCT [1 == 0]; Schema mismatch: ' // &
+                   'Message contains non-struct pointer where struct pointerwas expected.'
+         case (2)
+            frame = hexbytes('00000000010000005000000001000100')
+            want = 'expected boundsCheck(segment, ptr, ref->structRef.wordSize()); ' // &
+                   'Message contained out-of-bounds struct pointer. This usually indicates ' // &
+                   'that the input data was corrupted, used a different encoding than ' // &
+                   'specified (e.g. packed vs. non-packed), or was not a Cap''n Proto ' // &
+                   'message to begin with. Note that this error is NOT due to a schema ' // &
+                   'mismatch; the input is invalid regardless of schema.'
+         case default
+            frame = hexbytes('0000000000000000')
+            want = 'expected segment != nullptr && segment->checkObject(' // &
+                   'segment->getStartPtr(), ONE * WORDS); Message did not contain a root pointer.'
+         end select
+         call open_peer(conn, fd, srv)
+         call px_send_all(fd, frame, e)
+         call rpc_pump_once(conn, e)
+         call px_poll_in(fd, 200, ready, e)
+         if (.not. ready) then
+            call check(error, .false., 'bad-root: no Abort for case '//itoa(int(k, int64)))
+            call close_peer(conn, fd)
+            return
+         end if
+         call rpc_recv_message(fd, reply, e)
+         msg = message_read_root(reply, e)
+         call check(error, e == CAPNP_OK .and. message_which(msg) == MESSAGE_ABORT_TAG, &
+                    'bad-root: expected Abort frame for case '//itoa(int(k, int64)))
+         if (.not. allocated(error)) then
+            ex = message_abort_get(msg, e)
+            call exception_reason_get(ex, reason, e)
+            call check(error, exception_type_get(ex) == EXCEPTION_TYPE_FAILED_E .and. &
+                       reason == want .and. .not. rpc_conn_alive(conn), &
+                       'bad-root: got '//reason)
+         end if
+         call capnp_message_free(reply)
+         call close_peer(conn, fd)
+         if (allocated(error)) return
+      end do
+   end subroutine t_bad_root_abort
+
+   function hexbytes(hex) result(b)
+      character(len=*), intent(in) :: hex
+      integer(int8), allocatable :: b(:)
+      integer :: i, v
+      call bind_echo_srv_t(made)
+      allocate (b(len(hex)/2))
+      do i = 1, size(b)
+         read (hex(2*i - 1:2*i), '(z2)') v
+         b(i) = int(merge(v - 256, v, v > 127), int8)
+      end do
+   end function hexbytes
 
    function itoa(i) result(s)
       integer(int64), intent(in) :: i
