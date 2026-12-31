@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate depth goldens with Cap'n Proto C++ 1.6.1.
+# Regenerate depth goldens with Cap'n Proto C++ 1.4.0.
 #
 # test/fixtures/depth-totals.bin is four little-endian word counts for
 # chains of 1024, 1025, 1026, and 5000 structs. depth-copy-1026.bin is
@@ -23,8 +23,11 @@ if ! command -v pkg-config >/dev/null 2>&1; then
   echo "gen-depth-parity: no pkg-config on PATH" >&2
   exit 1
 fi
-# shellcheck source=scripts/conda-pkg-config.sh
-source "$ROOT/scripts/conda-pkg-config.sh"
+if ! pkg-config --exists capnp; then
+  if [[ -n "${CONDA_PREFIX:-}" && -f "$CONDA_PREFIX/lib/pkgconfig/capnp.pc" ]]; then
+    export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+  fi
+fi
 if ! pkg-config --exists capnp; then
   echo "gen-depth-parity: pkg-config cannot find capnp" >&2
   exit 1
@@ -35,9 +38,9 @@ CHECK=0
 
 ver="$(capnp --version)"
 case "$ver" in
-  *"1.6.1"*) ;;
+  *"1.4.0"*) ;;
   *)
-    echo "gen-depth-parity: need Cap'n Proto 1.6.1, have $ver" >&2
+    echo "gen-depth-parity: need Cap'n Proto 1.4.0, have $ver" >&2
     exit 1
     ;;
 esac

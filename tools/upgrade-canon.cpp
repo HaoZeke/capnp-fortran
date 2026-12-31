@@ -1,4 +1,4 @@
-// Canonical and framed bytes of builder upgrades, Cap'n Proto C++ 1.6.1.
+// Canonical and framed bytes of builder upgrades, Cap'n Proto C++ 1.4.0.
 // schema/upgrade.capnp is compiled to upgrade.capnp.h beside this file.
 // The first argument is the directory that receives the fixtures.
 #include "upgrade.capnp.h"

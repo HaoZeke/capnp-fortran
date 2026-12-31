@@ -211,10 +211,6 @@ module capnp_rpc
       integer :: ops(0:MAXOPS - 1) = 0 ! getPointerField indices
       type(rpc_membrane_policy_t), pointer :: membrane => null()
       logical :: membrane_reverse = .false.
-      !> Nonzero for a capability rpc_ctx_keep_param_cap kept: the
-      !> connection's record of it, which follows the export when its id
-      !> is reused and makes a second rpc_release_send do nothing.
-      integer(int64), private :: kept = 0_int64
    end type rpc_cap_t
 
    !> Holder so ctx and conn can reference servers without a circular
@@ -243,9 +239,6 @@ module capnp_rpc
       integer(int64) :: answer_id = -1_int64
       !> Set by rpc_ctx_defer: the call returns once the server asks.
       logical :: deferred = .false.
-      !> Param holds the call took when it arrived. A receiverHosted
-      !> param names the export its hold pinned then.
-      integer(int64), allocatable :: holds(:)
       !> Exception type and text set by dispatch when returning an error.
       integer :: exc_type = EXCEPTION_TYPE_FAILED_E
       character(len=:), allocatable :: exc_reason
@@ -326,9 +319,6 @@ module capnp_rpc
       !> Pins of resolved proxy exports on this server. C++ keeps the
       !> ClientHook and frees the export id once wire refs reach zero.
       integer :: proxy_pins = 0
-      !> Pins of kept parameter capabilities (rpc_ctx_keep_param_cap).
-      !> C++ holds the ClientHook and frees the id all the same.
-      integer :: kept_pins = 0
       type(rpc_held_t) :: srv = rpc_held_t()
       !> True when dropping the last reference must deallocate srv.
       logical :: owned = .false.
@@ -405,8 +395,6 @@ module capnp_rpc
       logical :: local_results = .false.
       !> Set when the call target is a local export, before send.
       integer :: local_export = -1
-      !> True while this question holds a call_pin on local_export.
-      logical :: local_export_pinned = .false.
       !> Application import handle used to form an outgoing Call.
       integer(int64) :: import_handle = -1_int64
       !> Import handles bound to retmsg's cap table when Return arrived.
@@ -711,10 +699,6 @@ module capnp_rpc
       !> A forward wrote the promise into a descriptor, which C++ counts
       !> as a call on it (rpc.c++ PromiseClient::writeDescriptor).
       logical :: written = .false.
-      !> A receiverHosted param: the export id the Call named, and the
-      !> slot that export occupies now, pinned until the call is over.
-      integer(int64) :: hosted = -1_int64
-      integer :: eid = -1
    end type rpc_param_hold_t
 
    !> A call whose server answers later, as a C++ server returns a
@@ -729,12 +713,6 @@ module capnp_rpc
       integer(int64), allocatable :: pids(:)
       type(rpc_deferred_t), pointer :: next => null()
    end type rpc_deferred_t
-
-   !> A kept parameter capability: its token and the export slot it pins.
-   type :: rpc_kept_t
-      integer(int64) :: token = 0_int64
-      integer :: eid = -1
-   end type rpc_kept_t
 
    type :: rpc_conn_t
       integer :: fd = PX_BAD_FD
@@ -799,10 +777,6 @@ module capnp_rpc
       !> them runs, and the dispatch reads its slot back from here.
       integer, allocatable :: dispatch_at(:)
       integer :: ndispatch = 0
-      !> Kept parameter capabilities not yet released. Tokens come from
-      !> 1 counter for the whole process, so no 2 connections share one.
-      type(rpc_kept_t), allocatable :: kept(:)
-      integer :: nkept = 0
    end type rpc_conn_t
 
 contains
@@ -1071,8 +1045,6 @@ contains
       ! already Released an export leaves only that pin, and the server
       ! is freed here. A remaining wire refcount is dropped below.
       call unpin_all_answers(conn)
-      call unpin_proxy_loopbacks(conn)
-      call unpin_param_exports(conn)
       ! The peer will not Release what it still imports. Internal pins keep
       ! a dispatch, reflected capability, or provision alive independently
       ! of the wire reference count.
@@ -1080,14 +1052,8 @@ contains
          if (.not. conn%exports(i)%used) cycle
          call drop_export(conn, i, conn%exports(i)%refcount)
       end do
-      ! A kept capability still held is released here; a later
-      ! rpc_release_send of it finds no record and does nothing.
-      do while (conn%nkept > 0)
-         call drop_kept(conn, conn%nkept)
-      end do
       if (allocated(conn%questions)) then
          do i = 0, size(conn%questions) - 1
-            call unpin_question_export(conn, i)
             call question_slot_clear(conn%questions(i))
          end do
       end if
@@ -1215,7 +1181,7 @@ contains
    end subroutine membrane_policy_no_redirect
 
    subroutine membrane_offer(policy, reverse, interface_id, method_id, server, &
-                             cap_kind, cap_id, cap_nops, cap_ops, cap_reverse, cap_mem, cap_kept)
+                             cap_kind, cap_id, cap_nops, cap_ops, cap_reverse, cap_mem)
       type(rpc_membrane_policy_t), intent(inout), target :: policy
       logical, intent(in) :: reverse
       integer(int64), intent(in) :: interface_id
@@ -1227,7 +1193,6 @@ contains
       integer, intent(out) :: cap_ops(0:MAXOPS - 1)
       logical, intent(out) :: cap_reverse
       type(rpc_membrane_policy_t), pointer, intent(out) :: cap_mem
-      integer(int64), intent(out), optional :: cap_kept
       type(rpc_cap_t) :: scratch
       call held_clear(server)
       scratch = rpc_cap_t()
@@ -1244,7 +1209,6 @@ contains
       cap_ops = scratch%ops
       cap_reverse = scratch%membrane_reverse
       cap_mem => scratch%membrane
-      if (present(cap_kept)) cap_kept = scratch%kept
    end subroutine membrane_offer
 
    !> Apply allow/deny, then follow a redirect chain. `server` is a local
@@ -1255,7 +1219,7 @@ contains
    !> `revoke_fail` is true. membrane.c++ lines 413-428 and 445-459.
    subroutine membrane_retarget(cap, interface_id, method_id, server, err, &
                                 out_kind, out_id, out_nops, out_ops, &
-                                out_reverse, out_mem, revoke_fail, out_kept)
+                                out_reverse, out_mem, revoke_fail)
       type(rpc_cap_t), intent(in) :: cap
       integer(int64), intent(in) :: interface_id
       integer, intent(in) :: method_id
@@ -1268,12 +1232,11 @@ contains
       logical, intent(out) :: out_reverse
       type(rpc_membrane_policy_t), pointer, intent(out) :: out_mem
       logical, intent(out) :: revoke_fail
-      integer(int64), intent(out) :: out_kept
       type(rpc_held_t) :: srv = rpc_held_t()
       type(rpc_membrane_policy_t), pointer :: cap_mem, cur_mem
       integer :: steps, cap_kind, cap_nops, cap_ops(0:MAXOPS - 1)
       integer :: cur_kind, cur_nops, cur_ops(0:MAXOPS - 1)
-      integer(int64) :: cap_id, cur_id, cap_kept, cur_kept
+      integer(int64) :: cap_id, cur_id
       logical :: cap_reverse, cur_reverse
       type :: pol_node_t
          type(rpc_membrane_policy_t), pointer :: p => null()
@@ -1286,7 +1249,6 @@ contains
       seen_head => null()
       cur_kind = cap%kind
       cur_id = cap%id
-      cur_kept = cap%kept
       cur_nops = cap%nops
       cur_ops = cap%ops
       cur_reverse = cap%membrane_reverse
@@ -1299,7 +1261,7 @@ contains
          call held_clear(srv)
          cap_mem => null()
          call membrane_offer(cur_mem, cur_reverse, interface_id, method_id, srv, &
-                             cap_kind, cap_id, cap_nops, cap_ops, cap_reverse, cap_mem, cap_kept)
+                             cap_kind, cap_id, cap_nops, cap_ops, cap_reverse, cap_mem)
          if (held_live(srv)) then
             server = srv
             cur_mem => null()
@@ -1316,8 +1278,8 @@ contains
             exit
          end if
          if (cap_kind == cur_kind) then
-            if (cap_id == cur_id .and. cap_kept == cur_kept .and. &
-                cap_nops == cur_nops .and. (cap_reverse .eqv. cur_reverse)) then
+            if (cap_id == cur_id .and. cap_nops == cur_nops .and. &
+                (cap_reverse .eqv. cur_reverse)) then
                if (associated(cap_mem)) then
                   if (associated(cap_mem, cur_mem)) then
                      if (cap_nops <= 0) exit
@@ -1331,7 +1293,6 @@ contains
          end if
          cur_kind = cap_kind
          cur_id = cap_id
-         cur_kept = cap_kept
          cur_nops = cap_nops
          cur_ops = cap_ops
          cur_mem => cap_mem
@@ -1348,7 +1309,7 @@ contains
                   call held_clear(srv)
                   cap_mem => null()
                   call membrane_offer(cur_mem, cur_reverse, interface_id, method_id, srv, &
-                                      cap_kind, cap_id, cap_nops, cap_ops, cap_reverse, cap_mem, cap_kept)
+                                      cap_kind, cap_id, cap_nops, cap_ops, cap_reverse, cap_mem)
                   if (held_live(srv)) then
                      server = srv
                      cur_mem => null()
@@ -1359,7 +1320,6 @@ contains
                      else
                         cur_kind = cap_kind
                         cur_id = cap_id
-                        cur_kept = cap_kept
                         cur_nops = cap_nops
                         cur_ops = cap_ops
                         cur_mem => cap_mem
@@ -1376,7 +1336,6 @@ contains
       end do
       out_kind = cur_kind
       out_id = cur_id
-      out_kept = cur_kept
       out_nops = cur_nops
       out_ops = cur_ops
       out_reverse = cur_reverse
@@ -1430,7 +1389,6 @@ contains
             end if
             cur_kind = cap_kind
             cur_id = cap_id
-            cur_kept = cap_kept
             cur_nops = cap_nops
             cur_ops = cap_ops
             cur_mem => cap_mem
@@ -1440,7 +1398,7 @@ contains
             call held_clear(srv)
             cap_mem => null()
             call membrane_offer(cur_mem, cur_reverse, interface_id, method_id, srv, &
-                                cap_kind, cap_id, cap_nops, cap_ops, cap_reverse, cap_mem, cap_kept)
+                                cap_kind, cap_id, cap_nops, cap_ops, cap_reverse, cap_mem)
             if (held_live(srv)) then
                server = srv
                cur_mem => null()
@@ -1457,7 +1415,6 @@ contains
             if (.not. associated(cap_mem)) then
                cur_kind = cap_kind
                cur_id = cap_id
-               cur_kept = cap_kept
                cur_nops = cap_nops
                cur_ops = cap_ops
                cur_mem => cap_mem
@@ -1920,7 +1877,6 @@ contains
             conn%questions(k)%local_call = .false.
             conn%questions(k)%local_results = .false.
             conn%questions(k)%local_export = -1
-            conn%questions(k)%local_export_pinned = .false.
             conn%questions(k)%import_handle = -1_int64
             conn%questions(k)%membrane => null()
             conn%questions(k)%membrane_reverse = .false.
@@ -2106,37 +2062,23 @@ contains
       effective%ops = target%ops
       effective%membrane => target%membrane
       effective%membrane_reverse = target%membrane_reverse
-      effective%kept = target%kept
       call held_clear(redir_srv)
       block
          integer :: k, nops, ops(0:MAXOPS - 1)
-         integer(int64) :: id, kept
+         integer(int64) :: id
          logical :: rev
          type(rpc_membrane_policy_t), pointer :: mem
          mem => null()
          revoke_fail = .false.
          call membrane_retarget(effective, interface_id, method_id, redir_srv, err, &
-                                k, id, nops, ops, rev, mem, revoke_fail, kept)
+                                k, id, nops, ops, rev, mem, revoke_fail)
          effective%kind = k
          effective%id = id
          effective%nops = nops
          effective%ops = ops
          effective%membrane => mem
          effective%membrane_reverse = rev
-         effective%kept = kept
       end block
-      ! A kept capability names the slot its export occupies now, and
-      ! one already released names none.
-      if (err == CAPNP_OK .and. effective%kind == RPC_CAP_LOCAL .and. &
-          effective%kept /= 0_int64) then
-         i = kept_find(conn, effective%kept)
-         if (i == 0) then
-            err = CAPNP_ERR_ARG
-            qid = -1_int64
-            return
-         end if
-         effective%id = int(conn%kept(i)%eid, int64)
-      end if
       if (err /= CAPNP_OK) then
          if (associated(effective%membrane)) then
             if (revoke_fail) then
@@ -2197,11 +2139,8 @@ contains
             ! The call never leaves this vat. The imported-cap slot is
             ! only here so the message is well formed until send.
             call message_target_imported_cap_set(tgt, effective%id, err)
-            if (err == CAPNP_OK) then
-               conn%questions(int(qid))%local_export = int(effective%id)
-               conn%questions(int(qid))%local_call = .true.
-               if (.not. held_live(redir_srv)) call pin_question_export(conn, int(qid))
-            end if
+            conn%questions(int(qid))%local_export = int(effective%id)
+            conn%questions(int(qid))%local_call = .true.
          case (RPC_CAP_PIPELINE)
             pa = message_target_promised_answer_init(tgt, err)
             if (err == CAPNP_OK) &
@@ -2264,7 +2203,6 @@ contains
          if (conn%questions(int(qid))%local_export >= 0) then
             call fulfill_local_call(conn, conn%questions(int(qid))%local_export, &
                                     m, qid, err)
-            if (qslot_ok(conn, qid)) call unpin_question_export(conn, int(qid))
             call capnp_message_free(m)
             return
          end if
@@ -3129,19 +3067,15 @@ contains
 
    !> Wait for Persistent.save and return SaveResults.sturdyRef. The
    !> pointer remains owned by the question until rpc_finish_send.
-   !> An exception Return gives RPC_ERR_EXCEPTION, the reason in
-   !> conn%abort_reason and the type in `exc_type`.
-   subroutine rpc_persistent_save_wait(conn, qid, sturdy_ref, err, exc_type)
+   subroutine rpc_persistent_save_wait(conn, qid, sturdy_ref, err)
       type(rpc_conn_t), intent(inout), target :: conn
       integer(int64), intent(in) :: qid
       type(capnp_ptr_t), intent(out) :: sturdy_ref
       integer, intent(out) :: err
-      integer, intent(out), optional :: exc_type
       type(capnp_ptr_t) :: results
-      if (present(exc_type)) exc_type = EXCEPTION_TYPE_FAILED_E
       call rpc_wait(conn, qid, err)
       if (err /= CAPNP_OK) return
-      call rpc_result_content(conn, qid, results, err, exc_type)
+      call rpc_result_content(conn, qid, results, err)
       if (err /= CAPNP_OK) return
       sturdy_ref = capnp_getp(results, 0, err)
    end subroutine rpc_persistent_save_wait
@@ -3424,7 +3358,7 @@ contains
          content = payload_content_get(pl, err)
       case (RETURN_EXCEPTION_TAG)
          ex = return_exception_get(r, err)
-         if (err == CAPNP_OK .and. present(exc_type)) exc_type = wire_exception_type(exception_type_get(ex))
+         if (err == CAPNP_OK .and. present(exc_type)) exc_type = exception_type_get(ex)
          call exception_reason_get(ex, conn%abort_reason, err)
          err = RPC_ERR_EXCEPTION
       case (RETURN_CANCELED_TAG)
@@ -3614,7 +3548,6 @@ contains
             ! (rpc.c++ ~RpcCallContext). The id stays reserved for it.
             conn%questions(q)%canceled = .true.
          else
-            call unpin_question_export(conn, q)
             call capnp_message_free(conn%questions(q)%retmsg)
             call question_slot_clear(conn%questions(q))
          end if
@@ -3896,14 +3829,12 @@ contains
       end if
       if (.not. conn%questions(q)%used) return
       if (conn%questions(q)%returned) then
-         call unpin_question_export(conn, q)
          call drop_finished_caps(conn, q)
          call capnp_message_free(conn%questions(q)%retmsg)
          call question_slot_clear(conn%questions(q))
       else if (conn%questions(q)%local_call) then
          call fail_pipe_waits(conn, qid, err)
          if (err /= CAPNP_OK) return
-         call unpin_question_export(conn, q)
          call question_slot_clear(conn%questions(q))
       else
          ! Reserve the id until the matching Return arrives. Reusing it
@@ -3933,7 +3864,6 @@ contains
       slot%local_call = .false.
       slot%local_results = .false.
       slot%local_export = -1
-      slot%local_export_pinned = .false.
       slot%import_handle = -1_int64
       slot%nresult_handles = 0
       if (allocated(slot%result_handles)) deallocate (slot%result_handles)
@@ -4843,15 +4773,13 @@ contains
                   select case (cap_descriptor_which(acd))
                   case (CAP_DESCRIPTOR_SENDER_HOSTED_TAG)
                      call resolve_reflected(conn, node, &
-                                            answer_export(conn, slot, &
-                                                          cap_descriptor_sender_hosted_get(acd)), &
-                                            err, pipelined=.true.)
+                                            cap_descriptor_sender_hosted_get(acd), err, &
+                                            pipelined=.true.)
                      return
                   case (CAP_DESCRIPTOR_SENDER_PROMISE_TAG)
                      call resolve_reflected(conn, node, &
-                                            answer_export(conn, slot, &
-                                                          cap_descriptor_sender_promise_get(acd)), &
-                                            err, pipelined=.true.)
+                                            cap_descriptor_sender_promise_get(acd), err, &
+                                            pipelined=.true.)
                      return
                   case (CAP_DESCRIPTOR_RECEIVER_HOSTED_TAG)
                      call resolve_answer_import(conn, node, &
@@ -4905,21 +4833,6 @@ contains
       end do
    end subroutine descriptor_pipeline
 
-   !> A wire exception type outside failed, overloaded, disconnected and
-   !> unimplemented reads as failed, as rpc.c++ toException does.
-   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
-   pure function wire_exception_type(v) result(t)
-      integer, intent(in) :: v
-      integer :: t
-      select case (v)
-      case (EXCEPTION_TYPE_FAILED_E, EXCEPTION_TYPE_OVERLOADED_E, &
-            EXCEPTION_TYPE_DISCONNECTED_E, EXCEPTION_TYPE_UNIMPLEMENTED_E)
-         t = v
-      case default
-         t = EXCEPTION_TYPE_FAILED_E
-      end select
-   end function wire_exception_type
-
    !> The reason of an exception Return. A pipelined capability on that
    !> answer breaks with it (rpc.c++ sendErrorReturn keeps the pipeline).
    subroutine return_exception_reason(ret, reason, exc_type)
@@ -4931,7 +4844,7 @@ contains
       integer :: e
       if (present(exc_type)) exc_type = EXCEPTION_TYPE_FAILED_E
       ex = return_exception_get(ret, e)
-      if (e == CAPNP_OK .and. present(exc_type)) exc_type = wire_exception_type(exception_type_get(ex))
+      if (e == CAPNP_OK .and. present(exc_type)) exc_type = exception_type_get(ex)
       if (e == CAPNP_OK) call exception_reason_get(ex, txt, e)
       if (e == CAPNP_OK .and. allocated(txt)) reason = txt
    end subroutine return_exception_reason
@@ -5539,12 +5452,8 @@ contains
       integer :: step
       err = CAPNP_OK
       if (cap%kind == RPC_CAP_LOCAL) then
-         if (cap%kept /= 0_int64) then
-            step = kept_find(conn, cap%kept)
-            if (step > 0) call drop_kept(conn, step)
-         else if (eslot_ok(conn, cap%id)) then
+         if (eslot_ok(conn, cap%id)) &
             call drop_export(conn, int(cap%id), 1)
-         end if
          return
       end if
       if (cap%kind /= RPC_CAP_IMPORT) return
@@ -5710,14 +5619,12 @@ contains
                   px%import = node%id
                end if
             case (PIPE_IMPORT)
-               ! receiverHosted must name an export the peer still holds
-               ! (rpc.c++ receiveCap).
-               if (live_export(conn, id)) then
-                  call pin_export(conn, int(id))
-                  conn%exports(int(id))%proxy_pins = conn%exports(int(id))%proxy_pins + 1
-                  px%eid = int(id)
-               else
-                  px%reason = "invalid 'receiverHosted' export ID"
+               if (eslot_ok(conn, id)) then
+                  if (conn%exports(int(id))%used) then
+                     call pin_export(conn, int(id))
+                     conn%exports(int(id))%proxy_pins = conn%exports(int(id))%proxy_pins + 1
+                     px%eid = int(id)
+                  end if
                end if
             end select
             call ready_proxy_loopbacks(conn, i)
@@ -5926,47 +5833,15 @@ contains
    !> Return an unused question slot allocated by a _begin whose message
    !> was never sent.
    subroutine release_question(conn, qid)
-      type(rpc_conn_t), intent(inout), target :: conn
+      type(rpc_conn_t), intent(inout) :: conn
       integer(int64), intent(in) :: qid
       integer :: q
       q = int(qid)
       if (qslot_ok(conn, int(q, int64))) then
-         if (conn%questions(q)%used .and. .not. conn%questions(q)%returned) then
-            call unpin_question_export(conn, q)
+         if (conn%questions(q)%used .and. .not. conn%questions(q)%returned) &
             call question_slot_clear(conn%questions(q))
-         end if
       end if
    end subroutine release_question
-
-   !> Pin the local export question `q` targets, so releasing the caller's
-   !> capability before send cannot free the export or let another take its id.
-   subroutine pin_question_export(conn, q)
-      type(rpc_conn_t), intent(inout) :: conn
-      integer, intent(in) :: q
-      integer :: eid
-      eid = conn%questions(q)%local_export
-      if (.not. eslot_ok(conn, int(eid, int64))) return
-      if (.not. conn%exports(eid)%used) return
-      call pin_export(conn, eid)
-      conn%exports(eid)%call_pins = conn%exports(eid)%call_pins + 1
-      conn%questions(q)%local_export_pinned = .true.
-   end subroutine pin_question_export
-
-   !> Drop the pin pin_question_export took, once.
-   subroutine unpin_question_export(conn, q)
-      type(rpc_conn_t), intent(inout), target :: conn
-      integer, intent(in) :: q
-      integer :: eid
-      if (.not. conn%questions(q)%local_export_pinned) return
-      eid = conn%questions(q)%local_export
-      conn%questions(q)%local_export_pinned = .false.
-      conn%questions(q)%local_export = -1
-      if (.not. eslot_ok(conn, int(eid, int64))) return
-      if (.not. conn%exports(eid)%used) return
-      if (conn%exports(eid)%call_pins > 0) &
-         conn%exports(eid)%call_pins = conn%exports(eid)%call_pins - 1
-      call drop_export_pin(conn, eid)
-   end subroutine unpin_question_export
 
    ! ------------------------------------------------------------------
    ! Server-side helpers
@@ -6035,19 +5910,7 @@ contains
    !> dispatched (`capidx`, the index of its capability pointer): it becomes
    !> an import of `conn` and `cap` a client for it, valid after the
    !> dispatch returns. The callee releases it with rpc_release_send when
-   !> done, as a C++ callee does with a capability it retained. A
-   !> receiverHosted or receiverAnswer entry names a capability this vat
-   !> hosts, and `cap` is RPC_CAP_LOCAL for that export. It pins the
-   !> export and leaves the peer's references alone, so the server lives
-   !> until the cap is released or `conn` closes, after the peer's own
-   !> Release and Finish too. Once the peer has released the export, a
-   !> new export may take its id, as in C++, and `cap%id` then names that
-   !> one; rpc_call_begin follows the kept server. Releasing a copy of
-   !> the cap a second time, or after rpc_conn_close, does nothing. A
-   !> receiverHosted entry is the export it named when the Call arrived,
-   !> which the call pins until it is over. An entry that named no live
-   !> server of this vat then, or a proxy for a capability on the peer, is
-   !> CAPNP_ERR_KIND.
+   !> done, as a C++ callee does with a capability it retained.
    subroutine rpc_ctx_keep_param_cap(conn, ctx, capidx, cap, err)
       type(rpc_conn_t), intent(inout), target :: conn
       type(rpc_call_ctx_t), intent(in) :: ctx
@@ -6082,80 +5945,12 @@ contains
       case (CAP_DESCRIPTOR_SENDER_PROMISE_TAG)
          call keep_held(cap_descriptor_sender_promise_get(cd), .true.)
       case (CAP_DESCRIPTOR_RECEIVER_HOSTED_TAG)
-         call keep_local(cap_descriptor_receiver_hosted_get(cd), .false.)
-      case (CAP_DESCRIPTOR_RECEIVER_ANSWER_TAG)
-         call keep_answer()
+         cap%kind = RPC_CAP_LOCAL
+         cap%id = cap_descriptor_receiver_hosted_get(cd)
       case default
          err = CAPNP_ERR_KIND
       end select
    contains
-      subroutine keep_local(wire, via_answer)
-         integer(int64), intent(in) :: wire
-         logical, intent(in) :: via_answer
-         integer(int64) :: eid
-         err = CAPNP_ERR_KIND
-         eid = wire
-         ! A receiverHosted param is the export it named when the Call
-         ! arrived (rpc.c++ handleCall, receiveCap), which its hold pins.
-         if (.not. via_answer) eid = int(hosted_param_export(conn, ctx, wire), int64)
-         if (.not. eslot_ok(conn, eid)) return
-         if (.not. conn%exports(int(eid))%used) return
-         if (conn%exports(int(eid))%srv%kind /= RPC_KIND_SERVER .and. &
-             conn%exports(int(eid))%srv%kind /= RPC_KIND_MEMBRANE) return
-         cap%kind = RPC_CAP_LOCAL
-         cap%id = eid
-         cap%kept = add_kept(conn, int(eid))
-         err = CAPNP_OK
-      end subroutine keep_local
-
-      !> A receiverAnswer on an answer this vat has returned names the
-      !> export its pipeline reaches, also for an onlyPromisePipeline or
-      !> sendResultsTo.yourself answer. As in C++, any transform on the
-      !> bootstrap answer, even a noop, is CAPNP_ERR_KIND. An answer
-      !> still running, or one whose pipeline reaches an import, is
-      !> CAPNP_ERR_KIND too.
-      subroutine keep_answer()
-         type(promised_answer_t) :: pa
-         type(promised_answer_op_t) :: op
-         type(capnp_ptr_t) :: ops
-         type(rpc_answer_slot_t), pointer :: aslot
-         integer, allocatable :: fields(:)
-         character(len=:), allocatable :: why
-         integer(int64) :: aqid, eid
-         integer :: i, kind
-         logical :: afound
-         pa = cap_descriptor_receiver_answer_get(cd, err)
-         if (err == CAPNP_OK) ops = promised_answer_transform_get(pa, err)
-         if (err /= CAPNP_OK) return
-         aqid = promised_answer_question_id_get(pa)
-         allocate (fields(int(capnp_list_len(ops))))
-         do i = 0, size(fields) - 1
-            op%p = capnp_list_get_struct(ops, i, err)
-            if (err /= CAPNP_OK) return
-            select case (promised_answer_op_which(op))
-            case (PROMISED_ANSWER_OP_NOOP_TAG)
-               fields(i + 1) = -1
-            case (PROMISED_ANSWER_OP_GET_POINTER_FIELD_TAG)
-               fields(i + 1) = int(promised_answer_op_get_pointer_field_get(op))
-            case default
-               err = CAPNP_ERR_KIND
-               return
-            end select
-         end do
-         err = CAPNP_ERR_KIND
-         call answer_find(conn, aqid, aslot, afound)
-         if (afound) afound = associated(aslot)
-         if (afound) afound = aslot%used .and. .not. aslot%finished
-         if (afound) afound = aslot%has_results .and. .not. aslot%no_pipeline
-         if (.not. afound) return
-         if (aslot%bootstrap .and. size(fields) > 0) return
-         call answer_pipeline_cap(conn, aslot%retmsg, fields, kind, eid, why, err, deferred=.true.)
-         if (err /= CAPNP_OK) return
-         err = CAPNP_ERR_KIND
-         if (kind /= PIPE_EXPORT) return
-         call keep_local(int(pipeline_export(aslot, int(eid)), int64), .true.)
-      end subroutine keep_answer
-
       !> The call's hold owns the one ref the sender counted for this
       !> capability while the call runs; kept, that ref moves to the import
       !> and the hold no longer releases it when the call context goes.
@@ -6291,7 +6086,6 @@ contains
             conn%exports(i)%answer_pins = 0
             conn%exports(i)%call_pins = 0
             conn%exports(i)%proxy_pins = 0
-            conn%exports(i)%kept_pins = 0
             call retain_server(srv)
             conn%exports(i)%srv = srv
             conn%exports(i)%owned = own
@@ -6776,19 +6570,11 @@ contains
          return
       end if
       if (live) call charge_short_lived_root(m)
-      block
-         character(len=:), allocatable :: why
-         integer :: e
-         msg%p = capnp_root_struct_why(m, err, why)
-         if (err /= CAPNP_OK) then
-            ! C++ getAs<rpc::Message>() throws, and disconnect() sends that
-            ! exception as a FAILED Abort.
-            if (.not. allocated(why)) why = 'Message did not contain a root pointer.'
-            call capnp_message_free(m)
-            call abort_conn(conn, why, e)
-            return
-         end if
-      end block
+      msg = message_read_root(m, err)
+      if (err /= CAPNP_OK) then
+         call capnp_message_free(m)
+         return
+      end if
       select case (message_which(msg))
       case (MESSAGE_BOOTSTRAP_TAG)
          call handle_bootstrap(conn, msg, err)
@@ -7075,24 +6861,6 @@ contains
       ! Claim the answer slot after resolving the target, as in rpc.c++
       ! handleCall, so a Call targeting its own promisedAnswer fails as a
       ! closed pipeline rather than waiting on itself.
-      ! On a duplicate id the new RpcCallContext is destroyed before the
-      ! Abort, and its destructor sends the cancellation Return.
-      if (qid >= 0_int64 .and. associated(conn%transport)) then
-         block
-            type(rpc_answer_slot_t), pointer :: dup
-            logical :: have
-            integer :: e
-            call answer_find(conn, qid, dup, have)
-            if (have) have = dup%used
-            if (have) then
-               if (elsewhere) then
-                  call send_results_elsewhere(conn, qid, e)
-               else if (.not. call_only_promise_pipeline_get(c)) then
-                  call send_canceled_return(conn, qid, e)
-               end if
-            end if
-         end block
-      end if
       if (.not. claim_question(conn, qid, err)) return
       ! A call that reaches a server, a queue or the peer with the hint
       ! gets a disabled pipeline. A broken target keeps its own pipeline,
@@ -8056,7 +7824,6 @@ contains
       ctx%rmsg => rm
       ctx%results = return_results_init(r, err)
       ctx%answer_id = qid
-      if (allocated(pids)) ctx%holds = pids
       ! The call keeps one reference so Release or close cannot destroy
       ! the server between entering dispatch and leaving it.
       at = eid
@@ -8372,29 +8139,9 @@ contains
       character(len=:), allocatable :: reason
       integer(int64) :: id
       integer :: i, kind, eid, e, exc_type
-      type(rpc_answer_slot_t), pointer :: cslot, aslot
-      logical :: cfound, afound
-      integer(int64), allocatable :: res_from(:)
-      integer, allocatable :: res_at(:)
+      type(rpc_answer_slot_t), pointer :: cslot
+      logical :: cfound
       err = CAPNP_OK
-      ! Each queued call reaches the cap the answer returned, as the C++
-      ! QueuedPipeline holds it. A call that runs first may pump, and a
-      ! Release then lets a new export take a result's id, so the result
-      ! exports are pinned in place until every queued call has run.
-      allocate (res_from(0), res_at(0))
-      call answer_find(conn, aqid, aslot, afound)
-      if (afound) afound = associated(aslot)
-      if (afound) afound = aslot%used .and. allocated(aslot%exports)
-      if (afound) then
-         do i = 0, aslot%nexp - 1
-            eid = pipeline_export(aslot, aslot%exports(i))
-            if (.not. eslot_ok(conn, int(eid, int64))) cycle
-            if (.not. conn%exports(eid)%used) cycle
-            call pin_export(conn, eid)
-            res_from = [res_from, int(aslot%exports(i), int64)]
-            res_at = [res_at, eid]
-         end do
-      end if
       waiting => null()
       tail => null()
       prev => null()
@@ -8458,14 +8205,6 @@ contains
                                  plain=.not. can_forward(c))
             else if (e == CAPNP_OK) then
                eid = -1
-               if (kind == PIPE_EXPORT) then
-                  do i = 1, size(res_from)
-                     if (res_from(i) == id) then
-                        id = int(res_at(i), int64)
-                        exit
-                     end if
-                  end do
-               end if
                if (kind == PIPE_EXPORT .and. eslot_ok(conn, id)) then
                   if (conn%exports(int(id))%used) eid = int(id)
                end if
@@ -8481,9 +8220,6 @@ contains
          call capnp_message_free(node%msg)
          deallocate (node)
          node => nxt
-      end do
-      do i = 1, size(res_at)
-         call drop_export_pin(conn, res_at(i))
       end do
    end subroutine drain_incoming_pipeline
 
@@ -8647,8 +8383,7 @@ contains
 
    !> Keep a senderLoopback Disembargo on proxy export `eid` of an answer
    !> still running until that answer returns (rpc.c++ handleDisembargo
-   !> whenResolved). The wait pins the proxy, as the C++ task holds its
-   !> target, so a Release from the peer does not free it.
+   !> whenResolved).
    subroutine wait_proxy_loopback(conn, eid, tgt, err)
       type(rpc_conn_t), intent(inout), target :: conn
       integer, intent(in) :: eid
@@ -8664,21 +8399,8 @@ contains
          deallocate (node)
          return
       end if
-      call pin_export(conn, eid)
       call append_loopback_wait(conn, node)
    end subroutine wait_proxy_loopback
-
-   !> Drop the pins that Disembargo waits hold on proxy exports.
-   subroutine unpin_proxy_loopbacks(conn)
-      type(rpc_conn_t), intent(inout), target :: conn
-      type(rpc_incoming_wait_t), pointer :: node
-      node => conn%loopback_wait
-      do while (associated(node))
-         if (node%proxy_eid >= 0) call drop_export_pin(conn, node%proxy_eid)
-         node%proxy_eid = -1
-         node => node%next
-      end do
-   end subroutine unpin_proxy_loopbacks
 
    !> Proxy export `eid` settled, so the Disembargoes on it can run.
    subroutine ready_proxy_loopbacks(conn, eid)
@@ -8723,11 +8445,9 @@ contains
       type(message_t) :: msg
       type(disembargo_t) :: d
       character(len=:), allocatable :: why
-      integer, allocatable :: unpin(:)
       logical :: readable, found
-      integer :: e, step, i
+      integer :: e, step
       err = CAPNP_OK
-      allocate (unpin(0))
       node => conn%loopback_wait
       do while (associated(node))
          if (node%idle) exit
@@ -8750,7 +8470,6 @@ contains
          else
             conn%loopback_wait => nxt
          end if
-         if (node%proxy_eid >= 0) unpin = [unpin, node%proxy_eid]
          if (.not. conn%dead) then
             why = "'Disembargo' of type 'senderLoopback' sent to an " // &
                   "object that does not point back to the sender."
@@ -8816,9 +8535,6 @@ contains
          call capnp_message_free(node%msg)
          deallocate (node)
          node => nxt
-      end do
-      do i = 1, size(unpin)
-         call drop_export_pin(conn, unpin(i))
       end do
    end subroutine run_idle_loopbacks
 
@@ -10488,7 +10204,7 @@ contains
             if (.not. allocated(why)) why = ''
             if (index(why, 'remote exception: ') /= 1) why = 'remote exception: ' // why
             if (err == CAPNP_OK) ex = return_exception_init(r, err)
-            if (err == CAPNP_OK) call exception_type_set(ex, wire_exception_type(exception_type_get(qex)), err)
+            if (err == CAPNP_OK) call exception_type_set(ex, exception_type_get(qex), err)
             if (err == CAPNP_OK) call exception_reason_set(ex, why, err)
          else
             call fill_exception(r, 'canceled', err)
@@ -10726,70 +10442,12 @@ contains
             id = cap_descriptor_sender_hosted_get(cd)
          case (CAP_DESCRIPTOR_SENDER_PROMISE_TAG)
             id = cap_descriptor_sender_promise_get(cd)
-         case (CAP_DESCRIPTOR_RECEIVER_HOSTED_TAG)
-            call hold_param_export(conn, cap_descriptor_receiver_hosted_get(cd), ids)
-            cycle
          case default
             cycle
          end select
          call hold_param_wire(conn, id, ids)
       end do
    end subroutine hold_call_params
-
-   !> A receiverHosted param naming export `id`. C++ takes the export's
-   !> server when the Call arrives (rpc.c++ receiveCap), so a live export
-   !> is pinned for the call, and an id the peer no longer holds is not.
-   subroutine hold_param_export(conn, id, ids)
-      type(rpc_conn_t), intent(inout), target :: conn
-      integer(int64), intent(in) :: id
-      integer(int64), allocatable, intent(inout) :: ids(:)
-      type(rpc_param_hold_t), allocatable :: grown(:)
-      integer :: n
-      if (.not. live_export(conn, id)) return
-      if (.not. allocated(conn%param_holds)) allocate (conn%param_holds(0))
-      n = size(conn%param_holds)
-      allocate (grown(n + 1))
-      grown(1:n) = conn%param_holds
-      grown(n + 1)%id = conn%next_hold
-      grown(n + 1)%holders = 1
-      grown(n + 1)%hosted = id
-      grown(n + 1)%eid = int(id)
-      conn%next_hold = conn%next_hold + 1_int64
-      call move_alloc(grown, conn%param_holds)
-      call pin_export(conn, int(id))
-      conn%exports(int(id))%call_pins = conn%exports(int(id))%call_pins + 1
-      ids = [ids, conn%param_holds(n + 1)%id]
-   end subroutine hold_param_export
-
-   !> The export slot the hold of call `ctx` pinned for receiverHosted
-   !> `wire`, or -1 when the Call named no live export there.
-   integer function hosted_param_export(conn, ctx, wire) result(at)
-      type(rpc_conn_t), intent(in) :: conn
-      type(rpc_call_ctx_t), intent(in) :: ctx
-      integer(int64), intent(in) :: wire
-      integer :: i
-      at = -1
-      if (.not. allocated(ctx%holds) .or. .not. allocated(conn%param_holds)) return
-      do i = 1, size(conn%param_holds)
-         if (conn%param_holds(i)%hosted /= wire .or. conn%param_holds(i)%eid < 0) cycle
-         if (any(ctx%holds == conn%param_holds(i)%id)) then
-            at = conn%param_holds(i)%eid
-            return
-         end if
-      end do
-   end function hosted_param_export
-
-   !> Close drops the export pins of param holds still alive.
-   subroutine unpin_param_exports(conn)
-      type(rpc_conn_t), intent(inout), target :: conn
-      integer :: i, eid
-      if (.not. allocated(conn%param_holds)) return
-      do i = 1, size(conn%param_holds)
-         eid = conn%param_holds(i)%eid
-         conn%param_holds(i)%eid = -1
-         if (eid >= 0) call drop_call_pin(conn, eid)
-      end do
-   end subroutine unpin_param_exports
 
    !> Hold the vines of the thirdPartyHosted params this vat refused to
    !> keep, as C++ keeps each one imported until the params go.
@@ -10873,7 +10531,7 @@ contains
       type(rpc_conn_t), intent(inout), target :: conn
       integer(int64), allocatable, intent(inout) :: ids(:)
       integer, intent(inout) :: err
-      integer :: i, k, e, eid
+      integer :: i, k, e
       integer(int64) :: refs, wire, cur, nid
       if (.not. allocated(ids)) return
       do i = 1, size(ids)
@@ -10888,7 +10546,6 @@ contains
             wire = conn%param_holds(k)%wire
             cur = conn%param_holds(k)%into
             nid = conn%param_holds(k)%node
-            eid = conn%param_holds(k)%eid
             ! Section assignment into a sized array, so emptying the table
             ! never reallocates to zero bytes.
             block
@@ -10899,7 +10556,6 @@ contains
                call move_alloc(kept, conn%param_holds)
             end block
             if (nid >= 0_int64) call unhold_import(conn, nid, err)
-            if (eid >= 0) call drop_call_pin(conn, eid)
             ! A hold whose refs all moved to an import the callee kept
             ! (rpc_ctx_keep_param_cap) has nothing left to release.
             if (wire < 0_int64 .or. refs <= 0_int64) cycle
@@ -11048,7 +10704,6 @@ contains
       call answer_pipeline_cap(conn, slot%retmsg, fields, kind, id, reason, e, deferred=.true.)
       select case (kind)
       case (PIPE_EXPORT)
-         id = answer_export(conn, slot, id)
          if (eslot_ok(conn, id)) local = conn%exports(int(id))%used
       case (PIPE_IMPORT, PIPE_QUESTION)
          local = .true.
@@ -11282,57 +10937,6 @@ contains
       conn%exports(eid)%pins = conn%exports(eid)%pins + 1
    end subroutine pin_export
 
-   !> Pin export `eid` for a kept parameter capability and record it
-   !> under a new token, which the cap carries.
-   function add_kept(conn, eid) result(token)
-      type(rpc_conn_t), intent(inout) :: conn
-      integer, intent(in) :: eid
-      integer(int64) :: token
-      type(rpc_kept_t), allocatable :: grown(:)
-      interface
-         function next_kept_token() bind(c, name='capnp_rpc_next_kept_token') result(v)
-            use, intrinsic :: iso_c_binding, only: c_int64_t
-            integer(c_int64_t) :: v
-         end function next_kept_token
-      end interface
-      if (.not. allocated(conn%kept)) allocate (conn%kept(8))
-      if (conn%nkept == size(conn%kept)) then
-         allocate (grown(2 * conn%nkept))
-         grown(1:conn%nkept) = conn%kept
-         call move_alloc(grown, conn%kept)
-      end if
-      call pin_export(conn, eid)
-      conn%exports(eid)%kept_pins = conn%exports(eid)%kept_pins + 1
-      token = int(next_kept_token(), int64)
-      conn%nkept = conn%nkept + 1
-      conn%kept(conn%nkept) = rpc_kept_t(token, eid)
-   end function add_kept
-
-   !> Index of the kept record with `token`, or 0 once it is released.
-   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
-   pure integer function kept_find(conn, token) result(k)
-      type(rpc_conn_t), intent(in) :: conn
-      integer(int64), intent(in) :: token
-      do k = conn%nkept, 1, -1
-         if (conn%kept(k)%token == token) return
-      end do
-      k = 0
-   end function kept_find
-
-   !> Release kept record `k` and the pin it holds on its export.
-   subroutine drop_kept(conn, k)
-      type(rpc_conn_t), intent(inout), target :: conn
-      integer, intent(in) :: k
-      integer :: eid
-      eid = conn%kept(k)%eid
-      conn%kept(k:conn%nkept - 1) = conn%kept(k + 1:conn%nkept)
-      conn%nkept = conn%nkept - 1
-      if (.not. eslot_ok(conn, int(eid, int64))) return
-      if (.not. conn%exports(eid)%used .or. conn%exports(eid)%kept_pins <= 0) return
-      conn%exports(eid)%kept_pins = conn%exports(eid)%kept_pins - 1
-      call drop_export_pin(conn, eid)
-   end subroutine drop_kept
-
    !> Pin every result export recorded on an answer. One pin per entry,
    !> so a server listed twice keeps two pins.
    subroutine pin_answer_exports(conn, slot)
@@ -11375,15 +10979,6 @@ contains
       slot%pinned_at = -1
    end subroutine unpin_answer_exports
 
-   !> pipeline_export for a wire id, which may be out of range.
-   integer(int64) function answer_export(conn, slot, eid) result(at)
-      type(rpc_conn_t), intent(in) :: conn
-      type(rpc_answer_slot_t), intent(in) :: slot
-      integer(int64), intent(in) :: eid
-      at = eid
-      if (eslot_ok(conn, eid)) at = int(pipeline_export(slot, int(eid)), int64)
-   end function answer_export
-
    !> The export a pipelined call on `slot` reaches for result export
    !> `eid`, which may have moved aside since the Return.
    integer function pipeline_export(slot, eid) result(at)
@@ -11401,9 +10996,8 @@ contains
    end function pipeline_export
 
    !> True when export `i` has no wire refcount and only answer, deferred
-   !> call, proxy, kept and dispatch pins: C++ has already freed its id
-   !> and keeps the server in the pipeline, the running call or the
-   !> ClientHook a callee holds.
+   !> call and dispatch pins: C++ has already freed its id and keeps the
+   !> server in the pipeline or the running call.
    ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure logical function export_released(conn, i)
       type(rpc_conn_t), intent(in) :: conn
@@ -11412,7 +11006,7 @@ contains
                         conn%exports(i)%pins > 0 .and. &
                         conn%exports(i)%pins == conn%exports(i)%answer_pins + &
                         conn%exports(i)%call_pins + conn%exports(i)%proxy_pins + &
-                        conn%exports(i)%kept_pins + conn%exports(i)%dispatching
+                        conn%exports(i)%dispatching
    end function export_released
 
    !> Enter a dispatch of export `at`; the caller holds a pin on it.
@@ -11468,16 +11062,6 @@ contains
       conn%exports(i) = rpc_export_slot_t()
       if (conn%ndispatch > 0) then
          where (conn%dispatch_at(1:conn%ndispatch) == i) conn%dispatch_at(1:conn%ndispatch) = j
-      end if
-      if (conn%nkept > 0) then
-         where (conn%kept(1:conn%nkept)%eid == i) conn%kept(1:conn%nkept)%eid = j
-      end if
-      if (allocated(conn%param_holds)) then
-         where (conn%param_holds%eid == i) conn%param_holds%eid = j
-      end if
-      if (allocated(conn%questions)) then
-         where (conn%questions%used .and. conn%questions%local_export == i) &
-            conn%questions%local_export = j
       end if
       block
          type(rpc_deferred_t), pointer :: d
@@ -11644,7 +11228,6 @@ contains
       conn%exports(eid)%answer_pins = 0
       conn%exports(eid)%call_pins = 0
       conn%exports(eid)%proxy_pins = 0
-      conn%exports(eid)%kept_pins = 0
       conn%exports(eid)%dispatching = 0
       call release_server(held)
    end subroutine drop_export_pin
@@ -11679,7 +11262,6 @@ contains
          conn%exports(eid)%answer_pins = 0
          conn%exports(eid)%call_pins = 0
          conn%exports(eid)%proxy_pins = 0
-         conn%exports(eid)%kept_pins = 0
          conn%exports(eid)%dispatching = 0
          call release_server(held)
       end if
@@ -11965,7 +11547,7 @@ contains
             if (err /= CAPNP_OK) return
             call exception_reason_get(aex, areason, err)
             if (err /= CAPNP_OK) return
-            call abort_conn(conn, areason, err, wire_exception_type(exception_type_get(aex)))
+            call abort_conn(conn, areason, err, exception_type_get(aex))
          end block
          return
       end if
@@ -12125,7 +11707,7 @@ contains
       ex = message_abort_get(msg, err)
       if (err == CAPNP_OK) then
          call exception_reason_get(ex, conn%abort_reason, err)
-         etype = wire_exception_type(exception_type_get(ex))
+         etype = exception_type_get(ex)
          if (err == CAPNP_OK .and. associated(conn%transport)) then
             if (len(conn%abort_reason) >= 18) then
                if (conn%abort_reason(1:18) == 'remote exception: ') then

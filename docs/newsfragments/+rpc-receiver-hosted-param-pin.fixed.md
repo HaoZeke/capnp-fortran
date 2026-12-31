@@ -1,1 +1,0 @@
-A `receiverHosted` parameter of an incoming call now names the export it named when the call arrived, as in C++ 1.6.1, which holds that capability for the life of the call. If the peer released the export and a new export took its id before the server kept the parameter, `rpc_ctx_keep_param_cap` used to return the new export.

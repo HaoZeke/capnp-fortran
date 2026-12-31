@@ -8,7 +8,7 @@ platforms = ["linux-64"]
 fypp = ">=3.2"
 fpm = ">=0.13"
 gfortran = ">=13"
-capnproto = "==1.6.1"
+capnproto = ">=1.0"
 
 [feature.interop.dependencies]
 meson = ">=1.4"
@@ -17,7 +17,7 @@ cmocka = "*"
 pkg-config = "*"
 c-compiler = "*"
 cxx-compiler = "*"
-capnproto = "==1.6.1"
+capnproto = ">=1.0"
 # scripts/packaging-smoke.sh consumes the project through CMake as well.
 cmake = ">=3.16"
 
@@ -31,7 +31,7 @@ sphinx-copybutton = ">=0.5.2, <1"
 sphinx-design = ">=0.6, <1"
 sphinxcontrib-mermaid = ">=1.0, <2"
 [feature.interop.tasks]
-rpc-diff = { cmd = "bash interop/rpc-diff/check.sh", description = "RPC differential check against Cap'n Proto C++ 1.6.1 (needs python3 on PATH)" }
+rpc-diff = { cmd = "bash interop/rpc-diff/check.sh", description = "RPC differential check against Cap'n Proto C++ 1.4.0 (needs python3 on PATH)" }
 
 [feature.docs.tasks]
 orgbld = { cmd = "emacs --batch -l docs/export.el", description = "Export docs/orgmode/*.org to docs/source/*.rst" }
@@ -46,7 +46,7 @@ linkcheck = { cmd = "lychee --config lychee.toml --no-progress 'docs/build/**/*.
 fypp = ">=3.2"
 fpm = ">=0.13"
 gfortran = ">=13"
-capnproto = "==1.6.1"
+capnproto = ">=1.0"
 
 [environments]
 default = []

@@ -1,1 +1,0 @@
-An unquoted JSON number for a `UInt64` field whose double equals 2^64, such as 18446744073709551615 or 18446744073709550592, is now a recoverable decode failure that stores 0, as in capnp 1.6.1. It used to be accepted and stored as 18446744073709551615.

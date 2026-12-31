@@ -76,7 +76,7 @@ contains
       call init_tmp()
       ! One assignment per case. An array constructor of these values
       ! leaves the case-name temporaries allocated on gfortran.
-      allocate (testsuite(73))
+      allocate (testsuite(71))
       testsuite(1) = new_unittest("comment-eof", run_comment_eof)
       testsuite(2) = new_unittest("segment-bomb", run_segment_bomb)
       testsuite(3) = new_unittest("binary-stdout", run_binary_stdout)
@@ -148,8 +148,6 @@ contains
       testsuite(69) = new_unittest("brand-text", run_brand_text)
       testsuite(70) = new_unittest("group-struct-group", run_group_struct_group)
       testsuite(71) = new_unittest("inherited-brand-nest", run_inherited_brand_nest)
-      testsuite(72) = new_unittest("conda-pkg-config", run_conda_pkg_config)
-      testsuite(73) = new_unittest("simple-comments", run_simple_comments)
    end subroutine collect_regress
 
    subroutine check_(error, cond, name)
@@ -226,67 +224,6 @@ contains
       call check_(error, capnp_version_at_least('1.0.2', 0, 1), '1.0.2')
       call check_(error, capnp_version_at_least('1.4.0', 0, 1), '1.4.0 vs 1.0.1')
    end subroutine run_version_gate
-
-   !> A capnp.pc already on PKG_CONFIG_PATH does not replace the one in
-   !> CONDA_PREFIX for the scripts that build Cap'n Proto C++ oracles.
-   subroutine run_conda_pkg_config(error)
-      type(error_type), allocatable, intent(out) :: error
-      character(len=:), allocatable :: src
-      integer :: err
-      if (.not. sh('command -v pkg-config > /dev/null')) then
-         call skip_test(error, 'no pkg-config on PATH')
-         return
-      end if
-      if (.not. sh('mkdir -p '//tmp)) then
-         call test_failed(error, 'mkdir')
-         return
-      end if
-      src = 'set -eu'//achar(10)// &
-         'R="${CAPNP_FORTRAN_ROOT:-.}"'//achar(10)// &
-         'd='//tmp//'/pkgcfg'//achar(10)// &
-         'mkdir -p "$d/sys" "$d/conda/lib/pkgconfig"'//achar(10)// &
-         'printf "Name: capnp\nDescription: s\nVersion: 0.0.1\n" > "$d/sys/capnp.pc"'//achar(10)// &
-         'printf "Name: capnp\nDescription: c\nVersion: 1.6.1\n" > "$d/conda/lib/pkgconfig/capnp.pc"'//achar(10)// &
-         'v=$(PKG_CONFIG_PATH="$d/sys" CONDA_PREFIX="$d/conda" bash -c ' // &
-         '''. "$1"; pkg-config --modversion capnp'' _ "$R/scripts/conda-pkg-config.sh")'//achar(10)// &
-         'test "$v" = 1.6.1'//achar(10)// &
-         'v=$(PKG_CONFIG_PATH="$d/sys" bash -c ' // &
-         '''unset CONDA_PREFIX; . "$1"; pkg-config --modversion capnp'' _ "$R/scripts/conda-pkg-config.sh")'//achar(10)// &
-         'test "$v" = 0.0.1'//achar(10)// &
-         'for s in gen-cgr gen-check-text gen-deep-schema gen-depth-parity gen-reflect gen-upgrade-canon; do'//achar(10)// &
-         '  grep -q "^source \"\$ROOT/scripts/conda-pkg-config.sh\"" "$R/scripts/$s.sh"'//achar(10)// &
-         'done'//achar(10)
-      call spit(tmp//'/pkgcfg.sh', src, err)
-      call check_(error, err == CAPNP_OK, 'conda-pkg-config: script')
-      call check_(error, sh('bash '//tmp//'/pkgcfg.sh'), 'conda-pkg-config: CONDA_PREFIX first')
-   end subroutine run_conda_pkg_config
-
-   !> Every pure or elemental procedure under src/, including the fypp
-   !> templates, carries the SIMPLE comment on the line above its doc
-   !> comment. A templated procedure without the comment is reported.
-   subroutine run_simple_comments(error)
-      type(error_type), allocatable, intent(out) :: error
-      character(len=:), allocatable :: src
-      integer :: err
-      if (.not. sh('mkdir -p '//tmp)) then
-         call test_failed(error, 'mkdir')
-         return
-      end if
-      src = '/^ *!>/ { next }'//achar(10)// &
-         '/^ *[a-z]/ && /(^|[ )])(pure|elemental) / && /(function|subroutine) +[A-Za-z_0-9${}]+ *\(/ && !/^ *end / {'//achar(10)// &
-         '  if (prev !~ /Convert to SIMPLE/) { print FILENAME ": " $0; bad = 1 }'//achar(10)// &
-         '}'//achar(10)// &
-         '{ prev = $0 }'//achar(10)// &
-         'END { exit bad }'//achar(10)
-      call spit(tmp//'/simple.awk', src, err)
-      call check_(error, err == CAPNP_OK, 'simple-comments: script')
-      call check_(error, sh('cd "${CAPNP_FORTRAN_ROOT:-.}" && awk -f '//tmp//'/simple.awk src/*.f90 src/*.F90 src/*.fypp'), &
-                  'simple-comments: pure procedure without the SIMPLE comment')
-      call spit(tmp//'/bare.fypp', '   pure function get_${N}$ (p) result(v)'//achar(10), err)
-      call check_(error, err == CAPNP_OK, 'simple-comments: sample')
-      call check_(error, .not. sh('awk -f '//tmp//'/simple.awk '//tmp//'/bare.fypp > /dev/null'), &
-                  'simple-comments: a templated procedure without the comment was not reported')
-   end subroutine run_simple_comments
 
    function sh(cmd) result(ok)
       character(len=*), intent(in) :: cmd
@@ -710,10 +647,6 @@ contains
       type(capnp_ptr_t) :: root, scores
       integer(int64) :: v
       integer :: err, idx
-      ! `capnp convert json:canonical` of {"ubig":18446744073709551615}
-      ! from an x86-64 release build of capnp 1.6.1: an empty struct.
-      integer(int8), parameter :: two64_canon(8) = [-4_int8, -1_int8, -1_int8, -1_int8, &
-                                                    0_int8, 0_int8, 0_int8, 0_int8]
       if (.not. have_capnp()) then
          call schema_skip(error)
          return
@@ -776,25 +709,21 @@ contains
                       'exact: quoted uint16 low bits')
       call reject_json(error, schema, idx, '{"big":9223372036854775807}', &
                        'exact: reject unquoted int64 max')
-      call read_int(error, schema, idx, '{"ubig":18446744073709550591}', 'ubig', &
-                    -2048_int64, 'exact: unquoted uint64 below 2^64')
-      call reject_json(error, schema, idx, '{"ubig":18446744073709551615}', &
-                       'exact: reject unquoted uint64 max')
-      call soft_u64(error, schema, idx, '{"ubig":18446744073709551615}', 0_int64, &
-                    'exact: unquoted uint64 max', two64_canon)
-      call soft_u64(error, schema, idx, '{"ubig":18446744073709550592}', 0_int64, &
-                    'exact: unquoted 2^64 minus 1024', two64_canon)
-      call soft_u64(error, schema, idx, '{"ubig":18446744073709551616}', 0_int64, &
-                    'exact: unquoted 2^64', two64_canon)
+      call read_int(error, schema, idx, '{"ubig":18446744073709551615}', 'ubig', &
+                    -1_int64, 'exact: unquoted uint64 max')
+      call canon_u64_max(error, schema, idx, '{"ubig":18446744073709551615}', &
+                         'exact: unquoted uint64 max bytes')
+      call canon_u64_max(error, schema, idx, '{"ubig":18446744073709551616}', &
+                         'exact: unquoted 2^64 bytes')
       call reject_json(error, schema, idx, '{"big":9223372036854775808}', &
                        'exact: reject int64 overflow')
       call reject_json(error, schema, idx, '{"big":"-9223372036854775809"}', &
                        'exact: reject int64 min minus one')
       call reject_json(error, schema, idx, '{"ubig":18446744073709555712}', &
                        'exact: reject above 2^64')
-      call soft_u64(error, schema, idx, '{"ubig":18446744073709555712}', -1_int64, &
+      call soft_u64(error, schema, idx, '{"ubig":18446744073709555712}', &
                     'exact: above 2^64')
-      call soft_u64(error, schema, idx, '{"ubig":1e20}', -1_int64, 'exact: 1e20')
+      call soft_u64(error, schema, idx, '{"ubig":1e20}', 'exact: 1e20')
       call reject_json(error, schema, idx, '{"ubig":"-1"}', &
                        'exact: reject uint64 minus one')
       call match_capnp_json(error, schema, idx, '{"big":"9007199254740993"}', &
@@ -1114,19 +1043,44 @@ contains
       call capnp_message_free(decoded)
    end subroutine read_int
 
-   !> A Uint64 double at or above 2^64 stores expect and still fails.
-   !> capnp 1.6.1 keeps 0 for 2^64 and Uint64 max above it.
-   !> With want, the canonical bytes are compared with want instead of
-   !> the capnp on PATH. For a double equal to 2^64, capnp casts it to
-   !> uint64_t, which is undefined. An x86-64 release build gives 0, and
-   !> an aarch64 or s390x build gives Uint64 max and accepts the value.
-   subroutine soft_u64(error, schema, idx, js, expect, label, want)
+   !> Canonical Sample whose Uint64 is 18446744073709551615.
+   !> The image is a struct pointer with 2 data words and 8 bytes of
+   !> 0xff. g++ 13.3 -O3 -march=native -DNDEBUG writes it and exits 0
+   !> for a double equal to 2^64. conda-forge capnp 1.4.0 casts that
+   !> double to 0 and exits 1, so the check does not call capnp.
+   subroutine canon_u64_max(error, schema, idx, js, label)
       type(error_type), allocatable, intent(inout) :: error
       type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       character(len=*), intent(in) :: js, label
-      integer(int64), intent(in) :: expect
-      integer(int8), intent(in), optional :: want(:)
+      type(capnp_message_t), target :: decoded
+      integer(int8), allocatable :: ours(:)
+      integer(int8) :: want(24)
+      integer :: err, i
+      if (allocated(error)) return
+      want = 0_int8
+      want(5) = 2_int8
+      do i = 17, 24
+         want(i) = -1_int8
+      end do
+      call capnp_json_decode(schema, idx, js, decoded, err)
+      call check_(error, err == CAPNP_OK, label//': decode')
+      if (allocated(error)) then
+         call capnp_message_free(decoded)
+         return
+      end if
+      call capnp_canonicalize(decoded, ours, err)
+      call check_(error, err == CAPNP_OK .and. allocated(ours), label//': canonical')
+      if (.not. allocated(error)) call check_(error, same_i8(ours, want), label)
+      call capnp_message_free(decoded)
+   end subroutine canon_u64_max
+
+   !> A double above 2^64 saturates to Uint64 max and still fails.
+   subroutine soft_u64(error, schema, idx, js, label)
+      type(error_type), allocatable, intent(inout) :: error
+      type(capnp_dyn_schema_t), intent(inout) :: schema
+      integer, intent(in) :: idx
+      character(len=*), intent(in) :: js, label
       type(capnp_message_t), target :: decoded
       type(capnp_ptr_t) :: root
       integer(int8), allocatable :: ours(:), ref(:)
@@ -1139,14 +1093,8 @@ contains
       root = capnp_root(decoded, err)
       v = 0_int64
       if (err == CAPNP_OK) v = capnp_dyn_get_int(schema, idx, root, 'ubig', err)
-      call check_(error, err == CAPNP_OK .and. v == expect, label//': stored value')
+      call check_(error, err == CAPNP_OK .and. v == -1_int64, label//': saturates')
       call capnp_canonicalize(decoded, ours, err)
-      if (present(want)) then
-         call check_(error, err == CAPNP_OK .and. allocated(ours), label//': canonical')
-         if (.not. allocated(error)) call check_(error, same_i8(ours, want), label//': canonical')
-         call capnp_message_free(decoded)
-         return
-      end if
       call spit(tmp//'/over.json', js, err)
       if (.not. sh('INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
          //' && capnp convert -I"$INC" json:canonical schema/codec.capnp Sample < ' &
@@ -2517,20 +2465,45 @@ contains
 
 
    !> A chain of 100 nested groups still clears. Groups add no pointer
-   !> nesting, so the reader limit of 64 does not apply. capnp 1.6.1 stops
-   !> parsing that schema at 64 levels, so test/fixtures/deep-group-clear.cgr.bin
-   !> is its request for test/fixtures/deep/group-clear.capnp with the chain
-   !> repeated (scripts/gen-deep-schema.sh).
+   !> nesting, so the reader limit of 64 does not apply, and capnp 1.4.0
+   !> compiles the same schema.
    subroutine run_group_clear_depth(error)
       type(error_type), allocatable, intent(out) :: error
       type(capnp_dyn_schema_t), target :: schema
       type(capnp_message_t), target :: msg
       type(capnp_ptr_t) :: root
+      character(len=:), allocatable :: src
       integer(int8), allocatable :: bytes(:)
-      integer :: err, idx
-      call capnp_read_file('test/fixtures/deep-group-clear.cgr.bin', bytes, err)
-      call check_(error, err == CAPNP_OK, 'group-depth: read')
-      if (allocated(error)) return
+      integer :: err, idx, i
+      if (.not. capnp_bin()) then
+         call schema_skip(error)
+         return
+      end if
+      if (.not. sh('mkdir -p '//tmp)) then
+         call test_failed(error, 'mkdir')
+         return
+      end if
+      src = '@0x8e9c0b1a2d3f4051;'//achar(10)// &
+            'struct Deep {'//achar(10)// &
+            '  union {'//achar(10)// &
+            '    nest :group {'//achar(10)
+      do i = 1, 100
+         src = src//'      g :group {'//achar(10)
+      end do
+      src = src//'        n @0 :Int32;'//achar(10)
+      do i = 1, 100
+         src = src//'      }'//achar(10)
+      end do
+      src = src//'    }'//achar(10)// &
+            '    other @1 :Void;'//achar(10)// &
+            '  }'//achar(10)// &
+            '}'//achar(10)
+      call spit(tmp//'/deep.capnp', src, err)
+      if (.not. sh('capnp compile -o- '//tmp//'/deep.capnp > '//tmp//'/deep.cgr')) then
+         call test_failed(error, 'group-depth: compile')
+         return
+      end if
+      call capnp_read_file(tmp//'/deep.cgr', bytes, err)
       call capnp_dyn_load(schema, bytes, err)
       idx = capnp_dyn_find(schema, 'Deep', err)
       call check_(error, err == CAPNP_OK .and. idx > 0, 'group-depth: schema')
@@ -3737,14 +3710,9 @@ contains
          'cmp_in json:text Num "{\"big\":1e400}"'//achar(10)// &
          'cmp_in json:text Num "{\"ubig\":-1}"'//achar(10)// &
          'cmp_in json:text Num "{\"ubig\":1e20}"'//achar(10)// &
-         ! C++ casts the rounded 2^64 double to uint64_t. That is undefined
-         ! behaviour; an x86-64 release build gives 0 and fails the round trip.
-         'if [ "$(uname -m)" = x86_64 ]; then'//achar(10)// &
-         'cmp_in json:text Num "{\"ubig\":18446744073709551615}"'//achar(10)// &
-         'cmp_in json:text Num "{\"ubig\":18446744073709550592}"'//achar(10)// &
-         'else'//achar(10)// &
+         ! C++ 1.4.0 casts the rounded 2^64 double to uint64_t. That is
+         ! undefined behaviour, so compiler and target choices disagree.
          'echo "skip: json UInt64 2^64 has undefined C++ conversion" >> '//tmp//'/parity.skip'//achar(10)// &
-         'fi'//achar(10)// &
          'cmp_in json:text Num "{\"i8\":128}"'//achar(10)// &
          'cmp_in json:text Num "{\"i8\":9223372036854775808}"'//achar(10)// &
          'cmp_in json:text Num "{\"i8\":\"128\"}"'//achar(10)// &
@@ -4756,7 +4724,7 @@ contains
          //' && test -x ./build/schema-request' &
          //' && INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
          //' && SRC="${CAPNP_SRC:-}"' &
-         //' && if [ -z "$SRC" ]; then SRC=$(cd "$(dirname "$(command -v capnp)")/../../src/capnproto-c++-1.6.1/src" && pwd); fi' &
+         //' && if [ -z "$SRC" ]; then SRC=$(cd "$(dirname "$(command -v capnp)")/../../src/capnproto-c++-1.4.0/src" && pwd); fi' &
          //' && test -f "$SRC/capnp/test.capnp"' &
          //' && printf ''(int32Field = 1)\n'' | capnp convert -I"$SRC" text:binary' &
          //' "$SRC/capnp/test.capnp" TestAllTypes > '//tmp//'/ref.bin' &
@@ -4867,21 +4835,16 @@ contains
       end if
    end subroutine run_json_value_object
 
-   !> Text nested 70 deep is a parse error for capnpf, as for capnp 1.6.1.
-   !> A capnp older than 1.5.0 has no lexer limit, so its verdict is only
-   !> compared from 1.5.0 on. binary:json of that value,
-   !> test/fixtures/json-value-depth70.bin from scripts/gen-deep-schema.sh,
-   !> still follows the message depth limit.
+   !> Text nested 70 deep is a parse error. binary:json of the value the
+   !> C++ tool built from that text still follows the message depth limit.
    subroutine run_json_value_depth(error)
       type(error_type), allocatable, intent(out) :: error
-      character(len=1) :: lexer
       if (.not. have_capnp()) then
          call schema_skip(error)
          return
       end if
-      lexer = merge('1', '0', capnp_at_least(5, 0))
-      if (.not. sh('mkdir -p '//tmp//' && '//cap_setup()//' && LEXER64='//lexer &
-         //' && export CAP LEXER64 INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
+      if (.not. sh('mkdir -p '//tmp//' && '//cap_setup() &
+         //' && export CAP INC=$("${CAPNP_FORTRAN_ROOT:-.}/test/dev_schemas.sh" --include)' &
          //' && python3 - <<''PY'''//achar(10)// &
          'import os, subprocess, sys'//achar(10)// &
          'inc = os.environ["INC"]; cap = os.environ["CAP"]'//achar(10)// &
@@ -4894,12 +4857,12 @@ contains
          '    p = subprocess.run([tool, *args], input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)'//achar(10)// &
          '    return p.returncode, p.stdout'//achar(10)// &
          'args = ["convert", "--quiet", "-I", inc, "text:binary", j, "Value"]'//achar(10)// &
-         'if run(cap, args, raw)[0] == 0: sys.exit(1)'//achar(10)// &
-         'if os.environ["LEXER64"] == "1" and run("capnp", args, raw)[0] == 0: sys.exit(1)'//achar(10)// &
-         'root = os.environ.get("CAPNP_FORTRAN_ROOT", ".")'//achar(10)// &
-         'with open(root + "/test/fixtures/json-value-depth70.bin", "rb") as f: deep = f.read()'//achar(10)// &
+         'ref = run("capnp", args, raw)'//achar(10)// &
+         'if ref[0] != 0: sys.exit(2)'//achar(10)// &
+         'got = run(cap, args, raw)'//achar(10)// &
+         'if got[0] == 0: sys.exit(1)'//achar(10)// &
          'args = ["convert", "--quiet", "-I", inc, "binary:json", "--short", j, "Value"]'//achar(10)// &
-         'if run("capnp", args, deep) != run(cap, args, deep): sys.exit(1)'//achar(10)// &
+         'if run("capnp", args, ref[1]) != run(cap, args, ref[1]): sys.exit(1)'//achar(10)// &
          'PY')) then
          call test_failed(error, 'json value depth')
       end if

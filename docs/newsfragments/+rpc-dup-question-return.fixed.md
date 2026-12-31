@@ -1,1 +1,0 @@
-A Call whose question id is already in use now gets a Return before the Abort, as C++ 1.6.1 sends: `canceled`, `resultsSentElsewhere` when the Call asked for `sendResultsTo` yourself, and no Return when it set `onlyPromisePipeline`. The vat used to send only the Abort.

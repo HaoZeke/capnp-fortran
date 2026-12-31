@@ -64,7 +64,7 @@ use the full tag.
 
 ## Issues, pull requests, and labels
 
-Open one issue per gap or bug against Cap'n Proto C++ 1.6.1. Give each a
+Open one issue per gap or bug against Cap'n Proto C++ 1.4.0. Give each a
 reproducer or the C++ behaviour to match, and a plain statement of done.
 Open one pull request per series, titled in the conventional-commit style of
 the repo log. Its body says `Closes #N` for each issue it fixes.

@@ -1,1 +1,0 @@
-Calls queued on the pipeline of an answer still running now reach the capabilities that answer returned, as C++ 1.6.1 queued calls do. If a call that ran first pumped the connection and the peer released a result export, a new export could take its id and receive the later queued calls.

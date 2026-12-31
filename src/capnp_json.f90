@@ -22,8 +22,8 @@
 !> An unquoted integer is rounded through a double, as capnp
 !> 1.4.0 does. 9007199254740993 becomes 9007199254740992. A rounded
 !> value that is not an integer, or that does not fit the field, is
-!> an argument error. A Uint64 field stores 0 and the decode reports
-!> a recoverable failure when the double equals 2^64. An integer or
+!> an argument error. A Uint64 field stores
+!> 18446744073709551615 when the double equals 2^64. An integer or
 !> float value stores 0 when an unquoted exponent has no digits, and
 !> the decode reports a recoverable failure.
 !> A quoted 64-bit integer keeps every digit. A field narrower
@@ -2607,7 +2607,7 @@ contains
          call kj_parse_u64(jv%str, iv, err)
          call recover_i64(cx, iv, err)
       else if (jv%k == JK_NUM) then
-         ! Same double rounding as Int64. Uint64 max rounds to 2^64 and fails.
+         ! Same double rounding as Int64. Uint64 max rounds to 2^64.
          call unsigned_from_f64(cx, jv%num, iv, err)
       else
          err = CAPNP_ERR_ARG
@@ -2616,23 +2616,12 @@ contains
 
    !> Quoted integers keep the low bits of the field. capnp 1.4.0
    !> `checkRoundTrip` truncates, then keeps that result.
-   !> An unquoted double of 2^64 passes the UInt64 range test in capnp
-   !> 1.6.1. An x86-64 release build casts it to 0, the round trip
-   !> fails, and 0 is kept.
    subroutine adjust_unsigned_json(cx, tw, jv, iv)
       type(json_dec_t), intent(inout) :: cx
       integer, intent(in) :: tw
       type(jval), intent(in) :: jv
       integer(int64), intent(inout) :: iv
       integer(int64) :: mask
-      real(real64), parameter :: two64 = 18446744073709551616.0_real64
-      if (jv%k == JK_NUM) then
-         if (tw == TYPE_UINT64 .and. jv%num == two64) then
-            iv = 0_int64
-            cx%value_bad = .true.
-         end if
-         return
-      end if
       if (jv%k /= JK_STR .or. tw == TYPE_UINT64) return
       select case (tw)
       case (TYPE_UINT8)
@@ -2718,10 +2707,9 @@ contains
       if (real(iv, real64) /= x) cx%value_bad = .true.
    end subroutine signed_from_f64
 
-   !> capnp 1.6.1 `checkRoundTripFromFloat` for UInt64, except that a
-   !> double equal to 2^64 gives 18446744073709551615 here. A field
-   !> narrower than 64 bits saturates from it, and adjust_unsigned_json
-   !> handles the UInt64 field.
+   !> capnp 1.4.0 `checkRoundTripFromFloat` for UInt64. g++ 13.3
+   !> `-march=native` converts 2^64 to 18446744073709551615, and the
+   !> double of that integer is 2^64, so the round trip succeeds.
    subroutine unsigned_from_f64(cx, x, iv, err)
       type(json_dec_t), intent(inout) :: cx
       real(real64), intent(in) :: x
@@ -2970,7 +2958,6 @@ contains
    !> A NaN, or a magnitude that does not fit in that integer, becomes
    !> zero. That is the conversion g++ applies for capnp 1.4.0's
    !> static_cast of an enum number.
-   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
    pure function u16_from_f64(x) result(ord)
       real(real64), intent(in) :: x
       integer :: ord

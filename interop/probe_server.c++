@@ -1,4 +1,4 @@
-// Cap'n Proto 1.6.1 peer for the Fortran RPC scenarios.
+// Cap'n Proto 1.4.0 peer for the Fortran RPC scenarios.
 // One Box server is shared by every connection. begin() drops the
 // capabilities this process is holding so the next scenario starts clean.
 #include "probe.capnp.h"

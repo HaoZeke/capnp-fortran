@@ -89,7 +89,7 @@ Details, codegen, and interop builds: :doc:`install`.
 - *Canonical form*: byte-parity with =capnp convert binary:canonical=
 - *Codegen*: =capnpc-fortran= as a =capnp compile -o= plugin. It writes structs, unions, groups, enums, constants, imports, branded generics, and typed interface stubs.
 - *C ABI*: =capnp_cabi= + cmocka golden master vs [[https://github.com/HaoZeke/c-capnproto][c-capnproto]]
-- *RPC*: level 1 calls, level 2 persistence, and the level 3 =rpc-threeparty.capnp= handoff. A received Join is answered with Unimplemented, as in Cap'n Proto 1.6.1.
+- *RPC*: level 1 calls, level 2 persistence, and the level 3 =rpc-threeparty.capnp= handoff. A received Join is answered with Unimplemented, as in Cap'n Proto 1.4.0.
 
 The parity table in the project README compares this library with capnp-c and capnp-C++.
 =capnp_dynamic= covers unions, brands, capability indexes, and annotation reads.

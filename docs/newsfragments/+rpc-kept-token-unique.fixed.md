@@ -1,1 +1,0 @@
-Kept capability tokens now come from 1 counter for the process, so they are unique across connections and threads, and a kept capability released on the wrong connection no longer drops a record there.

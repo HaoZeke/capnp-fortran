@@ -1,1 +1,0 @@
-A call made with `rpc_call_begin` on a local capability now pins its export until the call is sent, finished or cancelled, or the connection closes, so releasing the capability between `rpc_call_begin` and `rpc_call_send` no longer frees the export or sends the call to a server that took the same id.

@@ -106,7 +106,7 @@ program rpc_client
    call rpc_finish_send(conn, bootcap%id, .true., err)
    call rpc_conn_close(conn)
 
-   ! 511-segment Bootstrap frame accepted by the Cap'n Proto C++ 1.6.1 peer.
+   ! 511-segment Bootstrap frame accepted by the Cap'n Proto C++ 1.4.0 peer.
    call px_tcp_connect(port, fd2, err)
    call check_(err == CAPNP_OK, '511-seg interop connected')
    if (err == CAPNP_OK) then
@@ -145,7 +145,7 @@ program rpc_client
       call px_close(fd2)
    end if
 
-   ! Oversized header (> traversalLimitInWords) rejected by the C++ 1.6.1 peer
+   ! Oversized header (> traversalLimitInWords) rejected by the C++ 1.4.0 peer
    ! before reading a body (peer responds with Abort or closes the stream).
    call px_tcp_connect(port, fd3, err)
    call check_(err == CAPNP_OK, 'oversized interop connected')

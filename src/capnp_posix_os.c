@@ -169,15 +169,6 @@ static atomic_int capnp_json_scratch_gate;
 static atomic_int capnp_text_scratch_gate;
 static atomic_int capnp_unit_gate;
 
-/* Tokens for kept RPC capabilities. 1 counter for every connection and
-   thread, so a token never names a record on another connection. */
-static atomic_llong capnp_rpc_kept_tokens;
-
-int64_t capnp_rpc_next_kept_token(void)
-{
-    return (int64_t)atomic_fetch_add_explicit(&capnp_rpc_kept_tokens, 1, memory_order_relaxed) + 1;
-}
-
 void capnp_json_pool_lock(void)
 {
     while (atomic_exchange_explicit(&capnp_json_pool_gate, 1, memory_order_acquire)) {
