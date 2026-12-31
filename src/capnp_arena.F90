@@ -1321,7 +1321,7 @@ contains
       integer(int64), intent(in) :: nwords
       integer(int64), intent(out) :: byte_off
       integer, intent(out) :: err
-      integer(int64) :: need, used
+      integer(int64) :: need, used, cur_cap
       err = CAPNP_OK
       byte_off = 0_int64
       ! Growing a later segment does not move segment 1.
@@ -1349,18 +1349,21 @@ contains
          end if
          need = nwords*CAPNP_WORD_BYTES
          call capnp_seg_view(seg, capnp__sb1, msg)
-         if (seg%len + need > size(capnp__sb1, kind=int64)) then
+         cur_cap = 0_int64
+         if (associated(capnp__sb1)) cur_cap = size(capnp__sb1, kind=int64)
+         if (seg%len + need > cur_cap) then
             if (msg%alloc_strategy == CAPNP_ALLOC_FIXED_SIZE) then
                call seg_reserve(seg, seg%len + need, err, msg)
             else
-               call capnp_seg_view(seg, capnp__sb1, msg)
                call seg_reserve(seg, capnp_grown_segment_bytes( &
-                  size(capnp__sb1, kind=int64), seg%len + need), err, msg)
+                  cur_cap, seg%len + need), err, msg)
             end if
             if (err /= CAPNP_OK) return
          end if
          call capnp_seg_view(seg, capnp__sb1, msg)
-         if (need > 0_int64 .and. seg%len + need > size(capnp__sb1, kind=int64)) then
+         cur_cap = 0_int64
+         if (associated(capnp__sb1)) cur_cap = size(capnp__sb1, kind=int64)
+         if (need > 0_int64 .and. seg%len + need > cur_cap) then
             err = CAPNP_ERR_ALLOC
             return
          end if

@@ -2507,6 +2507,13 @@ contains
             err = CAPNP_ERR_BOUNDS
             return
          end if
+         ! Only a pointer to the same segment skips this, since it reads
+         ! nothing at q. Another segment takes a landing pad next to q.
+         if (associated(q%msg) .and. (.not. associated(q%msg, p%msg) &
+             .or. q%seg /= p%seg)) then
+            call store_live(q, err)
+            if (err /= CAPNP_OK) return
+         end if
       end if
       if (p%esize == unread_esize .or. q%esize == unread_esize) then
          call open_pending(p, rp, err)
@@ -2636,7 +2643,8 @@ contains
    end subroutine capnp_seg_live
 
    !> A primitive list element is a one-word view with a shorter dbits
-   !> limit, so the check uses that byte count.
+   !> limit, so the check uses that byte count. A pointer list element
+   !> adds its pointer word.
    subroutine store_live(p, err)
       type(capnp_ptr_t), intent(in) :: p
       integer, intent(out) :: err
@@ -2654,7 +2662,7 @@ contains
       call locate_handle(p, oseg, obase, onbytes, ok)
       if (p%kind == CAPNP_PK_STRUCT .and. p%dbits >= 0_int64) then
          obase = p%off
-         onbytes = (p%dbits + 7_int64)/8_int64
+         onbytes = (p%dbits + 7_int64)/8_int64 + int(p%pwords, int64)*8_int64
          ok = .true.
       end if
       if (.not. ok) then
@@ -3061,20 +3069,23 @@ contains
           msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
          if (msg%table_slot == 3) then
             if (msg%fix_a(1)%bump_at == msg%bump_gen) then
-               v = cp_get_i8(msg%arena_a, off)
+               if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 1_int64) &
+                  v = cp_get_i8(msg%arena_a, off)
                return
             end if
          else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
             if (size(msg%slot_a) >= 1) then
                if (msg%slot_a(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i8(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 1_int64) &
+                     v = cp_get_i8(msg%arena_a, off)
                   return
                end if
             end if
          else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
             if (size(msg%slot_b) >= 1) then
                if (msg%slot_b(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i8(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 1_int64) &
+                     v = cp_get_i8(msg%arena_a, off)
                   return
                end if
             end if
@@ -3097,23 +3108,32 @@ contains
       end if
       if (associated(sg)) then
          if (sg%pool_at < 0_int64 .and. allocated(sg%loose)) then
-            v = cp_get_i8(sg%loose, off)
+            if (off >= 0_int64 .and. off <= size(sg%loose, kind=int64) - 1_int64) &
+               v = cp_get_i8(sg%loose, off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
-            v = cp_get_i8(msg%arena_a, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 1_int64) &
+               v = cp_get_i8(msg%arena_a, sg%pool_at + off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
-            v = cp_get_i8(msg%arena_b, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 1_int64) &
+               v = cp_get_i8(msg%arena_b, sg%pool_at + off)
          else
             call capnp_seg_view(sg, bytes, msg)
-            if (associated(bytes)) v = cp_get_i8(bytes, off)
+            if (associated(bytes)) then
+               if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 1_int64) &
+                  v = cp_get_i8(bytes, off)
+            end if
          end if
       else
          call capnp_message_table(msg, segs)
          if (.not. associated(segs)) return
          if (idx < 1 .or. idx > msg%nsegs .or. idx > size(segs)) return
          call capnp_seg_view(segs(idx), bytes, msg)
-         if (associated(bytes)) v = cp_get_i8(bytes, off)
+         if (associated(bytes)) then
+            if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 1_int64) &
+               v = cp_get_i8(bytes, off)
+         end if
       end if
    end subroutine wire_load_i8
 
@@ -3187,20 +3207,23 @@ contains
           msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
          if (msg%table_slot == 3) then
             if (msg%fix_a(1)%bump_at == msg%bump_gen) then
-               v = cp_get_i16(msg%arena_a, off)
+               if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 2_int64) &
+                  v = cp_get_i16(msg%arena_a, off)
                return
             end if
          else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
             if (size(msg%slot_a) >= 1) then
                if (msg%slot_a(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i16(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 2_int64) &
+                     v = cp_get_i16(msg%arena_a, off)
                   return
                end if
             end if
          else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
             if (size(msg%slot_b) >= 1) then
                if (msg%slot_b(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i16(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 2_int64) &
+                     v = cp_get_i16(msg%arena_a, off)
                   return
                end if
             end if
@@ -3223,23 +3246,32 @@ contains
       end if
       if (associated(sg)) then
          if (sg%pool_at < 0_int64 .and. allocated(sg%loose)) then
-            v = cp_get_i16(sg%loose, off)
+            if (off >= 0_int64 .and. off <= size(sg%loose, kind=int64) - 2_int64) &
+               v = cp_get_i16(sg%loose, off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
-            v = cp_get_i16(msg%arena_a, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 2_int64) &
+               v = cp_get_i16(msg%arena_a, sg%pool_at + off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
-            v = cp_get_i16(msg%arena_b, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 2_int64) &
+               v = cp_get_i16(msg%arena_b, sg%pool_at + off)
          else
             call capnp_seg_view(sg, bytes, msg)
-            if (associated(bytes)) v = cp_get_i16(bytes, off)
+            if (associated(bytes)) then
+               if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 2_int64) &
+                  v = cp_get_i16(bytes, off)
+            end if
          end if
       else
          call capnp_message_table(msg, segs)
          if (.not. associated(segs)) return
          if (idx < 1 .or. idx > msg%nsegs .or. idx > size(segs)) return
          call capnp_seg_view(segs(idx), bytes, msg)
-         if (associated(bytes)) v = cp_get_i16(bytes, off)
+         if (associated(bytes)) then
+            if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 2_int64) &
+               v = cp_get_i16(bytes, off)
+         end if
       end if
    end subroutine wire_load_i16
 
@@ -3313,20 +3345,23 @@ contains
           msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
          if (msg%table_slot == 3) then
             if (msg%fix_a(1)%bump_at == msg%bump_gen) then
-               v = cp_get_i32(msg%arena_a, off)
+               if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 4_int64) &
+                  v = cp_get_i32(msg%arena_a, off)
                return
             end if
          else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
             if (size(msg%slot_a) >= 1) then
                if (msg%slot_a(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i32(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 4_int64) &
+                     v = cp_get_i32(msg%arena_a, off)
                   return
                end if
             end if
          else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
             if (size(msg%slot_b) >= 1) then
                if (msg%slot_b(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i32(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 4_int64) &
+                     v = cp_get_i32(msg%arena_a, off)
                   return
                end if
             end if
@@ -3349,23 +3384,32 @@ contains
       end if
       if (associated(sg)) then
          if (sg%pool_at < 0_int64 .and. allocated(sg%loose)) then
-            v = cp_get_i32(sg%loose, off)
+            if (off >= 0_int64 .and. off <= size(sg%loose, kind=int64) - 4_int64) &
+               v = cp_get_i32(sg%loose, off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
-            v = cp_get_i32(msg%arena_a, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 4_int64) &
+               v = cp_get_i32(msg%arena_a, sg%pool_at + off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
-            v = cp_get_i32(msg%arena_b, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 4_int64) &
+               v = cp_get_i32(msg%arena_b, sg%pool_at + off)
          else
             call capnp_seg_view(sg, bytes, msg)
-            if (associated(bytes)) v = cp_get_i32(bytes, off)
+            if (associated(bytes)) then
+               if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 4_int64) &
+                  v = cp_get_i32(bytes, off)
+            end if
          end if
       else
          call capnp_message_table(msg, segs)
          if (.not. associated(segs)) return
          if (idx < 1 .or. idx > msg%nsegs .or. idx > size(segs)) return
          call capnp_seg_view(segs(idx), bytes, msg)
-         if (associated(bytes)) v = cp_get_i32(bytes, off)
+         if (associated(bytes)) then
+            if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 4_int64) &
+               v = cp_get_i32(bytes, off)
+         end if
       end if
    end subroutine wire_load_i32
 
@@ -3439,20 +3483,23 @@ contains
           msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
          if (msg%table_slot == 3) then
             if (msg%fix_a(1)%bump_at == msg%bump_gen) then
-               v = cp_get_i64(msg%arena_a, off)
+               if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 8_int64) &
+                  v = cp_get_i64(msg%arena_a, off)
                return
             end if
          else if (msg%table_slot == 1 .and. allocated(msg%slot_a)) then
             if (size(msg%slot_a) >= 1) then
                if (msg%slot_a(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i64(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 8_int64) &
+                     v = cp_get_i64(msg%arena_a, off)
                   return
                end if
             end if
          else if (msg%table_slot == 2 .and. allocated(msg%slot_b)) then
             if (size(msg%slot_b) >= 1) then
                if (msg%slot_b(1)%bump_at == msg%bump_gen) then
-                  v = cp_get_i64(msg%arena_a, off)
+                  if (off >= 0_int64 .and. off <= size(msg%arena_a, kind=int64) - 8_int64) &
+                     v = cp_get_i64(msg%arena_a, off)
                   return
                end if
             end if
@@ -3475,23 +3522,32 @@ contains
       end if
       if (associated(sg)) then
          if (sg%pool_at < 0_int64 .and. allocated(sg%loose)) then
-            v = cp_get_i64(sg%loose, off)
+            if (off >= 0_int64 .and. off <= size(sg%loose, kind=int64) - 8_int64) &
+               v = cp_get_i64(sg%loose, off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
-            v = cp_get_i64(msg%arena_a, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 8_int64) &
+               v = cp_get_i64(msg%arena_a, sg%pool_at + off)
          else if (sg%owned .and. sg%pool_chunk == 0 .and. sg%pool_at >= 0_int64 .and. &
                   msg%arena_slot == 2 .and. allocated(msg%arena_b)) then
-            v = cp_get_i64(msg%arena_b, sg%pool_at + off)
+            if (off >= 0_int64 .and. off <= sg%cap - 8_int64) &
+               v = cp_get_i64(msg%arena_b, sg%pool_at + off)
          else
             call capnp_seg_view(sg, bytes, msg)
-            if (associated(bytes)) v = cp_get_i64(bytes, off)
+            if (associated(bytes)) then
+               if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 8_int64) &
+                  v = cp_get_i64(bytes, off)
+            end if
          end if
       else
          call capnp_message_table(msg, segs)
          if (.not. associated(segs)) return
          if (idx < 1 .or. idx > msg%nsegs .or. idx > size(segs)) return
          call capnp_seg_view(segs(idx), bytes, msg)
-         if (associated(bytes)) v = cp_get_i64(bytes, off)
+         if (associated(bytes)) then
+            if (off >= 0_int64 .and. off <= size(bytes, kind=int64) - 8_int64) &
+               v = cp_get_i64(bytes, off)
+         end if
       end if
    end subroutine wire_load_i64
 
@@ -3580,8 +3636,14 @@ contains
       if (.not. span_ok(msg, seg, slot, 8_int64)) return
             if (seg == 1 .and. msg%table_slot == 3 .and. &
           msg%bump_gen /= 0_int64 .and. msg%bump_cap >= 0_int64 .and. &
-          msg%fix_a(1)%bump_at == msg%bump_gen) then
-         w = cp_get_i64 (msg%arena_a, slot)
+          msg%arena_slot == 1 .and. allocated(msg%arena_a)) then
+         if (msg%fix_a(1)%bump_at == msg%bump_gen .and. &
+             slot >= 0_int64 .and. &
+             slot <= size(msg%arena_a, kind=int64) - 8_int64) then
+            w = cp_get_i64 (msg%arena_a, slot)
+         else
+            call wire_load_i64 (msg, seg, slot, w)
+         end if
       else
          call wire_load_i64 (msg, seg, slot, w)
       end if
@@ -3976,8 +4038,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i8 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 1_int64) then
+            w = cp_get_i8 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i8 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i8 (p%msg, p%seg, p%off + off, w)
       end if
@@ -4070,8 +4138,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i8 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 1_int64) then
+            capnp__w = cp_get_i8 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i8 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i8 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -4418,8 +4492,14 @@ contains
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         v = cp_get_i8 (p%msg%arena_a, base)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             base >= 0_int64 .and. &
+             base <= size(p%msg%arena_a, kind=int64) - 1_int64) then
+            v = cp_get_i8 (p%msg%arena_a, base)
+         else
+            call wire_load_i8 (p%msg, p%seg, base, v)
+         end if
       else
          call wire_load_i8 (p%msg, p%seg, base, v)
       end if
@@ -4701,8 +4781,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i16 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 2_int64) then
+            w = cp_get_i16 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i16 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i16 (p%msg, p%seg, p%off + off, w)
       end if
@@ -4797,8 +4883,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i16 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 2_int64) then
+            capnp__w = cp_get_i16 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i16 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i16 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -5156,8 +5248,14 @@ contains
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         v = cp_get_i16 (p%msg%arena_a, base)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             base >= 0_int64 .and. &
+             base <= size(p%msg%arena_a, kind=int64) - 2_int64) then
+            v = cp_get_i16 (p%msg%arena_a, base)
+         else
+            call wire_load_i16 (p%msg, p%seg, base, v)
+         end if
       else
          call wire_load_i16 (p%msg, p%seg, base, v)
       end if
@@ -5431,8 +5529,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i32 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 4_int64) then
+            w = cp_get_i32 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i32 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i32 (p%msg, p%seg, p%off + off, w)
       end if
@@ -5527,8 +5631,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 4_int64) then
+            capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -5886,8 +5996,14 @@ contains
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         v = cp_get_i32 (p%msg%arena_a, base)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             base >= 0_int64 .and. &
+             base <= size(p%msg%arena_a, kind=int64) - 4_int64) then
+            v = cp_get_i32 (p%msg%arena_a, base)
+         else
+            call wire_load_i32 (p%msg, p%seg, base, v)
+         end if
       else
          call wire_load_i32 (p%msg, p%seg, base, v)
       end if
@@ -6151,8 +6267,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i64 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 8_int64) then
+            w = cp_get_i64 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i64 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i64 (p%msg, p%seg, p%off + off, w)
       end if
@@ -6247,8 +6369,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i64 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 8_int64) then
+            capnp__w = cp_get_i64 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i64 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i64 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -6606,8 +6734,14 @@ contains
       if (err /= CAPNP_OK) return
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         v = cp_get_i64 (p%msg%arena_a, base)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             base >= 0_int64 .and. &
+             base <= size(p%msg%arena_a, kind=int64) - 8_int64) then
+            v = cp_get_i64 (p%msg%arena_a, base)
+         else
+            call wire_load_i64 (p%msg, p%seg, base, v)
+         end if
       else
          call wire_load_i64 (p%msg, p%seg, base, v)
       end if
@@ -6871,8 +7005,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i8 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 1_int64) then
+            w = cp_get_i8 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i8 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i8 (p%msg, p%seg, p%off + off, w)
       end if
@@ -6967,8 +7107,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i8 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 1_int64) then
+            capnp__w = cp_get_i8 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i8 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i8 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -7285,8 +7431,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i16 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 2_int64) then
+            w = cp_get_i16 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i16 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i16 (p%msg, p%seg, p%off + off, w)
       end if
@@ -7383,8 +7535,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i16 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 2_int64) then
+            capnp__w = cp_get_i16 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i16 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i16 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -7706,8 +7864,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         w = cp_get_i32 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 4_int64) then
+            w = cp_get_i32 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i32 (p%msg, p%seg, p%off + off, w)
+         end if
       else
          call wire_load_i32 (p%msg, p%seg, p%off + off, w)
       end if
@@ -7804,8 +7968,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 4_int64) then
+            capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -8071,8 +8241,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 4_int64) then
+            capnp__w = cp_get_i32 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i32 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -8245,8 +8421,14 @@ contains
       end if
             if (p%seg == 1 .and. p%msg%table_slot == 3 .and. &
           p%msg%bump_gen /= 0_int64 .and. p%msg%bump_cap >= 0_int64 .and. &
-          p%msg%fix_a(1)%bump_at == p%msg%bump_gen) then
-         capnp__w = cp_get_i64 (p%msg%arena_a, p%off + off)
+          p%msg%arena_slot == 1 .and. allocated(p%msg%arena_a)) then
+         if (p%msg%fix_a(1)%bump_at == p%msg%bump_gen .and. &
+             p%off + off >= 0_int64 .and. &
+             p%off + off <= size(p%msg%arena_a, kind=int64) - 8_int64) then
+            capnp__w = cp_get_i64 (p%msg%arena_a, p%off + off)
+         else
+            call wire_load_i64 (p%msg, p%seg, p%off + off, capnp__w)
+         end if
       else
          call wire_load_i64 (p%msg, p%seg, p%off + off, capnp__w)
       end if
@@ -10476,6 +10658,7 @@ contains
       if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. p%seg > size(capnp__s1)) return
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       if (.not. associated(capnp__sb1)) return
+      if (byte < 0_int64 .or. byte >= size(capnp__sb1, kind=int64)) return
       v = btest(capnp__sb1(byte), bit) .neqv. d
    end function capnp_get_bool
 
@@ -10577,6 +10760,7 @@ contains
       if (p%seg < 1 .or. p%seg > p%msg%nsegs .or. p%seg > size(capnp__s1)) return
       call capnp_seg_view(capnp__s1(p%seg), capnp__sb1, p%msg)
       if (.not. associated(capnp__sb1)) return
+      if (byte < 0_int64 .or. byte >= size(capnp__sb1, kind=int64)) return
       v = btest(capnp__sb1(byte), int(mod(i, 8_int64)))
    end function capnp_list_get_bool
 
@@ -12628,6 +12812,8 @@ contains
       end if
       if (cur%kind == CAPNP_PK_STRUCT .or. cur%kind == CAPNP_PK_LIST) then
          if (associated(cur%msg)) then
+            call store_live(cur, err)
+            if (err /= CAPNP_OK) return
             blocked = size_blocked(cur%msg, depth)
          else
             blocked = size_blocked(msg, depth)
@@ -15859,6 +16045,10 @@ contains
          return
       end if
       base = p%off + offset*step
+      if (base < 0_int64 .or. (count - 1_int64)*step > size(bytes, kind=int64) - 1_int64 - base) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       le = host_little()
       if (le .and. step == 1_int64 .and. is_contiguous(arr)) then
          call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
@@ -16105,6 +16295,10 @@ contains
          return
       end if
       base = p%off + offset*step
+      if (base < 0_int64 .or. (count - 1_int64)*step > size(bytes, kind=int64) - 2_int64 - base) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       le = host_little()
       if (le .and. step == 2_int64 .and. is_contiguous(arr)) then
          call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
@@ -16351,6 +16545,10 @@ contains
          return
       end if
       base = p%off + offset*step
+      if (base < 0_int64 .or. (count - 1_int64)*step > size(bytes, kind=int64) - 4_int64 - base) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       le = host_little()
       if (le .and. step == 4_int64 .and. is_contiguous(arr)) then
          call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
@@ -16597,6 +16795,10 @@ contains
          return
       end if
       base = p%off + offset*step
+      if (base < 0_int64 .or. (count - 1_int64)*step > size(bytes, kind=int64) - 8_int64 - base) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       le = host_little()
       if (le .and. step == 8_int64 .and. is_contiguous(arr)) then
          call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
@@ -16843,6 +17045,10 @@ contains
          return
       end if
       base = p%off + offset*step
+      if (base < 0_int64 .or. (count - 1_int64)*step > size(bytes, kind=int64) - 4_int64 - base) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       le = host_little()
       if (le .and. step == 4_int64 .and. is_contiguous(arr)) then
          call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
@@ -17080,6 +17286,10 @@ contains
          return
       end if
       base = p%off + offset*step
+      if (base < 0_int64 .or. (count - 1_int64)*step > size(bytes, kind=int64) - 8_int64 - base) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
       le = host_little()
       if (le .and. step == 8_int64 .and. is_contiguous(arr)) then
          call capnp_memcpy(c_loc(arr(0)), c_loc(bytes(base)), &
@@ -17312,6 +17522,10 @@ contains
       if (count == 0_int64) return
       bytes => slice_bytes(p)
       if (.not. associated(bytes)) then
+         err = CAPNP_ERR_BOUNDS
+         return
+      end if
+      if (p%off < 0_int64 .or. p%off + (offset + count - 1_int64)/8_int64 >= size(bytes, kind=int64)) then
          err = CAPNP_ERR_BOUNDS
          return
       end if

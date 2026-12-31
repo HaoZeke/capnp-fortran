@@ -22,11 +22,15 @@ contains
 
    subroutine collect_list_view(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(4))
+      allocate (testsuite(8))
       testsuite(1) = new_unittest("view-scenes", test_view_scenes)
       testsuite(2) = new_unittest("view-open", test_view_open)
       testsuite(3) = new_unittest("view-bytes", test_view_bytes)
       testsuite(4) = new_unittest("view-float", test_view_float)
+      testsuite(5) = new_unittest("view-recut", test_view_recut)
+      testsuite(6) = new_unittest("stale-reinit", test_stale_reinit)
+      testsuite(7) = new_unittest("recut-text-elem", test_recut_text_elem)
+      testsuite(8) = new_unittest("recut-far-setp", test_recut_far_setp)
    end subroutine collect_list_view
 
    subroutine test_view_scenes(error)
@@ -186,6 +190,248 @@ contains
       call check(error, err == CAPNP_ERR_BOUNDS, "float: out of range")
       call capnp_message_free(msg)
    end subroutine test_view_float
+
+   !> A reader segment viewed again over a shorter slice of its buffer, then
+   !> grown by capnp_seg_reserve. Handles opened before the cut read no byte
+   !> past the storage: elements read as 0, fields read as their default and
+   !> slices give a bounds error.
+   subroutine test_view_recut(error)
+      type(error_type), allocatable, intent(out) :: error
+      integer, parameter :: es(4) = [CAPNP_SZ_BYTE, CAPNP_SZ_TWO, CAPNP_SZ_FOUR, CAPNP_SZ_EIGHT]
+      type(capnp_message_t), target :: msg, dst
+      integer(int8), allocatable, target :: buf(:)
+      integer(int8), pointer :: short(:)
+      type(capnp_segment_t), pointer :: segs(:)
+      type(capnp_ptr_t) :: box, p, s, root, dbox, elem
+      type(capnp_list_view_t) :: v
+      type(capnp_struct_cursor_t) :: c
+      integer(int8), target :: got(0:3)
+      integer(int64) :: i, x, cut
+      integer :: k, err, e2
+      logical :: b, ok, bits(0:3)
+      do k = 1, 4
+         call capnp_message_init_builder(msg, err)
+         box = capnp_new_struct(msg, 0, 2, err)
+         p = capnp_new_list(msg, es(k), 4_int64, err)
+         call fill(p)
+         call capnp_setp(box, 0, p, err)
+         s = capnp_new_composite_list(msg, 4_int64, 1, 0, err)
+         do i = 0_int64, 3_int64
+            call capnp_set_i64(capnp_list_get_struct(s, int(i), err), 0_int64, -1_int64, err)
+         end do
+         call capnp_setp(box, 1, s, err)
+         call capnp_set_root(msg, box, err)
+         call capnp_serialize_bytes(msg, buf, err)
+         call capnp_message_free(msg)
+         call capnp_deserialize_view(buf, msg, err)
+         root = capnp_root(msg, err)
+         p = capnp_getp(root, 0, err)
+         s = capnp_getp(root, 1, e2)
+         call check(error, err == CAPNP_OK .and. e2 == CAPNP_OK, "recut: open")
+         if (allocated(error)) return
+         call capnp_list_view(p, v, err)
+         call capnp_list_open_cursor(s, c, e2)
+         cut = p%off
+         short => buf(9:8 + cut)
+         call capnp_message_table(msg, segs)
+         call capnp_segment_view(segs(1), short, cut)
+         ok = .true.
+         do i = 0_int64, 3_int64
+            x = int(capnp_list_get_i8(p, i, err), int64)
+            ok = ok .and. err == CAPNP_OK .and. x == 0_int64
+            x = int(capnp_view_get_i8(v, i, err), int64)
+            ok = ok .and. err == CAPNP_OK .and. x == 0_int64
+            b = capnp_list_get_bool(p, i, err)
+            ok = ok .and. err == CAPNP_OK .and. .not. b
+            x = capnp_get_i64(capnp_list_get_struct(s, int(i), err), 0_int64)
+            ok = ok .and. err == CAPNP_OK .and. x == 0_int64
+            x = capnp_cursor_get_i64(c, i, 0_int64, err)
+            ok = ok .and. err == CAPNP_OK .and. x == 0_int64
+            b = capnp_cursor_get_bool(c, i, 0_int64, err)
+            ok = ok .and. err == CAPNP_OK .and. .not. b
+         end do
+         if (k == 4) then
+            x = capnp_list_get_i64(p, 3_int64, err)
+            ok = ok .and. err == CAPNP_OK .and. x == 0_int64
+            x = capnp_view_get_i64(v, 3_int64, err)
+            ok = ok .and. err == CAPNP_OK .and. x == 0_int64
+         end if
+         call capnp_list_get_slice_i8(p, 0_int64, 4_int64, got, err)
+         ok = ok .and. err == CAPNP_ERR_BOUNDS
+         call capnp_list_get_slice_bool(p, 0_int64, 4_int64, bits, err)
+         ok = ok .and. err == CAPNP_ERR_BOUNDS
+         call capnp_message_init_builder(dst, err)
+         dbox = capnp_new_struct(dst, 0, 2, err)
+         elem = capnp_list_get_struct(s, 0, err)
+         call capnp_setp(dbox, 0, elem, err)
+         ok = ok .and. err == CAPNP_ERR_BOUNDS
+         call capnp_setp(dbox, 1, s, err)
+         ok = ok .and. err == CAPNP_ERR_BOUNDS
+         call capnp_seg_reserve(segs(1), cut + 8_int64, err, msg)
+         ok = ok .and. err == CAPNP_OK
+         do i = 0_int64, 3_int64
+            x = capnp_get_i64(capnp_list_get_struct(s, int(i), err), 0_int64)
+            ok = ok .and. err == CAPNP_OK .and. x == 0_int64
+            x = capnp_cursor_get_i64(c, i, 0_int64, err)
+            ok = ok .and. err == CAPNP_OK .and. x == 0_int64
+         end do
+         short => buf(1:size(buf):2)
+         call capnp_segment_view(segs(1), short, int(size(short), int64))
+         call capnp_setp(dbox, 0, elem, err)
+         ok = ok .and. err == CAPNP_ERR_BOUNDS
+         call capnp_message_free(dst)
+         call capnp_message_free(msg)
+         call check(error, ok, "recut: reads past the slice")
+         if (allocated(error)) return
+      end do
+   end subroutine test_view_recut
+
+   !> A handle kept across a new start of its message reads 0 when its
+   !> offset lies past the new first segment: a builder with 2 words, a
+   !> deserialized 2-word message, and a default builder after a first
+   !> segment larger than the default.
+   subroutine test_stale_reinit(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg, tiny
+      integer(int8), allocatable :: wire(:)
+      type(capnp_ptr_t) :: s, t
+      integer :: way, k, err
+      integer(int64) :: x
+      logical :: ok
+      ok = .true.
+      call capnp_message_init_builder(tiny, err)
+      t = capnp_new_struct(tiny, 0, 0, err)
+      call capnp_set_root(tiny, t, err)
+      call capnp_serialize_bytes(tiny, wire, err)
+      ok = ok .and. err == CAPNP_OK
+      call capnp_message_free(tiny)
+      do way = 1, 3
+         if (way == 3) then
+            call capnp_message_init_builder(msg, err, first_words=2000_int64)
+         else
+            call capnp_message_init_builder(msg, err)
+         end if
+         do k = 1, merge(1500, 500, way == 3)
+            s = capnp_new_struct(msg, 1, 0, err)
+         end do
+         call capnp_set_i64(s, 0_int64, 7_int64, err)
+         ok = ok .and. err == CAPNP_OK .and. capnp_get_i64(s, 0_int64) == 7_int64
+         select case (way)
+         case (1)
+            call capnp_message_init_builder(msg, err, first_words=2_int64)
+         case (2)
+            call capnp_deserialize_bytes(wire, msg, err)
+         case (3)
+            call capnp_message_init_builder(msg, err)
+         end select
+         ok = ok .and. err == CAPNP_OK
+         x = capnp_get_i64(s, 0_int64)
+         ok = ok .and. x == 0_int64
+         call capnp_message_free(msg)
+      end do
+      call check(error, ok, "stale-reinit: reads past the new first segment")
+   end subroutine test_stale_reinit
+
+   !> An element of a List(Text) is a struct view with 1 pointer word and no
+   !> data bits. When a shorter segment view ends at that element, copying
+   !> it into another message gives CAPNP_ERR_BOUNDS instead of a struct
+   !> whose pointer was dropped.
+   subroutine test_recut_text_elem(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg, dst
+      type(capnp_segment_t), pointer :: segs(:)
+      type(capnp_ptr_t) :: root, l, e, dbox, r
+      integer(int8), allocatable :: wire(:)
+      integer(int8), allocatable, target :: buf(:)
+      integer(int8), pointer :: short(:)
+      integer :: err, k
+      integer(int64) :: cut
+      logical :: ok
+      call capnp_message_init_builder(msg, err)
+      root = capnp_new_struct(msg, 0, 1, err)
+      l = capnp_new_list(msg, CAPNP_SZ_PTR, 3_int64, err)
+      do k = 0, 2
+         call capnp_list_set_text(l, k, 'element text', err)
+      end do
+      call capnp_setp(root, 0, l, err)
+      call capnp_set_root(msg, root, err)
+      call capnp_serialize_bytes(msg, wire, err)
+      call capnp_message_free(msg)
+      allocate (buf(size(wire)))
+      buf = wire
+      call capnp_deserialize_view(buf, msg, err)
+      root = capnp_root(msg, err)
+      l = capnp_getp(root, 0, err)
+      e = capnp_list_get_struct(l, 2, err)
+      ok = err == CAPNP_OK .and. e%pwords == 1
+      cut = e%off
+      call capnp_message_table(msg, segs)
+      short => buf(9:8 + cut)
+      call capnp_segment_view(segs(1), short, cut)
+      call capnp_message_init_builder(dst, err)
+      dbox = capnp_new_struct(dst, 0, 1, err)
+      call capnp_setp(dbox, 0, e, err)
+      ok = ok .and. err == CAPNP_ERR_BOUNDS .and. .not. capnp_hasp(dbox, 0)
+      r = capnp_copy(dst, e, err)
+      ok = ok .and. err == CAPNP_ERR_BOUNDS
+      call capnp_set_root(dst, e, err)
+      ok = ok .and. err == CAPNP_ERR_BOUNDS
+      call capnp_message_free(dst)
+      call capnp_message_free(msg)
+      call check(error, ok, "recut-text-elem: copy of an element past the segment")
+   end subroutine test_recut_text_elem
+
+   !> A pointer within one message to a struct in another segment goes
+   !> through a landing pad in that segment. After that segment is viewed
+   !> again over 8 bytes or over a strided buffer, capnp_setp gives
+   !> CAPNP_ERR_BOUNDS instead of a far pointer to the old offset.
+   subroutine test_recut_far_setp(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_message_t), target :: msg
+      type(capnp_segment_t), pointer :: segs(:)
+      type(capnp_ptr_t) :: root, big, fill, q
+      integer(int8), allocatable, target :: short(:), wide(:)
+      integer(int8), pointer :: sh(:)
+      integer :: way, err
+      logical :: ok
+      ok = .true.
+      allocate (short(8), wide(64))
+      short = 0_int8
+      wide = 0_int8
+      do way = 1, 4
+         call capnp_message_init_builder(msg, err, first_words=4_int64)
+         root = capnp_new_struct(msg, 0, 1, err)
+         call capnp_set_root(msg, root, err)
+         big = capnp_new_list(msg, CAPNP_SZ_EIGHT, 64_int64, err)
+         if (way == 4) then
+            call capnp_message_table(msg, segs)
+            sh => short
+            call capnp_segment_view(segs(2), sh, 0_int64)
+            q = capnp_new_struct(msg, 0, 0, err, 2)
+         else
+            fill = capnp_new_struct(msg, 2, 0, err, 1)
+            q = capnp_new_struct(msg, 2, 0, err, 1)
+         end if
+         ok = ok .and. err == CAPNP_OK .and. q%seg /= root%seg
+         call capnp_message_table(msg, segs)
+         select case (way)
+         case (1)
+            sh => short
+            call capnp_segment_view(segs(q%seg), sh, 8_int64)
+         case (2, 4)
+            sh => wide(1:63:2)
+            call capnp_segment_view(segs(q%seg), sh, 32_int64)
+         end select
+         call capnp_setp(root, 0, q, err)
+         if (way == 3 .or. way == 4) then
+            ok = ok .and. err == CAPNP_OK .and. capnp_hasp(root, 0)
+         else
+            ok = ok .and. err == CAPNP_ERR_BOUNDS .and. .not. capnp_hasp(root, 0)
+         end if
+         call capnp_message_free(msg)
+      end do
+      call check(error, ok, "recut-far-setp: pointer into a cut segment")
+   end subroutine test_recut_far_setp
 
    !> One scene. Lists hold a known pattern before the view opens.
    subroutine build(sc, msg, p, buf, err)

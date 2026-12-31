@@ -72,6 +72,24 @@ that buffer. The buffer must stay allocated and unmoved until you
 drop every handle into the message. Walking the view still uses the
 reader traversal budget and depth limit.
 
+A second =capnp_segment_view= call can give a segment a shorter
+buffer while older handles hold offsets into it. Those handles read
+no byte past the new buffer, or past the storage that a later
+=capnp_seg_reserve= gives the segment. An element there reads as 0,
+a field reads as its default, and the get slices give
+=CAPNP_ERR_BOUNDS=. =capnp_setp=, =capnp_set_root= and =capnp_copy=
+of such a handle into another message give =CAPNP_ERR_BOUNDS= and
+copy nothing, also for an element of a pointer list. A =capnp_setp=
+within the message to such a handle in another segment gives
+=CAPNP_ERR_BOUNDS= too. The handles can
+still read the bytes between =nbytes= and the end of the buffer.
+
+A handle kept across =capnp_message_init_builder= or
+=capnp_deserialize_bytes= on its message reads no byte past the new
+storage of that message. A field there reads as its default. A
+field inside the new storage reads the bytes that the message now
+has at that offset.
+
 * RPC
 
 An incoming frame is refused with =CAPNP_ERR_TRAVERSAL= and the text
