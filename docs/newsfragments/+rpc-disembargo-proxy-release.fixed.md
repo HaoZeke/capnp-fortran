@@ -1,0 +1,1 @@
+A `senderLoopback` `Disembargo` that waits on a proxy export of a call still running now keeps that proxy until the call returns, as C++ 1.6.1 keeps its target. If the peer released the proxy first, the `Disembargo` used to stay unanswered, so the peer's embargo never lifted.

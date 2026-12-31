@@ -233,7 +233,7 @@ capability's ``dispatch`` recognizes
 ``save()`` with an application-defined SturdyRef. Level 3 Provide and
 Accept run in this vat over ``rpc-threeparty.capnp``. A received Join
 is answered with ``Message.unimplemented``.
-``rpc_join_send`` still emits a Join set. Cap'n Proto C++ 1.4.0
+``rpc_join_send`` still emits a Join set. Cap'n Proto C++ 1.6.1
 ``handleMessage`` answers Provide, Accept, and Join the same way.
 
 ``capnp_rpc_transport`` frames each RPC message with the same

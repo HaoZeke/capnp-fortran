@@ -1,4 +1,4 @@
-// Live TwoParty peer for Cap'n Proto 1.4.0.
+// Live TwoParty peer for Cap'n Proto 1.6.1.
 // Sends Join, obsoleteSave, obsoleteDelete, an unknown tag, a Join
 // whose body pointer is out of bounds, and a Join whose body holds a
 // capability pointer. Prints each request frame and the peer's reply

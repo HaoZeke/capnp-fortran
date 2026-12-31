@@ -51,7 +51,7 @@ levels on both zero-object paths.
 * Builders
 
 =capnp_message_init_builder= sets =depth_limit= to =huge(0)=. A
-builder has no nesting cap, matching C++ 1.4.0
+builder has no nesting cap, matching C++ 1.6.1
 =MallocMessageBuilder=. Do not point a builder at bytes a peer sent.
 Deserialize those bytes with a reader.
 

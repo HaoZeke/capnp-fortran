@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run every probe scenario against one C++ 1.4.0 server.
+# Run every probe scenario against one C++ 1.6.1 server.
 # Usage: run_probe.sh <server> <client>
 set -u
 SERVER=$1

@@ -2638,6 +2638,15 @@ contains
          if (pf%disc /= NO_DISCRIMINANT .and. pf%disc /= 0) y = .true.
          return
       end if
+      if (pf%tw == TYPE_ANY_POINTER) then
+         if (pf%disc /= NO_DISCRIMINANT .and. pf%disc /= 0) then
+            y = .true.
+            return
+         end if
+         y = capnp_hasp_checked(p, int(pf%off), err)
+         if (err /= CAPNP_OK) y = .false.
+         return
+      end if
       if (prefix_ptr_word(p, int(pf%off), slot)) then
          if (slot%kind == CAPNP_PK_NULL) then
             if (pf%disc /= NO_DISCRIMINANT .and. pf%disc /= 0) y = .true.
@@ -3055,9 +3064,11 @@ contains
          fd = field_discriminant(f)
          if (fd /= NO_DISCRIMINANT) then
             if (fd /= active) cycle
-            show = capnp_codec_field_present(f, p, err)
-            if (err /= CAPNP_OK) return
-            if (fd == 0 .and. .not. show) cycle
+            if (fd == 0 .or. .not. slot_is_anyptr(f)) then
+               show = capnp_codec_field_present(f, p, err)
+               if (err /= CAPNP_OK) return
+               if (fd == 0 .and. .not. show) cycle
+            end if
          else
             show = capnp_codec_field_present(f, p, err)
             if (err /= CAPNP_OK) return
@@ -3096,6 +3107,19 @@ contains
       if (err /= CAPNP_OK) return
       out = '('//body//')'
    end subroutine enc_struct
+
+   !> True for a slot field whose schema type is AnyPointer.
+   function slot_is_anyptr(f) result(y)
+      type(capnp_ptr_t), intent(in) :: f
+      logical :: y
+      type(capnp_ptr_t) :: t
+      integer :: err
+      y = .false.
+      if (field_which(f) /= FIELD_SLOT) return
+      t = field_slot_type(f, err)
+      if (err /= CAPNP_OK) return
+      y = type_which(t) == TYPE_ANY_POINTER
+   end function slot_is_anyptr
 
    recursive subroutine enc_field_value(flags, schema, f, p, env, indent, mode, depth, gdepth, out, err)
       type(enc_flags_t), intent(inout) :: flags
