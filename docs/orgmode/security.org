@@ -143,6 +143,11 @@ Cancellation is cooperative after the call is delivered.
 =requireEarlyCancellationWorkaround= false. A method without
 =$Cxx.allowCancellation= may still run your code to completion.
 
+=px_send_all=, =px_recv_all= and =px_recv_some= in =capnp_posix=
+hand the socket the address of the first element and a byte count.
+For a buffer of 2 or more elements that is not contiguous they give
+=CAPNP_ERR_ARG= and move no byte.
+
 * Dynamic schema load
 
 =capnp_dyn_load= deserializes a CodeGeneratorRequest with a default

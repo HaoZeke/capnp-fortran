@@ -850,9 +850,9 @@ A null =dial_allow= denies every recorded introduction.
 | =px_socketpair= | =(fd_a, fd_b, err)= | |
 | =px_close= | =(fd)= | |
 | =px_shutdown_wr= | =(fd)= | |
-| =px_send_all= | =(fd, bytes, err)= | |
-| =px_recv_all= | =(fd, bytes, err)= | |
-| =px_recv_some= | =(fd, bytes, got, err)= | =got= is the byte count |
+| =px_send_all= | =(fd, bytes, err)= | a non-contiguous =bytes= gives =CAPNP_ERR_ARG= |
+| =px_recv_all= | =(fd, bytes, err)= | a non-contiguous =bytes= gives =CAPNP_ERR_ARG= |
+| =px_recv_some= | =(fd, bytes, got, err)= | =got= is the byte count; a non-contiguous =bytes= gives =CAPNP_ERR_ARG=; an empty =bytes= returns =got= 0 without reading, which is not end of stream |
 | =px_tcp_listen= | =(port, fd, err)= | |
 | =px_tcp_accept= | =(listen_fd, fd, err)= | |
 | =px_tcp_connect= | =(port, fd, err)= | calls =px_tcp_connect_host= with =127.0.0.1= |
