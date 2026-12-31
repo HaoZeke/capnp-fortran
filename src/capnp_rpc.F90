@@ -402,6 +402,8 @@ module capnp_rpc
       logical :: local_results = .false.
       !> Set when the call target is a local export, before send.
       integer :: local_export = -1
+      !> True while this question holds a call_pin on local_export.
+      logical :: local_export_pinned = .false.
       !> Application import handle used to form an outgoing Call.
       integer(int64) :: import_handle = -1_int64
       !> Import handles bound to retmsg's cap table when Return arrived.
@@ -1077,6 +1079,7 @@ contains
       end do
       if (allocated(conn%questions)) then
          do i = 0, size(conn%questions) - 1
+            call unpin_question_export(conn, i)
             call question_slot_clear(conn%questions(i))
          end do
       end if
@@ -1909,6 +1912,7 @@ contains
             conn%questions(k)%local_call = .false.
             conn%questions(k)%local_results = .false.
             conn%questions(k)%local_export = -1
+            conn%questions(k)%local_export_pinned = .false.
             conn%questions(k)%import_handle = -1_int64
             conn%questions(k)%membrane => null()
             conn%questions(k)%membrane_reverse = .false.
@@ -2185,8 +2189,11 @@ contains
             ! The call never leaves this vat. The imported-cap slot is
             ! only here so the message is well formed until send.
             call message_target_imported_cap_set(tgt, effective%id, err)
-            conn%questions(int(qid))%local_export = int(effective%id)
-            conn%questions(int(qid))%local_call = .true.
+            if (err == CAPNP_OK) then
+               conn%questions(int(qid))%local_export = int(effective%id)
+               conn%questions(int(qid))%local_call = .true.
+               if (.not. held_live(redir_srv)) call pin_question_export(conn, int(qid))
+            end if
          case (RPC_CAP_PIPELINE)
             pa = message_target_promised_answer_init(tgt, err)
             if (err == CAPNP_OK) &
@@ -2249,6 +2256,7 @@ contains
          if (conn%questions(int(qid))%local_export >= 0) then
             call fulfill_local_call(conn, conn%questions(int(qid))%local_export, &
                                     m, qid, err)
+            if (qslot_ok(conn, qid)) call unpin_question_export(conn, int(qid))
             call capnp_message_free(m)
             return
          end if
@@ -3598,6 +3606,7 @@ contains
             ! (rpc.c++ ~RpcCallContext). The id stays reserved for it.
             conn%questions(q)%canceled = .true.
          else
+            call unpin_question_export(conn, q)
             call capnp_message_free(conn%questions(q)%retmsg)
             call question_slot_clear(conn%questions(q))
          end if
@@ -3879,12 +3888,14 @@ contains
       end if
       if (.not. conn%questions(q)%used) return
       if (conn%questions(q)%returned) then
+         call unpin_question_export(conn, q)
          call drop_finished_caps(conn, q)
          call capnp_message_free(conn%questions(q)%retmsg)
          call question_slot_clear(conn%questions(q))
       else if (conn%questions(q)%local_call) then
          call fail_pipe_waits(conn, qid, err)
          if (err /= CAPNP_OK) return
+         call unpin_question_export(conn, q)
          call question_slot_clear(conn%questions(q))
       else
          ! Reserve the id until the matching Return arrives. Reusing it
@@ -3914,6 +3925,7 @@ contains
       slot%local_call = .false.
       slot%local_results = .false.
       slot%local_export = -1
+      slot%local_export_pinned = .false.
       slot%import_handle = -1_int64
       slot%nresult_handles = 0
       if (allocated(slot%result_handles)) deallocate (slot%result_handles)
@@ -5902,15 +5914,47 @@ contains
    !> Return an unused question slot allocated by a _begin whose message
    !> was never sent.
    subroutine release_question(conn, qid)
-      type(rpc_conn_t), intent(inout) :: conn
+      type(rpc_conn_t), intent(inout), target :: conn
       integer(int64), intent(in) :: qid
       integer :: q
       q = int(qid)
       if (qslot_ok(conn, int(q, int64))) then
-         if (conn%questions(q)%used .and. .not. conn%questions(q)%returned) &
+         if (conn%questions(q)%used .and. .not. conn%questions(q)%returned) then
+            call unpin_question_export(conn, q)
             call question_slot_clear(conn%questions(q))
+         end if
       end if
    end subroutine release_question
+
+   !> Pin the local export question `q` targets, so releasing the caller's
+   !> capability before send cannot free the export or let another take its id.
+   subroutine pin_question_export(conn, q)
+      type(rpc_conn_t), intent(inout) :: conn
+      integer, intent(in) :: q
+      integer :: eid
+      eid = conn%questions(q)%local_export
+      if (.not. eslot_ok(conn, int(eid, int64))) return
+      if (.not. conn%exports(eid)%used) return
+      call pin_export(conn, eid)
+      conn%exports(eid)%call_pins = conn%exports(eid)%call_pins + 1
+      conn%questions(q)%local_export_pinned = .true.
+   end subroutine pin_question_export
+
+   !> Drop the pin pin_question_export took, once.
+   subroutine unpin_question_export(conn, q)
+      type(rpc_conn_t), intent(inout), target :: conn
+      integer, intent(in) :: q
+      integer :: eid
+      if (.not. conn%questions(q)%local_export_pinned) return
+      eid = conn%questions(q)%local_export
+      conn%questions(q)%local_export_pinned = .false.
+      conn%questions(q)%local_export = -1
+      if (.not. eslot_ok(conn, int(eid, int64))) return
+      if (.not. conn%exports(eid)%used) return
+      if (conn%exports(eid)%call_pins > 0) &
+         conn%exports(eid)%call_pins = conn%exports(eid)%call_pins - 1
+      call drop_export_pin(conn, eid)
+   end subroutine unpin_question_export
 
    ! ------------------------------------------------------------------
    ! Server-side helpers

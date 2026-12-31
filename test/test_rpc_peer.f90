@@ -56,7 +56,7 @@ contains
    subroutine collect_rpc_peer(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
       call bind_echo_srv_t(made)
-      allocate (testsuite(69))
+      allocate (testsuite(71))
       testsuite(1)%name = "param-promise-merge-hosted"
       testsuite(1)%test => t_merge_hosted
       testsuite(2)%name = "param-promise-merge-promise"
@@ -163,7 +163,7 @@ contains
       testsuite(52)%test => t_clamp_pipeline_type
       testsuite(53)%name = "clamp-exception-type-disembargo"
       testsuite(53)%test => t_clamp_disembargo_type
-      call collect_kept_caps(testsuite(54:69))
+      call collect_kept_caps(testsuite(54:71))
    end subroutine collect_rpc_peer
 
    subroutine collect_kept_caps(ts)
@@ -201,6 +201,10 @@ contains
       ts(15)%test => t_kp_rh_released_forged
       ts(16)%name = "kept-membrane-redirect-same-id"
       ts(16)%test => t_kp_mem_redirect_same_id
+      ts(17)%name = "kept-release-between-begin-and-send"
+      ts(17)%test => t_kp_release_before_send
+      ts(18)%name = "kept-release-then-abandon"
+      ts(18)%test => t_kp_release_then_abandon
    end subroutine collect_kept_caps
 
    subroutine mix_dispatch(self, ctx, err)
@@ -3292,6 +3296,134 @@ contains
                  'kept local call across move: n='//itoa(n)//' export err '//itoa(int(e2, int64)))
       call kp_close(conn, fd)
    end subroutine t_kp_local_call_move
+
+   !> Releasing a kept capability between rpc_call_begin and rpc_call_send
+   !> must keep the target export pinned until send (or close/cancel), both
+   !> without slot reuse (owned server) and with slot reuse.
+   subroutine t_kp_release_before_send(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(capnp_message_t), target :: m, m2
+      type(payload_t) :: params, params2
+      type(capnp_ptr_t) :: s, content
+      type(rpc_server_t), pointer :: srv
+      character(len=:), allocatable :: a
+      integer(int64) :: qid, qid2, n1, n2
+      integer :: fd, e, e2, fe, f_before, f_after, f_ab_before, f_ab_close
+      kp_freed = 0
+      ! Part A: owned server released before send (no reuse) stays alive
+      ! until send completes, and is freed immediately when send unpins it.
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 400_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      a = a // step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call wfin(fd, 1_int64, .false.)
+      a = a // step(conn, fd, 2)
+      n1 = -1_int64
+      call rpc_call_begin(conn, kp_kept(0), ECHO_IFACE, 0, m, params, qid, e)
+      call rpc_release_send(conn, kp_kept(0), fe)
+      f_before = kp_freed
+      if (e == CAPNP_OK) s = capnp_new_struct(m, 1, 1, e)
+      if (e == CAPNP_OK) call payload_content_set(params, s, e)
+      if (e == CAPNP_OK) call rpc_call_send(conn, m, e)
+      if (e == CAPNP_OK) call rpc_result_content(conn, qid, content, e)
+      if (e == CAPNP_OK) n1 = capnp_get_i64(content, 0_int64)
+      call rpc_finish_send(conn, qid, .true., fe)
+      f_after = kp_freed
+      ! Abandoned begin on a second owned server is freed on rpc_conn_close.
+      call kp_call(fd, 3_int64, 0_int64, 4, 400_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 4_int64, 0_int64, 1, 1_int64, 'rh', 1_int64)
+      a = a // step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call wfin(fd, 3_int64, .false.)
+      a = a // step(conn, fd, 2)
+      call rpc_call_begin(conn, kp_kept(1), ECHO_IFACE, 0, m2, params2, qid2, e2)
+      call rpc_release_send(conn, kp_kept(1), fe)
+      f_ab_before = kp_freed
+      call capnp_message_free(m2)
+      call kp_close(conn, fd)
+      f_ab_close = kp_freed
+      ! Part B: slot reuse between release and send must still dispatch to kp_child (200).
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 200_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      a = a // step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call wfin(fd, 1_int64, .false.)
+      a = a // step(conn, fd, 2)
+      n2 = -1_int64
+      call rpc_call_begin(conn, kp_kept(0), ECHO_IFACE, 0, m, params, qid, e)
+      call rpc_release_send(conn, kp_kept(0), fe)
+      srv => kp_child2%rpc
+      if (e == CAPNP_OK) call rpc_call_export_cap(conn, m, srv, e)
+      if (e == CAPNP_OK) s = capnp_new_struct(m, 1, 1, e)
+      if (e == CAPNP_OK) call payload_content_set(params, s, e)
+      if (e == CAPNP_OK) call rpc_call_send(conn, m, e)
+      if (e == CAPNP_OK) call rpc_result_content(conn, qid, content, e)
+      if (e == CAPNP_OK) n2 = capnp_get_i64(content, 0_int64)
+      call rpc_finish_send(conn, qid, .true., fe)
+      call kp_close(conn, fd)
+      call check(error, f_before == 0 .and. f_after == 1 .and. &
+                 f_ab_before == 1 .and. f_ab_close == 2 .and. &
+                 n1 == 400_int64 .and. n2 == 200_int64, &
+                 'release before send: fb='//itoa(int(f_before, int64))// &
+                 ' fa='//itoa(int(f_after, int64))// &
+                 ' ab='//itoa(int(f_ab_before, int64))// &
+                 ' ac='//itoa(int(f_ab_close, int64))// &
+                 ' n1='//itoa(n1)//' n2='//itoa(n2))
+   end subroutine t_kp_release_before_send
+
+   !> A call begun on a kept capability that is then released and never
+   !> sent drops its pin once, whether rpc_request_cancellation or
+   !> rpc_finish_send ends it, and the owned server is freed then.
+   subroutine t_kp_release_then_abandon(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(rpc_conn_t), target :: conn
+      type(capnp_message_t), target :: m, m2
+      type(payload_t) :: params, params2
+      character(len=:), allocatable :: a
+      integer(int64) :: qid, qid2
+      integer :: fd, e, e2, ec, ef, fe, f0, f1, f2, f3, f4
+      kp_freed = 0
+      call kp_open(conn, fd)
+      call kp_call(fd, 1_int64, 0_int64, 4, 400_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 2_int64, 0_int64, 1, 0_int64, 'rh', 1_int64)
+      a = a // step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call wfin(fd, 1_int64, .false.)
+      a = a // step(conn, fd, 2)
+      call rpc_call_begin(conn, kp_kept(0), ECHO_IFACE, 0, m, params, qid, e)
+      call rpc_release_send(conn, kp_kept(0), fe)
+      f0 = kp_freed
+      call rpc_request_cancellation(conn, qid, ec)
+      f1 = kp_freed
+      call capnp_message_free(m)
+      call kp_call(fd, 3_int64, 0_int64, 4, 400_int64)
+      a = step(conn, fd, 1)
+      call kp_call(fd, 4_int64, 0_int64, 1, 1_int64, 'rh', 1_int64)
+      a = a // step(conn, fd, 1)
+      call wrel(fd, 1_int64, 1_int64)
+      call wfin(fd, 3_int64, .false.)
+      a = a // step(conn, fd, 2)
+      call rpc_call_begin(conn, kp_kept(1), ECHO_IFACE, 0, m2, params2, qid2, e2)
+      call rpc_release_send(conn, kp_kept(1), fe)
+      f2 = kp_freed
+      call rpc_finish_send(conn, qid2, .true., ef)
+      f3 = kp_freed
+      call capnp_message_free(m2)
+      call kp_close(conn, fd)
+      f4 = kp_freed
+      call check(error, e == CAPNP_OK .and. e2 == CAPNP_OK .and. ec == CAPNP_OK .and. &
+                 ef == CAPNP_OK .and. f0 == 0 .and. f1 == 1 .and. f2 == 1 .and. &
+                 f3 == 2 .and. f4 == 2, &
+                 'release then abandon: f='//itoa(int(f0, int64))//itoa(int(f1, int64))// &
+                 itoa(int(f2, int64))//itoa(int(f3, int64))//itoa(int(f4, int64)))
+   end subroutine t_kp_release_then_abandon
 
    subroutine kp_redir_raw(raw, interface_id, method_id, server, cap)
       type(c_ptr), intent(in) :: raw
