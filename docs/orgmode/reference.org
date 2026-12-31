@@ -917,10 +917,10 @@ The default =traversal_words= is 1073741824 (2**30).
 | =capnp_dyn_get_bool= | =(schema, idx, p, fname, err) result(logical)= | |
 | =capnp_dyn_get_text= | =(schema, idx, p, fname, s, err)= | =s= is allocatable |
 | =capnp_dyn_get_data= | =(schema, idx, p, fname, bytes, err)= | |
-| =capnp_dyn_getp= | =(schema, idx, p, fname, err) result(capnp_ptr_t)= | =schema= is =intent(inout)= |
+| =capnp_dyn_getp= | =(schema, idx, p, fname, err [, cap_count]) result(capnp_ptr_t)= | =schema= is =intent(inout)=. A pointer whose wire kind does not fit the field type is =CAPNP_ERR_KIND=. =cap_count= (=integer(int64)=) is the size of the capability table, and an index outside it is =CAPNP_ERR_KIND= |
 | =capnp_dyn_get_any_struct= | =(schema, idx, p, fname, err) result(capnp_ptr_t)= | =schema= is =intent(inout)= |
 | =capnp_dyn_get_any_list= | =(schema, idx, p, fname, err) result(capnp_ptr_t)= | =schema= is =intent(inout)= |
-| =capnp_dyn_get_capability= | =(schema, idx, p, fname, err) result(int64)= | capability index |
+| =capnp_dyn_get_capability= | =(schema, idx, p, fname, err [, cap_count]) result(int64)= | capability index. An index outside =cap_count= is =CAPNP_ERR_KIND= |
 | =capnp_dyn_set_int= | =(schema, idx, p, fname, v, err)= | =v= is =integer(int64)= |
 | =capnp_dyn_set_bool= | =(schema, idx, p, fname, v, err)= | |
 | =capnp_dyn_set_f64= | =(schema, idx, p, fname, v, err)= | =v= is =real(real64)= |

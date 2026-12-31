@@ -1365,12 +1365,19 @@ contains
    !> schema is therefore intent(inout). A routine that only holds the
    !> schema as intent(in) cannot call this, nor capnp_dyn_get_any_struct
    !> or capnp_dyn_get_any_list, which share the same cache.
-   function capnp_dyn_getp(schema, idx, p, fname, err) result(q)
+   !>
+   !> A pointer whose wire kind does not fit the field type is
+   !> CAPNP_ERR_KIND, where layout.c++ readStructPointer, readListPointer,
+   !> readTextPointer, readDataPointer and readCapabilityPointer throw.
+   !> cap_count, when present, is the size of the message's capability
+   !> table, and a capability index outside it is CAPNP_ERR_KIND.
+   function capnp_dyn_getp(schema, idx, p, fname, err, cap_count) result(q)
       type(capnp_dyn_schema_t), intent(inout) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p
       character(len=*), intent(in) :: fname
       integer, intent(out) :: err
+      integer(int64), intent(in), optional :: cap_count
       type(capnp_ptr_t) :: q
       type(capnp_ptr_t) :: f, t, dv
       q = capnp_ptr_t()
@@ -1399,6 +1406,11 @@ contains
       q = capnp_getp(p, int(field_slot_offset(f)), err)
       if (err /= CAPNP_OK) return
       if (q%kind /= CAPNP_PK_NULL) then
+         call dyn_wire_fits(t, q, err, cap_count)
+         if (err /= CAPNP_OK) then
+            q = capnp_ptr_t()
+            return
+         end if
          call dyn_tag_value(t, q)
          return
       end if
@@ -1449,6 +1461,95 @@ contains
          if (type_which(elem) == TYPE_STRUCT) q%schema_id = type_type_id(elem)
       end select
    end subroutine dyn_tag_value
+
+   !> CAPNP_ERR_KIND when the non-null pointer q cannot be read as field
+   !> type t. An AnyPointer field takes any pointer.
+   subroutine dyn_wire_fits(t, q, err, cap_count)
+      type(capnp_ptr_t), intent(in) :: t, q
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: cap_count
+      type(capnp_ptr_t) :: elem
+      integer :: ew, expect
+      logical :: ok
+      err = CAPNP_OK
+      ok = .true.
+      select case (type_which(t))
+      case (TYPE_STRUCT)
+         ok = q%kind == CAPNP_PK_STRUCT
+      case (TYPE_DATA)
+         ok = q%kind == CAPNP_PK_LIST .and. q%esize == CAPNP_SZ_BYTE
+      case (TYPE_TEXT)
+         ok = q%kind == CAPNP_PK_LIST .and. q%esize == CAPNP_SZ_BYTE
+         if (ok) ok = q%nelem >= 1_int64
+         if (ok) then
+            ok = capnp_list_get_i8(q, q%nelem - 1_int64, err) == 0_int8
+            if (err /= CAPNP_OK) return
+         end if
+      case (TYPE_LIST)
+         elem = type_list_element(t, err)
+         if (err /= CAPNP_OK) return
+         ew = type_which(elem)
+         expect = dyn_list_esize(ew)
+         if (ew == TYPE_STRUCT) expect = CAPNP_SZ_COMPOSITE
+         ok = dyn_list_fits(q, expect)
+      case (TYPE_INTERFACE)
+         ok = q%kind == CAPNP_PK_CAP
+         if (ok) call dyn_cap_in_table(q, err, cap_count)
+      end select
+      if (.not. ok) err = CAPNP_ERR_KIND
+   end subroutine dyn_wire_fits
+
+   !> CAPNP_ERR_KIND for a capability index outside a table of cap_count
+   !> entries, as CapTableReader::extractCap finds no entry there.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
+   pure subroutine dyn_cap_in_table(q, err, cap_count)
+      type(capnp_ptr_t), intent(in) :: q
+      integer, intent(out) :: err
+      integer(int64), intent(in), optional :: cap_count
+      err = CAPNP_OK
+      if (.not. present(cap_count)) return
+      if (q%capidx < 0_int64 .or. q%capidx >= cap_count) err = CAPNP_ERR_KIND
+   end subroutine dyn_cap_in_table
+
+   !> True when list q can be read with element size expect, as the
+   !> checkElementSize branch of layout.c++ readListPointer decides.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
+   pure function dyn_list_fits(q, expect) result(ok)
+      type(capnp_ptr_t), intent(in) :: q
+      integer, intent(in) :: expect
+      logical :: ok
+      ok = .false.
+      if (q%kind /= CAPNP_PK_LIST) return
+      if (q%esize == CAPNP_SZ_COMPOSITE) then
+         select case (expect)
+         case (CAPNP_SZ_VOID, CAPNP_SZ_COMPOSITE)
+            ok = .true.
+         case (CAPNP_SZ_BYTE, CAPNP_SZ_TWO, CAPNP_SZ_FOUR, CAPNP_SZ_EIGHT)
+            ok = q%dwords > 0
+         case (CAPNP_SZ_PTR)
+            ok = q%pwords > 0
+         end select
+         return
+      end if
+      if (q%esize == CAPNP_SZ_BIT .and. expect /= CAPNP_SZ_BIT) return
+      ok = dyn_esize_bits(expect) <= dyn_esize_bits(q%esize)
+      if (expect == CAPNP_SZ_PTR) ok = ok .and. q%esize == CAPNP_SZ_PTR
+   end function dyn_list_fits
+
+   !> Data bits per element of a non-composite list element size.
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
+   pure function dyn_esize_bits(es) result(bits)
+      integer, intent(in) :: es
+      integer :: bits
+      select case (es)
+      case (CAPNP_SZ_BIT); bits = 1
+      case (CAPNP_SZ_BYTE); bits = 8
+      case (CAPNP_SZ_TWO); bits = 16
+      case (CAPNP_SZ_FOUR); bits = 32
+      case (CAPNP_SZ_EIGHT); bits = 64
+      case default; bits = 0
+      end select
+   end function dyn_esize_bits
 
    !> Copy a schema default into a reader-owned arena once per field and
    !> freeze the handle. Later reads of the same field reuse that copy.
@@ -2541,12 +2642,16 @@ contains
       end select
    end subroutine dyn_copy_member
 
-   function capnp_dyn_get_capability(schema, idx, p, fname, err) result(capidx)
+   !> cap_count, when present, is the size of the message's capability
+   !> table. An index outside it is CAPNP_ERR_KIND, where layout.c++
+   !> readCapabilityPointer throws for an invalid capability pointer.
+   function capnp_dyn_get_capability(schema, idx, p, fname, err, cap_count) result(capidx)
       type(capnp_dyn_schema_t), intent(in) :: schema
       integer, intent(in) :: idx
       type(capnp_ptr_t), intent(in) :: p
       character(len=*), intent(in) :: fname
       integer, intent(out) :: err
+      integer(int64), intent(in), optional :: cap_count
       integer(int64) :: capidx
       type(capnp_ptr_t) :: value, f, t
       capidx = 0_int64
@@ -2575,7 +2680,8 @@ contains
          err = CAPNP_ERR_KIND
          return
       end if
-      capidx = value%capidx
+      call dyn_cap_in_table(value, err, cap_count)
+      if (err == CAPNP_OK) capidx = value%capidx
    end function capnp_dyn_get_capability
 
    !> interface_id, when present and non-zero, is the capability interface.

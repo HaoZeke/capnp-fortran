@@ -30,11 +30,13 @@ contains
 
    subroutine collect_reflect(testsuite)
       type(unittest_type), allocatable, intent(out) :: testsuite(:)
-      allocate (testsuite(2))
+      allocate (testsuite(3))
       testsuite(1)%name = "reflect-annotations"
       testsuite(1)%test => run_annotations
       testsuite(2)%name = "reflect-init-pointers"
       testsuite(2)%test => run_init_pointers
+      testsuite(3)%name = "reflect-wire-kind"
+      testsuite(3)%test => run_wire_kind
    end subroutine collect_reflect
 
    subroutine check_(error, cond, name)
@@ -362,5 +364,101 @@ contains
       call capnp_serialize_bytes(msg, bytes, err)
       call capnp_message_free(msg)
    end subroutine build_holder
+
+   !> One framed message starting at byte at (0-based). n is its length.
+   subroutine next_frame(bytes, at, n)
+      integer(int8), intent(in) :: bytes(0:)
+      integer(int64), intent(in) :: at
+      integer(int64), intent(out) :: n
+      integer(int64) :: nseg, k, words
+      nseg = u32(bytes, at) + 1_int64
+      words = (nseg + 2_int64)/2_int64
+      do k = 1_int64, nseg
+         words = words + u32(bytes, at + 4_int64*k)
+      end do
+      n = words*8_int64
+   end subroutine next_frame
+
+   ! Convert to SIMPLE once gfortran, flang and LFortran support it.
+   pure function u32(bytes, at) result(v)
+      integer(int8), intent(in) :: bytes(0:)
+      integer(int64), intent(in) :: at
+      integer(int64) :: v
+      integer :: k
+      v = 0_int64
+      do k = 3, 0, -1
+         v = v*256_int64 + iand(int(bytes(at + k), int64), 255_int64)
+      end do
+   end function u32
+
+   !> DynamicStruct::Reader::get on a pointer whose wire kind does not
+   !> fit the field. Each case is one message of reflect-kinds.bin, in
+   !> the order of the "kind" lines of reflect-oracle.txt. C++ throws for
+   !> the cases marked .false. here; this library returns CAPNP_ERR_KIND.
+   subroutine run_wire_kind(error)
+      type(error_type), allocatable, intent(out) :: error
+      type(capnp_dyn_schema_t), target :: schema
+      type(capnp_message_t), target :: rd
+      type(capnp_ptr_t) :: root, q
+      integer(int8), allocatable :: all(:), s8(:)
+      character(len=:), allocatable :: s
+      integer(int64) :: at, n, capidx
+      integer :: err, kidx, c
+      logical :: ok
+      integer, parameter :: ncase = 24
+      character(len=20), parameter :: names(ncase) = [character(len=20) :: &
+         'struct-has-list', 'list-has-struct', 'text-has-struct', 'data-has-struct', &
+         'data-has-i32-list', 'text-no-nul', 'i32-has-bytes', 'i32-has-ptrs', &
+         'i32-has-bits', 'i32-has-composite', 'points-has-i64', 'points-has-bits', &
+         'texts-has-dataonly', 'far-to-list', 'far-to-struct', 'dfar-to-list', &
+         'struct-has-cap', 'list-has-cap', 'text-has-cap', 'cap-in-range', &
+         'cap-out-of-range', 'cap-has-struct', 'any-has-list', 'any-has-cap']
+      character(len=6), parameter :: fields(ncase) = [character(len=6) :: &
+         'child', 'ints', 'name', 'blob', 'blob', 'name', 'ints', 'ints', 'ints', 'ints', &
+         'points', 'points', 'texts', 'child', 'child', 'child', 'child', 'ints', 'name', &
+         'svc', 'svc', 'svc', 'any', 'any']
+      logical, parameter :: cpp_ok(ncase) = [ &
+         .false., .false., .false., .false., .false., .false., .false., .false., &
+         .false., .true., .true., .false., .false., .false., .true., .false., &
+         .false., .false., .false., .true., .false., .false., .true., .true.]
+
+      call load_cgr(error, CGR, schema, ok)
+      if (.not. ok) return
+      kidx = capnp_dyn_find(schema, 'Kinds', err)
+      call capnp_read_file('test/fixtures/reflect-kinds.bin', all, err)
+      call check_(error, err == CAPNP_OK .and. kidx > 0, 'kind: fixture read')
+      if (allocated(error)) return
+      at = 0_int64
+      do c = 1, ncase
+         call check_(error, at + 8_int64 <= size(all), 'kind: frame '//trim(names(c)))
+         if (allocated(error)) exit
+         call next_frame(all, at, n)
+         call capnp_deserialize_bytes(all(at:at + n - 1_int64), rd, err)
+         at = at + n
+         call check_(error, err == CAPNP_OK, 'kind: message '//trim(names(c)))
+         root = capnp_root(rd, err)
+         q = capnp_dyn_getp(schema, kidx, root, trim(fields(c)), err, cap_count=1_int64)
+         call check_(error, (err == CAPNP_OK) .eqv. cpp_ok(c), 'kind: getp '//trim(names(c)))
+         if (.not. cpp_ok(c)) call check_(error, err == CAPNP_ERR_KIND, &
+                                          'kind: getp code '//trim(names(c)))
+         select case (trim(fields(c)))
+         case ('name')
+            call capnp_dyn_get_text(schema, kidx, root, 'name', s, err)
+            call check_(error, (err == CAPNP_OK) .eqv. cpp_ok(c), 'kind: get_text '//trim(names(c)))
+         case ('blob')
+            call capnp_dyn_get_data(schema, kidx, root, 'blob', s8, err)
+            call check_(error, (err == CAPNP_OK) .eqv. cpp_ok(c), 'kind: get_data '//trim(names(c)))
+         case ('svc')
+            capidx = capnp_dyn_get_capability(schema, kidx, root, 'svc', err, cap_count=1_int64)
+            call check_(error, (err == CAPNP_OK) .eqv. cpp_ok(c), &
+                        'kind: get_capability '//trim(names(c)))
+            if (.not. cpp_ok(c)) call check_(error, err == CAPNP_ERR_KIND, &
+                                             'kind: get_capability code '//trim(names(c)))
+         end select
+      end do
+      call check_(error, at == size(all), 'kind: every frame read')
+      call capnp_message_free(rd)
+      call capnp_dyn_free(schema)
+   end subroutine run_wire_kind
 
 end module test_reflect
