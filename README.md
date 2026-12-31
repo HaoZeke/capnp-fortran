@@ -531,7 +531,8 @@ and the reference frames encoded from it.
 ## Citation and badges
 
 Cite as: Rohit Goswami, *capnp-fortran: a native Fortran Cap'n Proto
-implementation*, 2026. Machine-readable metadata is in
+implementation*, 2026,
+[doi:10.5281/zenodo.25835567](https://doi.org/10.5281/zenodo.25835567). Machine-readable metadata is in
 [`CITATION.cff`](CITATION.cff), and the manual carries copyable badge
 snippets and machine-readable guides:
 

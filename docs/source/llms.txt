@@ -123,6 +123,7 @@ reStructuredText:
   title = {{capnp-fortran: a native Fortran Cap'n Proto implementation}},
   year = {2026},
   version = {0.6.0},
+  doi = {10.5281/zenodo.25835567},
   url = {https://capnp-fortran.rgoswami.me},
   license = {MIT},
 }
