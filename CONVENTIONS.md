@@ -74,8 +74,8 @@ The labels are the GitHub defaults plus `parity`, `wire`, `codegen`, `rpc`,
 `skip-changelog`. `.github/labels.yml` defines the set.
 `.github/workflows/labels-sync.yml` runs `scripts/sync-labels.sh` on pushes
 to `main` that edit `.github/labels.yml` and on `workflow_dispatch`, so
-merging updates the live labels automatically. You can also run
-`scripts/sync-labels.sh` locally with `gh`. A pull request merges with
+merging updates the live labels automatically. Run `scripts/sync-labels.sh`
+locally with `gh` when testing label changes. A pull request merges with
 green CI and either a fragment, the `skip-changelog` label, or
 `dependabot[bot]` as actor. Show the towncrier and release-prepare jobs
 green before anyone pushes a tag.

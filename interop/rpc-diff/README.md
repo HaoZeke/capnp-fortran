@@ -23,8 +23,8 @@ Fortran peer from another worktree, to compare an older commit.
 
 ## Parts
 
-- `diff.capnp`: `Target`, which both peers serve as their bootstrap,
-  and `Callback`, which the driver serves as its own.
+- `diff.capnp`: `Target`, the bootstrap interface for both peers,
+  and `Callback`, which the driver exports as its own.
 - `driver.c++`: writes and reads `rpc.capnp` messages directly on a
   socket, with no `RpcSystem`. A seed fixes every choice.
 - `peer_cpp.c++`: `Target` on `capnp::TwoPartyVatNetwork` and
@@ -46,7 +46,7 @@ wait. Actions: calls on imports or on `promisedAnswer` targets with
 random transforms (including unknown, capless, failed, pending and
 finished answers), with `sendResultsTo.yourself`,
 `noPromisePipelining`, `onlyPromisePipeline` and capabilities in the
-params; Finish with either `releaseResultCaps`; Release; answers to the
+params; Finish with either `releaseResultCaps`; Release; answers to
 the peer's pending calls in random order, sometimes with an exception or
 a capability; seventy concurrent calls; Resolve of the driver's promises
 (also to `receiverAnswer` and to unknown promise ids); bad Disembargo;
@@ -55,7 +55,7 @@ targeting their own `questionId`; and peer Abort. A few ids are
 deliberately invalid, so some seeds end in an Abort that both peers must
 send alike.
 
-Five scenario shapes run as several parts, each its own window, and
+Five scenario shapes run in multi-step parts, each its own window, and
 are counted per class in `summary.tsv`:
 
 - `FINISH_QUEUED_Q2`: Finish for a call queued on a pending answer.
@@ -145,7 +145,7 @@ differed from C++ 1.4.0, and is its own class in `summary.tsv`:
   abort text.
 - `DISEMBARGO_PENDING_DEFERRED`, `DISEMBARGO_PENDING_FINISHED`: a
   Disembargo on an answer that waits on the driver's `Callback`. C++
-  holds it until the answer returns, and the connection stays up. With
+  queues it until the answer returns, and the connection stays up. With
   a Finish in between, the answer ends canceled.
 - `FINISH_QUEUED_CHAIN`: Finish for a queued call with a call pipelined
   on it. The call runs, and only its Return is canceled.
@@ -162,7 +162,7 @@ differed from C++ 1.4.0, and is its own class in `summary.tsv`:
 - `FRAME_512_FULL_VALID`, `FRAME_4097_FULL_VALID`, `FRAME_512_HDR_ONLY`,
   `FRAME_HUGE_A`, `FRAME_HUGE_B`, `FRAME_HUGE_C`: C++ reads every
   segment size, so a call in 512 or 4097 segments is served. A header
-  with no body, or a count past what the stream holds, ends the stream
+  with no body, or a count past what the stream supplies, ends the stream
   inside a frame and the peer aborts.
 - `DIS_YOURSELF_MAKE`, `DIS_YOURSELF_REFLECT`, `DIS_YOURSELF_FAILED`: a
   Disembargo on a local `sendResultsTo.yourself` answer. C++ echoes it

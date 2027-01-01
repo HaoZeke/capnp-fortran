@@ -39,7 +39,7 @@ and =real64= from =iso_fortran_env=.
    * - ``capnp_serialize`` / ``capnp_stream``
      - Framed I/O
    * - ``capnp_packed``
-     - Packed codec. ``use capnp`` hides ``capnp_pack_regions``
+     - Packed codec. ``use capnp`` omits ``capnp_pack_regions``
    * - ``capnp_canonical``
      - Canonical single-segment form
    * - ``capnp_text``
@@ -109,7 +109,7 @@ It also continues in place for a list with one pointer slot, near or far.
 A second nonzero pointer in a struct, or a second slot in a list, pushes a resume frame.
 That frame stays while a later slot of the same struct or list is still pending.
 The frame stack grows without bound when the walk enters the cycle while such a slot is pending.
-That holds on a reader with depth =huge(0)= and ~budget=.false.~.
+That occurs on a reader with depth =huge(0)= and ~budget=.false.~.
 A cycle entered only by the in-place step, or only as each last slot, loops without growing memory.
 A pending slot also grows the frame stack on a builder with the default budget.
 A builder skips the traversal charge.
@@ -120,7 +120,7 @@ Pointer zeroing stops after 64 levels
 counter. Cap'n Proto 1.6.1 defaults =ReaderOptions::nestingLimit= to 64
 (=message.h=) and puts no hard cap on a reader. 1024 is only the
 suggested first-segment size. A reader limit of =huge(0)= walks a chain
-past 1024 links, which is what the capnp tool does by setting
+past 1024 links, matching the capnp tool's setting of
 =nestingLimit= to =kj::maxValue= (=compiler/capnp.c++=).
 =capnp_root_why= stores the 1.6.1 text of a failed root read.
 =capnp_root= returns the error code.
@@ -156,18 +156,18 @@ the =target= attribute.
 | =capnp_host_count_ok= | =(n, nbytes) result(logical)= | =n= and =nbytes= are non-negative and =n= is at most =nbytes= |
 
 =capnp_message_t= and =capnp_segment_t= are the arena types.
-=capnp_segment_t= holds =raw= (=type(c_ptr)=), =cap= and =len=
+=capnp_segment_t= stores =raw= (=type(c_ptr)=), =cap= and =len=
 (=integer(int64)=), =owned= and =far_pad= (=logical=), =pool_at=
 (=integer(int64)=), =pool_chunk= (=integer=), =bump_at=
 (=integer(int64)=), =loose= (allocatable =integer(int8)=), and
 =loose_tail= (=integer(c_int64_t)=).
 =cap= is the byte capacity and =len= is the used prefix.
-=far_pad= marks a landing-pad word at word 0.
+=far_pad= indicates a landing-pad word at word 0.
 =pool_at= is the byte offset of the segment in the message arena, or
 -1 when the bytes are a view or are not pooled.
 =pool_chunk= is 0 when the segment is not an overflow segment.
 =bump_at= is the generation recorded for the arena prefix.
-=loose= holds unpooled owned bytes.
+=loose= stores unpooled owned bytes.
 =loose_tail= is the scalar that follows =loose=.
 =capnp_seg_bytes(seg, msg)= returns the 0-based =integer(int8)= view
 of the segment bytes.
@@ -195,7 +195,7 @@ does.
 | =capnp_getp_struct_why= | =(p, i, err, why) result(q)= | field read the way =readStructPointer= does |
 | =capnp_getp_list_why= | =(p, i, expect, err, why) result(q)= | field read the way =readListPointer= does. =expect= below zero skips the element-size check |
 | =capnp_getp_cap= | =(p, i, err) result(q)= | field read the way =readCapabilityPointer= does: a null word gives a null pointer, a capability word in slot =i= itself is accepted, and any other word, including a far pointer, is =CAPNP_ERR_KIND= |
-| =capnp_hasp= | =(p, i) result(logical)= | true when struct pointer slot =i= holds a non-zero word. A non-struct, a missing message, or an index outside =pwords= returns false |
+| =capnp_hasp= | =(p, i) result(logical)= | true when struct pointer slot =i= contains a non-zero word. A non-struct, a missing message, or an index outside =pwords= returns false |
 | =capnp_hasp_checked= | =(p, i, err) result(logical)= | =capnp_hasp=, then the C++ =has()= checks: a far or double-far pad is followed and charged, and a far landing or an unknown pointer kind sets =err=. The target object is not read |
 | =capnp_setp= | =(p, i, q, err)= | same-segment relative, cross-segment far, cross-message deep copy |
 | =capnp_list_len= | =(p) result(int64)= | |
@@ -258,7 +258,7 @@ List element accessors take the list as =p= and the index as =i=.
 Reads are =(p, i, err)=. Writes are =(p, i, v, err)=.
 =capnp_list_get_f32= and =capnp_list_get_f64= are =(p, i, err)=.
 =capnp_list_set_f32= and =capnp_list_set_f64= are =(p, i, x, err)=.
-There is no =capnp_list_get_u8=, =capnp_list_get_u16=, =capnp_list_get_u32=, or =capnp_list_get_u64=.
+No =capnp_list_get_u8=, =capnp_list_get_u16=, =capnp_list_get_u32=, or =capnp_list_get_u64= procedure exists.
 Whole-list transfers match =capn_getv= and =capn_setv=.
 =capnp_list_get_all_<U>= allocates and fills =arr=.
 =capnp_list_set_all_<U>= requires =size(arr)= equal to the list length.
@@ -277,8 +277,8 @@ Each call checks the index, the element size, the message generation, and the se
 A call that fails one of those checks runs =capnp_list_get_<T>= or =capnp_list_set_<T>= on the stored handle.
 The direct reads cover the default builder's segment 1, a later segment held in its own block, a segment that is a view of caller bytes, and a segment in the message arena.
 The direct writes cover the default builder's segment 1 and a later segment held in its own block.
-=capnp_view_len(v)= is the element count, or -1 for a view that is not open.
-=capnp_list_view= returns =CAPNP_ERR_KIND= when =p= has no message or is not a list, =CAPNP_ERR_ARG= for a handle whose pointer has not been read yet, and =CAPNP_ERR_BOUNDS= when the message was freed or reinitialised after =p= was made.
+=capnp_view_len(v)= is the element count, or -1 for a closed view.
+=capnp_list_view= returns =CAPNP_ERR_KIND= when =p= has no message or is a non-list, =CAPNP_ERR_ARG= for an unread pointer handle, and =CAPNP_ERR_BOUNDS= when the message was freed or reinitialised after =p= was made.
 A failed open leaves =v= closed, and every call on a closed view returns =CAPNP_ERR_KIND= without reading the message.
 A bit list, a pointer list, a composite list, and a void list open, and their element calls always run the checked procedures.
 
@@ -327,7 +327,7 @@ An offset outside the data section returns =CAPNP_ERR_BOUNDS=.
 A 1 byte element and a 2 byte element return =CAPNP_ERR_BOUNDS=.
 A pointer list, a bit list, and a pointer-only struct return =CAPNP_ERR_KIND=.
 A frozen handle returns =CAPNP_ERR_ARG=.
-A message that is not a builder returns =CAPNP_ERR_ARG=.
+A reader message returns =CAPNP_ERR_ARG=.
 A missing message returns =CAPNP_ERR_KIND=.
 A stale handle returns =CAPNP_ERR_BOUNDS=.
 A failed check returns before it writes.
@@ -442,9 +442,9 @@ The stream readers call these helpers. They are public on =capnp_stream=.
 | =capnp_unpack= | =(inb, outb, err [, max_words])= | whole buffer. =max_words= caps the unpacked size |
 | =capnp_unpack_push= | =(u, chunk, out, outn, err)= | incremental. Chunks may split anywhere. =u= is =capnp_unpacker_t= |
 | =capnp_unpack_finish= | =(u, err)= | =CAPNP_ERR_PACKED= when =u= stopped inside a tag, a word, or a run |
-| =capnp_pack_push= | =(pk, chunk, out, outn, err)= | incremental. =pk= is =capnp_packer_t=. Byte-identical to =capnp_pack= once finished |
+| =capnp_pack_push= | =(pk, chunk, out, outn, err)= | incremental. =pk= is =capnp_packer_t=. Matches =capnp_pack= output byte for byte once finished |
 | =capnp_pack_finish= | =(pk, out, outn, err)= | flush the packer. This call has no =chunk= argument |
-| =capnp_pack_regions= | =(inb, outb, err, header_words)= | pack one buffer and keep the first =header_words= in their own region. A zero =header_words= is one region. =use capnp= hides this name. =use capnp_packed= exports it |
+| =capnp_pack_regions= | =(inb, outb, err, header_words)= | pack one buffer and keep the first =header_words= in their own region. A zero =header_words= is one region. =use capnp= omits this name. =use capnp_packed= exports it |
 
 ** A message with an empty final segment
 
@@ -470,7 +470,7 @@ both readers recover the two segments and the original 24 bytes.
 * Concurrency
 
 Copy, total size, canonicalization, and the text and JSON codecs keep
-their working state in locals, so they can run on several threads at once.
+their working state in locals, so they can run on multiple threads at once.
 Each concurrent call needs its own messages and its own loaded schema: a
 read bills the reader message's traversal budget, and a schema is a reader
 message. =test/reentrancy.f90= checks this under OpenMP.
@@ -482,7 +482,7 @@ and a thread can overwrite another thread's charge, as in Cap'n Proto 1.6.1.
 
 * Text format (=capnp_text=)
 
-=use capnp_text=. This is the struct-literal format =capnp decode= prints and
+=use capnp_text=. This codec implements the struct-literal format =capnp decode= prints and
 =capnp encode= reads. =schema= is a loaded =capnp_dyn_schema_t=, =idx= its
 node index (=capnp_dyn_find=), and =text= an allocatable deferred-length
 string.
@@ -567,8 +567,8 @@ object, and a nested flattened union keeps the tag it already saw.
 A field whose type is =capnp/compat/json.capnp= =Value= is the JSON
 value itself: an array, a string, null, a number, a boolean, an object,
 or a raw text value. A non-string discriminator is rejected. Unknown JSON fields
-are ignored on decode. Every occurrence of a key is decoded. A string
-that is not a number becomes zero, later keys still apply, and the
+are ignored on decode. Every occurrence of a key is decoded. A non-numeric
+string becomes zero, later keys still apply, and the
 decode fails. Raw control bytes inside a string are kept, as in capnp
 1.6.1, and the encoder writes them back escaped (=\b=, =\f=, =\n=, =\r=, =\t=,
 else =\u00XX=). Float strings
@@ -620,7 +620,7 @@ capnpf eval [-I DIR] [--short] [-b|-p|--flat|-o FORMAT] SCHEMA NAME
 when neither side is =text= or =json=). The traversal limit is the
 maximum integer, matching the capnp tool. The library nesting limit
 stays the reader default of 64, or whatever =depth_limit= was set to;
-there is no library cap at 1024 or 4096. Cap'n Proto 1.6.1 sets the
+the library sets no cap at 1024 or 4096. Cap'n Proto 1.6.1 sets the
 tool's =nestingLimit= to =kj::maxValue= (=compiler/capnp.c++=), and
 that recursive copy then faults the stack on a self-pointer. capnpf
 stops at 4096 so a cycle exits 1. =--segment-size= repeats that word
@@ -729,7 +729,7 @@ type-bound =dispatch= when =dispatch_fp= is null. flang 18.1.3 uses
 resolved =params= content, and the results payload. Pass
 ~owned=.true.~ to =rpc_ctx_export_cap= for a server this vat allocated.
 The export table then frees that server when its refcount reaches zero,
-and =rpc_conn_close= drops every export, because the peer will not
+and =rpc_conn_close= drops every export since the peer will not
 send Release. A server is not freed while one of its calls is inside
 =dispatch=; the free runs after that call returns. If the results cap
 table cannot be written, the call is answered with an exception Return.
@@ -739,7 +739,7 @@ An export from before the flush keeps its refcount. Answering
 =RPC_PERSISTENT_IFACE= / =RPC_PERSISTENT_SAVE= makes a capability
 support level 2 persistence with application-defined SturdyRefs.
 
-Level 3 has both halves. Hosting: =Provide= records the capability under
+Level 3 implements both hosting and receiving. Hosting: =Provide= records the capability under
 the recipient's nonce and answers empty; =Accept= matches that nonce,
 consumes it, and returns the capability. An =Accept= with =embargo= is
 claimed but not answered until the introducer sends =Disembargo= with
@@ -755,7 +755,7 @@ third vat belongs to the network layer.
 Introducing: =rpc_provide_send=, =rpc_accept_send= and
 =rpc_disembargo_provide_send=. An arrangement is made on one connection
 and claimed on another, so it belongs to the vat: =rpc_conn_set_vat=
-shares one between a vat's connections, and it holds the capability
+shares one between a vat's connections, and it stores the capability
 rather than an export id, since ids are per-connection.
 
 The ids come from =rpc_threeparty_capnp=, the network layer this family
@@ -785,7 +785,7 @@ message, so its counter starts at the default again. Bytes past the
 current frame stay in the socket, including when the segment table
 arrives a few bytes at a time.
 =test/test_rpc.f90= procedure =type_size_row= checks the handle layout with =storage_size= and =c_loc=.
-=capnp_ptr_t= holds its fields in at least 80 bytes, and =frozen= stays at offset 68.
+=capnp_ptr_t= stores its fields in at least 80 bytes, and =frozen= stays at offset 68.
 =capnp_message_t= stores =npad= inside the value, and that field fits
 in the message. =assign_id= follows =npad=.
 Those byte sizes are a compiler choice.
@@ -831,16 +831,16 @@ Those byte sizes are a compiler choice.
 | =rpc_membrane_owned_live= | =() result(integer)= | owned membrane wrappers still allocated |
 | =rpc_shared_owners_live= | =() result(integer)= | shared revocation owners still allocated |
 
-=rpc_cap_t= holds =kind=, =id=, =nops=, =ops(0:7)=, =membrane=, and =membrane_reverse=.
+=rpc_cap_t= stores =kind=, =id=, =nops=, =ops(0:7)=, =membrane=, and =membrane_reverse=.
 =kind= is =RPC_CAP_NONE= (0), =RPC_CAP_IMPORT= (1), =RPC_CAP_PIPELINE= (2), or =RPC_CAP_LOCAL= (3).
 =RPC_ERR_EXCEPTION= is 100. =RPC_ERR_DEAD= is 101.
 =RPC_PERSISTENT_IFACE= is the signed value of Cap'n Proto id =0xc8cb212fcd9f5691=, which is =-3978049356654750063_int64=.
 =RPC_PERSISTENT_SAVE= is 0.
 =MAXHOST= is 64. =MAXINTRO_HELD= is 256.
-=rpc_call_ctx_t= holds =interface_id=, =method_id=, =params=, =rmsg=, =results=, =answer_id=, =deferred=, =exc_type=, and =exc_reason=.
-=rpc_server_t= holds =kind=, =dispatch_fp=, and =free_fp=.
+=rpc_call_ctx_t= stores =interface_id=, =method_id=, =params=, =rmsg=, =results=, =answer_id=, =deferred=, =exc_type=, and =exc_reason=.
+=rpc_server_t= stores =kind=, =dispatch_fp=, and =free_fp=.
 =rpc_server_bind= stores an =rpc_dispatch_raw= procedure and an =rpc_free_raw= procedure in those 2 =c_funptr= components.
-=rpc_membrane_policy_t= holds =inbound_fp=, =outbound_fp=, =in_redir_fp=, and =out_redir_fp= as =c_funptr= values, and =raw=.
+=rpc_membrane_policy_t= stores =inbound_fp=, =outbound_fp=, =in_redir_fp=, and =out_redir_fp= as =c_funptr= values, and =raw=.
 =rpc_policy_bind= stores them and sets =raw= to =c_loc= of the policy.
 The check procedure is =rpc_policy_check_raw= =(raw, interface_id, method_id, err)=.
 The redirect procedure is =rpc_policy_redir_raw= =(raw, interface_id, method_id, server, cap)=, and =server= is an =rpc_held_t=.
@@ -873,7 +873,7 @@ A null =dial_allow= denies every recorded introduction.
 ** =capnp_rpc_transport=
 
 =use capnp_rpc_transport=.
-=rpc_byte_stream_t= is a concrete type. =rpc_stream_bind= stores =send_all=, =recv_all=, =poll_in=, and =do_close= as =c_funptr= components. =rpc_fd_stream_t= has the same components and is not an extension of that type.
+=rpc_byte_stream_t= is a non-abstract type. =rpc_stream_bind= stores =send_all=, =recv_all=, =poll_in=, and =do_close= as =c_funptr= components. =rpc_fd_stream_t= has the same components and is not an extension of that type.
 The 2 types hold =fd= and =owns_fd=.
 =rpc_fd_stream_init(stream, fd [, owns_fd])= fills that type.
 =rpc_socketpair_streams(a, b, err)= returns two owned =rpc_fd_stream_t= values.
@@ -894,7 +894,7 @@ reads.
 Reader pointer lookups store one cached copy of each defaulted field on the schema.
 =capnp_dyn_getp=,
 =capnp_dyn_get_any_struct=, and =capnp_dyn_get_any_list= therefore take the
-schema as =intent(inout)=. A routine that only holds the schema as
+schema as =intent(inout)=. A routine taking the schema as
 =intent(in)= cannot call them. Builders still copy a default into the
 caller's own message. Writes through a reader handle are refused.
 
@@ -907,7 +907,7 @@ data field when its encoded bits are non-zero. A pointer field is present
 when its pointer word is non-null, so a null text field still reads its
 schema default from =capnp_dyn_get_text=. An inactive union arm is absent.
 
-Declare =capnp_dyn_schema_t= with =target=. It owns the CodeGeneratorRequest message.
+Declare =capnp_dyn_schema_t= with =target=. It stores and frees the CodeGeneratorRequest message.
 =capnp_dyn_load= passes =depth_limit= 256 to =capnp_deserialize_bytes=.
 The default =traversal_words= is 1073741824 (2**30).
 
@@ -919,7 +919,7 @@ The default =traversal_words= is 1073741824 (2**30).
 | =capnp_dyn_new_root= | =(schema, idx, msg, err) result(capnp_ptr_t)= | |
 | =capnp_dyn_field_schema= | =(schema, idx, fname, err) result(capnp_ptr_t)= | the field's type pointer |
 | =capnp_dyn_field_type= | =(schema, idx, fname, err [, brand, resolved_id]) result(integer)= | a =type_which= value, or -1 |
-| =capnp_dyn_load_brand= | =(t, brand, err [, parent])= | =brand= is =capnp_dyn_brand_t=. =parent= is the brand of the type that holds =t=. An inherited scope takes the parent's bindings, and a binding that names an enclosing parameter resolves against it |
+| =capnp_dyn_load_brand= | =(t, brand, err [, parent])= | =brand= is =capnp_dyn_brand_t=. =parent= is the brand of the enclosing type of =t=. An inherited scope takes the parent's bindings, and a binding referencing an enclosing parameter resolves against it |
 | =capnp_dyn_get_int= | =(schema, idx, p, fname, err) result(int64)= | |
 | =capnp_dyn_get_f64= | =(schema, idx, p, fname, err) result(real64)= | |
 | =capnp_dyn_get_bool= | =(schema, idx, p, fname, err) result(logical)= | |
@@ -947,9 +947,9 @@ The default =traversal_words= is 1073741824 (2**30).
 | =capnp_dyn_method_annotations= | =(schema, idx, name, annotations, err)= | |
 
 =CAPNP_HAS_NON_NULL= is 0. =CAPNP_HAS_NON_DEFAULT= is 1.
-=capnp_dyn_annotation_t= holds =id=, =value=, and =brand=. =value= and =brand= stay valid until =capnp_dyn_free=.
-=capnp_dyn_brand_t= holds =scopes(:)= of =capnp_dyn_brand_scope_t= (=id=, =inherited=, =bindings(:)=).
-Each =capnp_dyn_brand_binding_t= holds =unbound=, =type=, =resolved_which=, =resolved_id=, and =settled=.
+=capnp_dyn_annotation_t= stores =id=, =value=, and =brand=. =value= and =brand= stay valid until =capnp_dyn_free=.
+=capnp_dyn_brand_t= stores =scopes(:)= of =capnp_dyn_brand_scope_t= (=id=, =inherited=, =bindings(:)=).
+Each =capnp_dyn_brand_binding_t= stores =unbound=, =type=, =resolved_which=, =resolved_id=, and =settled=.
 =settled= is true when =resolved_which= and =resolved_id= were found against =parent=, and =capnp_dyn_field_type= then uses them as they are.
 
 * Code generator (=capnpc-fortran=)
@@ -976,7 +976,7 @@ accessor functions over embedded blobs). A group =_select= sets the
 discriminant and zeroes every slot of the group, nested groups included.
 
 Interfaces emit an =INTERFACE_ID= parameter, a =<iface>_client_t= handle,
-per-method =_begin=/=_wait= helpers over the vat, and a concrete
+per-method =_begin=/=_wait= helpers over the vat, and a generated
 =<iface>_server_t= whose generated dispatch routes method ordinals to
 the =c_funptr= stored for each method. =-> stream= methods pair the generated
 =_begin= with =rpc_stream_send=/=rpc_stream_finish=. The client handle of an
@@ -992,7 +992,7 @@ Branded generic uses (=Box(Text)=) produce brand-resolved
 instantiations: a =box_text_t= handle plus the generic's accessors with
 type parameters substituted by their bindings (=box_text_value_get=
 takes text). Substitution reaches list elements (=List(Box(Text))=
-elements come back as =box_text_t= via =_get_elem=), list bindings
+elements return =box_text_t= via =_get_elem=), list bindings
 (=Box(List(Text))= gets the typed =List(Text)= procedures including
 element helpers), and brands nested inside another generic (=Box(T)=
 fields of =Nest(T)= settle through the instantiation's own bindings).
@@ -1114,13 +1114,13 @@ Those two modules are the ones you call for a struct.
 | =capnp_f64_to_u64= | =(x, uv, err)= | |
 | =capnp_f64_to_i64= | =(x, iv, err)= | |
 
-=capnp_brand_env_t= holds =scopes(:)=.
+=capnp_brand_env_t= stores =scopes(:)=.
 =capnp_brand_enter(parent_env, t, child_env, err)= and =capnp_brand_resolve(env, t)= apply a brand.
 =capnp_def_bool=, =capnp_def_i8=, =capnp_def_i16=, =capnp_def_i32=, =capnp_def_i64=, =capnp_def_u8=, =capnp_def_u16=, =capnp_def_u32=, =capnp_def_f32=, and =capnp_def_f64= read a schema =Value= pointer =dv=.
 =capnp_codec_find_id(schema, id)= returns a node index, or 0.
 =capnp_codec_find_field(schema, idx, name, f, err)= returns the field pointer in =f=.
 =capnp_codec_field_present(f, p, err)= reports a present field.
-=capnp_codec_new_struct(p, dw, pw, err)= and =capnp_codec_alloc_list(parent, et, n, schema, err [, env])= allocate into the message that holds =p= or =parent=.
+=capnp_codec_new_struct(p, dw, pw, err)= and =capnp_codec_alloc_list(parent, et, n, schema, err [, env])= allocate into the message containing =p= or =parent=.
 =capnp_codec_elem_esize(tw)= maps a type tag to a list element-size code.
 =capnp_list_fits(p, expect)= is true when the list element size matches =expect=.
 =capnp_put_signed(p, off, tw, iv, in_list, ix, dv, err)= and =capnp_put_unsigned(p, off, tw, uv, in_list, ix, dv, err)= write one schema-typed number.

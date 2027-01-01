@@ -67,7 +67,7 @@ $ fpm build && fpm test < /dev/null
 #+end_src
 
 The =< /dev/null= closes standard input. =plugin-release= runs
-=capnpc-fortran= with 1 argument that is not an existing file, and the
+=capnpc-fortran= with 1 nonexistent path, and the
 plugin reads =/dev/stdin=. An open terminal keeps that read waiting.
 
 Pinned toolchain (gfortran, fpm, fypp, =capnp=):
@@ -84,12 +84,14 @@ Details, codegen, and interop builds: :doc:`install`.
 
 * What you get
 
-- *Wire runtime*: struct / list / far / double-far / capability pointers, growable arena, default-XOR scalars, Text/Data, traversal and depth guards
-- *Serialization*: stream framing, packed (whole-buffer + incremental), file helpers, zero-copy views, orphans, deep copy
-- *Canonical form*: byte-parity with =capnp convert binary:canonical=
-- *Codegen*: =capnpc-fortran= as a =capnp compile -o= plugin. It writes structs, unions, groups, enums, constants, imports, branded generics, and typed interface stubs.
-- *C ABI*: =capnp_cabi= + cmocka golden master vs [[https://github.com/HaoZeke/c-capnproto][c-capnproto]]
-- *RPC*: level 1 calls, level 2 persistence, and the level 3 =rpc-threeparty.capnp= handoff. A received Join is answered with Unimplemented, as in Cap'n Proto 1.6.1.
+| Component | Capabilities |
+|-----------+--------------|
+| Wire runtime | struct / list / far / double-far / capability pointers, growable arena, default-XOR scalars, Text/Data, traversal and depth guards |
+| Serialization | stream framing, packed (whole-buffer + incremental), file helpers, zero-copy views, orphans, deep copy |
+| Canonical form | byte-parity with =capnp convert binary:canonical= |
+| Codegen | =capnpc-fortran= as a =capnp compile -o= plugin. It writes structs, unions, groups, enums, constants, imports, branded generics, and typed interface stubs. |
+| C ABI | =capnp_cabi= + cmocka golden master vs [[https://github.com/HaoZeke/c-capnproto][c-capnproto]] |
+| RPC | level 1 calls, level 2 persistence, and the level 3 =rpc-threeparty.capnp= handoff. A received Join is answered with Unimplemented, as in Cap'n Proto 1.6.1. |
 
 The parity table in the project README compares this library with capnp-c and capnp-C++.
 =capnp_dynamic= covers unions, brands, capability indexes, and annotation reads.

@@ -9,7 +9,7 @@ across |meter-releases| releases of capnp-fortran.
 #+end_export
 
 GitHub counts downloads of files attached to [[https://github.com/HaoZeke/capnp-fortran/releases][releases]].
-Clones and source builds fall outside that count. Repeat downloads count
+GitHub excludes clones and source builds from that count. Repeat downloads count
 each time. The Fortran library sends no usage data.
 
 Run =meerkat fetch= in the source tree with [[https://meerkat.turtletech.us/][Meerkat]] installed to update

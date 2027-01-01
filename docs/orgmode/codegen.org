@@ -58,7 +58,7 @@ An =interface Adder= yields:
 
 - =ADDER_INTERFACE_ID= (and method ordinals as needed)
 - =adder_client_t= with per-method =_begin= / wait helpers over the vat; the client of an interface that extends others extends its first superclass's client, so a setter of that superclass type takes it
-- =adder_server_t=, a concrete server. Its =rpc= component is an
+- =adder_server_t=, a generated server type. Its =rpc= component is an
   =rpc_server_t=, and each method is a =c_funptr=.
   =adder_dispatch= calls the procedure stored for that method.
   The =add= callback is =add(raw, ctx, params, results, err)=, and
