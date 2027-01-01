@@ -12,7 +12,7 @@ Everything needed is in the `interop` pixi environment.
 
 ## Fetch the reference sources
 
-c-capnproto ships an autotools/cmake build we do not use. The Meson build
+c-capnproto includes an autotools/cmake build we do not use. The Meson build
 compiles its 3 runtime `.c` files directly from a vendored clone
 (`third_party/`, untracked):
 
@@ -62,7 +62,7 @@ $ pixi run -e interop meson test -C build-interop
   is the shape a reader would still accept down-encoded to `List(UInt64)`, so
   byte equality is the only check that catches a divergence.
 
-## Schema and the composite-list gate
+## Schema and the composite-list check
 
 The message is assembled without a schema compiler:
 

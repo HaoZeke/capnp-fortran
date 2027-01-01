@@ -21,7 +21,7 @@ other decoder, and compare the packed form with the encoding spec.
 
 ** Fetch the C sources
 
-c-capnproto ships an autotools and CMake build. This Meson file does
+c-capnproto provides an autotools and CMake build. This Meson file does
 not use it. It compiles =capn.c=, =capn-malloc.c=, and =capn-stream.c=
 from a clone you place at =third_party/c-capnproto= (that directory is
 untracked):
@@ -74,7 +74,7 @@ $ pixi run -e interop meson test -C build-interop golden_master -v
 - =test_single_word_struct_list=. A =List(Struct)= whose element is 1
   data word and 0 pointer words. The Fortran side uses
   =cabi_new_composite_list=. The C side writes the composite tag by
-  hand, because =capn_new_list= with =ptrs == 0= and =datasz <= 8=
+  hand; =capn_new_list= with =ptrs == 0= and =datasz <= 8=
   emits a primitive list. Both results are compared with the bytes
   =capnp encode= produces for that shape.
 

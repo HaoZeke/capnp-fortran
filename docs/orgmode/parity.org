@@ -31,7 +31,7 @@ returns is forwarded. When that redirect has a membrane, the walk
 continues past those 8 hops. A repeated policy object on that
 continuation fails the call.
 
-On a server dispatch, name a local server. A redirect that names an
+On a server dispatch, name a local server. A redirect to an
 import, a local export, or a pipeline capability returns
 =CAPNP_ERR_ARG= from =membrane_dispatch=. =rpc_call_begin= accepts
 those 3 kinds. A client deny copies =reject_reason= when the policy
@@ -56,7 +56,7 @@ written into an RPC frame.
 
 =capnpc-fortran= emits, for each interface, an =INTERFACE_ID=
 parameter, an =<iface>_client_t=, an =<iface>_<method>_begin= /
-=<iface>_<method>_wait= pair, and a concrete =<iface>_server_t=.
+=<iface>_<method>_wait= pair, and a generated =<iface>_server_t=.
 Its =rpc= component is an =rpc_server_t=, and each method is a
 =c_funptr=. The generated =<iface>_dispatch= routes method ordinals to
 the procedure stored for that method. You fill parameters in
@@ -78,7 +78,7 @@ the conversion. =g54= calls =child_as_beta=. =g58= calls
 
 * Generics
 
-The generator emits one concrete Fortran type for each brand use that
+The generator emits one instantiated Fortran type for each brand use that
 appears in the compiled schema. =Box(Text)= becomes =box_text_t=, and
 =box_text_value_get= takes text. Substitution covers a direct use, a
 list element, a list binding, a brand nested inside another generic,
@@ -89,10 +89,10 @@ accessors (=_get_text=, =_set_text=, =_get_data=, =_set_data=,
 =_set_list=, =_init_list=, =_init_composite=, =_get_iface=,
 =_set_iface=).
 
-There is no open template. A brand that does not appear in the
+Open templates are absent: a brand that does not appear in the
 schema is not emitted. =test/test_generic.f90= covers the
 instantiations above. capnpc-c emits neither brands nor these
-concrete instantiations.
+brand-resolved instantiations.
 
 Generated reflection metadata is annotation constants only
 (=<MODULE>_<NAME>_ID= and a value constant
@@ -128,13 +128,13 @@ on the schema, so =capnp_dyn_getp=, =capnp_dyn_get_any_struct=, and
 
 The module does not call an RPC method by name.
 =capnp_dyn_set_text= on an enum field stores the enumerant of that
-name as its ordinal. =capnp_dyn_get_int= reads that ordinal. A name
-that is not an enumerant returns =CAPNP_ERR_ARG=. No ordinal is
-stored. An enum field outside a union keeps its stored ordinal. A
+name as its ordinal. =capnp_dyn_get_int= reads that ordinal. An unknown
+enumerant name returns =CAPNP_ERR_ARG=, leaving the ordinal unchanged.
+An enum field outside a union keeps its stored ordinal. A
 union member becomes the active arm. Enumerant annotations are
-readable. It does not walk list elements through a schema-typed
-element API: you use the pointer =capnp_dyn_init_list= returns with
-the untyped list procedures. It does not adopt or disown orphans.
+readable. List elements are accessed via the pointer =capnp_dyn_init_list= returns with
+the untyped list procedures rather than a schema-typed element API.
+Orphan adopt and disown are unimplemented.
 
 =capnp_dyn_load= deserializes with a default budget of 1073741824
 words and a depth limit of 256. Pass =traversal_words= when you did
@@ -182,8 +182,7 @@ from =schema/rpc-threeparty.capnp= (=rpc_threeparty_capnp=).
 cannot name a third party. =handleMessage= has no =Provide=,
 =Accept=, or =Join= case, and the default arm answers each with
 =Message.unimplemented=. A level 3 handoff test against that release
-does not complete. This is not a claim of interoperability with C++ 1.6.1
-three-party routing.
+does not complete; three-party routing runs between vats that implement =Provide= and =Accept=.
 
 Level 4 is =Join=. =rpc_join_send= emits a Join set. =rpc_join_wait=
 collects the answers a peer sends. A received Join is answered with

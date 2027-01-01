@@ -35,7 +35,7 @@ $ pixi run test < /dev/null
 ```
 
 Redirect standard input from `/dev/null` on that test.
-`plugin-release` runs `capnpc-fortran` with 1 argument that is not an existing file.
+`plugin-release` runs `capnpc-fortran` with 1 nonexistent path.
 The plugin then reads `/dev/stdin`.
 An open terminal keeps that read waiting.
 
@@ -87,7 +87,7 @@ $ rm -rf build/flang-new_* build/flang_* build/lfortran_*
 $ fpm test < /dev/null
 ```
 
-`--separate-compilation` writes 1 object per file, which is what fpm links. `--cpp` preprocesses the `.F90` sources: `src/capnp_endian.F90` (`#ifdef __OPTIMIZE__`), `src/capnp_arena.F90`, `src/capnp_message.F90`, and `src/capnp_rpc.F90`. `--realloc-lhs-arrays` reallocates allocatable arrays and deferred-length characters on assignment. `< /dev/null` closes standard input so an LFortran invocation that reads a program from the terminal does not wait. Flag-by-flag notes, Meson, CMake, and pkg-config are in the [install page](docs/orgmode/install.org).
+`--separate-compilation` writes 1 object per file so fpm can link them. `--cpp` preprocesses the `.F90` sources: `src/capnp_endian.F90` (`#ifdef __OPTIMIZE__`), `src/capnp_arena.F90`, `src/capnp_message.F90`, and `src/capnp_rpc.F90`. `--realloc-lhs-arrays` reallocates allocatable arrays and deferred-length characters on assignment. `< /dev/null` closes standard input so an LFortran invocation that reads a program from the terminal does not wait. Flag-by-flag notes, Meson, CMake, and pkg-config are in the [install page](docs/orgmode/install.org).
 
 Live codec and codegen comparisons need the standard schemas beside `capnp` (`include/capnp/compat/json.capnp`) and, for the C++ parity cases, `capnp.pc`, `g++`, `pkg-config`, and `python3`. Debian and Ubuntu put the compiler in `capnproto` and those schemas plus `capnp.pc` in `libcapnp-dev`:
 
@@ -164,7 +164,7 @@ It passes `-ffree-line-length-none` only when the id is GNU.
 LFortran's executable name selects `--separate-compilation`, `--cpp`, and `--realloc-lhs-arrays`.
 Those module files are written into `fortran_mods`, and the LFortran tools build with `BUILD_WITH_INSTALL_RPATH`.
 
-`CAPNP_FORTRAN_BUILD_PLUGIN` defaults to ON for a top-level build and OFF under FetchContent. `CAPNP_FORTRAN_BUILD_SHARED` and `CAPNP_FORTRAN_INSTALL` are the other two options. CMake installs `.mod` files under `include/capnp_fortran` (underscore). That directory name is not the Meson one.
+`CAPNP_FORTRAN_BUILD_PLUGIN` defaults to ON for a top-level build and OFF under FetchContent. `CAPNP_FORTRAN_BUILD_SHARED` and `CAPNP_FORTRAN_INSTALL` are the other two options. CMake installs `.mod` files under `include/capnp_fortran` (with `_` rather than `-`). That directory name differs from the Meson directory `include/capnp-fortran`.
 
 ## Example
 
@@ -193,7 +193,7 @@ $ "$out/readme"
 ```
 
 `-I"$out"` is listed before `-I"$mod"`, and `-J"$out"` writes `addressbook_capnp.mod` under the temporary directory.
-After `fpm test`, the directory that holds `capnp.mod` also holds `addressbook_capnp`.
+After `fpm test`, the directory containing `capnp.mod` also contains `addressbook_capnp`.
 That module's procedures are in `schema__addressbook_capnp`.
 With only `-I"$mod"`, the link fails on those symbols.
 
@@ -241,7 +241,7 @@ program readme_roundtrip
 end program readme_roundtrip
 ```
 
-`use capnp` provides `capnp_message_t`, `int8`, `int64`, `CAPNP_OK`, and `capnp_list_len`. The message variables carry `target` because a handle holds a pointer to its message. Each fallible call returns `err`. `CAPNP_OK` is 0.
+`use capnp` provides `capnp_message_t`, `int8`, `int64`, `CAPNP_OK`, and `capnp_list_len`. The message variables carry `target` since a handle stores a pointer to its message. Each fallible call returns `err`. `CAPNP_OK` is 0.
 
 ## Features
 
@@ -309,7 +309,7 @@ and capnp-C++:
 | RPC level 4 (`Join`, reference equality) | no | no | sender emits Join; a received Join is answered with Unimplemented, as in 1.6.1 |
 | `-> stream` flow control and cancellation | no | yes | yes (`rpc_stream_t`, windowed, Finish cancellation) |
 | Capability membranes | no | yes | partial (call checks, redirect, shared revocation, recursive result caps, unwrap on return) |
-| Typed interface stubs in generated code | no | yes | partial (`*_begin`/`*_wait` client helpers, concrete `*_server_t` with 1 `c_funptr` per method, superclass `*_as_<S>` conversions) |
+| Typed interface stubs in generated code | no | yes | partial (`*_begin`/`*_wait` client helpers, typed `*_server_t` with 1 `c_funptr` per method, superclass `*_as_<S>` conversions) |
 | Generics in generated code | no | yes | partial (brand-resolved instantiations; an unbound parameter stays AnyPointer) |
 | Dynamic reflection API | no | yes | partial (named scalars, text, data, lists, structs, unions, brands, capability indexes, and annotation reads; no method calls and no orphan adopt/disown) |
 | Text format (`capnp decode` / `encode`) | no | yes | yes (`capnp_text`) |
@@ -342,11 +342,11 @@ Level 3 is three-party introduction. `rpc.capnp` leaves `ProvisionId`,
 `RecipientId` and `ThirdPartyCapId` as `AnyPointer` for the network layer
 to define, and `rpc-twoparty.capnp` declares them empty, "never used,
 because there is no third party". Defining them is the network layer's
-job, so this family ships one: `schema/rpc-threeparty.capnp`, shared
+job, so this family includes one: `schema/rpc-threeparty.capnp`, shared
 verbatim by all four ports, names a vat by host and port and keys a
 handoff by a nonce.
 
-Alice holds a capability that Bob hosts. She sends Bob
+Alice has a capability that Bob hosts. She sends Bob
 `Provide{target, recipient = RecipientId{carol, nonce}}` and sends Carol
 the host, the port, and the nonce. Carol sends Bob
 `Accept{ProvisionId{nonce}}` and gets the capability back in the Return.
@@ -357,13 +357,13 @@ learned it take the capability again.
 
 A handoff is arranged on one connection and claimed on another, so the
 arrangement belongs to the vat rather than the connection:
-`rpc_conn_set_vat` shares it between a vat's connections, and it holds
+`rpc_conn_set_vat` shares it between a vat's connections, and it stores
 the capability rather than an export id, since ids are per-connection.
 `test/test_rpc_handoff.f90` runs the whole flow across three vats.
-Connections given no vat get one to themselves, which is what a
-two-party deployment wants.
+Connections given no vat get one to themselves, matching a
+two-party deployment.
 
-Both halves of the introduction are here. Hosting is `Provide` and
+Hosting and receiving are both implemented. Hosting is `Provide` and
 `Accept`, above. Receiving is the `thirdPartyHosted` CapDescriptor: a
 payload can name a capability in a third vat and include a
 vine, an ordinary import through the introducer, so calls work before
@@ -394,7 +394,7 @@ the connection rather than replacing the earlier answer. A Call with such an id 
 Return C++ 1.6.1 sends for it: `canceled`, `resultsSentElsewhere` for `sendResultsTo` yourself,
 or none with `onlyPromisePipeline`. A second
 Return for a question that already has one aborts with
-`Duplicate Return.`. `sendResultsTo` yourself runs the call, holds the
+`Duplicate Return.`. `sendResultsTo` yourself runs the call, stores the
 results, and returns `resultsSentElsewhere`; a later return that takes
 from that question returns them. A take from any other answer aborts.
 A third party tail call aborts the connection. A `Resolve` for a
@@ -405,7 +405,7 @@ id back.
 
 The level 3 tests decode frames the reference `capnp` CLI encoded
 (`test/fixtures/rpc-{provide,accept,introduce}.bin`, regenerated by
-`scripts/gen-rpc-frames.sh`), not only frames this library built: a
+`scripts/gen-rpc-frames.sh`) alongside frames this library built: a
 layout the vat shares with its own builder but the wire format does not
 would pass every self-built test.
 
@@ -417,9 +417,9 @@ On 2026-12-26, `refs/heads/master` is
 That `rpc.c++` matches 1.6.1, so Provide, Accept, and Join use the default arm.
 The repository default branch is `v2`, at
 `1215c49738b3cb6249bec5a96a8cc870ae2693d9`.
-That file's Provide case is line 3704 and calls `handleProvide` at line 3705.
-The Accept case is line 3708 and calls `handleAccept` at line 3709.
-The default arm starts at line 3712 and sends `setUnimplemented` at line 3716.
+That file's Provide case is line 3704 and calls `handleProvide` (line 3705).
+The Accept case is line 3708 and calls `handleAccept` (line 3709).
+The default arm starts at the switch fallback (line 3712) and sends `setUnimplemented` (line 3716).
 A received Join uses that arm.
 v2 `Accept.embargo` is `Disembargo.ThirdPartyEmbargoId` at `c++/src/capnp/rpc.capnp` line 870.
 This library's `schema/rpc.capnp` keeps `Accept.embargo` as a bool and lifts it with `Disembargo.context.provide`.
@@ -429,7 +429,7 @@ complete.
 This project's `rpc-threeparty.capnp` is a separate network
 parameterization.
 
-Level 4 is `Join`: asking whether several capabilities are one object.
+Level 4 is `Join`: asking whether multiple capabilities are one object.
 A received Join is answered with Unimplemented, as in Cap'n Proto 1.6.1.
 The reply walks the message the way `totalSize` does, then copies it with
 an empty cap table, and the connection keeps serving. When either step
@@ -477,8 +477,8 @@ an inbound or outbound call. The `in_redir` and `out_redir` procedures
 that `rpc_policy_bind` stores may name another capability, and the call
 goes to that capability.
 The server is borrowed: that server must outlive the call.
-Server dispatch follows a redirect that names a local server. A redirect
-that names an import, a local export, or a pipeline capability returns
+Server dispatch follows a redirect to a local server. A redirect
+to an import, a local export, or a pipeline capability returns
 `CAPNP_ERR_ARG` from that dispatch. `rpc_call_begin` accepts those three
 kinds. A client deny copies `reject_reason` when the policy has
 allocated it. `reject_reason` is a component of `rpc_membrane_policy_t`.
@@ -493,8 +493,7 @@ is unwrapped. Wrappers that share a policy share one revocation flag.
 that cancels calls that have not returned, addRef policy ownership,
 parameter-capability membranes, and shouldResolveBeforeRedirecting
 are not implemented. Membranes are local capability machinery. Their
-tests run between Fortran vats, because no membrane state appears
-on the wire.
+tests run between Fortran vats; no membrane state appears on the wire.
 
 ## Changelog
 
@@ -518,7 +517,7 @@ That runs `fpm test` with gfortran `--coverage` and writes `coverage-report/`. C
 | `schema/`, `test/fixtures/` | Fixture schemas and `capnp`-tool golden bytes |
 | `test/` | fpm test programs, including generated-code and interop decoding tests |
 | `interop/`, `meson.build` | cmocka golden-master tier against c-capnproto |
-| `docs/` | Sphinx site (org → rst); published at https://capnp-fortran.rgoswami.me |
+| `docs/` | Sphinx site (org to rst); published at https://capnp-fortran.rgoswami.me |
 | `CMakeLists.txt`, `cmake/` | FetchContent / `capnp_fortran::capnp_fortran` (not CapnProto::) |
 
 ## Family

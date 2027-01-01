@@ -99,7 +99,7 @@ generator names the Fortran types =person_t= and =address_book_t=.
 #+include: "../../example/write_read/write_read.f90" src fortran
 
 =msg= and =rmsg= are =target=. A handle (=capnp_ptr_t=, and every
-generated =<type>_t=) holds a pointer to its message. A message that is
+generated =<type>_t=) stores a pointer to its message. A message that is
 not =target= cannot be the target of that pointer.
 
 =CAPNP_OK= is 0. =check= stops the program when =err= is anything else.
@@ -130,7 +130,7 @@ A typed ``Adder`` call is the next section. :doc:`rpc` covers the call lifecycle
 * Call an Adder
 
 =schema/adder.capnp= declares =add=, =waitForever=, and =cancellationCount=.
-The generated =adder_server_t= is a concrete type. Its =rpc= component is
+The generated =adder_server_t= is a non-abstract type. Its =rpc= component is
 an =rpc_server_t=, and each method is a =c_funptr= slot.
 =bind_my_adder_t= stores the 3 callbacks and calls =rpc_server_bind=.
 Each callback receives =c_loc= of the server, then an =rpc_call_ctx_t=.

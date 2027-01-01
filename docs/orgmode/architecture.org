@@ -97,16 +97,16 @@ indexes into.
 ** Schema evolution
 
 Reads past the end of a struct's data or pointer section return the
-declared default (zero, empty, or the field's default value). They do
-not return an out-of-bounds error. A struct written by an older schema
-and read by a newer one reports defaults for the fields it does not
-contain. A primitive list read where a struct list is
+declared default (zero, empty, or the field's default value) instead of
+raising an out-of-bounds error. A struct written by an older schema
+and read by a newer one reports defaults for missing fields.
+A primitive list read where a struct list is
 expected upgrades to a struct view (the primitive occupies field
 =@0= of a one-word data section); a composite list read where a
 primitive list is expected downgrades the same way. This matches
 capnp-C++'s evolution rules exactly (see the reference's
 =capnp_getp= / =capnp_list_get_struct= / =capnp_list_getp= entries),
-which is what lets messages produced by either implementation
+so messages produced by either implementation
 round-trip through the other.
 
 * Code generator: two-pass emission
@@ -147,7 +147,7 @@ For a file that declares one or more =interface= nodes, the
 generator adds =use capnp_rpc= and, per interface, emits: a client
 handle type wrapping an =rpc_cap_t=, a call-begin/call-wait
 procedure pair per method that fills parameters through
-=rpc_call_begin= and blocks on =rpc_wait=, and a concrete server
+=rpc_call_begin= and blocks on =rpc_wait=, and a typed server
 type whose =rpc= component is an =rpc_server_t=. Its generated
 dispatch decodes the interface and method ordinals and routes to the
 #+begin_export rst
@@ -170,7 +170,7 @@ Connection state (=rpc_conn_t=) is 3 slot tables plus liveness flags:
 - =questions= starts at 64 entries and doubles when every slot is in
   use. Each entry is a call this vat issued. =rpc_wait= pumps until
   that slot is marked returned. =rpc_finish_send= releases it.
-- =answers(0:63)= holds a call this vat received whose question id is
+- =answers(0:63)= stores a call this vat received whose question id is
   below 64, until the peer sends =Finish=. A question id of 64 or
   higher is stored in the overflow map and is still answered.
 - =exports= starts at 64 entries and grows. Each entry is a capability

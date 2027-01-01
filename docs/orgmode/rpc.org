@@ -102,15 +102,15 @@ gets a =failed= Abort carrying the reader's error text before the
 connection closes, as C++ 1.6.1 does. =rpc_conn_reason= returns the
 same text.
 
-In 1 process you pump the server yourself, because =rpc_wait= reads
+In 1 process you pump the server yourself; =rpc_wait= reads
 only the connection you pass it. =rpc_pump_poll= handles at most 1
 message when the stream is readable within =timeout_ms= milliseconds.
 A timeout of 0 returns at once. =handled= is false when nothing was
 read.
 
 To use your own transport, call =rpc_stream_bind= on an
-=rpc_byte_stream_t=. The 1st and 2nd procedures are
-=rpc_stream_io_raw=. The 3rd is =rpc_stream_poll_raw=. The 4th is
+=rpc_byte_stream_t=. The first and second procedures are
+=rpc_stream_io_raw=. The third is =rpc_stream_poll_raw=. The fourth is
 =rpc_stream_close_raw=. The last argument is the =c_ptr= those
 procedures receive. Pass the =rpc_byte_stream_t= to
 =rpc_conn_init_stream=.
@@ -298,7 +298,7 @@ end subroutine spawned_free
 
 Pass =owned=.true.= when this vat allocated the server. The export
 table frees it when the refcount reaches 0. =rpc_conn_close= drops
-every export, because the peer will not send =Release=. A server
+every export; the peer will not send =Release=. A server
 whose =dispatch= is running is freed after that call returns.
 =rpc_call_export_cap= puts 1 capability into a call's parameter cap
 table, at index 0. You keep that server alive. The export does not
@@ -368,7 +368,7 @@ descriptor, and 65536 otherwise. =rpc_stream_send= sends while the
 bytes sent and not yet answered are at most the largest body sent on
 this stream, or are below the window plus that size. Past that point
 it retires the oldest outstanding call and checks again. It sends
-once the rule holds. A body larger than the window still goes out,
+once that bound is satisfied. A body larger than the window still goes out,
 and 1 more body of that size can follow it before the next send
 waits. =rpc_stream_finish= waits for every outstanding
 call. The first call
@@ -443,7 +443,7 @@ Call it only after =Accept= has returned the capability.
 
 =rpc_accept_send= with =embargo=.true.= sets that flag and returns
 the question id. The vat that receives the Accept exports the
-capability and holds the successful Return until =Disembargo=
+capability and queues the successful Return until =Disembargo=
 arrives with =context.provide= set to the Provide question id.
 =rpc_disembargo_provide_send= sends that message on the introducer's
 connection to that vat.
@@ -516,8 +516,8 @@ redirect has a membrane, the walk continues past those 8 hops. A
 repeated policy object on that continuation fails the call.
 
 On a server =dispatch=, name the local server in the redirect. A
-redirect that names an import, a local export, or a pipeline
-capability returns =CAPNP_ERR_ARG= from that dispatch, because the
+redirect to an import, a local export, or a pipeline
+capability returns =CAPNP_ERR_ARG= from that dispatch; the
 dispatch has no connection to send on. =rpc_call_begin= accepts those
 3 kinds, and a client redirect applies there. The membrane tests are:
 

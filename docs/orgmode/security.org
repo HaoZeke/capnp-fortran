@@ -2,9 +2,9 @@
 #+options: toc:2 num:t
 
 You read bytes you did not build, or you accept an RPC connection
-from a peer you have not authenticated. The numbers below are the
-limits this library applies. They bound allocations and pointer
-walks. They do not authenticate a peer, and they do not confine the
+from a peer you have not authenticated. These
+limits bound allocations and pointer
+walks in this library. They do not authenticate a peer, and they do not confine the
 process. A crafted message can still request a large allocation, a
 deep pointer graph, or an RPC call on an interface you exported.
 
@@ -117,7 +117,7 @@ question table starts at 64 entries and doubles when every slot is
 in use. The export table starts at 64 entries (=MAXE=) and doubles
 when every slot is in use. =max_exports= of 0, the default, leaves
 that table unbounded. A positive =max_exports= rejects the export
-that would pass it. A connection holds at most 256 introductions
+that would pass it. A connection stores at most 256 introductions
 (=MAXINTRO_HELD=). Past that, a descriptor is only its vine.
 
 The library speaks no TLS and checks no certificate. Put
@@ -138,7 +138,7 @@ Membrane state is not written to the wire, so a membrane is not a
 boundary the peer can see. Details of what the membrane implements
 are on the parity page.
 
-Cancellation is cooperative after the call is delivered.
+Cancellation is cooperative once the call reaches the handler.
 =rpc_request_cancellation= sends Finish with
 =requireEarlyCancellationWorkaround= false. A method without
 =$Cxx.allowCancellation= may still run your code to completion.

@@ -30,7 +30,7 @@ fpm test < /dev/null
 ```
 
 Redirect standard input on that test.
-`plugin-release` runs `capnpc-fortran` with 1 argument that is not an existing file, and the plugin reads `/dev/stdin`.
+`plugin-release` runs `capnpc-fortran` with 1 nonexistent path, and the plugin reads `/dev/stdin`.
 An open terminal keeps that read waiting.
 
 Docs: `pixi run -e docs docs`. Hooks: `prek install` then `prek run -a`
@@ -43,7 +43,7 @@ Docs: `pixi run -e docs docs`. Hooks: `prek install` then `prek run -a`
   `iso_c_binding` kinds
 - Prefer small, tested modules; keep generated `*_capnp.f90` regeneration
   deterministic via `capnpc-fortran`
-- Conventional Commits for subjects (`feat:`, `fix:`, `docs:`, `test:`, …)
+- Conventional Commits for subjects (`feat:`, `fix:`, `docs:`, `test:`, ...)
 - Do not commit secrets, machine-local paths, or agent/process narration in
   public commits
 
@@ -55,8 +55,8 @@ Docs: `pixi run -e docs docs`. Hooks: `prek install` then `prek run -a`
 | `fpm test tester < /dev/null` | test-drive suites. 1 missing path in `plugin-release` makes `capnpc-fortran` read `/dev/stdin` |
 | `fpm test tester -- wire endian < /dev/null` | selects the `wire endian` case |
 | Interop tier (see `interop/README.md`) | Golden wire vs c-capnproto; optional C++ RPC peer |
-| `scripts/std-check.sh` | `-std=f2018` compile gate |
-| `pixi run -e coverage coverage < /dev/null` | gfortran `--coverage` + gcov → `coverage-report/` (LCOV/HTML) |
+| `scripts/std-check.sh` | `-std=f2018` compile check |
+| `pixi run -e coverage coverage < /dev/null` | gfortran `--coverage` + gcov into `coverage-report/` (LCOV/HTML) |
 | Coverage in CI | Artifact + job summary + sticky PR comment |
 | Codecov (optional, free for public) | Secret `CODECOV_TOKEN` from https://app.codecov.io |
 
@@ -81,4 +81,4 @@ file public issues for unfixed security bugs.
 ## License
 
 By contributing, you agree that your contributions are licensed under the
-project’s MIT license (see [LICENSE](LICENSE)).
+project's MIT license (see [LICENSE](LICENSE)).

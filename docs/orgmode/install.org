@@ -46,7 +46,7 @@ $ fpm test < /dev/null
 #+end_src
 
 Redirect standard input from =/dev/null= on that test. =plugin-release=
-runs =capnpc-fortran= with 1 argument that is not an existing file.
+runs =capnpc-fortran= with 1 nonexistent path.
 The plugin then reads =/dev/stdin=. An open terminal keeps that read
 waiting.
 
@@ -119,7 +119,7 @@ LFortran 0.71.0 runs that command to the end of the suite.
 The run writes =build/lfortran_*=, including module files gfortran
 cannot read. =canonical-release= uses the directory of the newest
 =capnp_canonical.mod=. gfortran opens =capnp_arena.mod= there and
-stops, because the file is not a GNU Fortran module file. Remove
+stops; the file is not a GNU Fortran module file. Remove
 =build/flang-new_*=, =build/flang_*=, and =build/lfortran_*= before
 the gfortran suite:
 
@@ -267,9 +267,9 @@ The generated =capnp-fortran.pc= adds =-I${includedir}/capnp-fortran=.
 
 * CMake / FetchContent
 
-Official Cap'n Proto C++ owns =find_package(CapnProto)= and
+Official Cap'n Proto C++ uses =find_package(CapnProto)= and
 =CapnProto::capnp= / =CapnProto::capnp-rpc=. This Fortran port uses a
-separate CMake project name and namespace, so you can link both in
+separate CMake project name and namespace so both libraries link in
 one tree:
 
 | | Cap'n Proto C++ | capnp-fortran |
@@ -327,7 +327,7 @@ The products of a top-level build are:
 
 * pkg-config
 
-Both install paths ship =capnp-fortran.pc=. Read the flags from the
+Both install paths install =capnp-fortran.pc=. Read the flags from the
 file you installed. The include directory is not the same word in the
 two builds: CMake uses =include/capnp_fortran= and Meson uses
 =include/capnp-fortran=.
