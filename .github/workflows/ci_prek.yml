@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
 
       - name: Install prek and lychee
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           # prek >= 0.4 discovers prek.toml; 0.3 looked only for .pre-commit-config.yaml
           tool: prek@0.4.4,lychee@0.24.2
